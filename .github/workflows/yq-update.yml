@@ -7,16 +7,22 @@ on:
   workflow_dispatch: # Allow manual trigger
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  check-and-update:
-    name: Check for yq updates
+  # Runs the new yq release, so this job must not be able to write to the repository
+  test-update:
+    name: Test the latest yq release
     runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.current.outputs.version }}
+      latest: ${{ steps.latest.outputs.version }}
+      needs_update: ${{ steps.check.outputs.needs_update }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Get current pinned version
         id: current
@@ -36,7 +42,6 @@ jobs:
             echo "::error::Unexpected yq release tag"
             exit 1
           fi
-          jq -r '.body' <<< "$RELEASE" > /tmp/release_notes.md
           echo "version=$LATEST_VERSION" >> "$GITHUB_OUTPUT"
           echo "Latest yq version: $LATEST_VERSION"
 
@@ -74,40 +79,57 @@ jobs:
           LATEST_VERSION: ${{ steps.latest.outputs.version }}
         run: uv run .github/scripts/update_yq_pin.py "$LATEST_VERSION"
 
+      - name: Upload the updated pin
+        if: steps.check.outputs.needs_update == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: yq-pin
+          path: packages/mcp_json_yaml_toml/backends/binary_manager.py
+
       - name: Run tests with new version
         if: steps.check.outputs.needs_update == 'true'
-        id: tests
-        run: |
-          if uv run pytest -x -q; then
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "passed=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: uv run pytest -x -q
+
+  open-pull-request:
+    name: Open a pull request
+    needs: test-update
+    if: needs.test-update.outputs.needs_update == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download the tested pin
+        uses: actions/download-artifact@v8
+        with:
+          name: yq-pin
+          path: packages/mcp_json_yaml_toml/backends
 
       - name: Create Pull Request
-        if: steps.check.outputs.needs_update == 'true' && steps.tests.outputs.passed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          CURRENT_VERSION: ${{ steps.current.outputs.version }}
-          LATEST_VERSION: ${{ steps.latest.outputs.version }}
+          CURRENT_VERSION: ${{ needs.test-update.outputs.current }}
+          LATEST_VERSION: ${{ needs.test-update.outputs.latest }}
         run: |
           BRANCH_NAME="chore/update-yq-$LATEST_VERSION"
           TITLE="chore(yq): update to $LATEST_VERSION"
-
-          # Each step is skipped when an earlier run already did it
-          if ! git ls-remote --exit-code --heads origin "$BRANCH_NAME"; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git checkout -b "$BRANCH_NAME"
-            git add packages/mcp_json_yaml_toml/backends/binary_manager.py
-            git commit -m "$TITLE"
-            git push origin "$BRANCH_NAME"
-          fi
 
           if [ -n "$(gh pr list --head "$BRANCH_NAME" --state all --json number --jq '.[].number')" ]; then
             echo "A pull request for $BRANCH_NAME already exists"
             exit 0
           fi
+
+          # An earlier run may have pushed the branch without opening a pull request.
+          # Replace it, so that the pull request holds exactly what was tested.
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH_NAME"
+          git add packages/mcp_json_yaml_toml/backends/binary_manager.py
+          git commit -m "$TITLE"
+          git push --force origin "$BRANCH_NAME"
 
           {
             echo "Updates the pinned yq version from \`$CURRENT_VERSION\` to \`$LATEST_VERSION\`, with its SHA-256 checksums."
@@ -116,14 +138,6 @@ jobs:
             echo
             echo "## Release notes"
             echo
-            cat /tmp/release_notes.md
+            gh api "repos/mikefarah/yq/releases/tags/$LATEST_VERSION" --jq .body
           } > /tmp/pr_body.md
           gh pr create --head "$BRANCH_NAME" --title "$TITLE" --body-file /tmp/pr_body.md
-
-      - name: Report test failure
-        if: steps.check.outputs.needs_update == 'true' && steps.tests.outputs.passed == 'false'
-        env:
-          LATEST_VERSION: ${{ steps.latest.outputs.version }}
-        run: |
-          echo "::error::Tests failed with yq $LATEST_VERSION. Manual investigation required."
-          exit 1

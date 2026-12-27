@@ -88,6 +88,9 @@ The `.github/workflows/yq-update.yml` workflow:
 
 1. Checks for a new yq release and validates its tag
 2. Runs `.github/scripts/update_yq_pin.py <version>`, which updates `DEFAULT_YQ_VERSION` and `DEFAULT_YQ_CHECKSUMS`
-3. Runs the tests against the new version and opens a pull request if they pass
+3. Runs the tests against the new version
+4. Opens a pull request with the tested file, in a separate job
+
+Only the second job can write to the repository, because the first one runs the new, unreviewed yq binary.
 
 The script reads checksums with `fetch_checksums_from_github()`, as the server does. Each line of the upstream file has one hash per algorithm, so the first 64-character hash is not the SHA-256. Do not parse the file anywhere else.

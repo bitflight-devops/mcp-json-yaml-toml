@@ -309,12 +309,12 @@ The wrapper supports all formats that the current yq version supports:
 
 The wrapper automatically detects your platform and uses the appropriate binary:
 
-| Platform | Architecture | Binary Name (example)          |
-| -------- | ------------ | ------------------------------ |
-| Linux    | x86_64/amd64 | yq-linux-amd64-<version>       |
-| macOS    | x86_64/amd64 | yq-darwin-amd64-<version>      |
-| macOS    | arm64        | yq-darwin-arm64-<version>      |
-| Windows  | x86_64/amd64 | yq-windows-amd64-<version>.exe |
+| Platform | Architecture | Binary Name (example)            |
+| -------- | ------------ | -------------------------------- |
+| Linux    | x86_64/amd64 | `yq-linux-amd64-<version>`       |
+| macOS    | x86_64/amd64 | `yq-darwin-amd64-<version>`      |
+| macOS    | arm64        | `yq-darwin-arm64-<version>`      |
+| Windows  | x86_64/amd64 | `yq-windows-amd64-<version>.exe` |
 
 ## Binary Management
 
