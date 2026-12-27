@@ -18,6 +18,12 @@ removes old ones. Files are small, so this matters only with thousands of URLs.
 `data_merge` loads files as plain data, so `!Ref Name` becomes `Name` in YAML output.
 Edits with `data` keep tags.
 
+## Sharing a new duplicate restyles the whole YAML file
+
+When an edit adds a duplicate to a file that uses anchors, `yaml_optimizer.py` writes
+the file again from plain data. Values stay equal, but anchor names and quoting change.
+Files with comments or tags are never rewritten.
+
 ## Some tests call private methods
 
 `test_schemas.py` calls `SchemaManager._fetch_from_ide_cache` directly. Prefer testing

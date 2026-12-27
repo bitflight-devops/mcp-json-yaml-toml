@@ -39,7 +39,6 @@ __all__ = [
     "_dispatch_set_operation",
     "_handle_data_delete",
     "_handle_data_set",
-    "_optimize_yaml_if_needed",
     "_set_toml_value_handler",
     "_validate_and_write_content",
 ]
@@ -109,22 +108,6 @@ def _set_toml_value_handler(
         )
 
 
-def _optimize_yaml_if_needed(path: Path) -> bool:
-    """Optimize YAML file with anchors if applicable.
-
-    Args:
-        path: Path to YAML file
-
-    Returns:
-        True if optimization was applied, False otherwise
-    """
-    optimized_yaml = optimize_yaml_file(path.read_text(encoding="utf-8"))
-    if optimized_yaml:
-        path.write_text(optimized_yaml, encoding="utf-8")
-        return True
-    return False
-
-
 def _handle_data_set(
     path: Path,
     key_path: str,
@@ -184,8 +167,18 @@ def _handle_data_set(
             in_place=False,
         )
 
+        # Before the write, so that a failure leaves the file unchanged
+        optimized_yaml = (
+            optimize_yaml_file(result.stdout)
+            if input_format == FormatType.YAML
+            else None
+        )
         _validate_and_write_content(
-            path, result.stdout, schema_path, input_format, document_index
+            path,
+            optimized_yaml or result.stdout,
+            schema_path,
+            input_format,
+            document_index,
         )
 
     except YQExecutionError as e:
@@ -193,10 +186,7 @@ def _handle_data_set(
     except (TypeError, ValueError, OSError) as e:
         raise ToolError(f"Set operation failed: {e}") from e
     else:
-        optimized = False
-        if input_format == FormatType.YAML:
-            optimized = _optimize_yaml_if_needed(path)
-
+        optimized = optimized_yaml is not None
         return MutationResponse(
             success=True,
             result="File modified successfully",

@@ -377,3 +377,27 @@ def test_data_merge_when_text_does_not_fit_a_block_then_keeps_it_exact(
     data_merge(str(base), str(overlay), output_format="yaml", output_file=str(merged))
 
     assert json.loads(str(data_convert(str(merged), "json").result)) == {"t": text}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "content",
+    [
+        "1: &shared {a: 1, b: 2, c: 3}\n2: *shared\n",
+        'x: &x {a: 2024-01-01, b: 2, c: 3}\ny: *x\nz: {a: "2024-01-01", b: 2, c: 3}\n',
+        "x: &x {a: .nan, b: 2, c: 3}\ny: *x\nz: {a: null, b: 2, c: 3}\n",
+        "x: &x {a: 1}\ny: *x\nx: 2\n",
+        "a: &a [1, *a]\n",
+    ],
+    ids=["integer-keys", "date-and-text", "nan-and-null", "duplicate-key", "recursive"],
+)
+def test_data_set_when_anchors_need_no_change_then_leaves_them(
+    tmp_path: Path, content: str
+) -> None:
+    """Only equal values are shared, and anchors already in use keep their names."""
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    data(str(source), "set", key_path="new", value="1", value_type="number")
+
+    assert source.read_text(encoding="utf-8") == f"{content}new: 1\n"
