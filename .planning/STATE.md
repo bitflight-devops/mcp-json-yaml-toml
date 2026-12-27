@@ -55,8 +55,7 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-From .planning/todos/pending/ -- 7 pending todos.
-Todos 1-3 overlap with completed v1.1 work. Todos 4-6 addressed by M3 requirements. Todo 7 (multi-doc YAML) deferred to future milestone.
+None. Open concerns are in `codebase/CONCERNS.md`.
 
 ### Blockers/Concerns
 
