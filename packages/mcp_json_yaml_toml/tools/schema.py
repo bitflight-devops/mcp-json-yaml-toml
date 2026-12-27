@@ -86,8 +86,8 @@ def _handle_schema_validate(
         )
     )
     schema_was_checked = bool(schema_file or per_document_schema_files)
-    validation_results["overall_valid"] = validation_results["syntax_valid"] and (
-        validation_results["schema_validated"] if schema_was_checked else True
+    validation_results["overall_valid"] = (
+        validation_results["schema_validated"] or not schema_was_checked
     )
 
     return validation_results

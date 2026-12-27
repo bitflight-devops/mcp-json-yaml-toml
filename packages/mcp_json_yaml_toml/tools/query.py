@@ -19,7 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.services.data_operations import _build_query_response
+from mcp_json_yaml_toml.services.query_operations import _build_query_response
 
 
 @tool(

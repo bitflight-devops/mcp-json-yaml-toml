@@ -22,7 +22,8 @@ from typing import Any
 import tiktoken
 
 sys.path.append(str(Path(__file__).parent.parent / "packages"))
-from mcp_json_yaml_toml.yq_wrapper import FormatType, execute_yq
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 # Setup
 TEST_FILE = Path("benchmark_test.json")

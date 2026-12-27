@@ -1,7 +1,6 @@
 """Query response builder for data_query tool.
 
 Standalone function used by tools/query.py to format yq results.
-Extracted from data_operations.py (ARCH-06).
 """
 
 from __future__ import annotations

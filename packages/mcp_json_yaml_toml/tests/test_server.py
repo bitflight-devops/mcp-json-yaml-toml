@@ -1,9 +1,6 @@
 """Tests for MCP server tools.
 
 Comprehensive tests for all MCP tools: data_query, data, data_schema, data_convert, and data_merge.
-
-Note: FastMCP 3.x decorators return the original function directly.
-In 2.x, .fn was needed to access the underlying function; in 3.x it's not.
 """
 
 from __future__ import annotations
@@ -18,22 +15,19 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml import server
+from mcp_json_yaml_toml import __version__, server
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.lmql_constraints import ConstraintRegistry
 from mcp_json_yaml_toml.models.responses import ServerInfoResponse
-from mcp_json_yaml_toml.yq_wrapper import FormatType
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-# FastMCP 3.x: decorators return the original function directly (no .fn needed).
-# At runtime these are callable; cast to satisfy mypy's FunctionTool type.
-data_query_fn = cast("Callable[..., Any]", server.data_query)
-data_fn = cast("Callable[..., Any]", server.data)
-data_schema_fn = cast("Callable[..., Any]", server.data_schema)
-data_convert_fn = cast("Callable[..., Any]", server.data_convert)
-data_merge_fn = cast("Callable[..., Any]", server.data_merge)
+data_query_fn = server.data_query
+data_fn = server.data
+data_schema_fn = server.data_schema
+data_convert_fn = server.data_convert
+data_merge_fn = server.data_merge
 
 
 class TestDataQuery:
@@ -107,7 +101,9 @@ class TestDataQuery:
         """
         # Arrange - YAML config
         # Act - query with JSON output
-        result = data_query_fn(str(sample_yaml_config), ".name", output_format="json")
+        result = data_query_fn(
+            str(sample_yaml_config), ".name", output_format=FormatType.JSON
+        )
 
         # Assert - returns JSON data
         assert result["success"] is True
@@ -120,7 +116,9 @@ class TestDataQuery:
     ) -> None:
         """Test data_query returns values across all YAML documents."""
         result = data_query_fn(
-            str(sample_multi_document_yaml_config), ".name", output_format="json"
+            str(sample_multi_document_yaml_config),
+            ".name",
+            output_format=FormatType.JSON,
         )
 
         assert result["success"] is True
@@ -134,7 +132,7 @@ class TestDataQuery:
         result = data_query_fn(
             str(sample_multi_document_yaml_config),
             ".name",
-            output_format="json",
+            output_format=FormatType.JSON,
             document_index=1,
         )
 
@@ -150,7 +148,7 @@ class TestDataQuery:
             data_query_fn(
                 str(sample_multi_document_yaml_config),
                 ".name",
-                output_format="json",
+                output_format=FormatType.JSON,
                 document_index=2,
             )
 
@@ -163,7 +161,10 @@ class TestDataQuery:
             ToolError, match="document_index is only supported for YAML input files"
         ):
             data_query_fn(
-                str(sample_json_config), ".name", output_format="json", document_index=0
+                str(sample_json_config),
+                ".name",
+                output_format=FormatType.JSON,
+                document_index=0,
             )
 
     @pytest.mark.integration
@@ -438,7 +439,9 @@ class TestData:
         assert result["success"] is True
 
         all_names = data_query_fn(
-            str(sample_multi_document_yaml_config), ".name", output_format="json"
+            str(sample_multi_document_yaml_config),
+            ".name",
+            output_format=FormatType.JSON,
         )
         assert all_names["result"] == ["app-one", "updated-doc-two"]
 
@@ -606,7 +609,7 @@ class TestData:
         # Arrange - TOML file with nested structure
         # Act - explicitly request TOML output
         result = data_query_fn(
-            str(sample_toml_config), ".database", output_format="toml"
+            str(sample_toml_config), ".database", output_format=FormatType.TOML
         )
 
         # Assert - TOML output succeeds with nested structures (yq v4.52.2+ improvement)
@@ -1124,44 +1127,26 @@ class TestPrompts:
     """Test prompt templates."""
 
     def test_explain_config_when_called_then_returns_prompt(self) -> None:
-        """Test explain_config prompt generation.
-
-        Note: FastMCP 3.x decorators return the original function directly,
-        so we call the function without .fn accessor.
-        We use cast() to assert the known runtime type.
-        """
-
-        explain_fn = cast("Callable[..., Any]", server.explain_config)
-        prompt = cast("str", explain_fn("config.json"))
+        """Test explain_config prompt generation."""
+        prompt = server.explain_config("config.json")
         assert "analyze and explain" in prompt
         assert "config.json" in prompt
 
     def test_suggest_improvements_when_called_then_returns_prompt(self) -> None:
-        """Test suggest_improvements prompt generation.
-
-        Note: See test_explain_config docstring for type cast explanation.
-        """
-
-        suggest_fn = cast("Callable[..., Any]", server.suggest_improvements)
-        prompt = cast("str", suggest_fn("config.yaml"))
+        """Test suggest_improvements prompt generation."""
+        prompt = server.suggest_improvements("config.yaml")
         assert "suggest improvements" in prompt
         assert "config.yaml" in prompt
 
     def test_convert_to_schema_when_called_then_returns_prompt(self) -> None:
-        """Test convert_to_schema prompt generation.
-
-        Note: See test_explain_config docstring for type cast explanation.
-        """
-
-        convert_fn = cast("Callable[..., Any]", server.convert_to_schema)
-        prompt = cast("str", convert_fn("data.toml"))
+        """Test convert_to_schema prompt generation."""
+        prompt = server.convert_to_schema("data.toml")
         assert "generate a JSON schema" in prompt
         assert "data.toml" in prompt
 
 
-# FastMCP 3.x: decorators return the original function directly (no .fn needed).
-constraint_validate_fn = cast("Callable[..., Any]", server.constraint_validate)
-constraint_list_fn = cast("Callable[..., Any]", server.constraint_list)
+constraint_validate_fn = server.constraint_validate
+constraint_list_fn = server.constraint_list
 
 
 class TestConstraintTools:
@@ -1405,7 +1390,7 @@ class TestEdgeCases:
             # Cleanup - restore permissions so tmp_path can be cleaned
             test_file.chmod(0o644)
 
-    def test_data_query_when_binary_file_then_handles_gracefully(
+    def test_data_query_when_binary_file_then_raises_tool_error(
         self, tmp_path: Path
     ) -> None:
         """Test data_query handles binary content without crashing.
@@ -1418,14 +1403,9 @@ class TestEdgeCases:
         binary_file = tmp_path / "binary.json"
         binary_file.write_bytes(bytes(range(256)))
 
-        # Act - yq may return null result or raise error; either is acceptable
-        try:
-            result = data_query_fn(str(binary_file), ".")
-            # Assert - result exists but may have null data
-            assert result is not None
-        except ToolError:
-            # ToolError is also acceptable for invalid binary input
-            pass
+        # Act & Assert
+        with pytest.raises(ToolError, match="Query failed"):
+            data_query_fn(str(binary_file), ".")
 
     def test_data_query_when_json_with_bom_then_handles_gracefully(
         self, tmp_path: Path
@@ -1449,9 +1429,7 @@ class TestEdgeCases:
             # ToolError is acceptable -- BOM may cause parse failure
             pass
 
-    def test_data_query_when_empty_file_then_handles_gracefully(
-        self, tmp_path: Path
-    ) -> None:
+    def test_data_query_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
         """Test data_query handles empty files without crashing.
 
         Tests: Empty file handling
@@ -1462,14 +1440,12 @@ class TestEdgeCases:
         empty_file = tmp_path / "empty.json"
         empty_file.write_text("")
 
-        # Act - yq treats empty file as null; either result or error is acceptable
-        try:
-            result = data_query_fn(str(empty_file), ".")
-            # Assert - result exists but may have null data
-            assert result is not None
-        except ToolError:
-            # ToolError is also acceptable for empty files
-            pass
+        # Act - yq treats an empty file as null
+        result = data_query_fn(str(empty_file), ".")
+
+        # Assert
+        assert result["success"] is True
+        assert result["result"] is None
 
 
 class TestDataMeta:
@@ -1490,11 +1466,10 @@ class TestDataMeta:
         # Assert - returns complete server info
         assert result.success is True
         assert result.file == "-"
-        assert isinstance(result.version, str)
-        assert len(result.version) > 0
+        assert isinstance(result, ServerInfoResponse)
+        assert result.version == __version__
         assert result.uptime_seconds >= 0
         assert result.start_time_epoch > 0
-        assert isinstance(result, ServerInfoResponse)
 
     @pytest.mark.integration
     def test_data_when_meta_type_then_no_file_resolution(self) -> None:
@@ -1532,6 +1507,8 @@ class TestDataMeta:
         result2 = data_fn(file_path="-", operation="get", data_type="meta")
 
         # Assert - uptime increased
+        assert isinstance(result1, ServerInfoResponse)
+        assert isinstance(result2, ServerInfoResponse)
         assert result2.uptime_seconds > result1.uptime_seconds
 
     @pytest.mark.integration

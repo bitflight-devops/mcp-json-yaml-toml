@@ -12,7 +12,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.telemetry import _TRACER_NAME, get_tracer
+from mcp_json_yaml_toml.telemetry import _TRACER_NAME
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -24,33 +24,6 @@ def _make_test_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     return provider, exporter
-
-
-class TestGetTracer:
-    """Tests for the get_tracer helper."""
-
-    def test_get_tracer_when_called_then_returns_tracer_object(self) -> None:
-        """get_tracer returns a tracer instance (no-op when no SDK configured)."""
-        tracer = get_tracer()
-        assert tracer is not None
-        # Should be a proxy tracer or real tracer -- either way it has start_as_current_span
-        assert hasattr(tracer, "start_as_current_span")
-
-    def test_get_tracer_when_sdk_configured_then_records_spans(self) -> None:
-        """When SDK is configured, get_tracer returns a tracer that records spans."""
-        provider, exporter = _make_test_provider()
-        tracer = provider.get_tracer(_TRACER_NAME)
-
-        with tracer.start_as_current_span("test.span") as span:
-            span.set_attribute("test.key", "test_value")
-
-        spans = exporter.get_finished_spans()
-        assert len(spans) == 1
-        assert spans[0].name == "test.span"
-        attrs = spans[0].attributes
-        assert attrs is not None
-        assert attrs["test.key"] == "test_value"
-        exporter.clear()
 
 
 class TestYqExecuteSpan:

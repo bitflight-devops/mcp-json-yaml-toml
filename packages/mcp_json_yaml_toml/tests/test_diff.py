@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -16,15 +16,9 @@ from mcp_json_yaml_toml.services.diff_operations import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-    from mcp_json_yaml_toml.models.responses import DiffResponse
-
-# FastMCP 3.x: decorators return the original function directly (no .fn needed).
-# Cast resolves mypy "FunctionTool not callable" when tools/diff.py is in the
-# same mypy invocation (prek --files).
-data_diff_fn = cast("Callable[..., DiffResponse]", server.data_diff)
+data_diff_fn = server.data_diff
 
 # ---------------------------------------------------------------------------
 # Unit tests: compute_diff

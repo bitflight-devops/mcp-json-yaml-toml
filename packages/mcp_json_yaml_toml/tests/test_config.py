@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.config import (
     DEFAULT_FORMATS,
     get_enabled_formats_str,
@@ -15,7 +16,6 @@ from mcp_json_yaml_toml.config import (
     parse_enabled_formats,
     validate_format,
 )
-from mcp_json_yaml_toml.yq_wrapper import FormatType
 
 
 class TestParseEnabledFormats:

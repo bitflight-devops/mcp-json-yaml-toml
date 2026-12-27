@@ -177,7 +177,6 @@ def data_merge(
             input_format=FormatType.JSON,
             output_format=output_fmt,
         )
-
     except YQExecutionError as e:
         raise ToolError(f"Merge failed: {e}") from e
 

@@ -1,7 +1,6 @@
 """SET/DELETE dispatch and handler logic for data operations.
 
 Handles the write flow: parse value -> execute mutation -> validate -> write -> optimize.
-Extracted from data_operations.py (ARCH-06).
 """
 
 from __future__ import annotations

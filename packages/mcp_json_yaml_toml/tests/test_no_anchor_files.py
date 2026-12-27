@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
 from mcp_json_yaml_toml import server
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-# FastMCP 3.x: decorators return the original function directly (no .fn needed).
-# At runtime these are callable; cast to satisfy mypy's FunctionTool type.
-data_fn = cast("Callable[..., Any]", server.data)
+data_fn = server.data
 
 
 @pytest.mark.integration

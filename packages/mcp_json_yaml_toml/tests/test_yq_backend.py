@@ -6,6 +6,7 @@ Includes both unit tests with mocked subprocess and integration tests with real 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import subprocess
@@ -13,16 +14,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
+import httpx
 import pytest
 
-from mcp_json_yaml_toml.yq_wrapper import (
-    DEFAULT_YQ_CHECKSUMS,
-    DEFAULT_YQ_VERSION,
+from mcp_json_yaml_toml.backends import binary_manager
+from mcp_json_yaml_toml.backends.base import (
     FormatType,
     YQBinaryNotFoundError,
     YQError,
     YQExecutionError,
     YQResult,
+)
+from mcp_json_yaml_toml.backends.binary_manager import (
+    DEFAULT_YQ_CHECKSUMS,
+    DEFAULT_YQ_VERSION,
     _cleanup_old_versions,
     _find_system_yq,
     _get_checksums,
@@ -31,12 +36,11 @@ from mcp_json_yaml_toml.yq_wrapper import (
     _parse_version,
     _verify_checksum,
     _version_meets_minimum,
-    execute_yq,
     get_yq_binary_path,
     get_yq_version,
-    parse_yq_error,
     validate_yq_binary,
 )
+from mcp_json_yaml_toml.backends.yq import execute_yq, parse_yq_error
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -1501,3 +1505,71 @@ class TestEdgeCases:
         after = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
         new_files = after - before
         assert len(new_files) == 0, f"Temp files remain after execution: {new_files}"
+
+
+class TestDownloadYqBinary:
+    """Test the checksum lookup and verified download, without a network."""
+
+    ASSET = "yq_linux_amd64"
+    CONTENT = b"fake yq binary"
+
+    @pytest.fixture
+    def release(self, mocker: MockerFixture) -> dict[str, bytes]:
+        """Serve release assets by name; tests fill in the contents."""
+        assets = {self.ASSET: self.CONTENT}
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            name = request.url.path.rsplit("/", 1)[-1]
+            if name in assets:
+                return httpx.Response(200, content=assets[name])
+            return httpx.Response(404)
+
+        real_client = httpx.Client
+        mocker.patch.object(
+            binary_manager.httpx,
+            "Client",
+            side_effect=lambda **_: real_client(transport=httpx.MockTransport(respond)),
+        )
+        return assets
+
+    def _checksums_file(self, sha256: str) -> bytes:
+        """Build a line like upstream's: one hash per algorithm, SHA-256 in field 19."""
+        other_hashes = ["0" * 64] * 17
+        return " ".join([self.ASSET, *other_hashes, sha256, "f" * 64]).encode()
+
+    def _download(self, dest: Path) -> None:
+        binary_manager._download_yq_binary(
+            dest.name, self.ASSET, dest, "v0.0.1", "yq-linux-amd64"
+        )
+
+    def test_download_when_checksum_matches_then_installs_binary(
+        self, release: dict[str, bytes], tmp_path: Path
+    ) -> None:
+        """The SHA-256 is picked out of the other hashes on the line."""
+        sha256 = hashlib.sha256(self.CONTENT).hexdigest()
+        release["checksums"] = self._checksums_file(sha256)
+        dest = tmp_path / "yq-linux-amd64-v0.0.1"
+
+        self._download(dest)
+
+        assert dest.read_bytes() == self.CONTENT
+        assert list(tmp_path.iterdir()) == [dest]
+
+    def test_download_when_checksum_differs_then_leaves_nothing_behind(
+        self, release: dict[str, bytes], tmp_path: Path
+    ) -> None:
+        """A tampered binary is never installed."""
+        release["checksums"] = self._checksums_file("a" * 64)
+
+        with pytest.raises(YQError, match="Checksum verification failed"):
+            self._download(tmp_path / "yq-linux-amd64-v0.0.1")
+
+        assert not list(tmp_path.glob("yq-linux-amd64-v0.0.1"))
+        assert not list(tmp_path.glob("*.tmp.*"))
+
+    def test_download_when_release_missing_then_raises_yq_error(
+        self, release: dict[str, bytes], tmp_path: Path
+    ) -> None:
+        """An unknown version reports the HTTP failure."""
+        with pytest.raises(YQError, match="HTTP 404"):
+            self._download(tmp_path / "yq-linux-amd64-v0.0.1")

@@ -1,7 +1,6 @@
 """GET dispatch and handler logic for data operations.
 
 Handles read-only data flow: file -> yq query -> format -> paginate -> response.
-Extracted from data_operations.py (ARCH-06).
 """
 
 from __future__ import annotations

@@ -15,11 +15,13 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.services.data_operations import (
-    _dispatch_delete_operation,
+from mcp_json_yaml_toml.services.get_operations import (
     _dispatch_get_operation,
-    _dispatch_set_operation,
     _handle_meta_get,
+)
+from mcp_json_yaml_toml.services.mutation_operations import (
+    _dispatch_delete_operation,
+    _dispatch_set_operation,
 )
 
 

@@ -119,7 +119,7 @@ def _build_yq_command(
         cmd.append("-i")
 
     # Add null-input flag if requested
-    if null_input:  # pragma: no cover
+    if null_input:
         cmd.append("-n")
 
     # Add expression
