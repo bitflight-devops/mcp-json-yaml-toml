@@ -153,6 +153,15 @@ def _find_potential_extension_dirs(extension_dirs: list[Path]) -> Iterator[Path]
                 pass
 
 
+def _get_extension_mtimes(extension_dirs: list[Path]) -> dict[str, float]:
+    """Map each installed extension's directory to its modification time."""
+    mtimes: dict[str, float] = {}
+    for ext_dir in _find_potential_extension_dirs(extension_dirs):
+        with contextlib.suppress(OSError):
+            mtimes[str(ext_dir)] = ext_dir.stat().st_mtime
+    return mtimes
+
+
 def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
     """Build index of schemas from IDE extensions.
 
@@ -167,13 +176,10 @@ def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
         IDESchemaIndex containing all discovered schema mappings.
     """
     all_mappings: list[ExtensionSchemaMapping] = []
-    extension_mtimes: dict[str, float] = {}
+    extension_mtimes = _get_extension_mtimes(extension_dirs)
 
     for ext_dir in _find_potential_extension_dirs(extension_dirs):
-        mappings = _parse_extension_schemas(ext_dir)
-        all_mappings.extend(mappings)
-        with contextlib.suppress(OSError):
-            extension_mtimes[str(ext_dir)] = ext_dir.stat().st_mtime
+        all_mappings.extend(_parse_extension_schemas(ext_dir))
 
     return IDESchemaIndex(
         mappings=all_mappings,
@@ -260,24 +266,18 @@ class IDESchemaProvider:
         ):
             return None
 
-        # Check if any extension directories have changed
-        for ext_dir_str, cached_mtime in index.extension_mtimes.items():
-            ext_dir = Path(ext_dir_str)
-            if not ext_dir.exists():
-                return None  # Directory removed, rebuild
-            try:
-                current_mtime = ext_dir.stat().st_mtime
-                if current_mtime != cached_mtime:
-                    return None  # Directory changed, rebuild
-            except OSError:
-                return None
+        # Rebuild when an extension was added, removed, or updated
+        if index.extension_mtimes != _get_extension_mtimes(_expand_ide_patterns()):
+            return None
 
         return index
 
     def _save_index(self, index: IDESchemaIndex) -> None:
         """Save IDE schema index to cache file."""
         index_path = _get_ide_schema_index_path()
-        index_path.parent.mkdir(parents=True, exist_ok=True)
-        index_path.write_bytes(
-            orjson.dumps(object_to_json(index), option=orjson.OPT_INDENT_2)
-        )
+        # Without a writable cache, the index is rebuilt in the next process
+        with contextlib.suppress(OSError):
+            index_path.parent.mkdir(parents=True, exist_ok=True)
+            index_path.write_bytes(
+                orjson.dumps(object_to_json(index), option=orjson.OPT_INDENT_2)
+            )

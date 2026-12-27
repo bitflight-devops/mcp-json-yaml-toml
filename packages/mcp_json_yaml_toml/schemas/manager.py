@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 import orjson
@@ -37,6 +39,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Names that many unrelated schemas use, so a match on the name alone proves nothing.
+_GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
+
+
+def _schema_filename(url: str) -> str:
+    """Get the filename a schema URL points to, always ending in .json."""
+    name = PurePosixPath(urlsplit(url).path).name or "schema"
+    return name if name.endswith(".json") else f"{name}.json"
+
 
 class SchemaManager:
     """Manages JSON schemas with local caching and Schema Store integration."""
@@ -55,7 +66,6 @@ class SchemaManager:
         else:
             self.cache_dir = Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
 
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
         self.config = self._load_config()
@@ -84,6 +94,7 @@ class SchemaManager:
 
     def _save_config(self) -> None:
         """Save schema configuration to file."""
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.config_path.write_bytes(
             orjson.dumps(object_to_json(self.config), option=orjson.OPT_INDENT_2)
         )
@@ -278,7 +289,7 @@ class SchemaManager:
             response = httpx.get(SCHEMA_STORE_CATALOG_URL, timeout=10.0)
             response.raise_for_status()
             catalog = response.json()
-            self.catalog_path.write_bytes(orjson.dumps(catalog))
+            self._write_cache(self.catalog_path, catalog)
         except (
             httpx.HTTPError,
             httpx.TimeoutException,
@@ -305,10 +316,19 @@ class SchemaManager:
         Returns:
             Path where the schema would be cached.
         """
-        schema_filename = url.rsplit("/", maxsplit=1)[-1]
-        if not schema_filename.endswith(".json"):
-            schema_filename += ".json"
-        return self.cache_dir / schema_filename
+        # Many schemas share a filename such as schema.json, so the URL's hash
+        # keeps them apart.
+        digest = hashlib.sha256(url.encode()).hexdigest()[:16]
+        stem = Path(_schema_filename(url)).stem
+        return self.cache_dir / f"{stem}-{digest}.json"
+
+    def _write_cache(self, path: Path, content: Schema | None) -> None:
+        """Write to the cache. A cache that cannot be written only costs a refetch."""
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(orjson.dumps(content))
+        except OSError as e:
+            logger.debug("Failed to write schema cache %s: %s", path, e)
 
     def _fetch_schema_to_cache(self, url: str) -> Path | None:
         """Fetch a schema and return the cache path.
@@ -328,11 +348,9 @@ class SchemaManager:
             return cache_path
 
         # Try to fetch and cache the schema
-        schema = self._fetch_schema(url)
-        if schema is not None:
-            return cache_path
+        self._fetch_schema(url)
 
-        # Check if we have a stale cache we can use
+        # A failed fetch may still leave a stale copy to use
         if cache_path.exists():
             return cache_path
 
@@ -348,8 +366,6 @@ class SchemaManager:
             Parsed schema dict if available, None if fetch fails and no cache exists.
         """
         cache_path = self._get_cache_path_for_url(url)
-        schema_filename = cache_path.name
-
         if self._is_cache_valid(cache_path):
             try:
                 cached: Schema = orjson.loads(cache_path.read_bytes())
@@ -359,10 +375,10 @@ class SchemaManager:
                 return cached
 
         # Check IDE caches before making network request
-        ide_schema = self._fetch_from_ide_cache(schema_filename, schema_url=url)
+        ide_schema = self._fetch_from_ide_cache(_schema_filename(url), schema_url=url)
         if ide_schema:
             # Cache it locally for future use
-            cache_path.write_bytes(orjson.dumps(ide_schema))
+            self._write_cache(cache_path, ide_schema)
             return ide_schema
 
         schema: Schema | None = None
@@ -370,7 +386,7 @@ class SchemaManager:
             response = httpx.get(url, timeout=10.0)
             response.raise_for_status()
             schema = response.json()
-            cache_path.write_bytes(orjson.dumps(schema))
+            self._write_cache(cache_path, schema)
         except (
             httpx.HTTPError,
             httpx.TimeoutException,
@@ -428,7 +444,11 @@ class SchemaManager:
         filename1 = url1.rsplit("/", maxsplit=1)[-1]
         filename2 = url2.rsplit("/", maxsplit=1)[-1]
 
-        return filename1 == filename2 and filename1.endswith(".json")
+        return (
+            filename1 == filename2
+            and filename1.endswith(".json")
+            and filename1 not in _GENERIC_SCHEMA_FILENAMES
+        )
 
     def _search_hash_based_cache(
         self, cache_dir: Path, schema_url: str
@@ -481,7 +501,10 @@ class SchemaManager:
         def try_load_schema(cache_dir: Path) -> Schema | None:
             # Try exact filename match first
             schema_path = cache_dir / schema_filename
-            if schema_path.exists():
+            if (
+                schema_filename not in _GENERIC_SCHEMA_FILENAMES
+                and schema_path.exists()
+            ):
                 try:
                     loaded: Schema = orjson.loads(schema_path.read_bytes())
                 except orjson.JSONDecodeError:
