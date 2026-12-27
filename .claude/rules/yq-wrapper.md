@@ -1,15 +1,20 @@
 ---
 paths:
-  - "packages/mcp_json_yaml_toml/yq_wrapper.py"
+  - "packages/mcp_json_yaml_toml/backends/**"
   - "packages/mcp_json_yaml_toml/tests/test_yq*.py"
   - ".github/workflows/yq-*.yml"
+  - ".github/scripts/update_yq_pin.py"
 ---
 
-# yq Wrapper Guidelines
+# yq Backend Guidelines
+
+- `backends/base.py`: `FormatType`, `YQResult`, and the exceptions
+- `backends/binary_manager.py`: version pin, checksums, download, and discovery
+- `backends/yq.py`: `execute_yq()` and error parsing
 
 ## Version Pinning
 
-This project pins yq to a specific version defined in `DEFAULT_YQ_VERSION` in `yq_wrapper.py`. This ensures:
+`DEFAULT_YQ_VERSION` in `backends/binary_manager.py` pins yq. This ensures:
 
 - Reproducible builds across all environments
 - Consistent behavior regardless of GitHub API availability
@@ -21,11 +26,12 @@ Before making assumptions about yq limitations, verify against the pinned versio
 
 ```bash
 # Check current pinned version
-grep DEFAULT_YQ_VERSION packages/mcp_json_yaml_toml/yq_wrapper.py
+grep DEFAULT_YQ_VERSION packages/mcp_json_yaml_toml/backends/binary_manager.py
 
 # Test specific behavior
 uv run python -c "
-from mcp_json_yaml_toml.yq_wrapper import execute_yq, FormatType
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
 # Test nested TOML output (previously limited, now supported in v4.52.2+)
 result = execute_yq('.section', input_file='test.toml', input_format=FormatType.TOML, output_format=FormatType.TOML)
 print(result.stdout)
@@ -56,8 +62,9 @@ The server handles TOML output through yq with an auto-fallback mechanism:
 
 Key code locations:
 
-- `server.py:511-529`: Auto-fallback for `data()` operation
-- `server.py:1124-1140`: Auto-fallback for `data_query()` operation
+- `should_fallback_toml_to_json()` in `formats/base.py`: decides whether to fall back
+- `_handle_data_get_value()` in `services/get_operations.py`: fallback for `data`
+- `data_query()` in `tools/query.py`: fallback for `data_query`
 
 The fallback ONLY triggers when:
 
@@ -90,8 +97,8 @@ Key functions:
 
 The `.github/workflows/yq-update.yml` workflow:
 
-1. Checks for new yq releases weekly
-2. Fetches checksums using robust 64-hex extraction (not positional field)
-3. Updates both `DEFAULT_YQ_VERSION` and `DEFAULT_YQ_CHECKSUMS`
-4. Uses `.github/scripts/update_yq_checksums.py` for reliable updates
-5. Script handles CRLF line endings for Windows compatibility
+1. Checks for a new yq release and validates its tag
+2. Runs `.github/scripts/update_yq_pin.py <version>`, which updates `DEFAULT_YQ_VERSION` and `DEFAULT_YQ_CHECKSUMS`
+3. Runs the tests against the new version and opens a pull request if they pass
+
+The script reads checksums with `fetch_checksums_from_github()`, as the server does. Each line of the upstream file has one hash per algorithm, so the first 64-character hash is not the SHA-256. Do not parse the file anywhere else.

@@ -1,5 +1,8 @@
 # FastMCP v3 Upgrade Plan & New Features Analysis
 
+> [!WARNING]
+> Historical record from February 2026. The server now runs on FastMCP 4, so do not follow the recommendations here.
+
 **Document Version:** 1.0
 **Date:** 2026-02-01
 **Current Version:** FastMCP 2.14.4

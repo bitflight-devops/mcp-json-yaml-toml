@@ -96,8 +96,8 @@ npx -y prettier --check "**/*.{md,json,yaml,yml}" --ignore-path .gitignore
 uv run pytest
 ```
 
-- **Runs**: 350+ tests with parallel execution (`-n auto`)
-- **Coverage**: Minimum 60% required (current: ~79%)
+- **Runs**: All tests with parallel execution (`-n auto`)
+- **Coverage**: Minimum 60% required
 - **Location**: `packages/mcp_json_yaml_toml/tests/`
 - **Run specific tests**: `uv run pytest -k <pattern>`
 
@@ -125,8 +125,13 @@ uv run prek run --files packages/mcp_json_yaml_toml/server.py
 mcp-json-yaml-toml/
 ├── packages/mcp_json_yaml_toml/     # Main package (ALL code here)
 │   ├── server.py                    # FastMCP server composition
-│   ├── yq_wrapper.py                # Binary management & yq execution
-│   ├── schemas.py                   # Schema discovery & validation
+│   ├── runtime.py                   # Shared process-wide state
+│   ├── tools/                       # Tools, resources, and prompts
+│   ├── services/                    # Operations behind the tools
+│   ├── backends/                    # yq binary management & execution
+│   ├── schemas/                     # Schema discovery
+│   ├── formats/                     # Format detection & parsing
+│   ├── models/                      # Response models
 │   ├── lmql_constraints.py          # LMQL constraint validation
 │   ├── yaml_optimizer.py            # YAML anchor optimization
 │   ├── toml_utils.py                # TOML utilities
@@ -179,7 +184,7 @@ The CI runs these jobs in parallel (all must pass):
 ### Running Tests
 
 ```bash
-# All tests (77 seconds)
+# All tests
 uv run pytest
 
 # Specific test file
@@ -234,8 +239,8 @@ uv run pytest -n 0
 ### Code Organization
 
 - **server.py**: FastMCP server that registers the components defined in `tools/`
-- **yq_wrapper.py**: Subprocess management for yq binary
-- **schemas.py**: SchemaStore.org API client, schema caching, validation
+- **backends/**: yq binary management and subprocess execution
+- **schemas/**: SchemaStore.org client and schema caching
 - **lmql_constraints.py**: LMQL-based input validation patterns
 
 ## Commit Message Format

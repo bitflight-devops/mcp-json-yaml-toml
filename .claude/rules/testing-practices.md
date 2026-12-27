@@ -9,7 +9,8 @@ When working with failing tests, always verify the actual behavior before assumi
    ```bash
    # Example: test yq behavior directly before assuming limitations
    uv run python -c "
-   from mcp_json_yaml_toml.yq_wrapper import execute_yq, FormatType
+   from mcp_json_yaml_toml.backends.base import FormatType
+   from mcp_json_yaml_toml.backends.yq import execute_yq
    result = execute_yq('.key', input_file='test.toml', input_format=FormatType.TOML, output_format=FormatType.TOML)
    print(f'stdout: {result.stdout!r}')
    print(f'returncode: {result.returncode}')

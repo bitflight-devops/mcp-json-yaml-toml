@@ -169,7 +169,7 @@ uv run ruff format --check $ARGUMENTS
 uv run ruff check $ARGUMENTS
 
 # Type check
-uv run mypy $ARGUMENTS --strict
+uv run ty check $ARGUMENTS
 ```
 
 Fix any issues that arise.
