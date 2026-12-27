@@ -20,8 +20,8 @@ from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 @tool(
     timeout=60.0,
     annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
+        "readOnlyHint": False,
+        "destructiveHint": True,
         "idempotentHint": True,
         "openWorldHint": False,
     },
@@ -104,8 +104,8 @@ def data_convert(
 @tool(
     timeout=60.0,
     annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
+        "readOnlyHint": False,
+        "destructiveHint": True,
         "idempotentHint": True,
         "openWorldHint": False,
     },
