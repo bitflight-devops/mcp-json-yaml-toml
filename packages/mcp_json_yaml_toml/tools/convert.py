@@ -171,33 +171,32 @@ def data_merge(
         overlay_json = orjson.dumps(result2.data).decode() if result2.data else "{}"
 
         # Use yq to merge
-        merge_expression = f". * {overlay_json}"
         merge_result = execute_yq(
-            merge_expression,
+            f". * {overlay_json}",
             input_data=merged_json,
             input_format=FormatType.JSON,
             output_format=output_fmt,
         )
 
-        # Write to file if requested
-        if output_file:
-            out_path = Path(output_file).expanduser().resolve()
-            out_path.write_text(merge_result.stdout, encoding="utf-8")
-            return MergeResponse(
-                success=True,
-                file1=str(path1),
-                file2=str(path2),
-                output_file=str(out_path),
-                output_format=output_fmt,
-                message="Files merged successfully",
-            )
+    except YQExecutionError as e:
+        raise ToolError(f"Merge failed: {e}") from e
+
+    # Write to file if requested
+    if output_file:
+        out_path = Path(output_file).expanduser().resolve()
+        out_path.write_text(merge_result.stdout, encoding="utf-8")
         return MergeResponse(
             success=True,
             file1=str(path1),
             file2=str(path2),
+            output_file=str(out_path),
             output_format=output_fmt,
-            result=merge_result.stdout,
+            message="Files merged successfully",
         )
-
-    except YQExecutionError as e:
-        raise ToolError(f"Merge failed: {e}") from e
+    return MergeResponse(
+        success=True,
+        file1=str(path1),
+        file2=str(path2),
+        output_format=output_fmt,
+        result=merge_result.stdout,
+    )

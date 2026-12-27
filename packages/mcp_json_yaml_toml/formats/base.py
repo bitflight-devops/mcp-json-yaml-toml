@@ -56,6 +56,26 @@ def _detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
+def _parse_content(content: str, fmt: FormatType) -> Any | None:
+    """Parse content with the parser for its format.
+
+    A single YAML document is returned directly; several become a
+    ``MultiDocumentYaml``. Returns None for empty YAML and unsupported formats.
+    """
+    match fmt:
+        case FormatType.JSON:
+            return orjson.loads(content)
+        case FormatType.YAML:
+            documents = _load_yaml_documents(content)
+            if len(documents) > 1:
+                return MultiDocumentYaml(documents)
+            return documents[0] if documents else None
+        case FormatType.TOML:
+            return tomlkit.parse(content)
+        case _:
+            return None
+
+
 def _parse_content_for_validation(
     content: str, input_format: FormatType | str
 ) -> Any | None:
@@ -81,28 +101,10 @@ def _parse_content_for_validation(
     except ValueError:
         return None
 
-    # Initialize to unify return path across all format cases.
-    parsed_data: Any | None = None
     try:
-        match fmt:
-            case FormatType.JSON:
-                parsed_data = orjson.loads(content)
-            case FormatType.YAML:
-                documents = _load_yaml_documents(content)
-                if documents:
-                    # Keep single-document YAML returning the document directly for backward compatibility.
-                    parsed_data = (
-                        documents[0]
-                        if len(documents) == 1
-                        else MultiDocumentYaml(documents)
-                    )
-            case FormatType.TOML:
-                parsed_data = tomlkit.parse(content)
-            case _:
-                parsed_data = None
+        return _parse_content(content, fmt)
     except Exception as e:
         raise ToolError(f"Failed to parse content for validation: {e}") from e
-    return parsed_data
 
 
 def _parse_typed_json(

@@ -93,6 +93,36 @@ def _validate_against_schema_documents(
     )
 
 
+def _retrieve_via_httpx(uri: str) -> Resource:
+    """Retrieve schema from HTTP(S) URI using httpx."""
+    try:
+        response = httpx.get(uri, follow_redirects=True, timeout=10.0)
+        response.raise_for_status()
+        contents = response.json()
+        return Resource.from_contents(contents)
+    except (httpx.HTTPError, httpx.TimeoutException) as e:
+        raise NoSuchResource(ref=uri) from e
+
+
+def _load_schema(schema_path: Path) -> Any:
+    """Load a JSON, YAML, or TOML schema file."""
+    return execute_yq(
+        ".",
+        input_file=schema_path,
+        input_format=_detect_file_format(schema_path),
+        output_format=FormatType.JSON,
+    ).data
+
+
+def _build_validator(schema: Any) -> Draft7Validator | Draft202012Validator:
+    """Build the validator for the schema's dialect, defaulting to Draft 2020-12."""
+    registry: Registry = Registry(retrieve=_retrieve_via_httpx)
+    dialect = schema.get("$schema", "")
+    if "draft-07" in dialect or "draft/7" in dialect:
+        return Draft7Validator(schema, registry=registry)
+    return Draft202012Validator(schema, registry=registry)
+
+
 def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """Validate data against JSON schema.
 
@@ -105,43 +135,11 @@ def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     Returns:
         Tuple of (is_valid, message)
     """
-
-    def retrieve_via_httpx(uri: str) -> Resource:
-        """Retrieve schema from HTTP(S) URI using httpx."""
-        try:
-            response = httpx.get(uri, follow_redirects=True, timeout=10.0)
-            response.raise_for_status()
-            contents = response.json()
-            return Resource.from_contents(contents)
-        except (httpx.HTTPError, httpx.TimeoutException) as e:
-            raise NoSuchResource(ref=uri) from e
-
     try:
-        # Load schema
-        schema_format = _detect_file_format(schema_path)
-        schema_result = execute_yq(
-            ".",
-            input_file=schema_path,
-            input_format=schema_format,
-            output_format=FormatType.JSON,
-        )
-
-        if schema_result.data is None:
+        schema = _load_schema(schema_path)
+        if schema is None:
             return False, f"Failed to parse schema file: {schema_path}"
-
-        schema = schema_result.data
-
-        # Create registry with httpx retrieval for remote $refs
-        registry: Registry = Registry(retrieve=retrieve_via_httpx)
-
-        # Choose validator based on schema's $schema field or default to Draft 2020-12
-        schema_dialect = schema.get("$schema", "")
-        if "draft-07" in schema_dialect or "draft/7" in schema_dialect:
-            Draft7Validator(schema, registry=registry).validate(data)
-        else:
-            # Default to Draft 2020-12 (current JSON Schema standard)
-            Draft202012Validator(schema, registry=registry).validate(data)
-
+        _build_validator(schema).validate(data)
     except ValidationError as e:
         return False, f"Schema validation failed: {e.message}"
     except SchemaError as e:

@@ -66,32 +66,28 @@ def data_diff(
             ".", input_file=path2, input_format=format2, output_format=FormatType.JSON
         )
 
-        data1 = result1.data
-        data2 = result2.data
-
-        # Compute diff
-        diff_dict = compute_diff(data1, data2, ignore_order=ignore_order)
-        has_differences = bool(diff_dict)
-
-        # Build statistics and summary
-        stats = build_diff_statistics(diff_dict) if has_differences else {}
-        summary = build_diff_summary(stats, has_differences=has_differences)
-
-        return DiffResponse(
-            success=True,
-            file1=str(path1),
-            file2=str(path2),
-            file1_format=format1.value
-            if isinstance(format1, FormatType)
-            else str(format1),
-            file2_format=format2.value
-            if isinstance(format2, FormatType)
-            else str(format2),
-            has_differences=has_differences,
-            summary=summary,
-            differences=diff_dict if has_differences else None,
-            statistics=stats if has_differences else None,
-        )
-
     except YQExecutionError as e:
         raise ToolError(f"Diff failed: {e}") from e
+
+    data1 = result1.data
+    data2 = result2.data
+
+    # Compute diff
+    diff_dict = compute_diff(data1, data2, ignore_order=ignore_order)
+    has_differences = bool(diff_dict)
+
+    # Build statistics and summary
+    stats = build_diff_statistics(diff_dict) if has_differences else {}
+    summary = build_diff_summary(stats, has_differences=has_differences)
+
+    return DiffResponse(
+        success=True,
+        file1=str(path1),
+        file2=str(path2),
+        file1_format=format1.value if isinstance(format1, FormatType) else str(format1),
+        file2_format=format2.value if isinstance(format2, FormatType) else str(format2),
+        has_differences=has_differences,
+        summary=summary,
+        differences=diff_dict if has_differences else None,
+        statistics=stats if has_differences else None,
+    )

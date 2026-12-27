@@ -186,7 +186,6 @@ ignore = [
     "mixed-case-variable-in-class-scope", #
     "too-many-parameters", # Too many arguments - acceptable for internal APIs
     "too-many-positional-parameters", # Too many positional arguments - acceptable for internal APIs (preview rule)
-    "too-many-statements-in-try-clause", # Too many statements in try clause - acceptable around yq calls (preview rule)
     "unused-self", # Method could be function - acceptable for API design
     "suspicious-subprocess-import", # subprocess possibly insecure - still need to use subprocess though
     "subprocess-without-shell-equals-true", # subprocess without shell=True

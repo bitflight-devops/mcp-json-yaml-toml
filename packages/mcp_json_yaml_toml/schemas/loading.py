@@ -104,31 +104,20 @@ def _extract_schema_url_from_content(file_path: Path) -> str | None:
         return None
 
     try:
-        # Read content (assuming utf-8)
         content = file_path.read_text(encoding="utf-8")
-        suffix = file_path.suffix.lower()
-
-        url = None
-        match suffix:
-            case ".json" | ".jsonc":
-                url = _extract_from_json(content)
-            case ".yaml" | ".yml":
-                url = _extract_from_yaml(content)
-                if not url:
-                    # Also try JSON extraction for YAML files as they might be JSON
-                    url = _extract_from_json(content)
-            case ".toml":
-                url = _extract_from_toml(content)
-            case _:
-                # Fallback for filenames like ".markdownlint-cli2.jsonc"
-                if file_path.name.endswith(".jsonc"):
-                    url = _extract_from_json(content)
     except (OSError, UnicodeDecodeError):
         return None
-    else:
-        return url
 
-    return None
+    match file_path.suffix.lower():
+        case ".json" | ".jsonc":
+            return _extract_from_json(content)
+        case ".yaml" | ".yml":
+            # YAML files might contain JSON, so fall back to JSON extraction
+            return _extract_from_yaml(content) or _extract_from_json(content)
+        case ".toml":
+            return _extract_from_toml(content)
+        case _:
+            return None
 
 
 def _match_glob_pattern(file_path: Path, pattern: str) -> bool:

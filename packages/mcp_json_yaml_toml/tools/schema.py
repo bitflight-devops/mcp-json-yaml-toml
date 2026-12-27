@@ -67,26 +67,28 @@ def _handle_schema_validate(
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-        validation_results["syntax_valid"] = True
-        validation_results["syntax_message"] = "Syntax is valid"
-        parsed_data = _parse_content_for_validation(
-            file_path_obj.read_text(encoding="utf-8"), input_format
-        )
-        schema_file, per_document_schema_files = _resolve_schema_targets(
-            file_path_obj, schema_path, schema_paths, schema_manager
-        )
-        validation_results.update(
-            _run_schema_validation(
-                parsed_data, schema_file, per_document_schema_files, document_index
-            )
-        )
-        schema_was_checked = bool(schema_file or per_document_schema_files)
-        validation_results["overall_valid"] = validation_results["syntax_valid"] and (
-            validation_results["schema_validated"] if schema_was_checked else True
-        )
     except YQExecutionError as e:
         validation_results["syntax_message"] = f"Syntax error: {e}"
         validation_results["overall_valid"] = False
+        return validation_results
+
+    validation_results["syntax_valid"] = True
+    validation_results["syntax_message"] = "Syntax is valid"
+    parsed_data = _parse_content_for_validation(
+        file_path_obj.read_text(encoding="utf-8"), input_format
+    )
+    schema_file, per_document_schema_files = _resolve_schema_targets(
+        file_path_obj, schema_path, schema_paths, schema_manager
+    )
+    validation_results.update(
+        _run_schema_validation(
+            parsed_data, schema_file, per_document_schema_files, document_index
+        )
+    )
+    schema_was_checked = bool(schema_file or per_document_schema_files)
+    validation_results["overall_valid"] = validation_results["syntax_valid"] and (
+        validation_results["schema_validated"] if schema_was_checked else True
+    )
 
     return validation_results
 

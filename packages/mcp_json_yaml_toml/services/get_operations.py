@@ -147,38 +147,39 @@ def _handle_data_get_structure(
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-        if result.data is None:
-            return DataResponse(
-                success=True,
-                result=None,
-                format="json",
-                file=str(path),
-                structure_summary="Empty or invalid data",
-                schema_info=schema_info,
-            )
-
-        summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
-        summary_str = orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode()
-
-        if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
-            pagination = _paginate_result(summary_str, cursor)
-            return DataResponse(
-                success=True,
-                result=pagination["data"],
-                format="json",
-                file=str(path),
-                paginated=True,
-                nextCursor=pagination.get("nextCursor"),
-            )
-        return DataResponse(
-            success=True,
-            result=summary,
-            format="json",
-            file=str(path),
-            schema_info=schema_info,
-        )
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
+
+    if result.data is None:
+        return DataResponse(
+            success=True,
+            result=None,
+            format="json",
+            file=str(path),
+            structure_summary="Empty or invalid data",
+            schema_info=schema_info,
+        )
+
+    summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
+    summary_str = orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode()
+
+    if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
+        pagination = _paginate_result(summary_str, cursor)
+        return DataResponse(
+            success=True,
+            result=pagination["data"],
+            format="json",
+            file=str(path),
+            paginated=True,
+            nextCursor=pagination.get("nextCursor"),
+        )
+    return DataResponse(
+        success=True,
+        result=summary,
+        format="json",
+        file=str(path),
+        schema_info=schema_info,
+    )
 
 
 def _handle_data_get_value(
@@ -219,36 +220,6 @@ def _handle_data_get_value(
             input_format=input_format,
             output_format=output_fmt,
         )
-        result_str = (
-            result.stdout
-            if output_fmt != FormatType.JSON
-            else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
-        )
-
-        if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
-            hint = None
-            if isinstance(result.data, list):
-                hint = "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
-            elif isinstance(result.data, dict):
-                hint = "Result is an object. Use '.key' to select or '. | keys' to list keys."
-
-            pagination = _paginate_result(result_str, cursor, advisory_hint=hint)
-            return DataResponse(
-                success=True,
-                result=pagination["data"],
-                format=output_fmt,
-                file=str(path),
-                paginated=True,
-                nextCursor=pagination.get("nextCursor"),
-                advisory=pagination.get("advisory"),
-            )
-        return DataResponse(
-            success=True,
-            result=result_str if output_fmt != FormatType.JSON else result.data,
-            format=output_fmt,
-            file=str(path),
-            schema_info=schema_info,
-        )
     except YQExecutionError as e:
         if should_fallback_toml_to_json(
             e, output_format_explicit, output_fmt, input_format
@@ -264,6 +235,39 @@ def _handle_data_get_value(
                 document_index=document_index,
             )
         raise ToolError(f"Query failed: {e}") from e
+
+    result_str = (
+        result.stdout
+        if output_fmt != FormatType.JSON
+        else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
+    )
+
+    if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
+        hint = None
+        if isinstance(result.data, list):
+            hint = "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
+        elif isinstance(result.data, dict):
+            hint = (
+                "Result is an object. Use '.key' to select or '. | keys' to list keys."
+            )
+
+        pagination = _paginate_result(result_str, cursor, advisory_hint=hint)
+        return DataResponse(
+            success=True,
+            result=pagination["data"],
+            format=output_fmt,
+            file=str(path),
+            paginated=True,
+            nextCursor=pagination.get("nextCursor"),
+            advisory=pagination.get("advisory"),
+        )
+    return DataResponse(
+        success=True,
+        result=result_str if output_fmt != FormatType.JSON else result.data,
+        format=output_fmt,
+        file=str(path),
+        schema_info=schema_info,
+    )
 
 
 def _dispatch_get_operation(
