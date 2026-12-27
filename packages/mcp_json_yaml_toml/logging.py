@@ -51,7 +51,7 @@ def configure_logging() -> None:
 
     Idempotent -- safe to call multiple times.
     """
-    global _CONFIGURED  # noqa: PLW0603
+    global _CONFIGURED  # ruff: ignore[global-statement]
     if _CONFIGURED:
         return
     _CONFIGURED = True

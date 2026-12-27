@@ -51,7 +51,7 @@ repos:
 
   # Python formatting and linting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.3
+    rev: v0.17.8
     hooks:
       - id: ruff
         name: Lint Python with ruff
@@ -60,7 +60,7 @@ repos:
         name: Format Python with ruff
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.23.2
+    rev: v0.25.0
     hooks:
       - id: markdownlint-cli2
 
@@ -87,7 +87,7 @@ repos:
           - -ci
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1-1
+    rev: v0.12.0.1
     hooks:
       - id: shellcheck
         exclude: ^scripts/apt-fast
@@ -105,6 +105,6 @@ repos:
 # Configuration for specific hooks
 default_language_version:
   python: python3
-  node: 24.16.0
+  node: 26.15.1
 
 exclude: (node_modules/|.venv/|__pycache__/|\.ruff_cache/|\.mypy_cache/|\.pytest_cache/|\.pem$|\.cer$|\.crt$|\.key$|\.lock$|mkdocs\.yml|docs/generated/)
