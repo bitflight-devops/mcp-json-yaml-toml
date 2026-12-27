@@ -191,21 +191,7 @@
 
 ## Dependencies at Risk
 
-### D1. FastMCP Version Pinning to v2.14.4
-
-- **Risk:** Pinned to `<3` due to v3.0 being in beta. When v3.0 stabilizes, upgrade path may require significant refactoring
-- **Files:** `pyproject.toml` (line 30)
-- **Impact:** Missing v3.0 features (session state, transforms, provider architecture) that would improve performance and code organization
-- **Migration plan:** Monitor FastMCP v3.0 release. Phase 2.1 (session-scoped schema caching) documented in `/docs/fastmcp-v3-upgrade-plan.md`. Begin migration work after v3.0 stable release (estimated 1-2 weeks effort)
-
-### D2. ruamel.yaml Pinned to 0.18.x
-
-- **Risk:** v0.19.x has different API. v0.18 stability constraint may miss important bugfixes in newer versions
-- **Files:** `pyproject.toml` (line 37)
-- **Impact:** YAML parsing bugs or security issues in v0.18.x would require manual backport or workaround
-- **Migration plan:** Test v0.19 API changes. Create compatibility layer if API differs. Schedule upgrade when v0.19 stabilizes
-
-### D3. tomlkit Nested Structure Support Recently Added
+### D1. tomlkit Nested Structure Support Recently Added
 
 - **Risk:** tomlkit 0.14.0 added nested TOML structure support. May have edge cases with complex nested structures
 - **Files:** `pyproject.toml` (line 38), `packages/mcp_json_yaml_toml/tests/test_set_type_preservation.py` (TOML-specific tests)
