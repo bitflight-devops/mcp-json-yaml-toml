@@ -12,13 +12,15 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from tomlkit.exceptions import ParseError, TOMLKitError
 
-# Regex to strip C-style comments (/* ... */) and C++-style comments (// ...)
-_COMMENT_RE = re.compile(r"//.*?$|/\*.*?\*/", re.DOTALL | re.MULTILINE)
+# Matches strings as well as comments, so that "https://..." is not a comment
+_STRING_OR_COMMENT_RE = re.compile(
+    r'("(?:\\.|[^"\\])*")|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
+)
 
 
 def _strip_json_comments(text: str) -> str:
     """Strip C-style and C++-style comments from JSON text."""
-    return _COMMENT_RE.sub("", text)
+    return _STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
 
 
 def _extract_from_json(content: str) -> str | None:
@@ -108,13 +110,14 @@ def _extract_schema_url_from_content(file_path: Path) -> str | None:
     except (OSError, UnicodeDecodeError):
         return None
 
-    match file_path.suffix.lower():
-        case ".json" | ".jsonc":
+    # Path.suffix is empty for a dotfile such as ".jsonc"
+    match file_path.name.lower().rpartition(".")[2]:
+        case "json" | "jsonc":
             return _extract_from_json(content)
-        case ".yaml" | ".yml":
+        case "yaml" | "yml":
             # YAML files might contain JSON, so fall back to JSON extraction
             return _extract_from_yaml(content) or _extract_from_json(content)
-        case ".toml":
+        case "toml":
             return _extract_from_toml(content)
         case _:
             return None
