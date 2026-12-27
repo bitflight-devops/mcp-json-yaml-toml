@@ -10,12 +10,14 @@ import pytest
 from fastmcp.exceptions import ToolError
 from ruamel.yaml import YAML
 
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import (
     data,
     data_convert,
     data_diff,
     data_merge,
     data_query,
+    data_schema,
 )
 
 if TYPE_CHECKING:
@@ -231,3 +233,80 @@ def test_data_merge_when_file_is_not_one_mapping_then_raises(
 
     with pytest.raises(ToolError, match=message):
         data_merge(str(base), str(overlay))
+
+
+TAGGED_YAML = (
+    "base: &base {x: 1, y: 2, z: 3}\n"
+    "copy: *base\n"
+    "id: !Ref Name\n"
+    "args: !Join [a, !Sub part]\n"
+    "when: !If {n: !Num 5}\n"
+)
+UNTAGGED = {
+    "base": {"x": 1, "y": 2, "z": 3},
+    "copy": {"x": 1, "y": 2, "z": 3},
+    "id": "Name",
+    "args": ["a", "part"],
+    "when": {"n": 5},
+}
+
+
+@pytest.fixture
+def tagged_yaml(tmp_path: Path) -> Path:
+    """Create a YAML file with application tags, as CloudFormation uses."""
+    source = tmp_path / "tagged-values.yaml"
+    source.write_text(TAGGED_YAML, encoding="utf-8")
+    return source
+
+
+@pytest.mark.integration
+def test_convert_when_yaml_has_custom_tags_then_keeps_values(tagged_yaml: Path) -> None:
+    """JSON and TOML have no tags, so only the values carry over."""
+    as_json = data_convert(str(tagged_yaml), "json").result
+    as_toml = data_convert(str(tagged_yaml), "toml").result
+
+    assert json.loads(str(as_json)) == UNTAGGED
+    assert tomllib.loads(str(as_toml)) == UNTAGGED
+
+
+@pytest.mark.integration
+def test_data_merge_when_yaml_has_custom_tags_then_merges_values(
+    tagged_yaml: Path, tmp_path: Path
+) -> None:
+    """Custom tags do not stop a merge."""
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text('{"id": "Other"}', encoding="utf-8")
+
+    result = data_merge(str(tagged_yaml), str(overlay), output_format="json").result
+
+    assert json.loads(str(result)) == {**UNTAGGED, "id": "Other"}
+
+
+@pytest.mark.integration
+def test_data_set_when_yaml_has_custom_tags_then_changes_only_that_key(
+    tagged_yaml: Path,
+) -> None:
+    """Tags carry meaning, so an edit must leave them in place."""
+    data(str(tagged_yaml), "set", key_path="extra", value="1")
+
+    assert tagged_yaml.read_text(encoding="utf-8") == f"{TAGGED_YAML}extra: 1\n"
+
+
+@pytest.mark.integration
+def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
+    tagged_yaml: Path, tmp_path: Path
+) -> None:
+    """Tagged files can be validated and read by document index."""
+    schema = tmp_path / "rules.json"
+    schema.write_text(
+        '{"properties": {"when": {"properties": {"n": {"type": "integer"}}}}}',
+        encoding="utf-8",
+    )
+
+    validation = data_schema("validate", str(tagged_yaml), schema_path=str(schema))
+    selected = data_query(
+        str(tagged_yaml), ".args[1]", output_format=FormatType.JSON, document_index=0
+    )
+
+    assert validation["overall_valid"] is True
+    assert selected.result == "part"

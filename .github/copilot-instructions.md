@@ -135,6 +135,7 @@ mcp-json-yaml-toml/
 │   ├── lmql_constraints.py          # LMQL constraint validation
 │   ├── yaml_optimizer.py            # YAML anchor optimization
 │   ├── toml_utils.py                # TOML utilities
+│   ├── yaml_utils.py                # YAML loading and serialization
 │   ├── config.py                    # Configuration management
 │   ├── version.py                   # Dynamic version from git tags
 │   └── tests/                       # All test files (test_*.py)

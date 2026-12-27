@@ -8,9 +8,10 @@ from pathlib import Path
 
 import orjson
 import tomlkit
-from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from tomlkit.exceptions import ParseError, TOMLKitError
+
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 # Matches strings as well as comments, so that "https://..." is not a comment
 _STRING_OR_COMMENT_RE = re.compile(
@@ -57,11 +58,10 @@ def _extract_from_yaml(content: str) -> str | None:
         return modeline_match.group(1)
 
     # Check for top-level $schema key
-    yaml = YAML(typ="safe", pure=True)
     try:
-        data = yaml.load(content)
-        if isinstance(data, dict):
-            return data.get("$schema")
+        documents = load_yaml_documents(content)
+        if documents and isinstance(documents[0], dict):
+            return documents[0].get("$schema")
     except YAMLError:
         pass
     return None

@@ -90,8 +90,9 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
     [
         ("null.json", '{"a": {"b": null}}', r"null \(at 'a\.b'\)"),
         ("null_item.json", '{"a": [1, null]}', r"null \(at 'a\[1\]'\)"),
-        ("list.json", "[1, 2]", "table at the top level"),
-        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 results"),
+        ("list.json", "[1, 2]", "mapping at the top level"),
+        ("scalar.json", "42", "mapping at the top level"),
+        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 YAML documents"),
     ],
 )
 def test_data_convert_when_toml_cannot_store_data_then_writes_nothing(

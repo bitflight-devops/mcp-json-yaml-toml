@@ -13,6 +13,11 @@ one user. Add an allowlist of directories before exposing it to a network.
 Each schema URL adds one file to `~/.cache/mcp-json-yaml-toml/schemas`, and nothing
 removes old ones. Files are small, so this matters only with thousands of URLs.
 
+## Merging to YAML drops custom tags
+
+`data_merge` loads files as plain data, so `!Ref Name` becomes `Name` in YAML output.
+Edits with `data` keep tags.
+
 ## Some tests call private methods
 
 `test_schemas.py` calls `SchemaManager._fetch_from_ide_cache` directly. Prefer testing

@@ -8,18 +8,14 @@ loses or corrupts some values.
 from __future__ import annotations
 
 import contextlib
-import datetime
 import json
 import subprocess
 import tempfile
 import tomllib
-from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.representer import SafeRepresenter
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -30,6 +26,7 @@ from mcp_json_yaml_toml.backends.base import (
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.telemetry import get_tracer
 from mcp_json_yaml_toml.toml_utils import dump_toml
+from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -232,27 +229,6 @@ def _run_yq(
     return YQResult(stdout=stdout, stderr=stderr, returncode=result.returncode)
 
 
-class _TypedRepresenter(SafeRepresenter):
-    """YAML representer that also accepts TOML's local times, as strings."""
-
-
-_TypedRepresenter.add_representer(
-    datetime.time,
-    lambda representer, value: representer.represent_str(value.isoformat()),
-)
-
-
-def dump_yaml(data: Any) -> str:
-    """Serialize data to YAML, keeping dates and floats typed."""
-    yaml = YAML(typ="safe", pure=True)
-    yaml.Representer = _TypedRepresenter
-    yaml.default_flow_style = False
-    yaml.sort_base_mapping_type_on_output = False
-    stream = StringIO()
-    yaml.dump(data, stream)
-    return stream.getvalue()
-
-
 def _read_input(input_data: str | None, input_file: Path | str | None) -> str:
     """Return the input text from whichever source was given."""
     if input_file is not None:
@@ -270,7 +246,7 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
         if input_format == FormatType.TOML:
             return [tomllib.loads(text)]
         if input_format == FormatType.YAML:
-            return list(YAML(typ="safe", pure=True).load_all(text))
+            return load_yaml_documents(text)
         return _decode_json_values(text)
     except (ValueError, YAMLError) as e:
         raise YQExecutionError(
@@ -311,9 +287,10 @@ def _evaluate(
     documents = result.stdout.split("\0")[:-1]
     if not through_yaml:
         return [_parse_json_output(document) for document in documents]
-    yaml = YAML(typ="safe", pure=True)
     try:
-        return [yaml.load(document) for document in documents]
+        return [
+            value for document in documents for value in load_yaml_documents(document)
+        ]
     except YAMLError as e:
         raise YQExecutionError(
             f"Cannot parse query result: {e}", stderr=str(e), returncode=0
@@ -464,4 +441,4 @@ def execute_yq(
     return result
 
 
-__all__ = ["dump_yaml", "execute_yq", "load_documents", "parse_yq_error"]
+__all__ = ["execute_yq", "load_documents", "parse_yq_error"]

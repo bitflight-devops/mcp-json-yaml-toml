@@ -13,23 +13,17 @@ from typing import Any, Literal
 import orjson
 import tomlkit
 from fastmcp.exceptions import ToolError
-from ruamel.yaml import YAML
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
     TOMLOutputError,
     YQExecutionError,
 )
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class MultiDocumentYaml(UserList[Any]):
     """Marker type for true YAML multi-document parses, not single-doc sequences."""
-
-
-def _load_yaml_documents(content: str) -> list[Any]:
-    """Load all YAML documents from a string using the shared safe parser config."""
-    yaml = YAML(typ="safe", pure=True)
-    return list(yaml.load_all(content))
 
 
 def _detect_file_format(file_path: str | Path) -> FormatType:
@@ -70,7 +64,7 @@ def _parse_content(content: str, fmt: FormatType) -> Any | None:
         case FormatType.JSON:
             return orjson.loads(content)
         case FormatType.YAML:
-            documents = _load_yaml_documents(content)
+            documents = load_yaml_documents(content)
             if len(documents) > 1:
                 return MultiDocumentYaml(documents)
             return documents[0] if documents else None
@@ -231,7 +225,7 @@ def validate_document_index_for_file(
     if input_format != FormatType.YAML:
         raise ToolError("document_index is only supported for YAML input files")
     path = Path(file_path)
-    document_count = len(_load_yaml_documents(path.read_text(encoding="utf-8")))
+    document_count = len(load_yaml_documents(path.read_text(encoding="utf-8")))
     if validated_index >= document_count:
         raise ToolError(
             f"Document index {validated_index} out of range (found {document_count} documents)"

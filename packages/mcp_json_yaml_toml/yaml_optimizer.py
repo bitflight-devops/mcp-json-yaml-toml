@@ -14,7 +14,13 @@ from typing import Any
 
 import orjson
 from ruamel.yaml import YAML
-from ruamel.yaml.tokens import AliasToken, AnchorToken, DocumentStartToken, ScalarToken
+from ruamel.yaml.tokens import (
+    AliasToken,
+    AnchorToken,
+    DocumentStartToken,
+    ScalarToken,
+    TagToken,
+)
 
 # Configuration from environment variables
 
@@ -351,14 +357,16 @@ def optimize_yaml(data: Any) -> str | None:
 def _can_rewrite(content: str) -> bool:
     """Check whether a YAML file uses anchors and can be rewritten without loss.
 
-    Rewriting drops comments, expands merge keys, and handles one document, so
-    a file with comments, merge keys, or several documents is left alone.
+    Rewriting drops comments and tags, expands merge keys, and handles one
+    document, so a file with any of these or several documents is left alone.
     """
     uses_anchors = False
     position = 0
     outside_scalars: list[str] = []
     for token in YAML(typ="safe", pure=True).scan(content):
         if isinstance(token, DocumentStartToken) and token.start_mark.index > 0:
+            return False
+        if isinstance(token, TagToken):
             return False
         if isinstance(token, AnchorToken | AliasToken):
             uses_anchors = True

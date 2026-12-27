@@ -10,20 +10,24 @@ from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import dump_yaml, execute_yq, load_documents
+from mcp_json_yaml_toml.backends.yq import execute_yq, load_documents
 from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 from mcp_json_yaml_toml.toml_utils import dump_toml
+from mcp_json_yaml_toml.yaml_utils import dump_yaml
 
 
 def _convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
     """Return a file's content in another format.
 
     Raises:
-        ToolError: If several YAML documents would make an invalid JSON file.
+        ToolError: If the output format cannot hold the file's documents.
+        ValueError: If the file has a value TOML cannot store.
         YQExecutionError: If the file cannot be parsed or converted.
     """
+    if output_format == FormatType.TOML:
+        return dump_toml(_load_mapping(path, input_format))
     if input_format == FormatType.YAML and output_format == FormatType.JSON:
         document_count = len(load_documents(path, input_format))
         if document_count > 1:
@@ -45,14 +49,13 @@ def _load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
     documents = load_documents(path, input_format)
     if len(documents) > 1:
         raise ToolError(
-            f"Merge failed: {path} has {len(documents)} YAML documents, "
-            "and only single-document files can be merged"
+            f"{path} has {len(documents)} YAML documents, but this needs exactly one"
         )
     data = documents[0] if documents else None
     if data is None:
         return {}
     if not isinstance(data, dict):
-        raise ToolError(f"Merge failed: {path} must have a mapping at the top level")
+        raise ToolError(f"{path} must have a mapping at the top level")
     return data
 
 
@@ -131,7 +134,7 @@ def data_convert(
 
     try:
         content = _convert(path, input_format, output_fmt)
-    except YQExecutionError as e:
+    except (YQExecutionError, ValueError) as e:
         raise ToolError(f"Conversion failed: {e}") from e
 
     # Write to file if requested
