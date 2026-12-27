@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -548,3 +549,16 @@ class TestExtractSchemaUrlFromContent:
         assert (
             _extract_schema_url_from_content(file_path) == "https://example.com/s.json"
         )
+
+    def test_extract_schema_url_when_string_is_unterminated_then_returns_quickly(
+        self, tmp_path: Path
+    ) -> None:
+        """A long broken string is scanned once, not once per escaped quote."""
+        file_path = tmp_path / "broken.json"
+        file_path.write_text('{"value": "' + r"\"" * 50_000, encoding="utf-8")
+
+        started = time.perf_counter()
+        url = _extract_schema_url_from_content(file_path)
+
+        assert url is None
+        assert time.perf_counter() - started < 5

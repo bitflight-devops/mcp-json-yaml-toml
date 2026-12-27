@@ -143,9 +143,39 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
         "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
     )
 
-    schema = SchemaManager(cache_dir=blocker / "cache").get_schema_for_file(config)
+    manager = SchemaManager(cache_dir=blocker / "cache")
+    schema_path = manager.get_schema_path_for_file(config)
 
-    assert schema == {"title": "ok"}
+    assert manager.get_schema_for_file(config) == {"title": "ok"}
+    # Edits are validated through the path, and skip validation without one
+    assert schema_path is not None
+    assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
+
+
+@pytest.mark.integration
+def test_schema_manager_when_url_has_long_filename_then_caches_schema(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A filename that is only just allowed still leaves room for the URL's hash."""
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps({"$schema": f"https://one.example/{'a' * 240}.json"}),
+        encoding="utf-8",
+    )
+    mocker.patch(
+        "httpx.get",
+        return_value=httpx.Response(
+            200, json={"title": "ok"}, request=httpx.Request("GET", "https://x")
+        ),
+    )
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+    )
+
+    schema_path = SchemaManager(tmp_path / "cache").get_schema_path_for_file(config)
+
+    assert schema_path is not None
+    assert schema_path.parent == tmp_path / "cache"
 
 
 @pytest.mark.integration

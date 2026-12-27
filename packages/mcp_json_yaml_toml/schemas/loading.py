@@ -13,9 +13,10 @@ from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
-# Matches strings as well as comments, so that "https://..." is not a comment
+# Matches strings as well as comments, so that "https://..." is not a comment.
+# An unterminated string is matched to the end, so that it is scanned only once.
 _STRING_OR_COMMENT_RE = re.compile(
-    r'("(?:\\.|[^"\\])*")|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
+    r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
 )
 
 

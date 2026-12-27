@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import logging
 import os
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
@@ -42,6 +43,9 @@ logger = logging.getLogger(__name__)
 # Names that many unrelated schemas use, so a match on the name alone proves nothing.
 _GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
 
+# Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
+_MAX_CACHE_STEM_CHARS = 50
+
 
 def _schema_filename(url: str) -> str:
     """Get the filename a schema URL points to, always ending in .json."""
@@ -70,6 +74,7 @@ class SchemaManager:
         self.config_path = self.cache_dir / "schema_config.json"
         self.config = self._load_config()
         self._ide_provider = IDESchemaProvider()
+        self._session_cache: tempfile.TemporaryDirectory[str] | None = None
 
     def _load_config(self) -> SchemaConfig:
         """Load schema configuration from file.
@@ -319,7 +324,7 @@ class SchemaManager:
         # Many schemas share a filename such as schema.json, so the URL's hash
         # keeps them apart.
         digest = hashlib.sha256(url.encode()).hexdigest()[:16]
-        stem = Path(_schema_filename(url)).stem
+        stem = Path(_schema_filename(url)).stem[:_MAX_CACHE_STEM_CHARS]
         return self.cache_dir / f"{stem}-{digest}.json"
 
     def _write_cache(self, path: Path, content: Schema | None) -> None:
@@ -348,13 +353,20 @@ class SchemaManager:
             return cache_path
 
         # Try to fetch and cache the schema
-        self._fetch_schema(url)
+        schema = self._fetch_schema(url)
 
         # A failed fetch may still leave a stale copy to use
         if cache_path.exists():
             return cache_path
+        if schema is None:
+            return None
 
-        return None
+        # The cache cannot be written, but the schema must still be applied
+        if self._session_cache is None:
+            self._session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
+        session_path = Path(self._session_cache.name) / cache_path.name
+        session_path.write_bytes(orjson.dumps(schema))
+        return session_path
 
     def _fetch_schema(self, url: str) -> Schema | None:
         """Fetch a schema from a URL, using cache if available.
