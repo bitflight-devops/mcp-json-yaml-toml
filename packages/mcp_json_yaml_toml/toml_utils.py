@@ -82,17 +82,22 @@ def _get_child(container: Any, part: str | int, key_path: str) -> Any:
     return container[part]
 
 
+def key_text(key: Any) -> str:
+    """Return a YAML mapping key as text, spelled as in JSON output."""
+    if key is None or isinstance(key, bool):
+        return orjson.dumps(key).decode()
+    return str(key)
+
+
 def _toml_key(key: Any, path: str) -> str:
-    """Return a mapping key as TOML text, spelled as in JSON output.
+    """Return a mapping key as TOML text.
 
     Raises:
         TypeError: If the key is a list.
     """
-    if key is None or isinstance(key, bool):
-        return orjson.dumps(key).decode()
     if isinstance(key, tuple):
         raise TypeError(f"TOML cannot use a list as a key (at '{path or '.'}')")
-    return str(key)
+    return key_text(key)
 
 
 def _to_toml_table(mapping: Mapping[Any, Any], path: str) -> dict[str, Any]:

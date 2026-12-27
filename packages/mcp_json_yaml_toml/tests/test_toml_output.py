@@ -92,7 +92,7 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
         ("null_item.json", '{"a": [1, null]}', r"null \(at 'a\[1\]'\)"),
         ("list.json", "[1, 2]", "mapping at the top level"),
         ("scalar.json", "42", "mapping at the top level"),
-        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 YAML documents"),
+        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 documents"),
         ("same_key.yaml", 'a: {1: x, "1": y}\n', r"both be 'a\.1'"),
         ("list_key.yaml", "a:\n  ? [1, 2]\n  : x\n", r"as a key \(at 'a'\)"),
         ("large.json", '{"a": 9223372036854775808}', r"64 bits \(at 'a'\)"),

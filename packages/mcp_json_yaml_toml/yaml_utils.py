@@ -37,6 +37,7 @@ def _construct_untagged(constructor: SafeConstructor, node: Any) -> Any:
 
 
 _TagTolerantConstructor.add_constructor(None, _construct_untagged)
+_TagTolerantConstructor.add_constructor("tag:yaml.org,2002:binary", _construct_untagged)
 _TagTolerantConstructor.add_constructor(
     _LOCAL_TIME_TAG, lambda _constructor, node: datetime.time.fromisoformat(node.value)
 )
@@ -45,14 +46,39 @@ _TagTolerantConstructor.add_constructor(
 class _TypedRepresenter(SafeRepresenter):
     """YAML representer that also accepts TOML's local times, as strings."""
 
+    def ignore_aliases(self, data: Any) -> bool:
+        """Write repeated values in full, not as generated anchors."""
+        return True
 
+
+def _represent_datetime(
+    representer: SafeRepresenter, value: datetime.datetime
+) -> ScalarNode:
+    """Write a date and time in RFC 3339 form, which JSON and TOML also use."""
+    text = value.isoformat().replace("+00:00", "Z")
+    return representer.represent_scalar("tag:yaml.org,2002:timestamp", text)
+
+
+def _represent_text(representer: SafeRepresenter, value: str) -> ScalarNode:
+    """Write text with several lines as a block, if a block can hold it exactly."""
+    lines = value.split("\n")
+    fits_block = len(lines) > 1 and all(
+        line.isprintable() and line == line.rstrip() for line in lines
+    )
+    starts_with_text = bool(value[:1].strip())
+    style = "|" if fits_block and starts_with_text else None
+    return representer.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+_TypedRepresenter.add_representer(datetime.datetime, _represent_datetime)
+_TypedRepresenter.add_representer(str, _represent_text)
 _TypedRepresenter.add_representer(
     datetime.time,
     lambda representer, value: representer.represent_str(value.isoformat()),
 )
 
 
-class _TaggedTimeRepresenter(SafeRepresenter):
+class _TaggedTimeRepresenter(_TypedRepresenter):
     """YAML representer that marks TOML's local times with a tag."""
 
 

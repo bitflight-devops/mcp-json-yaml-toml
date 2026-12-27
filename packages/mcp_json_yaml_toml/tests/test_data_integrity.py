@@ -219,7 +219,7 @@ def test_data_merge_when_toml_then_keeps_value_types(tmp_path: Path) -> None:
     ("name", "content", "message"),
     [
         ("list.json", "[]", "mapping at the top level"),
-        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 YAML documents"),
+        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 documents"),
     ],
 )
 def test_data_merge_when_file_is_not_one_mapping_then_raises(
@@ -310,3 +310,70 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
 
     assert validation["overall_valid"] is True
     assert selected.result == "part"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_format", ["json", "toml"])
+@pytest.mark.parametrize("yaml_first", [True, False])
+@pytest.mark.parametrize("key", ["1", "true", "null", "2024-01-01"])
+def test_data_merge_when_yaml_key_is_not_a_string_then_matches_json_key(
+    tmp_path: Path, key: str, yaml_first: bool, output_format: Literal["json", "toml"]
+) -> None:
+    """The same key in YAML and JSON is merged, whatever its YAML type."""
+    yaml_file = tmp_path / "a.yaml"
+    yaml_file.write_text(f"{key}: {{a: 1}}\n", encoding="utf-8")
+    json_file = tmp_path / "b.json"
+    json_file.write_text(json.dumps({key: {"b": 2}}), encoding="utf-8")
+    files = [str(yaml_file), str(json_file)]
+
+    result = data_merge(
+        *(files if yaml_first else reversed(files)), output_format=output_format
+    ).result
+
+    parse = json.loads if output_format == "json" else tomllib.loads
+    assert parse(str(result)) == {key: {"a": 1, "b": 2}}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "output_format", "expected"),
+    [
+        ("t: 2024-01-01T10:00:00Z\n", "json", '{\n  "t": "2024-01-01T10:00:00Z"\n}\n'),
+        ("t: 2024-01-01T10:00:00Z\n", "yaml", "t: 2024-01-01T10:00:00Z\n"),
+        ("t: |\n  if x:\n    y\n", "yaml", "t: |\n  if x:\n    y\n"),
+        ("a: &x [1]\nb: *x\n", "yaml", "a:\n  - 1\nb:\n  - 1\n"),
+        ("t: !!binary aGk=\n", "json", '{\n  "t": "aGk="\n}\n'),
+    ],
+    ids=["utc-json", "utc-yaml", "block-text", "repeated-value", "binary"],
+)
+def test_data_merge_when_writing_values_then_uses_standard_form(
+    tmp_path: Path, content: str, output_format: Literal["json", "yaml"], expected: str
+) -> None:
+    """Merging does not change how a value is written."""
+    base = tmp_path / "base.json"
+    base.write_text("{}", encoding="utf-8")
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(content, encoding="utf-8")
+
+    result = data_merge(str(base), str(overlay), output_format=output_format).result
+
+    assert result == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "text", ["a\r\nb", "a\n\x01", " a\nb", "a \nb", "\n\na", "a\n\n", "\ufeffa\nb"]
+)
+def test_data_merge_when_text_does_not_fit_a_block_then_keeps_it_exact(
+    tmp_path: Path, text: str
+) -> None:
+    """YAML blocks cannot hold every character, so other quoting is used."""
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"t": text}), encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text("{}", encoding="utf-8")
+    merged = tmp_path / "merged.yaml"
+
+    data_merge(str(base), str(overlay), output_format="yaml", output_file=str(merged))
+
+    assert json.loads(str(data_convert(str(merged), "json").result)) == {"t": text}
