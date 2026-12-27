@@ -742,4 +742,5 @@ The server also provides MCP resources for constraint discovery:
 | `lmql://constraints`        | List all constraint definitions    |
 | `lmql://constraints/{name}` | Get specific constraint definition |
 
-These resources can be read by MCP clients to understand available constraints before making tool calls.
+Both resources return JSON. MCP clients can read them to understand available constraints before making tool calls.
+Clients that support argument completion get constraint name suggestions for `{name}`.

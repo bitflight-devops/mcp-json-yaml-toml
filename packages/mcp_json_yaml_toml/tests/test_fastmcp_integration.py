@@ -6,14 +6,21 @@ These tests verify the server's behavior through the FastMCP client interface.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 import pytest_asyncio
 from fastmcp import Client
-from mcp.types import TextContent
+from fastmcp.exceptions import McpError
+from mcp.types import (
+    PromptReference,
+    ResourceTemplateReference,
+    TextContent,
+    TextResourceContents,
+)
 
 from mcp_json_yaml_toml.server import mcp
+from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -152,3 +159,92 @@ async def test_data_query_when_missing_file_via_mcp_protocol_then_returns_error(
     # FastMCP client might raise the tool error directly or wrap it
     # We check if the error message contains "File not found"
     assert "File not found" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_data_schema_get_via_mcp_protocol_then_uses_schema_key(
+    client: Client[Any], tmp_path: Path
+) -> None:
+    """The wire response names the field ``schema``, not the Python name ``schema_``."""
+    test_file = tmp_path / "unmatched.json"
+    test_file.write_text("{}")
+
+    result = await client.call_tool(
+        "data",
+        arguments={
+            "file_path": str(test_file),
+            "operation": "get",
+            "data_type": "schema",
+        },
+    )
+
+    assert "schema" in extract_text_response(result)
+    assert result.structured_content is not None
+    structured = result.structured_content["result"]
+    assert "schema" in structured
+    assert "schema_" not in structured
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("uri", "expected_key"),
+    [("lmql://constraints", "constraints"), ("lmql://constraints/INT", "pattern")],
+)
+async def test_constraint_resource_when_read_then_returns_json(
+    client: Client[Any], uri: str, expected_key: str
+) -> None:
+    """Constraint resources are readable and declare a JSON MIME type."""
+    [content] = await client.read_resource(uri)
+
+    assert isinstance(content, TextResourceContents)
+    assert content.mime_type == "application/json"
+    assert expected_key in json.loads(content.text)
+
+
+@pytest.mark.asyncio
+async def test_constraint_resource_when_unknown_name_then_lists_available(
+    client: Client[Any],
+) -> None:
+    """An unknown constraint name reports the valid names."""
+    with pytest.raises(McpError, match=r"Unknown constraint: 'NOPE'.*YQ_PATH"):
+        await client.read_resource("lmql://constraints/NOPE")
+
+
+@pytest.mark.asyncio
+async def test_constraint_name_when_completed_then_suggests_matching_names(
+    client: Client[Any],
+) -> None:
+    """The constraint template completes its ``name`` parameter, ignoring case."""
+    ref = ResourceTemplateReference(
+        type="ref/resource", uri="lmql://constraints/{name}"
+    )
+
+    completion = await client.complete(ref, {"name": "name", "value": "yq"})
+
+    assert completion.values == ["YQ_PATH", "YQ_EXPRESSION"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_reference_when_completed_then_suggests_nothing(
+    client: Client[Any],
+) -> None:
+    """Arguments without known candidates complete to an empty list."""
+    ref = PromptReference(type="ref/prompt", name="explain_config")
+
+    completion = await client.complete(ref, {"name": "file_path", "value": ""})
+
+    assert completion.values == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_server_info_when_connected_then_reports_package_version(
+    mode: Literal["auto", "legacy"],
+) -> None:
+    """Both protocol eras advertise this package's version, not FastMCP's."""
+    async with Client(mcp, mode=mode) as client:
+        info = client.server_info
+
+    assert info is not None
+    assert info.name == "mcp-json-yaml-toml"
+    assert info.version == __version__

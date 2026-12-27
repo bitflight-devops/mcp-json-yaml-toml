@@ -200,7 +200,7 @@ class SchemaResponse(_DictAccessMixin, BaseModel):
     schema_info: SchemaInfo | None = None
     schema_file: str | None = None
 
-    model_config = {"populate_by_name": True}
+    model_config = {"populate_by_name": True, "serialize_by_alias": True}
 
 
 __all__ = [

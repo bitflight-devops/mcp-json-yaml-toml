@@ -392,7 +392,7 @@ def data_schema(
     - disassociate: Remove file-to-schema association
     - list: Show current schema configuration
 
-    Examples:
+    Example calls:
       - action="validate", file_path="config.json"
       - action="associate", file_path=".gitlab-ci.yml", schema_name="gitlab-ci"
       - action="disassociate", file_path=".gitlab-ci.yml"

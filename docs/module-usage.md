@@ -6,7 +6,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ## Core Dependencies
 
-### `fastmcp` (>=0.3.0)
+### `fastmcp` (>=4.2.11,<5)
 
 **Purpose**: MCP (Model Context Protocol) server framework
 

@@ -12,12 +12,25 @@ from fastmcp import FastMCP
 
 from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.version import __version__
 
 # ---------------------------------------------------------------------------
 # Core objects — MUST be defined BEFORE tool module imports so that
 # ``from mcp_json_yaml_toml.server import mcp`` resolves without error.
 # ---------------------------------------------------------------------------
-mcp = FastMCP("mcp-json-yaml-toml", mask_error_details=False)
+mcp = FastMCP(
+    "mcp-json-yaml-toml",
+    version=__version__,
+    description="Query, edit, validate, convert, merge, and diff JSON, YAML, and TOML files.",
+    instructions=(
+        "Use data_query to read or transform values with a yq expression, and data to "
+        "get, set, or delete one key path. Use data_schema to validate a file against "
+        "its schema. Large results are paginated: when a response contains nextCursor, "
+        "pass it back as cursor to read the next page."
+    ),
+    website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
+    mask_error_details=False,
+)
 schema_manager = SchemaManager()
 _SERVER_START_TIME = datetime.datetime.now(datetime.UTC)
 
@@ -27,6 +40,7 @@ _SERVER_START_TIME = datetime.datetime.now(datetime.UTC)
 # ---------------------------------------------------------------------------
 from mcp_json_yaml_toml.models.responses import SchemaResponse  # noqa: E402
 from mcp_json_yaml_toml.tools.constraints import (  # noqa: E402
+    complete_argument,
     constraint_list,
     constraint_validate,
     convert_to_schema,
@@ -49,6 +63,8 @@ __all__ = [
     "_SERVER_START_TIME",
     # Models
     "SchemaResponse",
+    # Completions
+    "complete_argument",
     # Tools
     "constraint_list",
     "constraint_validate",

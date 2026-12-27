@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ResourceError
+from mcp.types import (
+    CompletionArgument,
+    CompletionContext,
+    PromptReference,
+    ResourceTemplateReference,
+)
 from pydantic import Field
 
 from mcp_json_yaml_toml.lmql_constraints import (
@@ -18,12 +24,14 @@ from mcp_json_yaml_toml.models.responses import (
 )
 from mcp_json_yaml_toml.server import mcp
 
+_CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
+
 # ---------------------------------------------------------------------------
 # Resources
 # ---------------------------------------------------------------------------
 
 
-@mcp.resource("lmql://constraints")
+@mcp.resource("lmql://constraints", mime_type="application/json")
 def list_all_constraints() -> dict[str, Any]:
     """Provide metadata and definitions for all registered LMQL constraints.
 
@@ -40,7 +48,7 @@ def list_all_constraints() -> dict[str, Any]:
     }
 
 
-@mcp.resource("lmql://constraints/{name}")
+@mcp.resource(_CONSTRAINT_TEMPLATE_URI, mime_type="application/json")
 def get_constraint_definition(name: str) -> dict[str, Any]:
     """Retrieve the definition of a named LMQL constraint.
 
@@ -48,15 +56,40 @@ def get_constraint_definition(name: str) -> dict[str, Any]:
         dict: Constraint definition containing fields such as pattern, examples, and LMQL syntax.
 
     Raises:
-        ToolError: If the constraint name is not registered; the error message lists available constraints.
+        ResourceError: If the constraint name is not registered; the error message lists available constraints.
     """
     constraint = ConstraintRegistry.get(name)
     if not constraint:
         available = ConstraintRegistry.list_constraints()
-        raise ToolError(
+        raise ResourceError(
             f"Unknown constraint: '{name}'. Available: {', '.join(available)}"
         )
     return constraint.get_definition()
+
+
+# ---------------------------------------------------------------------------
+# Completions
+# ---------------------------------------------------------------------------
+
+
+@mcp.completion
+def complete_argument(
+    ref: PromptReference | ResourceTemplateReference,
+    argument: CompletionArgument,
+    context: CompletionContext | None,
+) -> list[str] | None:
+    """Suggest constraint names for the ``lmql://constraints/{name}`` template."""
+    if (
+        isinstance(ref, ResourceTemplateReference)
+        and ref.uri == _CONSTRAINT_TEMPLATE_URI
+    ):
+        prefix = argument.value.upper()
+        return [
+            name
+            for name in ConstraintRegistry.list_constraints()
+            if name.startswith(prefix)
+        ]
+    return None
 
 
 # ---------------------------------------------------------------------------
