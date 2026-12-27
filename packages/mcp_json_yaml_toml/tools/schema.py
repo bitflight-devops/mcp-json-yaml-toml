@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -18,7 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     resolve_file_path,
     validate_document_index_for_file,
 )
-from mcp_json_yaml_toml.server import mcp, schema_manager
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
 )
@@ -316,7 +317,7 @@ def _handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": False,

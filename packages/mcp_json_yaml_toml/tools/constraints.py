@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastmcp.exceptions import ResourceError
+from fastmcp.prompts import prompt
+from fastmcp.resources import resource
+from fastmcp.tools import tool
 from mcp.types import (
     CompletionArgument,
     CompletionContext,
@@ -22,7 +25,6 @@ from mcp_json_yaml_toml.models.responses import (
     ConstraintListResponse,
     ConstraintValidateResponse,
 )
-from mcp_json_yaml_toml.server import mcp
 
 _CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
 
@@ -31,7 +33,7 @@ _CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
 # ---------------------------------------------------------------------------
 
 
-@mcp.resource("lmql://constraints", mime_type="application/json")
+@resource("lmql://constraints", mime_type="application/json")
 def list_all_constraints() -> dict[str, Any]:
     """Provide metadata and definitions for all registered LMQL constraints.
 
@@ -48,7 +50,7 @@ def list_all_constraints() -> dict[str, Any]:
     }
 
 
-@mcp.resource(_CONSTRAINT_TEMPLATE_URI, mime_type="application/json")
+@resource(_CONSTRAINT_TEMPLATE_URI, mime_type="application/json")
 def get_constraint_definition(name: str) -> dict[str, Any]:
     """Retrieve the definition of a named LMQL constraint.
 
@@ -72,7 +74,6 @@ def get_constraint_definition(name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.completion
 def complete_argument(
     ref: PromptReference | ResourceTemplateReference,
     argument: CompletionArgument,
@@ -97,7 +98,7 @@ def complete_argument(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(
+@tool(
     timeout=10.0,
     annotations={
         "readOnlyHint": True,
@@ -158,7 +159,7 @@ def constraint_validate(
     )
 
 
-@mcp.tool(
+@tool(
     timeout=10.0,
     annotations={
         "readOnlyHint": True,
@@ -190,7 +191,7 @@ def constraint_list() -> ConstraintListResponse:
 # ---------------------------------------------------------------------------
 
 
-@mcp.prompt()
+@prompt
 def explain_config(file_path: str) -> str:
     """Produce a natural-language prompt that requests an analysis of a configuration file.
 
@@ -215,7 +216,7 @@ def explain_config(file_path: str) -> str:
     """
 
 
-@mcp.prompt()
+@prompt
 def suggest_improvements(file_path: str) -> str:
     """Generate a prompt to suggest improvements for a configuration file."""
     return f"""Please review the configuration file at '{file_path}' and suggest improvements.
@@ -228,7 +229,7 @@ def suggest_improvements(file_path: str) -> str:
     """
 
 
-@mcp.prompt()
+@prompt
 def convert_to_schema(file_path: str) -> str:
     """Generate a prompt to create a JSON schema from a configuration file."""
     return f"""Please generate a JSON schema based on the configuration file at '{file_path}'.

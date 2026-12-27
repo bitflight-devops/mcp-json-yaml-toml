@@ -124,7 +124,7 @@ uv run prek run --files packages/mcp_json_yaml_toml/server.py
 ```
 mcp-json-yaml-toml/
 ├── packages/mcp_json_yaml_toml/     # Main package (ALL code here)
-│   ├── server.py                    # MCP server & tool implementations
+│   ├── server.py                    # FastMCP server composition
 │   ├── yq_wrapper.py                # Binary management & yq execution
 │   ├── schemas.py                   # Schema discovery & validation
 │   ├── lmql_constraints.py          # LMQL constraint validation
@@ -233,7 +233,7 @@ uv run pytest -n 0
 
 ### Code Organization
 
-- **server.py**: MCP tool definitions (@mcp.tool decorators)
+- **server.py**: FastMCP server that registers the components defined in `tools/`
 - **yq_wrapper.py**: Subprocess management for yq binary
 - **schemas.py**: SchemaStore.org API client, schema caching, validation
 - **lmql_constraints.py**: LMQL-based input validation patterns

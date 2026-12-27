@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, assert_never
 
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.formats.base import resolve_file_path
@@ -13,15 +14,16 @@ from mcp_json_yaml_toml.models.responses import (
     SchemaResponse,
     ServerInfoResponse,
 )
-from mcp_json_yaml_toml.server import mcp, schema_manager
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.data_operations import (
     _dispatch_delete_operation,
     _dispatch_get_operation,
     _dispatch_set_operation,
+    _handle_meta_get,
 )
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": False,
@@ -92,10 +94,6 @@ def data(
     - delete: Remove key/element at key_path (always writes to file)
     """
     if data_type == "meta":
-        from mcp_json_yaml_toml.services.get_operations import (  # noqa: PLC0415
-            _handle_meta_get,
-        )
-
         return _handle_meta_get()
 
     path = resolve_file_path(file_path)

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 import orjson
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -14,10 +15,9 @@ from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
-from mcp_json_yaml_toml.server import mcp
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": True,
@@ -101,7 +101,7 @@ def data_convert(
         raise ToolError(f"Conversion failed: {e}") from e
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": True,

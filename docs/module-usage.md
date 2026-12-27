@@ -13,11 +13,11 @@ This document describes each dependency and its specific usage within the MCP JS
 **Usage**:
 
 - `FastMCP` class - Main server instance
-- `@mcp.tool()` decorator - Tool registration
+- `@tool`, `@resource`, and `@prompt` decorators - Component definitions in `tools/`, registered in `server.py`
 - `ToolError` exception - Error handling for tool failures
 - Provides the foundation for exposing tools to LLMs via MCP
 
-**Files**: `server.py`, `schemas.py`
+**Files**: `server.py`, `tools/`, `services/`, `config.py`, `formats/base.py`, `lmql_constraints.py`
 
 ---
 

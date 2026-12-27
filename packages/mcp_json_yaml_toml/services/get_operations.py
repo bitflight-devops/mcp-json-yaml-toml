@@ -26,11 +26,13 @@ from mcp_json_yaml_toml.models.responses import (
     SchemaResponse,
     ServerInfoResponse,
 )
+from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.services.pagination import (
     PAGE_SIZE_CHARS,
     _paginate_result,
     _summarize_structure,
 )
+from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -58,18 +60,15 @@ def _handle_meta_get() -> ServerInfoResponse:
     Returns:
         ServerInfoResponse with version, uptime_seconds, start_time_epoch.
     """
-    import mcp_json_yaml_toml  # noqa: PLC0415 — lazy to avoid circular: server -> tools/data -> data_operations -> get_operations -> server
-    from mcp_json_yaml_toml.server import _SERVER_START_TIME  # noqa: PLC0415
-
     now = datetime.datetime.now(datetime.UTC)
-    uptime = (now - _SERVER_START_TIME).total_seconds()
+    uptime = (now - SERVER_START_TIME).total_seconds()
 
     return ServerInfoResponse(
         success=True,
         file="-",
-        version=mcp_json_yaml_toml.__version__,
+        version=__version__,
         uptime_seconds=round(uptime, 2),
-        start_time_epoch=round(_SERVER_START_TIME.timestamp(), 3),
+        start_time_epoch=round(SERVER_START_TIME.timestamp(), 3),
     )
 
 

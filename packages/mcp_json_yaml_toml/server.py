@@ -1,23 +1,33 @@
 """MCP server for querying and modifying JSON, YAML, and TOML files.
 
-Thin registration shell: FastMCP init, schema manager, tool imports, and main().
-Tool logic lives in ``tools/``, business logic in ``services/``.
+Composes the FastMCP server from the components in ``tools/`` and defines
+``main()``. Business logic lives in ``services/``.
 """
 
 from __future__ import annotations
 
-import datetime
-
 from fastmcp import FastMCP
 
 from mcp_json_yaml_toml.logging import configure_logging
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.models.responses import SchemaResponse
+from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.tools.constraints import (
+    complete_argument,
+    constraint_list,
+    constraint_validate,
+    convert_to_schema,
+    explain_config,
+    get_constraint_definition,
+    list_all_constraints,
+    suggest_improvements,
+)
+from mcp_json_yaml_toml.tools.convert import data_convert, data_merge
+from mcp_json_yaml_toml.tools.data import data
+from mcp_json_yaml_toml.tools.diff import data_diff
+from mcp_json_yaml_toml.tools.query import data_query
+from mcp_json_yaml_toml.tools.schema import data_schema
 from mcp_json_yaml_toml.version import __version__
 
-# ---------------------------------------------------------------------------
-# Core objects — MUST be defined BEFORE tool module imports so that
-# ``from mcp_json_yaml_toml.server import mcp`` resolves without error.
-# ---------------------------------------------------------------------------
 mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
@@ -30,37 +40,24 @@ mcp = FastMCP(
     ),
     website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
     mask_error_details=False,
+    tools=[
+        constraint_validate,
+        constraint_list,
+        data_convert,
+        data_merge,
+        data,
+        data_diff,
+        data_query,
+        data_schema,
+    ],
 )
-schema_manager = SchemaManager()
-_SERVER_START_TIME = datetime.datetime.now(datetime.UTC)
+for resource in (list_all_constraints, get_constraint_definition):
+    mcp.add_resource(resource)
+for prompt in (explain_config, suggest_improvements, convert_to_schema):
+    mcp.add_prompt(prompt)
+mcp.completion(complete_argument)
 
-# ---------------------------------------------------------------------------
-# Tool imports trigger @mcp.tool / @mcp.resource / @mcp.prompt registration.
-# Tests access ``server.data_query``, ``server.data``, etc.
-# ---------------------------------------------------------------------------
-from mcp_json_yaml_toml.models.responses import SchemaResponse  # noqa: E402
-from mcp_json_yaml_toml.tools.constraints import (  # noqa: E402
-    complete_argument,
-    constraint_list,
-    constraint_validate,
-    convert_to_schema,
-    explain_config,
-    get_constraint_definition,
-    list_all_constraints,
-    suggest_improvements,
-)
-from mcp_json_yaml_toml.tools.convert import data_convert, data_merge  # noqa: E402
-from mcp_json_yaml_toml.tools.data import data  # noqa: E402
-from mcp_json_yaml_toml.tools.diff import data_diff  # noqa: E402
-from mcp_json_yaml_toml.tools.query import data_query  # noqa: E402
-from mcp_json_yaml_toml.tools.schema import data_schema  # noqa: E402
-
-# ---------------------------------------------------------------------------
-# Explicit exports — public API only.
-# ---------------------------------------------------------------------------
 __all__ = [
-    # Server state
-    "_SERVER_START_TIME",
     # Models
     "SchemaResponse",
     # Completions

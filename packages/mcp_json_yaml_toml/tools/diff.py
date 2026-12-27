@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -12,7 +13,6 @@ from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import DiffResponse
-from mcp_json_yaml_toml.server import mcp
 from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_statistics,
     build_diff_summary,
@@ -20,7 +20,7 @@ from mcp_json_yaml_toml.services.diff_operations import (
 )
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": True,
