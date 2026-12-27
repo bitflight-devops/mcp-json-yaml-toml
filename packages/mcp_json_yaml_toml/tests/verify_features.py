@@ -6,17 +6,10 @@ This module contains verification tests for data_query tool and pagination hints
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
 
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.server import data_query
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-
-# FastMCP 3.x: decorators return the original function directly.
-_data_query = cast("Callable[..., DataResponse]", data_query)
 
 
 def test_hints() -> None:
@@ -26,7 +19,7 @@ def test_hints() -> None:
     and validates pagination fields when the response is paginated.
     """
     github_test_yml = Path(".github/workflows/test.yml")
-    result = _data_query(str(github_test_yml), ".", output_format="json")
+    result = data_query(str(github_test_yml), ".", output_format=FormatType.JSON)
 
     assert isinstance(result, DataResponse)
     assert result.success is True
@@ -42,10 +35,4 @@ def test_hints() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        test_hints()
-    except Exception as e:
-        print(f"Test failed: {e}")
-        import traceback
-
-        traceback.print_exc()
+    test_hints()

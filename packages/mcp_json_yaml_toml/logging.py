@@ -12,6 +12,7 @@ via :class:`InterceptHandler` so existing code works without modification.
 
 from __future__ import annotations
 
+import functools
 import inspect
 
 # CRITICAL: Import stdlib logging FIRST, before any package-relative imports,
@@ -27,7 +28,6 @@ __all__ = ["configure_logging"]
 
 _DEFAULT_LOG_DIR = Path.home() / ".local" / "share" / "mcp-json-yaml-toml" / "logs"
 _DEFAULT_LOG_LEVEL = "WARNING"
-_CONFIGURED = False
 
 
 def _is_testing() -> bool:
@@ -40,6 +40,7 @@ def _is_testing() -> bool:
     return "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
 
 
+@functools.cache
 def configure_logging() -> None:
     """Configure loguru with JSONL file sink and optional stderr.
 
@@ -51,11 +52,6 @@ def configure_logging() -> None:
 
     Idempotent -- safe to call multiple times.
     """
-    global _CONFIGURED  # noqa: PLW0603
-    if _CONFIGURED:
-        return
-    _CONFIGURED = True
-
     # Remove loguru's default stderr handler
     logger.remove()
 

@@ -15,6 +15,8 @@ import pytest
 from loguru import logger
 
 from mcp_json_yaml_toml.config import parse_enabled_formats
+from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.models import SchemaConfig
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 if TYPE_CHECKING:
@@ -28,6 +30,21 @@ if TYPE_CHECKING:
 # ==============================================================================
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
+    """Keep the shared schema manager's files out of the developer's home directory.
+
+    The cache lasts for the session so that tests download each schema only once.
+    """
+    cache_dir = tmp_path_factory.mktemp("schemas")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(schema_manager, "cache_dir", cache_dir)
+        patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
+        patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
+        patch.setattr(schema_manager, "config", SchemaConfig())
+        yield
 
 
 # ==============================================================================

@@ -13,19 +13,17 @@ from typing import Any, Literal
 import orjson
 import tomlkit
 from fastmcp.exceptions import ToolError
-from ruamel.yaml import YAML
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import (
+    FormatType,
+    TOMLOutputError,
+    YQExecutionError,
+)
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class MultiDocumentYaml(UserList[Any]):
     """Marker type for true YAML multi-document parses, not single-doc sequences."""
-
-
-def _load_yaml_documents(content: str) -> list[Any]:
-    """Load all YAML documents from a string using the shared safe parser config."""
-    yaml = YAML(typ="safe", pure=True)
-    return list(yaml.load_all(content))
 
 
 def _detect_file_format(file_path: str | Path) -> FormatType:
@@ -56,6 +54,26 @@ def _detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
+def _parse_content(content: str, fmt: FormatType) -> Any | None:
+    """Parse content with the parser for its format.
+
+    A single YAML document is returned directly; several become a
+    ``MultiDocumentYaml``. Returns None for empty YAML and unsupported formats.
+    """
+    match fmt:
+        case FormatType.JSON:
+            return orjson.loads(content)
+        case FormatType.YAML:
+            documents = load_yaml_documents(content)
+            if len(documents) > 1:
+                return MultiDocumentYaml(documents)
+            return documents[0] if documents else None
+        case FormatType.TOML:
+            return tomlkit.parse(content)
+        case _:
+            return None
+
+
 def _parse_content_for_validation(
     content: str, input_format: FormatType | str
 ) -> Any | None:
@@ -81,28 +99,10 @@ def _parse_content_for_validation(
     except ValueError:
         return None
 
-    # Initialize to unify return path across all format cases.
-    parsed_data: Any | None = None
     try:
-        match fmt:
-            case FormatType.JSON:
-                parsed_data = orjson.loads(content)
-            case FormatType.YAML:
-                documents = _load_yaml_documents(content)
-                if documents:
-                    # Keep single-document YAML returning the document directly for backward compatibility.
-                    parsed_data = (
-                        documents[0]
-                        if len(documents) == 1
-                        else MultiDocumentYaml(documents)
-                    )
-            case FormatType.TOML:
-                parsed_data = tomlkit.parse(content)
-            case _:
-                parsed_data = None
+        return _parse_content(content, fmt)
     except Exception as e:
         raise ToolError(f"Failed to parse content for validation: {e}") from e
-    return parsed_data
 
 
 def _parse_typed_json(
@@ -188,32 +188,21 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
 
 
 def should_fallback_toml_to_json(
-    error: YQExecutionError,
-    output_format_explicit: bool,
-    output_format: FormatType,
-    input_format: FormatType,
+    error: YQExecutionError, *, output_format_explicit: bool
 ) -> bool:
-    """Check if a TOML output failure should fall back to JSON.
+    """Check if a result that TOML cannot represent should be returned as JSON.
 
-    yq cannot encode nested/non-scalar structures as TOML output. When the output
-    format was auto-selected (not explicit), this function identifies the specific
-    error and signals the caller to retry with JSON output.
+    Lists, for example, are not valid TOML documents. When the caller did not ask
+    for TOML, and got it only because the file is TOML, JSON is the better answer.
 
     Args:
-        error: The YQExecutionError from the failed execution.
-        output_format_explicit: Whether the user explicitly requested this output format.
-        output_format: The output format that was used.
-        input_format: The input file format.
+        error: The error from the failed execution.
+        output_format_explicit: Whether the user explicitly requested the output format.
 
     Returns:
         True if the caller should retry with FormatType.JSON output.
     """
-    return (
-        not output_format_explicit
-        and output_format == FormatType.TOML
-        and input_format == FormatType.TOML
-        and "only scalars" in str(error.stderr)
-    )
+    return isinstance(error, TOMLOutputError) and not output_format_explicit
 
 
 def _validate_document_index(document_index: int | None) -> int | None:
@@ -236,7 +225,7 @@ def validate_document_index_for_file(
     if input_format != FormatType.YAML:
         raise ToolError("document_index is only supported for YAML input files")
     path = Path(file_path)
-    document_count = len(_load_yaml_documents(path.read_text(encoding="utf-8")))
+    document_count = len(load_yaml_documents(path.read_text(encoding="utf-8")))
     if validated_index >= document_count:
         raise ToolError(
             f"Document index {validated_index} out of range (found {document_count} documents)"

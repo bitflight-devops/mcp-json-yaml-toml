@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.schemas import (
-    SchemaManager,
-    _build_ide_schema_index,
+import pytest
+
+from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
+from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
+from mcp_json_yaml_toml.schemas.scanning import (
     _expand_ide_patterns,
     _get_ide_schema_locations,
     _load_default_ide_patterns,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 
 class TestLoadDefaultIdePatterns:
@@ -533,3 +533,32 @@ class TestIdeSchemaIntegration:
         assert result.source == "ide"
         assert result.name == "test.ext"
         assert "file://" in result.url
+
+
+class TestExtractSchemaUrlFromContent:
+    """Tests for _extract_schema_url_from_content function."""
+
+    @pytest.mark.parametrize("name", ["app.jsonc", ".jsonc", ".lint.JSONC"])
+    def test_extract_schema_url_when_jsonc_name_then_returns_url(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        """A dotfile named after its extension is still recognized as JSONC."""
+        file_path = tmp_path / name
+        file_path.write_text('// comment\n{"$schema": "https://example.com/s.json"}')
+
+        assert (
+            _extract_schema_url_from_content(file_path) == "https://example.com/s.json"
+        )
+
+    def test_extract_schema_url_when_string_is_unterminated_then_returns_quickly(
+        self, tmp_path: Path
+    ) -> None:
+        """A long broken string is scanned once, not once per escaped quote."""
+        file_path = tmp_path / "broken.json"
+        file_path.write_text('{"value": "' + r"\"" * 50_000, encoding="utf-8")
+
+        started = time.perf_counter()
+        url = _extract_schema_url_from_content(file_path)
+
+        assert url is None
+        assert time.perf_counter() - started < 5

@@ -31,17 +31,17 @@ CHECKSUM_SHA256_INDEX = 18  # SHA-256 hash position (0-indexed)
 
 # Default yq version - pinned to a tested release for reproducibility
 # Override with YQ_VERSION environment variable if needed
-DEFAULT_YQ_VERSION = "v4.52.2"
+DEFAULT_YQ_VERSION = "v4.55.1"
 
 # Bundled SHA256 checksums for the default version - avoids network request
 # These are verified during the weekly yq update workflow
 # fmt: off
 DEFAULT_YQ_CHECKSUMS: dict[str, str] = {
-    "yq_darwin_amd64": "54a63555210e73abed09108097072e28bf82a6bb20439a72b55509c4dd42378d",
-    "yq_darwin_arm64": "34613ea97c4c77e1894a8978dbf72588d187a69a6292c10dab396c767a1ecde7",
-    "yq_linux_amd64": "a74bd266990339e0c48a2103534aef692abf99f19390d12c2b0ce6830385c459",
-    "yq_linux_arm64": "c82856ac30da522f50dcdd4f53065487b5a2927e9b87ff637956900986f1f7c2",
-    "yq_windows_amd64.exe": "2b6cd8974004fa0511f6b6b359d2698214fadeb4599f0b00e8d85ae62b3922d4",
+    "yq_darwin_amd64": "112156510d0b78a31ed1a6dc7277bf6c7e7b8914a5792e6df3864614e2947a4d",
+    "yq_darwin_arm64": "62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13",
+    "yq_linux_amd64": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+    "yq_linux_arm64": "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9",
+    "yq_windows_amd64.exe": "a9d709afb70d6ac5dc1a4e710560158c856b62041ca2759aa7fdb2b1f8929878",
 }
 # fmt: on
 
@@ -85,15 +85,15 @@ def _get_storage_location() -> Path:
         test_file = local_bin / ".write_test"
         test_file.touch()
         test_file.unlink()
-    except (OSError, PermissionError):  # pragma: no cover
+    except (OSError, PermissionError):
         pass
     else:
         return local_bin
 
     # Fallback to package directory - only reached when ~/.local/bin is not writable
-    pkg_binaries = Path(__file__).parent.parent / "binaries"  # pragma: no cover
-    pkg_binaries.mkdir(parents=True, exist_ok=True)  # pragma: no cover
-    return pkg_binaries  # pragma: no cover
+    pkg_binaries = Path(__file__).parent.parent / "binaries"
+    pkg_binaries.mkdir(parents=True, exist_ok=True)
+    return pkg_binaries
 
 
 def _get_download_headers() -> dict[str, str]:
@@ -119,7 +119,7 @@ def _get_download_headers() -> dict[str, str]:
     return headers
 
 
-def _download_file(url: str, dest_path: Path) -> None:  # pragma: no cover
+def _download_file(url: str, dest_path: Path) -> None:
     """Download a file from URL to destination path.
 
     Args:
@@ -162,13 +162,13 @@ def _get_checksums(version: str) -> dict[str, str]:
         return DEFAULT_YQ_CHECKSUMS
 
     # For custom versions, download checksums from GitHub
-    return _fetch_checksums_from_github(version)  # pragma: no cover
+    return fetch_checksums_from_github(version)
 
 
-def _fetch_checksums_from_github(version: str) -> dict[str, str]:  # pragma: no cover
+def fetch_checksums_from_github(version: str) -> dict[str, str]:
     """Download and parse checksums file from GitHub releases.
 
-    This is only called for custom versions (YQ_VERSION env var).
+    Used for custom versions (YQ_VERSION env var) and by the weekly pin update.
     The default pinned version uses bundled checksums instead.
 
     Args:
@@ -209,7 +209,7 @@ def _fetch_checksums_from_github(version: str) -> dict[str, str]:  # pragma: no 
 
 def _cleanup_old_versions(
     storage_dir: Path, platform_prefix: str, current_binary: str
-) -> None:  # pragma: no cover
+) -> None:
     """Clean up old version binaries after a successful download.
 
     Removes old versioned binaries for the same platform to prevent disk space
@@ -257,7 +257,7 @@ def _download_yq_binary(
     dest_path: Path,
     version: str,
     platform_prefix: str,
-) -> None:  # pragma: no cover
+) -> None:
     """Download and verify a single yq binary with cross-platform file locking.
 
     Uses portalocker for cross-platform file locking to ensure only one process
@@ -536,9 +536,9 @@ def get_yq_binary_path() -> Path:
     # Normalize architecture names
     if machine in {"x86_64", "amd64"}:
         arch = "amd64"
-    elif machine in {"arm64", "aarch64"}:  # pragma: no cover
+    elif machine in {"arm64", "aarch64"}:
         arch = "arm64"
-    else:  # pragma: no cover
+    else:
         raise YQBinaryNotFoundError(
             f"Unsupported architecture: {machine}. Supported architectures: x86_64/amd64, arm64/aarch64"
         )
@@ -563,22 +563,18 @@ def get_yq_binary_path() -> Path:
     # (homebrew, apt, chocolatey, go install, etc.)
     system_yq = _find_system_yq()
     if system_yq:
-        logger.info("Using system-installed yq at: %s", system_yq)  # pragma: no cover
-        return system_yq  # pragma: no cover
+        logger.info("Using system-installed yq at: %s", system_yq)
+        return system_yq
 
     # 4. Binary not found - attempt auto-download from GitHub
-    logger.info("yq binary not found for %s/%s", system, arch)  # pragma: no cover
-    logger.info(
-        "Attempting to auto-download from GitHub releases..."
-    )  # pragma: no cover
-    logger.info(
-        "Tip: Install yq via package manager to avoid downloads:"
-    )  # pragma: no cover
+    logger.info("yq binary not found for %s/%s", system, arch)
+    logger.info("Attempting to auto-download from GitHub releases...")
+    logger.info("Tip: Install yq via package manager to avoid downloads:")
     logger.info(
         "  macOS: brew install yq | Windows: choco install yq | Linux: snap install yq"
-    )  # pragma: no cover
+    )
 
-    try:  # pragma: no cover
+    try:
         # Download to storage directory (version already resolved above)
         _download_yq_binary(
             binary_name, github_name, storage_binary, version, platform_prefix
@@ -595,7 +591,7 @@ def get_yq_binary_path() -> Path:
             "Binary download completed but file not found at expected location"
         )
 
-    except YQError as e:  # pragma: no cover
+    except YQError as e:
         # Download failed - provide helpful error message
         raise YQBinaryNotFoundError(
             f"yq binary not found for {system}/{arch} and auto-download failed: {e}\n"
@@ -614,11 +610,11 @@ def validate_yq_binary() -> tuple[bool, str]:
         binary_path = get_yq_binary_path()
 
         # Check if file exists
-        if not binary_path.exists():  # pragma: no cover
+        if not binary_path.exists():
             return False, f"Binary not found at {binary_path}"
 
         # Check if executable (Unix-like systems)
-        if os.name != "nt" and not os.access(binary_path, os.X_OK):  # pragma: no cover
+        if os.name != "nt" and not os.access(binary_path, os.X_OK):
             return False, f"Binary at {binary_path} is not executable"
 
         # Try to run version command
@@ -626,15 +622,11 @@ def validate_yq_binary() -> tuple[bool, str]:
             [str(binary_path), "--version"], capture_output=True, check=False, timeout=5
         )
 
-        if result.returncode != 0:  # pragma: no cover
+        if result.returncode != 0:
             return False, f"Binary failed to execute: {result.stderr.decode('utf-8')}"
-    except YQBinaryNotFoundError as e:  # pragma: no cover
+    except YQBinaryNotFoundError as e:
         return False, str(e)
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        subprocess.TimeoutExpired,
-    ) as e:  # pragma: no cover
+    except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired) as e:
         return False, f"Error validating yq binary: {e}"
     else:
         version = result.stdout.decode("utf-8").strip()
@@ -650,7 +642,6 @@ __all__ = [
     "_cleanup_old_versions",
     "_download_file",
     "_download_yq_binary",
-    "_fetch_checksums_from_github",
     "_find_system_yq",
     "_get_checksums",
     "_get_download_headers",
@@ -661,6 +652,7 @@ __all__ = [
     "_parse_version",
     "_verify_checksum",
     "_version_meets_minimum",
+    "fetch_checksums_from_github",
     "get_yq_binary_path",
     "get_yq_version",
     "validate_yq_binary",

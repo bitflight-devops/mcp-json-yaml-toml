@@ -32,14 +32,14 @@ If the release job was skipped or cancelled, investigate which prerequisite job 
 ```
 push to main
   → .github/workflows/test.yml (all quality gates)
-    → release job (line 239): tags via mathieudutour/github-tag-action@v6.2
-      → creates GitHub release via ncipollo/release-action@v1
+    → release job: tags via mathieudutour/github-tag-action
+      → creates GitHub release via ncipollo/release-action
         → triggers .github/workflows/auto-publish.yml
           → uv build → uv publish (PyPI)
           → mcpb pack → upload MCPB bundle to release
 ```
 
-**Do not manually create git tags or GitHub releases.** The pipeline handles both automatically from conventional commit prefixes (`feat:`, `fix:`, etc.). `default_bump: false` means no tag is created without a conventional prefix.
+**Do not manually create git tags or GitHub releases.** The pipeline handles both automatically from conventional commit prefixes (`feat:`, `fix:`, etc.). `default_bump: false` means no tag is created without a conventional prefix. A `!` after the type or scope (`feat!:`) creates a major release.
 
 The release job uses `secrets.RELEASE_TOKEN` (not `GITHUB_TOKEN`) to create releases — this allows the release event to trigger `auto-publish.yml`.
 
@@ -47,39 +47,29 @@ The release job uses `secrets.RELEASE_TOKEN` (not `GITHUB_TOKEN`) to create rele
 
 All jobs run on push to main and pull requests to main.
 
-| Job                 | What it checks                                                    | Lines   |
-| ------------------- | ----------------------------------------------------------------- | ------- |
-| `format`            | `ruff format --check`                                             | 21-40   |
-| `lint`              | `ruff check --output-format=github`                               | 42-62   |
-| `typecheck`         | `ty check packages/`                                              | 64-84   |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                         | 86-120  |
-| `validate-manifest` | `mcpb validate manifest.json`                                     | 122-130 |
-| `test`              | pytest + coverage, matrix: Python 3.11-3.14 × Linux/macOS/Windows | 132-169 |
-| `coverage-summary`  | PR comment with coverage % (PR only)                              | 171-217 |
-| `release`           | Tag + GitHub release (main push only, after all above pass)       | 219-246 |
+| Job                 | What it checks                                                    |
+| ------------------- | ----------------------------------------------------------------- |
+| `format`            | `ruff format --check`                                             |
+| `lint`              | `ruff check --output-format=github`                               |
+| `typecheck`         | `ty check packages/`                                              |
+| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                         |
+| `validate-manifest` | `mcpb validate manifest.json`                                     |
+| `test`              | pytest + coverage, matrix: Python 3.11-3.14 × Linux/macOS/Windows |
+| `coverage-summary`  | PR comment with coverage % (PR only)                              |
+| `release`           | Tag + GitHub release (main push only, after all above pass)       |
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
 Triggers: `release: published` event only.
 
-1. Checkout at release tag (line 17-19)
-2. `uv build` (line 33)
-3. `uv publish` to PyPI (line 34)
-4. `mcpb pack` to create MCPB bundle (lines 45-58)
-5. Upload MCPB bundle to GitHub release (lines 64-67)
+1. Checkout at release tag
+2. `uv build`
+3. `uv publish` to PyPI
+4. `mcpb pack` to create MCPB bundle
+5. Upload MCPB bundle to GitHub release
 
 ## Dependency Updates — `.github/workflows/yq-update.yml`
 
 Triggers: weekly cron (Monday 9:00 UTC), manual dispatch.
 
-1. Reads current `DEFAULT_YQ_VERSION` from `packages/mcp_json_yaml_toml/yq_wrapper.py` (line 24)
-2. Checks latest yq release via GitHub API (lines 30-40)
-3. Downloads checksums, validates SHA256 format (lines 54-100)
-4. Updates version and checksums via `.github/scripts/update_yq_checksums.py` (lines 102-115)
-5. Runs `pytest -x -q` against new version (lines 131-139)
-6. Creates PR if tests pass (lines 141-175)
-7. Reports failure if tests fail (lines 177-183)
-
-## Known Issues
-
-**Windows test hangs (as of 2026-02-17):** All 4 Windows matrix jobs (Python 3.11-3.14) hang indefinitely during the "Run tests with coverage" step — no pytest output is produced, and jobs run until the 6-hour GitHub Actions timeout. This blocks the `release` job on every push to main. Linux and macOS jobs pass. No automatic release has been created since v0.8.0 (2026-02-01).
+Updates the pinned yq version and opens a pull request. See `yq-wrapper.md`.

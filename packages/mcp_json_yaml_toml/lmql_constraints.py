@@ -715,12 +715,7 @@ class FilePathConstraint(Constraint):
                 valid=False, error="Null bytes not allowed in paths"
             )
 
-        # Basic structure check
-        regex = Regex(cls.PATTERN)
-        if regex.fullmatch(value):
-            return ValidationResult(valid=True)
-
-        return ValidationResult(valid=True)  # Be permissive for complex paths
+        return ValidationResult(valid=True)
 
     @classmethod
     def get_definition(cls) -> dict[str, str | bool | list[str]]:

@@ -8,17 +8,21 @@ from pathlib import Path
 
 import orjson
 import tomlkit
-from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from tomlkit.exceptions import ParseError, TOMLKitError
 
-# Regex to strip C-style comments (/* ... */) and C++-style comments (// ...)
-_COMMENT_RE = re.compile(r"//.*?$|/\*.*?\*/", re.DOTALL | re.MULTILINE)
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+
+# Matches strings as well as comments, so that "https://..." is not a comment.
+# An unterminated string is matched to the end, so that it is scanned only once.
+_STRING_OR_COMMENT_RE = re.compile(
+    r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
+)
 
 
 def _strip_json_comments(text: str) -> str:
     """Strip C-style and C++-style comments from JSON text."""
-    return _COMMENT_RE.sub("", text)
+    return _STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
 
 
 def _extract_from_json(content: str) -> str | None:
@@ -55,11 +59,10 @@ def _extract_from_yaml(content: str) -> str | None:
         return modeline_match.group(1)
 
     # Check for top-level $schema key
-    yaml = YAML(typ="safe", pure=True)
     try:
-        data = yaml.load(content)
-        if isinstance(data, dict):
-            return data.get("$schema")
+        documents = load_yaml_documents(content)
+        if documents and isinstance(documents[0], dict):
+            return documents[0].get("$schema")
     except YAMLError:
         pass
     return None
@@ -104,31 +107,21 @@ def _extract_schema_url_from_content(file_path: Path) -> str | None:
         return None
 
     try:
-        # Read content (assuming utf-8)
         content = file_path.read_text(encoding="utf-8")
-        suffix = file_path.suffix.lower()
-
-        url = None
-        match suffix:
-            case ".json" | ".jsonc":
-                url = _extract_from_json(content)
-            case ".yaml" | ".yml":
-                url = _extract_from_yaml(content)
-                if not url:
-                    # Also try JSON extraction for YAML files as they might be JSON
-                    url = _extract_from_json(content)
-            case ".toml":
-                url = _extract_from_toml(content)
-            case _:
-                # Fallback for filenames like ".markdownlint-cli2.jsonc"
-                if file_path.name.endswith(".jsonc"):
-                    url = _extract_from_json(content)
     except (OSError, UnicodeDecodeError):
         return None
-    else:
-        return url
 
-    return None
+    # Path.suffix is empty for a dotfile such as ".jsonc"
+    match file_path.name.lower().rpartition(".")[2]:
+        case "json" | "jsonc":
+            return _extract_from_json(content)
+        case "yaml" | "yml":
+            # YAML files might contain JSON, so fall back to JSON extraction
+            return _extract_from_yaml(content) or _extract_from_json(content)
+        case "toml":
+            return _extract_from_toml(content)
+        case _:
+            return None
 
 
 def _match_glob_pattern(file_path: Path, pattern: str) -> bool:

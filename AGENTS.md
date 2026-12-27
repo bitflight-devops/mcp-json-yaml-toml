@@ -12,8 +12,12 @@ AI agents working in this repository follow these instructions for consistency, 
 
 **Core Components**:
 
-- `yq_wrapper.py` - Local binary management
-- `schemas.py` - Schema discovery
+- `server.py` - Composes the server from the components in `tools/`
+- `tools/` - Tools, resources, and prompts
+- `services/` - Operations behind the tools
+- `backends/` - yq binary management and execution
+- `schemas/` - Schema discovery
+- `formats/` - Format detection and parsing
 - `lmql_constraints.py` - LMQL constraint validation
 
 **Design Principles**:
@@ -112,7 +116,7 @@ uv run pytest -k <pattern>          # Specific tests
 uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature verification
 ```
 
-**Coverage**: Minimum 60% required for new features (current: ~79%). Configuration in `pyproject.toml` applies automatically.
+**Coverage**: Minimum 60% required for new features (CI reports the current value). Configuration in `pyproject.toml` applies automatically.
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
 

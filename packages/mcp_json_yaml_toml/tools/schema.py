@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -18,7 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     resolve_file_path,
     validate_document_index_for_file,
 )
-from mcp_json_yaml_toml.server import mcp, schema_manager
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
 )
@@ -66,26 +67,28 @@ def _handle_schema_validate(
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-        validation_results["syntax_valid"] = True
-        validation_results["syntax_message"] = "Syntax is valid"
-        parsed_data = _parse_content_for_validation(
-            file_path_obj.read_text(encoding="utf-8"), input_format
-        )
-        schema_file, per_document_schema_files = _resolve_schema_targets(
-            file_path_obj, schema_path, schema_paths, schema_manager
-        )
-        validation_results.update(
-            _run_schema_validation(
-                parsed_data, schema_file, per_document_schema_files, document_index
-            )
-        )
-        schema_was_checked = bool(schema_file or per_document_schema_files)
-        validation_results["overall_valid"] = validation_results["syntax_valid"] and (
-            validation_results["schema_validated"] if schema_was_checked else True
-        )
     except YQExecutionError as e:
         validation_results["syntax_message"] = f"Syntax error: {e}"
         validation_results["overall_valid"] = False
+        return validation_results
+
+    validation_results["syntax_valid"] = True
+    validation_results["syntax_message"] = "Syntax is valid"
+    parsed_data = _parse_content_for_validation(
+        file_path_obj.read_text(encoding="utf-8"), input_format
+    )
+    schema_file, per_document_schema_files = _resolve_schema_targets(
+        file_path_obj, schema_path, schema_paths, schema_manager
+    )
+    validation_results.update(
+        _run_schema_validation(
+            parsed_data, schema_file, per_document_schema_files, document_index
+        )
+    )
+    schema_was_checked = bool(schema_file or per_document_schema_files)
+    validation_results["overall_valid"] = (
+        validation_results["schema_validated"] or not schema_was_checked
+    )
 
     return validation_results
 
@@ -316,7 +319,7 @@ def _handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": False,
@@ -392,7 +395,7 @@ def data_schema(
     - disassociate: Remove file-to-schema association
     - list: Show current schema configuration
 
-    Examples:
+    Example calls:
       - action="validate", file_path="config.json"
       - action="associate", file_path=".gitlab-ci.yml", schema_name="gitlab-ci"
       - action="disassociate", file_path=".gitlab-ci.yml"

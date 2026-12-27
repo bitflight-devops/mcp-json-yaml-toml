@@ -6,18 +6,18 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ## Core Dependencies
 
-### `fastmcp` (>=0.3.0)
+### `fastmcp` (>=4.2.11,<5)
 
 **Purpose**: MCP (Model Context Protocol) server framework
 
 **Usage**:
 
 - `FastMCP` class - Main server instance
-- `@mcp.tool()` decorator - Tool registration
+- `@tool`, `@resource`, and `@prompt` decorators - Component definitions in `tools/`, registered in `server.py`
 - `ToolError` exception - Error handling for tool failures
 - Provides the foundation for exposing tools to LLMs via MCP
 
-**Files**: `server.py`, `schemas.py`
+**Files**: `server.py`, `tools/`, `services/`, `config.py`, `formats/base.py`, `lmql_constraints.py`
 
 ---
 
@@ -31,7 +31,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - High-performance JSON handling for large JSON/YAML/TOML files
 - Used instead of stdlib `json` for performance-critical paths
 
-**Files**: `server.py` (line 447: `orjson.loads(value)`)
+**Files**: `backends/yq.py`, `formats/base.py`, `schemas/`, `services/`, `tools/convert.py`, `lmql_constraints.py`, `yaml_optimizer.py`
 
 ---
 
@@ -46,7 +46,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - Provides fine-grained control over YAML output
 - **Note**: This is the ONLY YAML library used in the codebase
 
-**Files**: `yaml_optimizer.py`
+**Files**: `yaml_optimizer.py`, `formats/base.py`, `schemas/loading.py`
 
 **Why not PyYAML?**:
 
@@ -66,7 +66,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - **Critical Feature**: Preserves comments, formatting, and key order
 - Consistent with our philosophy of maintaining file fidelity (like `ruamel.yaml`)
 
-**Files**: `toml_utils.py`
+**Files**: `toml_utils.py`, `formats/base.py`, `schemas/loading.py`
 
 **Why tomlkit?**:
 
@@ -86,7 +86,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - Downloading schema catalogs
 - Async requests for better performance when validating multiple files
 
-**Files**: `schemas.py` (SchemaManager class)
+**Files**: `schemas/manager.py`, `services/schema_validation.py`, `backends/binary_manager.py`
 
 ---
 
@@ -100,7 +100,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - `constraint_list` tool - Listing available steering constraints
 - Uses regex derivative technology to provide remaining patterns for continuous generation.
 
-**Files**: `server.py`
+**Files**: `lmql_constraints.py`
 
 ---
 
@@ -110,11 +110,11 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Modeling structured data in `schemas.py` and `server.py`
+- Modeling structured data in `schemas/`
 - Automatic conversion from JSON dictionaries to Python `@dataclass` instances
 - Used for `SchemaConfig`, `SchemaCatalog`, and `IDESchemaIndex`.
 
-**Files**: `schemas.py`, `server.py`
+**Files**: `schemas/`
 
 ---
 
@@ -128,7 +128,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - **Enforced validation on write** in `data` tool
 - Integrated with `referencing` to manage schema registries and avoid legacy auto-fetches.
 
-**Files**: `server.py`, `schemas.py`
+**Files**: `services/schema_validation.py`
 
 ---
 
@@ -142,23 +142,23 @@ This document describes each dependency and its specific usage within the MCP JS
 
 - Primary engine for `data_query` and `data_convert`
 - Handles complex path expressions and format translations
-- JIT asset: Auto-downloaded and managed via `yq_wrapper.py`.
+- JIT asset: Auto-downloaded and managed by `backends/binary_manager.py`.
 
 ---
 
 ## Summary
 
-| Dependency           | Purpose                        | Status             |
-| -------------------- | ------------------------------ | ------------------ |
-| `fastmcp`            | MCP server framework           | ❌ Core            |
-| `orjson`             | Fast JSON parsing              | ❌ Core            |
-| `ruamel.yaml`        | YAML anchor optimization       | ❌ Core            |
-| `tomlkit`            | Style-preserving TOML          | ❌ Core            |
-| `lmql`               | Guided generation              | ❌ Core            |
-| `json-strong-typing` | Type safety & dataclasses      | ❌ Core            |
-| `jsonschema`         | Schema validation              | ❌ Core            |
-| `referencing`        | Schema registry management     | ❌ Core (internal) |
-| `yq` (binary)        | Data manipulation & conversion | ❌ Core            |
+| Dependency           | Purpose                        | Status          |
+| -------------------- | ------------------------------ | --------------- |
+| `fastmcp`            | MCP server framework           | Core            |
+| `orjson`             | Fast JSON parsing              | Core            |
+| `ruamel.yaml`        | YAML anchor optimization       | Core            |
+| `tomlkit`            | Style-preserving TOML          | Core            |
+| `lmql`               | Guided generation              | Core            |
+| `json-strong-typing` | Type safety & dataclasses      | Core            |
+| `jsonschema`         | Schema validation              | Core            |
+| `referencing`        | Schema registry management     | Core (internal) |
+| `yq` (binary)        | Data manipulation & conversion | Core            |
 
 ---
 

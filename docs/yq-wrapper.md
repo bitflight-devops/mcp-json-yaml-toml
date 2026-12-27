@@ -1,13 +1,13 @@
-# YQ Wrapper Usage Guide
+# yq Backend Usage Guide
 
 ## Overview
 
-The `yq_wrapper` module provides a Python interface to the yq binary for querying and manipulating YAML, JSON, TOML, and other configuration formats. It uses a pinned, tested version of yq by default (configurable via environment variable) and automatically downloads the binary on first use.
+The `backends` package provides a Python interface to the yq binary for querying and manipulating YAML, JSON, TOML, and other configuration formats. It uses a pinned, tested version of yq by default (configurable via environment variable) and automatically downloads the binary on first use.
 
 ## Features
 
 - **Cross-platform support**: Automatic binary selection for Linux (amd64), macOS (amd64, arm64), Windows (amd64)
-- **Type-safe**: Full type hints with mypy --strict compliance
+- **Type-safe**: Full type hints checked with ty
 - **Error handling**: Structured exceptions with AI-friendly error messages
 - **Format conversion**: Seamless conversion between JSON, YAML, TOML, XML, CSV, TSV, and properties files
 - **Pydantic models**: Structured result objects with automatic JSON parsing
@@ -16,7 +16,7 @@ The `yq_wrapper` module provides a Python interface to the yq binary for queryin
 
 The yq wrapper includes intelligent binary management:
 
-- **Pinned version**: Uses a tested, pinned yq version by default (currently v4.52.2)
+- **Pinned version**: Uses a tested, pinned yq version by default (`DEFAULT_YQ_VERSION` in `backends/binary_manager.py`)
 - **Bundled checksums**: SHA256 checksums for the pinned version are bundled—no network request needed for verification
 - **User override**: Set `YQ_VERSION` environment variable to use a different version (requires network for checksums)
 - **Auto-download**: Automatically downloads the binary from GitHub CDN on first use
@@ -30,7 +30,8 @@ The wrapper will automatically handle binary discovery, downloading, and verific
 ## Quick Start
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import execute_yq, get_yq_binary_path
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 # Simple YAML to JSON conversion
 yaml_data = """
@@ -68,7 +69,7 @@ Get the path to the platform-specific yq binary.
 **Example:**
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import get_yq_binary_path
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 
 binary_path = get_yq_binary_path()
 print(f"Using yq at: {binary_path}")
@@ -109,7 +110,7 @@ Validate that the yq binary exists and is executable.
 **Example:**
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import validate_yq_binary
+from mcp_json_yaml_toml.backends.binary_manager import validate_yq_binary
 
 is_valid, message = validate_yq_binary()
 if is_valid:
@@ -155,7 +156,7 @@ Raised when yq execution fails.
 ### Example 1: Query JSON Data
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 json_data = '''
 {
@@ -182,7 +183,7 @@ print(result.stdout)
 
 ```python
 from pathlib import Path
-from mcp_json_yaml_toml.yq_wrapper import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 # Assuming you have a pyproject.toml file
 result = execute_yq(
@@ -199,7 +200,7 @@ print(result.stdout)
 
 ```python
 from pathlib import Path
-from mcp_json_yaml_toml.yq_wrapper import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 config_file = Path("config.yaml")
 
@@ -218,7 +219,7 @@ print(f"Updated {config_file}")
 ### Example 4: Create New YAML from Scratch
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 # Create new YAML structure using null input
 result = execute_yq(
@@ -243,7 +244,8 @@ print(result.stdout)
 ### Example 5: Error Handling
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import execute_yq, YQExecutionError
+from mcp_json_yaml_toml.backends.base import YQExecutionError
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 try:
     result = execute_yq(
@@ -261,7 +263,7 @@ except YQExecutionError as e:
 ### Example 6: Complex Filtering
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 yaml_data = """
 services:
@@ -307,12 +309,12 @@ The wrapper supports all formats that the current yq version supports:
 
 The wrapper automatically detects your platform and uses the appropriate binary:
 
-| Platform | Architecture | Binary Name (example)        |
-| -------- | ------------ | ---------------------------- |
-| Linux    | x86_64/amd64 | yq-linux-amd64-v4.52.2       |
-| macOS    | x86_64/amd64 | yq-darwin-amd64-v4.52.2      |
-| macOS    | arm64        | yq-darwin-arm64-v4.52.2      |
-| Windows  | x86_64/amd64 | yq-windows-amd64-v4.52.2.exe |
+| Platform | Architecture | Binary Name (example)            |
+| -------- | ------------ | -------------------------------- |
+| Linux    | x86_64/amd64 | `yq-linux-amd64-<version>`       |
+| macOS    | x86_64/amd64 | `yq-darwin-amd64-<version>`      |
+| macOS    | arm64        | `yq-darwin-arm64-<version>`      |
+| Windows  | x86_64/amd64 | `yq-windows-amd64-<version>.exe` |
 
 ## Binary Management
 
@@ -322,7 +324,7 @@ The wrapper automatically manages yq binaries with these features:
 
 **Version Selection:**
 
-- Uses a pinned, tested version by default (e.g., `v4.52.2`)
+- Uses a pinned, tested version by default
 - Override with `YQ_VERSION` environment variable (e.g., `YQ_VERSION=v4.50.0`)
 - Zero GitHub API calls—checksums are bundled, only CDN download needed
 
@@ -345,7 +347,7 @@ found, it's skipped and auto-download proceeds.
 
 **Version-Aware Caching:**
 
-Binary filenames include the version (e.g., `yq-linux-amd64-v4.52.2`), which means:
+Binary filenames include the version (e.g., `yq-linux-amd64-<version>`), which means:
 
 - Updating the pinned version automatically triggers a new download
 - Old versions are automatically cleaned up after successful download
@@ -369,16 +371,16 @@ For the default pinned version, only one network request is made (the binary dow
 **Check current configuration:**
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import get_yq_version, get_yq_binary_path
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_version, get_yq_binary_path
 
 # Get the version that will be downloaded
 print(f"Configured version: {get_yq_version()}")
-# Output: v4.52.2
+# Output: <version>
 
 # Get the binary path
 binary_path = get_yq_binary_path()
 print(f"yq binary: {binary_path}")
-# Output: /home/user/.local/bin/yq-linux-amd64-v4.52.2
+# Output: /home/user/.local/bin/yq-linux-amd64-<version>
 ```
 
 **Override the version:**
@@ -447,7 +449,7 @@ If auto-download fails, you can manually:
 **Check your setup:**
 
 ```python
-from mcp_json_yaml_toml.yq_wrapper import validate_yq_binary
+from mcp_json_yaml_toml.backends.binary_manager import validate_yq_binary
 
 is_valid, message = validate_yq_binary()
 print(f"Valid: {is_valid}")

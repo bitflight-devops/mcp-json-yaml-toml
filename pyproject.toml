@@ -28,7 +28,7 @@ keywords = [
 requires-python = ">=3.11,<3.15"
 dependencies = [
     "deepdiff>=8.6.1",
-    "fastmcp<4",
+    "fastmcp>=4.2.11,<5",
     "httpx>=0.28.1",
     "json-strong-typing>=0.4.3",
     "jsonschema>=4.26.0",
@@ -69,7 +69,7 @@ dev = [
     "pytest-mock>=3.14.0",
     "pytest-xdist>=3.8.0",
     "pytest>=9.0.2",
-    "ruff==0.15.3",
+    "ruff==0.17.8",
     "tiktoken>=0.12.0",
     "toml-sort>=0.24.3",
     "ty>=0.0.75",
@@ -125,6 +125,7 @@ unsafe-fixes = true
 
 [tool.ruff.format]
 docstring-code-format = true
+exclude = ["*.md"] # Prettier formats Markdown
 line-ending = "lf"
 preview = true
 quote-style = "double"
@@ -148,8 +149,8 @@ extend-select = [
     "FAST", # see: https://docs.astral.sh/ruff/rules/#fastapi-fast
     "FLY", # see: https://docs.astral.sh/ruff/rules/#flynt-fly
     "FURB", # see: https://docs.astral.sh/ruff/rules/#refurb-furb
-    "G201", # see: https://docs.astral.sh/ruff/rules/logging-exc-info/
-    "G202", # see: https://docs.astral.sh/ruff/rules/logging-redundant-exc-info/
+    "logging-error-with-exc-info", # see: https://docs.astral.sh/ruff/rules/logging-exc-info/
+    "logging-redundant-exc-info", # see: https://docs.astral.sh/ruff/rules/logging-redundant-exc-info/
     "I", # see: https://docs.astral.sh/ruff/rules/#isort-i
     "N", # see: https://docs.astral.sh/ruff/rules/#flake8-quotes-n
     "PERF", # see: https://docs.astral.sh/ruff/rules/#perflint-perf
@@ -176,27 +177,27 @@ extend-select = [
     "YTT", # see: https://docs.astral.sh/ruff/rules/#flake8-2020-ytt
 ]
 ignore = [
-    "ANN401", # Any type is how we handle JSON/YAML data structures
-    "DOC201", # return not documented in docstring
-    "DOC501", # Raised exception {id} missing from docstring
-    "DOC502", # Raised exception is not explicitly raised
-    "E501", # Line too long ({width} > {limit})
-    "EXE003", # Shebang should contain python, pytest, or uv run (doesn't handle global arguments)
-    "N815", #
-    "PLR0913", # Too many arguments - acceptable for internal APIs
-    "PLR0917", # Too many positional arguments - acceptable for internal APIs (preview rule)
-    "PLR6301", # Method could be function - acceptable for API design
-    "S404", # subprocess possibly insecure - still need to use subprocess though
-    "S603", # subprocess without shell=True
-    "S606", # os.exec* without shell - intentional for privilege elevation (safer than with shell)
-    "T201", # print() statements are intentional for CI output visibility
-    "TC001",
-    "TC002",
-    "TC003",
-    "TRY003", # Long error messages are fine
+    "any-type", # Any type is how we handle JSON/YAML data structures
+    "missing-docstring-returns-section", # return not documented in docstring
+    "undocumented-raised-exception", # Raised exception {id} missing from docstring
+    "extraneous-docstring-exception", # Raised exception is not explicitly raised
+    "line-too-long", # Line too long ({width} > {limit})
+    "shebang-missing-python", # Shebang should contain python, pytest, or uv run (doesn't handle global arguments)
+    "mixed-case-variable-in-class-scope", #
+    "too-many-parameters", # Too many arguments - acceptable for internal APIs
+    "too-many-positional-parameters", # Too many positional arguments - acceptable for internal APIs (preview rule)
+    "unused-self", # Method could be function - acceptable for API design
+    "suspicious-subprocess-import", # subprocess possibly insecure - still need to use subprocess though
+    "subprocess-without-shell-equals-true", # subprocess without shell=True
+    "start-process-with-no-shell", # os.exec* without shell - intentional for privilege elevation (safer than with shell)
+    "print", # print() statements are intentional for CI output visibility
+    "typing-only-first-party-import",
+    "typing-only-third-party-import",
+    "typing-only-standard-library-import",
+    "raise-exception-with-message", # Long error messages are fine
 ]
 preview = true
-unfixable = ["F401"]
+unfixable = ["unused-import"]
 
 [tool.ruff.lint.flake8-quotes]
 docstring-quotes = "double"
@@ -213,26 +214,26 @@ max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
 "**/scripts/**" = [
-    "T201", # print() statements are intentional for CI output visibility
+    "print", # print() statements are intentional for CI output visibility
 ]
 "**/tests/**" = [
     "ANN", # Type annotations optional for test fixtures/methods
     "BLE", # Catching exceptions for test verification is acceptable
     "D", # Docstring requirements relaxed for tests
     "DOC", # Docstring content requirements relaxed
-    "E501", # Line length relaxed for test data
+    "line-too-long", # Line length relaxed for test data
     "EXE", # Shebang executable check skipped for PEP723 test files
     "N", # camelCase in test names acceptable when testing API fields
     "PLC", # Local imports acceptable in test helpers
     "PLR", # Testing private methods is valid test pattern
-    "PT011", # pytest.raises match patterns optional in tests
-    "PYI036", # Test __exit__ signatures can be flexible
+    "pytest-raises-too-broad", # pytest.raises match patterns optional in tests
+    "bad-exit-annotation", # Test __exit__ signatures can be flexible
     "S", # Security checks not needed in tests
     "SLF", # Private name imports acceptable for testing internals
     "T", # print() statements are intentional for CI output visibility
 ]
 "packages/**/schemas/*.py" = [
-    "PLC2701", # Intra-package private imports are expected across sub-modules
+    "import-private-name", # Intra-package private imports are expected across sub-modules
 ]
 "packages/**/version.py" = ["ANN", "PLC"]
 "typings/**" = ["A", "ANN", "N"]

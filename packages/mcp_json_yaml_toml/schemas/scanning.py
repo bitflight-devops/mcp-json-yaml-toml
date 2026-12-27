@@ -94,18 +94,14 @@ def _get_ide_schema_locations() -> list[Path]:
     if config_path.exists():
         try:
             config = orjson.loads(config_path.read_bytes())
-            # Add custom dirs
-            for dir_str in config.get("custom_cache_dirs", []):
-                dir_path = Path(dir_str)
-                if dir_path.exists() and dir_path.is_dir():
-                    locations.append(dir_path)
-            # Add discovered dirs
-            for dir_str in config.get("discovered_dirs", []):
-                dir_path = Path(dir_str)
-                if dir_path.exists() and dir_path.is_dir():
-                    locations.append(dir_path)
         except orjson.JSONDecodeError:
-            pass
+            config = {}
+        for key in ("custom_cache_dirs", "discovered_dirs"):
+            locations.extend(
+                dir_path
+                for dir_path in map(Path, config.get(key, []))
+                if dir_path.is_dir()
+            )
 
     # 2. Check environment variable for custom locations
     # Use os.pathsep for cross-platform compatibility (: on Unix, ; on Windows)

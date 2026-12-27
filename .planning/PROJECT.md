@@ -78,20 +78,20 @@ The project is mature and production-deployed. Three milestones:
 
 ## Key Decisions
 
-| Decision                        | Rationale                                                                                    | Outcome    |
-| ------------------------------- | -------------------------------------------------------------------------------------------- | ---------- |
-| Research before building        | Domain is evolving (FastMCP 3, dasel ecosystem) — need current information before committing | ✓ Good     |
-| Keep existing tool names        | Production clients depend on current API surface                                             | ✓ Good     |
-| Stay on yq                      | dasel destroys comments and anchors, eliminating it as backend alternative                   | ✓ Good     |
-| Layered architecture            | Extract backends, formats, models, services, tools from monolithic server.py                 | ✓ Good     |
-| FastMCP 3.x migration           | Upgrade after architecture refactoring to minimize migration surface                         | ✓ Good     |
-| Skip research for v1.1          | Internal quality work — code review reports already document all patterns and locations      | ✓ Good     |
-| Selective DRY extraction        | Directory paths and output paths kept inline; only input file paths use resolve_file_path()  | ✓ Good     |
-| Facade pattern for splits       | data_operations.py and schemas/ use re-export facades for backward compat                    | ✓ Good     |
-| stdlib logging over loguru      | Matches existing architecture for binary_manager.py, no new dependency                       | ⚠️ Revisit |
-| Handler dependency injection    | Tool handlers accept schema_manager as parameter for testability                             | ✓ Good     |
-| Callable cast for FastMCP tests | FunctionTool not callable in FastMCP 3.x — cast("Callable[..., Any]") pattern                | ✓ Good     |
-| Public API tests                | Route through public API (e.g., \_build_ide_schema_index) instead of testing private methods | ✓ Good     |
+| Decision                        | Rationale                                                                                         | Outcome    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- | ---------- |
+| Research before building        | Domain is evolving (FastMCP 3, dasel ecosystem) — need current information before committing      | ✓ Good     |
+| Keep existing tool names        | Production clients depend on current API surface                                                  | ✓ Good     |
+| Stay on yq                      | dasel destroys comments and anchors, eliminating it as backend alternative                        | ✓ Good     |
+| Layered architecture            | Extract backends, formats, models, services, tools from monolithic server.py                      | ✓ Good     |
+| FastMCP 3.x migration           | Upgrade after architecture refactoring to minimize migration surface                              | ✓ Good     |
+| Skip research for v1.1          | Internal quality work — code review reports already document all patterns and locations           | ✓ Good     |
+| Selective DRY extraction        | Directory paths and output paths kept inline; only input file paths use resolve_file_path()       | ✓ Good     |
+| Facade pattern for splits       | data_operations.py and schemas/ use re-export facades. Removed: internal code kept importing them | ✗ Reversed |
+| stdlib logging over loguru      | Matches existing architecture for binary_manager.py, no new dependency                            | ⚠️ Revisit |
+| Handler dependency injection    | Tool handlers accept schema_manager as parameter for testability                                  | ✓ Good     |
+| Callable cast for FastMCP tests | Tools are plain functions, so call them directly. The cast hid type errors                        | ✗ Reversed |
+| Public API tests                | Route through public API (e.g., \_build_ide_schema_index) instead of testing private methods      | ✓ Good     |
 
 ---
 

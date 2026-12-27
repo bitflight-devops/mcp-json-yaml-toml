@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -18,11 +19,10 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.server import mcp
-from mcp_json_yaml_toml.services.data_operations import _build_query_response
+from mcp_json_yaml_toml.services.query_operations import _build_query_response
 
 
-@mcp.tool(
+@tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": True,
@@ -73,10 +73,6 @@ def data_query(
         path, input_format, document_index
     )
 
-    # Track whether output format was explicitly provided
-    output_format_explicit = output_format is not None
-
-    # Use input format as output if not specified
     # Use input format as output if not specified
     output_format_value: FormatType = (
         input_format if output_format is None else validate_format(output_format)
@@ -94,7 +90,7 @@ def data_query(
 
     except YQExecutionError as e:
         if should_fallback_toml_to_json(
-            e, output_format_explicit, output_format_value, input_format
+            e, output_format_explicit=output_format is not None
         ):
             result = execute_yq(
                 final_expression,

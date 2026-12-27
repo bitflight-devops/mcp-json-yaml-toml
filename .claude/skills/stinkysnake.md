@@ -22,7 +22,7 @@ $ARGUMENTS
 │  Phase 1: STATIC ANALYSIS                                                   │
 │  ├── Run formatters (ruff format)                                           │
 │  ├── Run linters (ruff check --fix)                                         │
-│  ├── Run type checkers (mypy, pyright)                                      │
+│  ├── Run type checkers (ty)                                                 │
 │  └── Auto-fix all resolvable issues                                         │
 │           │                                                                 │
 │           ▼                                                                 │
@@ -122,11 +122,7 @@ uv run ruff check --fix --unsafe-fixes $ARGUMENTS
 ### Step 1.3: Run Type Checkers
 
 ```bash
-# Run mypy
-uv run mypy $ARGUMENTS
-
-# Run pyright if configured
-uv run pyright $ARGUMENTS
+uv run ty check $ARGUMENTS
 ```
 
 ### Step 1.4: Document Remaining Issues
@@ -192,8 +188,8 @@ Search for explicit and implicit `Any` usage:
 # Find explicit Any imports and usage
 uv run rg "from typing import.*Any|: Any|-> Any" $ARGUMENTS
 
-# Run mypy with strict mode to find implicit Any
-uv run mypy --strict $ARGUMENTS 2>&1 | grep -E "has type.*Any|Implicit.*Any"
+# Find missing annotations, which are implicit Any
+uv run ruff check --select ANN $ARGUMENTS
 ```
 
 **Create inventory**:
@@ -425,7 +421,7 @@ REVIEW CRITERIA:
    - Are simpler solutions available?
 
 2. **Online Verification**
-   - Verify type patterns against mypy/pyright docs
+   - Verify type patterns against the ty and typing docs
    - Check library recommendations against current best practices
    - Confirm version compatibility claims
 
@@ -737,7 +733,7 @@ This skill:
 ```bash
 # Final verification
 uv run pytest tests/ -v
-uv run mypy $ARGUMENTS --strict
+uv run ty check $ARGUMENTS
 uv run ruff check $ARGUMENTS
 ```
 

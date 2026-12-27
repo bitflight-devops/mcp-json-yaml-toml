@@ -131,11 +131,12 @@ This server provides native support for **LMQL (Language Model Query Language)**
 | `data_schema`         | Manage schemas and validate files              |
 | `data_convert`        | Convert between JSON, YAML, and TOML           |
 | `data_merge`          | Deep merge structured data files               |
+| `data_diff`           | Compare two structured data files              |
 | `constraint_validate` | Validate inputs against LMQL constraints       |
 | `constraint_list`     | List available generation constraints          |
 
 > [!NOTE]
-> Conversion **TO TOML** is not supported due to yq's internal encoder limitations for complex structures.
+> TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location.
 
 ---
 
@@ -150,41 +151,6 @@ uv sync
 ```
 
 ### Testing
-
-ash
-
-# Run all tests (coverage included)
-
-uv run pytest
-
-````
-
-### Code Quality
-
-The project uses `prek` (a Rust-based pre-commit tool) for unified linting and formatting. AI Agents MUST use the scoped verification command:
-
-```bash
-# Recommended: Verify only touched files
-uv run prek run --files <file edited>
-````
-
-> [!IMPORTANT]
-> Avoid `--all-files` during feature development to keep PR diffs clean and preserve git history.
-
----
-
-## Project Structure
-
-```text
-mcp-json-yaml-toml/
-├── packages/mcp_json_yaml_toml/  # Core logic
-│   ├── server.py                 # MCP implementation
-│   ├── yq_wrapper.py             # Binary management
-│   ├── schemas.py                # Schema validation
-├── .github/                      # CI/CD and assets
-├── docs/                         # Documentation
-└── pyproject.toml                # Project config
-```
 
 ```bash
 # Run all tests (coverage included)
@@ -216,10 +182,12 @@ graph TD
     Repo --> Config[pyproject.toml]
 
     subgraph "Core Logic"
-        Packages --> Server[server.py<br/>MCP Server & Tools]
-        Packages --> Schemas[schemas.py<br/>Schema Validation]
+        Packages --> Server[server.py<br/>MCP Server]
+        Packages --> Schemas[schemas/<br/>Schema Discovery]
         Packages --> Constraints[lmql_constraints.py<br/>LMQL Constraints]
-        Packages --> YQ[yq_wrapper.py<br/>Binary Manager]
+        Packages --> Tools[tools/<br/>Tools, Resources & Prompts]
+        Packages --> Services[services/<br/>Operations]
+        Packages --> YQ[backends/<br/>yq Binary & Execution]
         Packages --> YAML[yaml_optimizer.py<br/>YAML Anchors]
         Packages --> TOML[toml_utils.py<br/>TOML Utils]
         Packages --> Conf[config.py<br/>Config Manager]

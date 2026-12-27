@@ -1,7 +1,6 @@
 """GET dispatch and handler logic for data operations.
 
 Handles read-only data flow: file -> yq query -> format -> paginate -> response.
-Extracted from data_operations.py (ARCH-06).
 """
 
 from __future__ import annotations
@@ -26,11 +25,13 @@ from mcp_json_yaml_toml.models.responses import (
     SchemaResponse,
     ServerInfoResponse,
 )
+from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.services.pagination import (
     PAGE_SIZE_CHARS,
     _paginate_result,
     _summarize_structure,
 )
+from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -58,18 +59,15 @@ def _handle_meta_get() -> ServerInfoResponse:
     Returns:
         ServerInfoResponse with version, uptime_seconds, start_time_epoch.
     """
-    import mcp_json_yaml_toml  # noqa: PLC0415 — lazy to avoid circular: server -> tools/data -> data_operations -> get_operations -> server
-    from mcp_json_yaml_toml.server import _SERVER_START_TIME  # noqa: PLC0415
-
     now = datetime.datetime.now(datetime.UTC)
-    uptime = (now - _SERVER_START_TIME).total_seconds()
+    uptime = (now - SERVER_START_TIME).total_seconds()
 
     return ServerInfoResponse(
         success=True,
         file="-",
-        version=mcp_json_yaml_toml.__version__,
+        version=__version__,
         uptime_seconds=round(uptime, 2),
-        start_time_epoch=round(_SERVER_START_TIME.timestamp(), 3),
+        start_time_epoch=round(SERVER_START_TIME.timestamp(), 3),
     )
 
 
@@ -148,38 +146,39 @@ def _handle_data_get_structure(
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-        if result.data is None:
-            return DataResponse(
-                success=True,
-                result=None,
-                format="json",
-                file=str(path),
-                structure_summary="Empty or invalid data",
-                schema_info=schema_info,
-            )
-
-        summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
-        summary_str = orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode()
-
-        if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
-            pagination = _paginate_result(summary_str, cursor)
-            return DataResponse(
-                success=True,
-                result=pagination["data"],
-                format="json",
-                file=str(path),
-                paginated=True,
-                nextCursor=pagination.get("nextCursor"),
-            )
-        return DataResponse(
-            success=True,
-            result=summary,
-            format="json",
-            file=str(path),
-            schema_info=schema_info,
-        )
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
+
+    if result.data is None:
+        return DataResponse(
+            success=True,
+            result=None,
+            format="json",
+            file=str(path),
+            structure_summary="Empty or invalid data",
+            schema_info=schema_info,
+        )
+
+    summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
+    summary_str = orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode()
+
+    if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
+        pagination = _paginate_result(summary_str, cursor)
+        return DataResponse(
+            success=True,
+            result=pagination["data"],
+            format="json",
+            file=str(path),
+            paginated=True,
+            nextCursor=pagination.get("nextCursor"),
+        )
+    return DataResponse(
+        success=True,
+        result=summary,
+        format="json",
+        file=str(path),
+        schema_info=schema_info,
+    )
 
 
 def _handle_data_get_value(
@@ -220,39 +219,9 @@ def _handle_data_get_value(
             input_format=input_format,
             output_format=output_fmt,
         )
-        result_str = (
-            result.stdout
-            if output_fmt != FormatType.JSON
-            else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
-        )
-
-        if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
-            hint = None
-            if isinstance(result.data, list):
-                hint = "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
-            elif isinstance(result.data, dict):
-                hint = "Result is an object. Use '.key' to select or '. | keys' to list keys."
-
-            pagination = _paginate_result(result_str, cursor, advisory_hint=hint)
-            return DataResponse(
-                success=True,
-                result=pagination["data"],
-                format=output_fmt,
-                file=str(path),
-                paginated=True,
-                nextCursor=pagination.get("nextCursor"),
-                advisory=pagination.get("advisory"),
-            )
-        return DataResponse(
-            success=True,
-            result=result_str if output_fmt != FormatType.JSON else result.data,
-            format=output_fmt,
-            file=str(path),
-            schema_info=schema_info,
-        )
     except YQExecutionError as e:
         if should_fallback_toml_to_json(
-            e, output_format_explicit, output_fmt, input_format
+            e, output_format_explicit=output_format_explicit
         ):
             return _handle_data_get_value(
                 path,
@@ -265,6 +234,39 @@ def _handle_data_get_value(
                 document_index=document_index,
             )
         raise ToolError(f"Query failed: {e}") from e
+
+    result_str = (
+        result.stdout
+        if output_fmt != FormatType.JSON
+        else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
+    )
+
+    if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
+        hint = None
+        if isinstance(result.data, list):
+            hint = "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
+        elif isinstance(result.data, dict):
+            hint = (
+                "Result is an object. Use '.key' to select or '. | keys' to list keys."
+            )
+
+        pagination = _paginate_result(result_str, cursor, advisory_hint=hint)
+        return DataResponse(
+            success=True,
+            result=pagination["data"],
+            format=output_fmt,
+            file=str(path),
+            paginated=True,
+            nextCursor=pagination.get("nextCursor"),
+            advisory=pagination.get("advisory"),
+        )
+    return DataResponse(
+        success=True,
+        result=result_str if output_fmt != FormatType.JSON else result.data,
+        format=output_fmt,
+        file=str(path),
+        schema_info=schema_info,
+    )
 
 
 def _dispatch_get_operation(

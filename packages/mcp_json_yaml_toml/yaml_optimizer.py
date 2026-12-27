@@ -12,8 +12,15 @@ from collections import defaultdict
 from io import StringIO
 from typing import Any
 
-import orjson
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.tokens import (
+    AliasToken,
+    AnchorToken,
+    DocumentStartToken,
+    ScalarToken,
+    TagToken,
+)
 
 # Configuration from environment variables
 
@@ -42,6 +49,21 @@ YAML_ANCHOR_MIN_DUPLICATES = _parse_env_int("YAML_ANCHOR_MIN_DUPLICATES", 2)
 YAML_ANCHOR_OPTIMIZATION = _parse_env_bool("YAML_ANCHOR_OPTIMIZATION", default=True)
 
 
+def _canonical_text(value: Any) -> str:
+    """Describe a value so that only equal values of equal types share a text.
+
+    JSON would not do: it writes a date like a string, and NaN like a null.
+    """
+    if isinstance(value, dict):
+        items = sorted(
+            f"{key!r}: {_canonical_text(item)}" for key, item in value.items()
+        )
+        return "{" + ", ".join(items) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_canonical_text(item) for item in value) + "]"
+    return repr(value)
+
+
 def _compute_structure_hash(value: Any) -> str | None:
     """Compute a hash for a data structure.
 
@@ -54,15 +76,7 @@ def _compute_structure_hash(value: Any) -> str | None:
     if not isinstance(value, dict | list):
         return None
 
-    # For dicts and lists, create a stable JSON representation
-    try:
-        # Sort keys for dicts to ensure consistent hashing
-        # orjson produces compact output by default (equivalent to separators=(",", ":"))
-        json_bytes = orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
-        return hashlib.sha256(json_bytes).hexdigest()
-    except (TypeError, ValueError, orjson.JSONEncodeError):
-        # Can't hash this structure (e.g., contains non-serializable objects)
-        return None
+    return hashlib.sha256(_canonical_text(value).encode()).hexdigest()
 
 
 def _get_structure_size(value: Any) -> int:
@@ -98,7 +112,7 @@ def _traverse_structure(data: Any, path: str = "") -> list[tuple[str, Any, str |
 
         # Traverse children
         for key, value in data.items():
-            child_path = f"{path}.{key}" if path else key
+            child_path = f"{path}.{key}" if path else str(key)
             nodes.extend(_traverse_structure(value, child_path))
 
     elif isinstance(data, list):
@@ -210,15 +224,12 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
     return path_to_anchor
 
 
-def _replace_duplicates_recursive(
-    obj: Any, hash_to_shared: dict[str, Any], current_path: str = ""
-) -> Any:
+def _replace_duplicates_recursive(obj: Any, hash_to_shared: dict[str, Any]) -> Any:
     """Recursively replace duplicate structures with shared objects.
 
     Args:
         obj: The object to process
         hash_to_shared: Map of structure hash to shared object
-        current_path: Current path in the structure (for debugging)
 
     Returns:
         The object with duplicates replaced by shared objects
@@ -234,19 +245,10 @@ def _replace_duplicates_recursive(
     if isinstance(obj, dict):
         result: dict[Any, Any] = {}
         for key, value in obj.items():
-            child_path = f"{current_path}.{key}" if current_path else key
-            result[key] = _replace_duplicates_recursive(
-                value, hash_to_shared, child_path
-            )
+            result[key] = _replace_duplicates_recursive(value, hash_to_shared)
         return result
     if isinstance(obj, list):
-        result_list: list[Any] = []
-        for i, item in enumerate(obj):
-            child_path = f"{current_path}[{i}]"
-            result_list.append(
-                _replace_duplicates_recursive(item, hash_to_shared, child_path)
-            )
-        return result_list
+        return [_replace_duplicates_recursive(item, hash_to_shared) for item in obj]
     return obj
 
 
@@ -347,18 +349,57 @@ def optimize_yaml(data: Any) -> str | None:
     return stream.getvalue()
 
 
-def optimize_yaml_file(data: Any) -> str | None:
-    """Main entry point for optimizing YAML data.
+def _can_rewrite(content: str) -> bool:
+    """Check whether a YAML file uses anchors and can be rewritten without loss.
 
-    This is the function that should be called from server.py.
+    Rewriting drops comments and tags, expands merge keys, and handles one
+    document, so a file with any of these or several documents is left alone.
+    """
+    uses_anchors = False
+    position = 0
+    outside_scalars: list[str] = []
+    for token in YAML(typ="safe", pure=True).scan(content):
+        if isinstance(token, DocumentStartToken) and token.start_mark.index > 0:
+            return False
+        if isinstance(token, TagToken):
+            return False
+        if isinstance(token, AnchorToken | AliasToken):
+            uses_anchors = True
+        elif isinstance(token, ScalarToken):
+            if token.plain and token.value == "<<":
+                return False
+            outside_scalars.append(content[position : token.start_mark.index])
+            position = token.end_mark.index
+    outside_scalars.append(content[position:])
+    return uses_anchors and not any("#" in text for text in outside_scalars)
+
+
+def optimize_yaml_file(content: str) -> str | None:
+    """Optimize the content of a YAML file that already uses anchors.
 
     Args:
-        data: Parsed YAML data structure
+        content: YAML file content
 
     Returns:
-        Optimized YAML string, or None if no optimization was performed
+        Optimized YAML string, or None if the file should stay as it is
     """
-    return optimize_yaml(data)
+    if not YAML_ANCHOR_OPTIMIZATION:
+        return None
+    try:
+        if not _can_rewrite(content):
+            return None
+        data = YAML(typ="safe", pure=True).load(content)
+        duplicates = find_duplicates(data)
+    except (YAMLError, RecursionError):
+        # yq accepts duplicate keys and an anchor inside itself; this does not
+        return None
+    # An alias loads as the very object its anchor holds
+    has_unshared_duplicates = any(
+        value is not occurrences[0][1]
+        for occurrences in duplicates.values()
+        for _, value in occurrences
+    )
+    return optimize_yaml(data) if has_unshared_duplicates else None
 
 
 def get_optimization_stats(data: Any) -> dict[str, Any]:
