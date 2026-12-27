@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 import tomlkit
+from tomlkit.items import AoT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,43 +83,6 @@ def _get_child(container: Any, part: str | int, key_path: str) -> Any:
     return container[part]
 
 
-def key_text(key: Any) -> str:
-    """Return a YAML mapping key as text, spelled as in JSON output."""
-    if key is None or isinstance(key, bool):
-        return orjson.dumps(key).decode()
-    return str(key)
-
-
-def _toml_key(key: Any, path: str) -> str:
-    """Return a mapping key as TOML text.
-
-    Raises:
-        TypeError: If the key is a list.
-    """
-    if isinstance(key, tuple):
-        raise TypeError(f"TOML cannot use a list as a key (at '{path or '.'}')")
-    return key_text(key)
-
-
-def _to_toml_table(mapping: Mapping[Any, Any], path: str) -> dict[str, Any]:
-    """Convert a mapping whose keys may not be strings.
-
-    Raises:
-        TypeError: If a key is a list.
-        ValueError: If a value cannot be stored, or two keys become equal.
-    """
-    table: dict[str, Any] = {}
-    for original_key, item in mapping.items():
-        key = _toml_key(original_key, path)
-        item_path = f"{path}.{key}" if path else key
-        if key in table:
-            raise ValueError(
-                f"TOML keys are strings, so two keys would both be '{item_path}'"
-            )
-        table[key] = to_toml_value(item, item_path)
-    return table
-
-
 def to_toml_value(value: Any, path: str = "") -> Any:
     """Convert parsed data to values that TOML can represent.
 
@@ -133,7 +97,12 @@ def to_toml_value(value: Any, path: str = "") -> Any:
     if value is None:
         raise ValueError(f"TOML cannot store null (at '{path or '.'}')")
     if isinstance(value, Mapping):
-        return _to_toml_table(value, path)
+        if any(isinstance(key, tuple) for key in value):
+            raise TypeError(f"TOML cannot use a list as a key (at '{path or '.'}')")
+        return {
+            key: to_toml_value(item, f"{path}.{key}" if path else key)
+            for key, item in value.items()
+        }
     if isinstance(value, list | tuple):
         return [to_toml_value(item, f"{path}[{i}]") for i, item in enumerate(value)]
     if isinstance(value, int) and not _MIN_INTEGER <= value <= _MAX_INTEGER:
@@ -148,7 +117,31 @@ def dump_toml(data: Mapping[Any, Any]) -> str:
         TypeError: If a mapping key is a list.
         ValueError: If the data contains a value TOML cannot store.
     """
-    return tomlkit.dumps(to_toml_value(data))
+    return _serialize(to_toml_value(data))
+
+
+def _serialize(data: Mapping[str, Any]) -> str:
+    """Write TOML text, and check that a file can hold it before one is opened.
+
+    Raises:
+        ValueError: If a string has half of a surrogate pair.
+    """
+    content = tomlkit.dumps(data)
+    content.encode("utf-8")
+    return content
+
+
+def _replace_item(items: list[Any], index: int, value: Any, key_path: str) -> list[Any]:
+    """Return a list with one item replaced, or added one past the end.
+
+    Raises:
+        KeyError: If the index is out of range.
+    """
+    if index == len(items):
+        return [*items, value]
+    _get_child(items, index, key_path)
+    items[index] = value
+    return items
 
 
 def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
@@ -172,6 +165,7 @@ def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
     data = tomlkit.parse(file_path.read_text(encoding="utf-8"))
     *parents, last = parse_key_path(key_path)
     new_value = to_toml_value(value, key_path)
+    owner: Any = None
     current: Any = data
     for part in parents:
         if (
@@ -180,17 +174,23 @@ def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
             and part not in current
         ):
             current[part] = {}
+        owner = current
         current = _get_child(current, part, key_path)
 
     if isinstance(last, int):
+        if isinstance(current, AoT) and not isinstance(new_value, dict):
+            # [[name]] syntax holds only tables, so a mixed array is written inline
+            current = current.unwrap()
+            owner[parents[-1]] = _replace_item(current, last, new_value, key_path)
+            return _serialize(data)
         if isinstance(current, MutableSequence) and last == len(current):
             current.append(new_value)
-            return tomlkit.dumps(data)
+            return _serialize(data)
         _get_child(current, last, key_path)
     elif not isinstance(current, MutableMapping):
         raise TypeError(f"Cannot set key '{last}' on a non-table value")
     current[last] = new_value
-    return tomlkit.dumps(data)
+    return _serialize(data)
 
 
 def delete_toml_key(file_path: Path, key_path: str) -> str:
@@ -215,4 +215,4 @@ def delete_toml_key(file_path: Path, key_path: str) -> str:
         current = _get_child(current, part, key_path)
     _get_child(current, last, key_path)
     del current[last]
-    return tomlkit.dumps(data)
+    return _serialize(data)

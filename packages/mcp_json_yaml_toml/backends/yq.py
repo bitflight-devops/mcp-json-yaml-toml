@@ -26,7 +26,11 @@ from mcp_json_yaml_toml.backends.base import (
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.telemetry import get_tracer
 from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import (
+    dump_yaml,
+    load_yaml_documents,
+    reject_recursion,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -139,11 +143,14 @@ def _decode_json_values(text: str) -> list[Any]:
     """
     decoder = json.JSONDecoder()
     values: list[Any] = []
-    remaining = text.strip()
-    while remaining:
-        value, end = decoder.raw_decode(remaining)
+    text = text.rstrip()
+    position = 0
+    while position < len(text):
+        if text[position].isspace():
+            position += 1
+            continue
+        value, position = decoder.raw_decode(text, position)
         values.append(value)
-        remaining = remaining[end:].lstrip()
     return values
 
 
@@ -246,7 +253,9 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
         if input_format == FormatType.TOML:
             return [tomllib.loads(text)]
         if input_format == FormatType.YAML:
-            return load_yaml_documents(text)
+            documents = load_yaml_documents(text)
+            reject_recursion(documents)
+            return documents
         return _decode_json_values(text)
     except (ValueError, YAMLError) as e:
         raise YQExecutionError(
@@ -282,7 +291,7 @@ def _evaluate(
         input_file=input_file,
         input_format=input_format,
         output_format=FormatType.YAML if through_yaml else FormatType.JSON,
-        options=("-0",),
+        options=("-0", "--unwrapScalar=false"),
     )
     documents = result.stdout.split("\0")[:-1]
     if not through_yaml:

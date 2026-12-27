@@ -11,15 +11,41 @@ from io import StringIO
 from typing import Any
 
 from ruamel.yaml import YAML
-from ruamel.yaml.constructor import SafeConstructor
-from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
+from ruamel.yaml.constructor import BaseConstructor, SafeConstructor
+from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruamel.yaml.representer import SafeRepresenter
 
 _LOCAL_TIME_TAG = "!toml-local-time"
+_TEXT_TAG = "tag:yaml.org,2002:str"
 
 
 class _TagTolerantConstructor(SafeConstructor):
-    """Constructor that reads a value with an unknown tag as if it had no tag."""
+    """Constructor that reads YAML as the data JSON output would hold.
+
+    A value with an unknown tag is read as if it had no tag. A key is the text in
+    the file, because Python would treat the YAML keys ``1`` and ``true`` as equal.
+    """
+
+    def construct_mapping(self, node: MappingNode, deep: bool = False) -> Any:
+        """Construct a mapping whose scalar keys are text."""
+        self.flatten_mapping(node)
+        node.value = _with_text_keys(node.value)
+        if node.merge is not None:
+            node.merge = _with_text_keys(node.merge)
+        return BaseConstructor.construct_mapping(self, node, deep=deep)
+
+
+def _with_text_keys(items: list[tuple[Node, Node]]) -> list[tuple[Node, Node]]:
+    """Return a mapping's items with each scalar key marked as text."""
+    return [
+        (
+            ScalarNode(_TEXT_TAG, key.value, key.start_mark, key.end_mark)
+            if isinstance(key, ScalarNode)
+            else key,
+            value,
+        )
+        for key, value in items
+    ]
 
 
 def _construct_untagged(constructor: SafeConstructor, node: Any) -> Any:
@@ -37,7 +63,9 @@ def _construct_untagged(constructor: SafeConstructor, node: Any) -> Any:
 
 
 _TagTolerantConstructor.add_constructor(None, _construct_untagged)
-_TagTolerantConstructor.add_constructor("tag:yaml.org,2002:binary", _construct_untagged)
+_TagTolerantConstructor.add_constructor(
+    "tag:yaml.org,2002:binary", lambda _constructor, node: node.value
+)
 _TagTolerantConstructor.add_constructor(
     _LOCAL_TIME_TAG, lambda _constructor, node: datetime.time.fromisoformat(node.value)
 )
@@ -67,7 +95,7 @@ def _represent_text(representer: SafeRepresenter, value: str) -> ScalarNode:
     )
     starts_with_text = bool(value[:1].strip())
     style = "|" if fits_block and starts_with_text else None
-    return representer.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+    return representer.represent_scalar(_TEXT_TAG, value, style=style)
 
 
 _TypedRepresenter.add_representer(datetime.datetime, _represent_datetime)
@@ -121,4 +149,27 @@ def load_yaml_documents(text: str) -> list[Any]:
     return list(yaml.load_all(text))
 
 
-__all__ = ["dump_yaml", "load_yaml_documents"]
+def reject_recursion(value: Any) -> None:
+    """Check that no value contains itself, which YAML aliases allow.
+
+    Raises:
+        ValueError: If a value contains itself.
+    """
+    finished: set[int] = set()
+
+    def visit(item: Any, ancestors: frozenset[int], path: str) -> None:
+        if not isinstance(item, dict | list) or id(item) in finished:
+            return
+        if id(item) in ancestors:
+            raise ValueError(
+                f"The alias at '{path}' refers to a value that contains it"
+            )
+        children = item.items() if isinstance(item, dict) else enumerate(item)
+        for key, child in children:
+            visit(child, ancestors | {id(item)}, f"{path}.{key}" if path else str(key))
+        finished.add(id(item))
+
+    visit(value, frozenset(), "")
+
+
+__all__ = ["dump_yaml", "load_yaml_documents", "reject_recursion"]

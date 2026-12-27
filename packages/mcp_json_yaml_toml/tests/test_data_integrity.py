@@ -315,7 +315,7 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
 @pytest.mark.integration
 @pytest.mark.parametrize("output_format", ["json", "toml"])
 @pytest.mark.parametrize("yaml_first", [True, False])
-@pytest.mark.parametrize("key", ["1", "true", "null", "2024-01-01"])
+@pytest.mark.parametrize("key", ["1", "true", "null", "2024-01-01T10:00:00Z"])
 def test_data_merge_when_yaml_key_is_not_a_string_then_matches_json_key(
     tmp_path: Path, key: str, yaml_first: bool, output_format: Literal["json", "toml"]
 ) -> None:
@@ -343,8 +343,16 @@ def test_data_merge_when_yaml_key_is_not_a_string_then_matches_json_key(
         ("t: |\n  if x:\n    y\n", "yaml", "t: |\n  if x:\n    y\n"),
         ("a: &x [1]\nb: *x\n", "yaml", "a:\n  - 1\nb:\n  - 1\n"),
         ("t: !!binary aGk=\n", "json", '{\n  "t": "aGk="\n}\n'),
+        ("t: !!binary 1234\n", "json", '{\n  "t": "1234"\n}\n'),
     ],
-    ids=["utc-json", "utc-yaml", "block-text", "repeated-value", "binary"],
+    ids=[
+        "utc-json",
+        "utc-yaml",
+        "block-text",
+        "repeated-value",
+        "binary",
+        "binary-digits",
+    ],
 )
 def test_data_merge_when_writing_values_then_uses_standard_form(
     tmp_path: Path, content: str, output_format: Literal["json", "yaml"], expected: str
@@ -401,3 +409,18 @@ def test_data_set_when_anchors_need_no_change_then_leaves_them(
     data(str(source), "set", key_path="new", value="1", value_type="number")
 
     assert source.read_text(encoding="utf-8") == f"{content}new: 1\n"
+
+
+@pytest.mark.integration
+def test_data_merge_when_keys_are_equal_only_in_python_then_keeps_both(
+    tmp_path: Path,
+) -> None:
+    """Python treats 1 and True as one key, but YAML does not."""
+    base = tmp_path / "base.yaml"
+    base.write_text("true: base\n", encoding="utf-8")
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text("1: overlay\n", encoding="utf-8")
+
+    result = data_merge(str(base), str(overlay), output_format="json").result
+
+    assert json.loads(str(result)) == {"true": "base", "1": "overlay"}

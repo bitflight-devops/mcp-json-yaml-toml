@@ -14,7 +14,7 @@ from mcp_json_yaml_toml.backends.yq import execute_yq, load_documents
 from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
-from mcp_json_yaml_toml.toml_utils import dump_toml, key_text
+from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import dump_yaml
 
 
@@ -52,9 +52,9 @@ def _load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
         raise ToolError(
             f"{path} has {len(documents)} documents, but this needs exactly one"
         )
-    data = documents[0] if documents else None
-    if data is None:
+    if not documents:
         return {}
+    data = documents[0]
     if not isinstance(data, dict):
         raise ToolError(f"{path} must have a mapping at the top level")
     return data
@@ -79,14 +79,9 @@ def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
 
 
 def _deep_merge(base: dict[Any, Any], overlay: dict[Any, Any]) -> dict[Any, Any]:
-    """Merge overlay into base. Nested mappings merge; other values are replaced.
-
-    Keys match by their text, because YAML's ``1`` is ``"1"`` in JSON and TOML.
-    """
+    """Merge overlay into base. Nested mappings merge; other values are replaced."""
     merged = dict(base)
-    base_keys = {key_text(key): key for key in base}
-    for overlay_key, value in overlay.items():
-        key = base_keys.get(key_text(overlay_key), overlay_key)
+    for key, value in overlay.items():
         current = merged.get(key)
         merged[key] = (
             _deep_merge(current, value)

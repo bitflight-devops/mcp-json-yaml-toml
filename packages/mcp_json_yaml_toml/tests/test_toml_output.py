@@ -93,7 +93,9 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
         ("list.json", "[1, 2]", "mapping at the top level"),
         ("scalar.json", "42", "mapping at the top level"),
         ("documents.yaml", "a: 1\n---\nb: 2\n", "2 documents"),
-        ("same_key.yaml", 'a: {1: x, "1": y}\n', r"both be 'a\.1'"),
+        ("null_document.json", "null", "mapping at the top level"),
+        ("recursive.yaml", "v: &x [*x]\n", "contains it"),
+        ("same_key.yaml", 'a: {1: x, "1": y}\n', "duplicate key"),
         ("list_key.yaml", "a:\n  ? [1, 2]\n  : x\n", r"as a key \(at 'a'\)"),
         ("large.json", '{"a": 9223372036854775808}', r"64 bits \(at 'a'\)"),
     ],
@@ -119,7 +121,8 @@ def test_data_convert_when_yaml_keys_are_not_strings_then_matches_json_output(
     """A key has the same spelling in TOML as in JSON."""
     source = tmp_path / "source.yaml"
     source.write_text(
-        "true: a\nnull: b\n1.5: c\n2: d\n2024-01-01: e\n", encoding="utf-8"
+        "true: a\nnull: b\n1.5: c\n1: d\n1e3: e\n2024-01-01T10:00:00Z: f\n",
+        encoding="utf-8",
     )
 
     as_toml = data_convert(str(source), "toml").result
@@ -231,3 +234,35 @@ def test_query_table_when_it_has_local_times_then_keeps_them(
     result = data_query(str(source), ".day", output_format=output_format).result
 
     assert result == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ["source.toml", "source.yaml"])
+@pytest.mark.parametrize("text", ["a: b", "*.py", "123", "true", "null", "# x"])
+def test_query_string_as_toml_when_it_looks_like_yaml_then_returns_text(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """A string is not parsed again as YAML."""
+    source = tmp_path / name
+    assignment = " = " if name.endswith("toml") else ": "
+    source.write_text(f'value{assignment}"{text}"\n', encoding="utf-8")
+
+    result = data_query(str(source), ".value", output_format=FormatType.TOML).result
+
+    assert str(result).strip() == text
+
+
+@pytest.mark.integration
+def test_write_toml_when_text_is_not_valid_unicode_then_keeps_the_file(
+    tmp_path: Path,
+) -> None:
+    """The output file is not opened until its content is known to be writable."""
+    source = tmp_path / "source.json"
+    source.write_text(r'{"s": "\ud800"}', encoding="utf-8")
+    target = tmp_path / "target.toml"
+    target.write_text("keep = 1\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="surrogates"):
+        data_convert(str(source), "toml", output_file=str(target))
+
+    assert target.read_text(encoding="utf-8") == "keep = 1\n"
