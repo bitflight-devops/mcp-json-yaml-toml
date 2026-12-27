@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update DEFAULT_YQ_CHECKSUMS in yq_wrapper.py.
+"""Update DEFAULT_YQ_CHECKSUMS in binary_manager.py.
 
 This script is called by the weekly yq-update workflow to update
 the bundled checksums after a new yq version is released.
@@ -65,10 +65,10 @@ DEFAULT_YQ_CHECKSUMS: dict[str, str] = {{
 
 
 def update_checksums(file_path: Path, checksums: dict[str, str]) -> bool:
-    """Update the DEFAULT_YQ_CHECKSUMS dict in yq_wrapper.py.
+    """Update the DEFAULT_YQ_CHECKSUMS dict in binary_manager.py.
 
     Args:
-        file_path: Path to yq_wrapper.py
+        file_path: Path to binary_manager.py
         checksums: Dictionary mapping binary names to checksums.
 
     Returns:
@@ -96,13 +96,15 @@ def main() -> int:
     Returns:
         Exit code (0 for success, 1 for error).
     """
-    # Find yq_wrapper.py relative to script location
+    # Find binary_manager.py relative to script location
     script_dir = Path(__file__).parent
     repo_root = script_dir.parent.parent
-    wrapper_path = repo_root / "packages" / "mcp_json_yaml_toml" / "yq_wrapper.py"
+    module_path = (
+        repo_root / "packages" / "mcp_json_yaml_toml" / "backends" / "binary_manager.py"
+    )
 
-    if not wrapper_path.exists():
-        print(f"Error: {wrapper_path} not found", file=sys.stderr)
+    if not module_path.exists():
+        print(f"Error: {module_path} not found", file=sys.stderr)
         return 1
 
     try:
@@ -122,8 +124,8 @@ def main() -> int:
             )
             return 1
 
-    if update_checksums(wrapper_path, checksums):
-        print(f"Updated checksums in {wrapper_path}")
+    if update_checksums(module_path, checksums):
+        print(f"Updated checksums in {module_path}")
     else:
         print("Warning: Pattern not found, no changes made", file=sys.stderr)
         return 1

@@ -16,12 +16,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Get current pinned version
         id: current
         run: |
-          CURRENT_VERSION=$(grep -oP 'DEFAULT_YQ_VERSION = "\K[^"]+' packages/mcp_json_yaml_toml/yq_wrapper.py)
+          CURRENT_VERSION=$(grep -oP 'DEFAULT_YQ_VERSION = "\K[^"]+' packages/mcp_json_yaml_toml/backends/binary_manager.py)
           echo "version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
           echo "Current pinned version: $CURRENT_VERSION"
 
@@ -62,7 +62,6 @@ jobs:
           curl -sL "$CHECKSUMS_URL" -o /tmp/checksums.txt
 
           # Extract SHA256 hashes for the platforms we support
-          # Search for 64-character hex token (SHA256) on each binary's line
           for binary in yq_linux_amd64 yq_linux_arm64 yq_darwin_amd64 yq_darwin_arm64 yq_windows_amd64.exe; do
             # Get the line for this binary
             line=$(grep "^${binary}[[:space:]]" /tmp/checksums.txt)
@@ -73,8 +72,9 @@ jobs:
               exit 1
             fi
 
-            # Extract 64-character hex token (SHA256) from the line
-            sha256=$(echo "$line" | grep -oE '[0-9a-fA-F]{64}' | head -1)
+            # The line lists one hash per algorithm; SHA-256 is field 19
+            # (CHECKSUM_SHA256_INDEX in binary_manager.py, which is 0-indexed)
+            sha256=$(echo "$line" | awk '{print $19}')
             if [ -z "$sha256" ]; then
               echo "ERROR: Could not find 64-character SHA256 hash for $binary"
               echo "Line content: $line"
@@ -107,7 +107,7 @@ jobs:
         run: |
           # Update the version constant
           sed -i "s/DEFAULT_YQ_VERSION = \"${OLD_VERSION}\"/DEFAULT_YQ_VERSION = \"${NEW_VERSION}\"/" \
-            packages/mcp_json_yaml_toml/yq_wrapper.py
+            packages/mcp_json_yaml_toml/backends/binary_manager.py
 
           # Update the checksums dict using the helper script
           python3 .github/scripts/update_yq_checksums.py
@@ -116,7 +116,7 @@ jobs:
 
       - name: Install uv
         if: steps.check.outputs.needs_update == 'true'
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -147,7 +147,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH_NAME"
-          git add packages/mcp_json_yaml_toml/yq_wrapper.py
+          git add packages/mcp_json_yaml_toml/backends/binary_manager.py
           git commit -m "chore(yq): update pinned version to ${{ steps.latest.outputs.version }}"
           git push origin "$BRANCH_NAME"
 

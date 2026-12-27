@@ -31,17 +31,17 @@ CHECKSUM_SHA256_INDEX = 18  # SHA-256 hash position (0-indexed)
 
 # Default yq version - pinned to a tested release for reproducibility
 # Override with YQ_VERSION environment variable if needed
-DEFAULT_YQ_VERSION = "v4.52.2"
+DEFAULT_YQ_VERSION = "v4.55.1"
 
 # Bundled SHA256 checksums for the default version - avoids network request
 # These are verified during the weekly yq update workflow
 # fmt: off
 DEFAULT_YQ_CHECKSUMS: dict[str, str] = {
-    "yq_darwin_amd64": "54a63555210e73abed09108097072e28bf82a6bb20439a72b55509c4dd42378d",
-    "yq_darwin_arm64": "34613ea97c4c77e1894a8978dbf72588d187a69a6292c10dab396c767a1ecde7",
-    "yq_linux_amd64": "a74bd266990339e0c48a2103534aef692abf99f19390d12c2b0ce6830385c459",
-    "yq_linux_arm64": "c82856ac30da522f50dcdd4f53065487b5a2927e9b87ff637956900986f1f7c2",
-    "yq_windows_amd64.exe": "2b6cd8974004fa0511f6b6b359d2698214fadeb4599f0b00e8d85ae62b3922d4",
+    "yq_darwin_amd64": "112156510d0b78a31ed1a6dc7277bf6c7e7b8914a5792e6df3864614e2947a4d",
+    "yq_darwin_arm64": "62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13",
+    "yq_linux_amd64": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
+    "yq_linux_arm64": "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9",
+    "yq_windows_amd64.exe": "a9d709afb70d6ac5dc1a4e710560158c856b62041ca2759aa7fdb2b1f8929878",
 }
 # fmt: on
 
