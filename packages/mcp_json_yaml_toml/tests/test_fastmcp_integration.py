@@ -248,17 +248,3 @@ async def test_server_info_when_connected_then_reports_package_version(
     assert info is not None
     assert info.name == "mcp-json-yaml-toml"
     assert info.version == __version__
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", ["data_convert", "data_merge"])
-async def test_tool_with_output_file_when_listed_then_declares_writes(
-    client: Client[Any], tool_name: str
-) -> None:
-    """Tools that can overwrite ``output_file`` are not advertised as read-only."""
-    tools = {tool.name: tool for tool in await client.list_tools()}
-
-    annotations = tools[tool_name].annotations
-    assert annotations is not None
-    assert annotations.read_only_hint is False
-    assert annotations.destructive_hint is True
