@@ -13,7 +13,7 @@ The server provides 7 focused tools optimized for LLM interaction with JSON, YAM
 | [`data`](#data)                               | Get, set, delete data            | **Enforced validation on write**, preserves comments |
 | [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries                |
 | [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management       |
-| [`data_convert`](#data_convert)               | Format conversion                | Convert between formats (restricted TOML)            |
+| [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                              |
 | [`data_merge`](#data_merge)                   | Configuration merging            | Deep merge with environment overrides                |
 | [`constraint_validate`](#constraint_validate) | Input constraint validation      | Partial match for guided generation                  |
 | [`constraint_list`](#constraint_list)         | List available constraints       | Discover and document requirements                   |
@@ -236,6 +236,8 @@ Validate file syntax and optionally against schema:
 }
 ```
 
+The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares.
+
 #### `associate`
 
 Bind file to schema:
@@ -300,13 +302,13 @@ Convert JSON, YAML, or TOML files between formats.
 | From | To   | Supported |
 | ---- | ---- | --------- |
 | JSON | YAML | ✅        |
-| JSON | TOML | ❌        |
+| JSON | TOML | ✅        |
 | YAML | JSON | ✅        |
-| YAML | TOML | ❌        |
+| YAML | TOML | ✅        |
 | TOML | JSON | ✅        |
 | TOML | YAML | ✅        |
 
-> **Note:** Conversion from JSON or YAML to TOML is not supported. The underlying yq tool cannot encode complex nested structures to TOML format. Use TOML as a source format only.
+> **Note:** TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location. A YAML file with several documents cannot be converted to JSON or TOML.
 
 ### Examples
 

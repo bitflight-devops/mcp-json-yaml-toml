@@ -1,0 +1,233 @@
+"""Tests that tools never lose, corrupt, or silently ignore data."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from typing import TYPE_CHECKING, Literal
+
+import pytest
+from fastmcp.exceptions import ToolError
+from ruamel.yaml import YAML
+
+from mcp_json_yaml_toml.server import (
+    data,
+    data_convert,
+    data_diff,
+    data_merge,
+    data_query,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+LONGER_THAN_ONE_ARGUMENT = "v" * 200_000
+
+
+@pytest.mark.integration
+def test_data_query_when_json_expression_has_many_objects_then_returns_all(
+    tmp_path: Path,
+) -> None:
+    """yq prints several results over many lines, and each must be returned."""
+    source = tmp_path / "source.json"
+    source.write_text('{"items": [{"a": 1}, {"b": {"c": 2}}]}', encoding="utf-8")
+
+    assert data_query(str(source), ".items[]").result == [{"a": 1}, {"b": {"c": 2}}]
+
+
+@pytest.mark.integration
+def test_data_diff_when_later_yaml_document_differs_then_reports_change(
+    tmp_path: Path,
+) -> None:
+    """Every document of a multi-document file is compared."""
+    first = tmp_path / "first.yaml"
+    first.write_text("a: 1\n---\nb: {c: 2}\n", encoding="utf-8")
+    second = tmp_path / "second.yaml"
+    second.write_text("a: 1\n---\nb: {c: 3}\n", encoding="utf-8")
+
+    result = data_diff(str(first), str(second))
+
+    assert result.has_differences is True
+    assert result.statistics == {"values_changed": 1}
+
+
+@pytest.mark.integration
+def test_data_convert_when_many_yaml_documents_to_json_then_raises(
+    tmp_path: Path,
+) -> None:
+    """Several documents do not make a valid JSON file."""
+    source = tmp_path / "source.yaml"
+    source.write_text("a: 1\n---\nb: 2\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="2 YAML documents"):
+        data_convert(str(source), "json")
+
+
+@pytest.mark.integration
+def test_data_set_when_yaml_has_comments_then_keeps_them(tmp_path: Path) -> None:
+    """Duplicate structures are not worth losing the comments of a file."""
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        "# Nightly jobs\n"
+        "defaults: &defaults {cpu: 1, memory: 2, disk: 3}\n"
+        "build: *defaults\n"
+        "test: {cpu: 1, memory: 2, disk: 3} # keep in sync\n",
+        encoding="utf-8",
+    )
+
+    data(str(source), "set", key_path="extra", value="1")
+
+    content = source.read_text(encoding="utf-8")
+    assert "# Nightly jobs" in content
+    assert "# keep in sync" in content
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "content",
+    [
+        'schedule: "*/5 * * * *"\na: {x: 1, y: 2, z: 3}\nb: {x: 1, y: 2, z: 3}\n',
+        "base: &base {x: 1, y: 2, z: 3}\nweb:\n  <<: *base\napi:\n  <<: *base\n",
+    ],
+    ids=["asterisk-in-string", "merge-keys"],
+)
+def test_data_set_when_yaml_rewrite_would_change_style_then_leaves_rest_alone(
+    tmp_path: Path, content: str
+) -> None:
+    """Only the edited key changes in files that anchors cannot improve safely."""
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    data(str(source), "set", key_path="extra", value="1")
+
+    assert source.read_text(encoding="utf-8") == f"{content}extra: 1\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("servers[0].port", {"servers": [{"port": 9}], "a.b": {"c": 1}, "n": [1, 2]}),
+        ('"a.b".c', {"servers": [{"port": 1}], "a.b": {"c": 9}, "n": [1, 2]}),
+        ('["a.b"].c', {"servers": [{"port": 1}], "a.b": {"c": 9}, "n": [1, 2]}),
+        (".n[-1]", {"servers": [{"port": 1}], "a.b": {"c": 1}, "n": [1, 9]}),
+        ("n[2]", {"servers": [{"port": 1}], "a.b": {"c": 1}, "n": [1, 2, 9]}),
+    ],
+)
+def test_data_set_when_toml_path_uses_yq_syntax_then_edits_that_value(
+    tmp_path: Path, key_path: str, expected: dict[str, object]
+) -> None:
+    """TOML accepts the key paths that JSON and YAML do."""
+    source = tmp_path / "source.toml"
+    source.write_text(
+        'n = [1, 2]\n[[servers]]\nport = 1\n["a.b"]\nc = 1\n', encoding="utf-8"
+    )
+
+    data(str(source), "set", key_path=key_path, value="9")
+
+    assert tomllib.loads(source.read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize("key_path", ["n[7]", "n[0", "n..x", "", "n.x"])
+def test_data_edit_when_toml_path_is_invalid_then_file_is_unchanged(
+    tmp_path: Path, operation: Literal["set", "delete"], key_path: str
+) -> None:
+    """A path that does not resolve is an error, not a new key."""
+    content = "n = [1, 2]\n"
+    source = tmp_path / "source.toml"
+    source.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ToolError):
+        data(str(source), operation, key_path=key_path, value="9")
+
+    assert source.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.integration
+def test_data_delete_when_toml_array_index_then_removes_element(tmp_path: Path) -> None:
+    """Array elements can be deleted by index."""
+    source = tmp_path / "source.toml"
+    source.write_text("n = [1, 2, 3]\n", encoding="utf-8")
+
+    data(str(source), "delete", key_path="n[1]")
+
+    assert tomllib.loads(source.read_text(encoding="utf-8")) == {"n": [1, 3]}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_data_set_when_value_exceeds_argument_limit_then_writes_it(
+    tmp_path: Path, suffix: str
+) -> None:
+    """Values larger than the operating system's argument limit are written."""
+    source = tmp_path / f"source.{suffix}"
+    source.write_text('{"a": 1}', encoding="utf-8")
+
+    data(
+        str(source),
+        "set",
+        key_path="big",
+        value=LONGER_THAN_ONE_ARGUMENT,
+        value_type="string",
+    )
+
+    content = YAML(typ="safe").load(source.read_text(encoding="utf-8"))
+    assert content == {"a": 1, "big": LONGER_THAN_ONE_ARGUMENT}
+
+
+@pytest.mark.integration
+def test_data_merge_when_overlay_exceeds_argument_limit_then_merges(
+    tmp_path: Path,
+) -> None:
+    """Large files can be merged."""
+    base = tmp_path / "base.json"
+    base.write_text('{"a": {"x": 1, "y": [1, 2]}}', encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(
+        json.dumps({"a": {"y": [3]}, "big": LONGER_THAN_ONE_ARGUMENT}), encoding="utf-8"
+    )
+
+    result = data_merge(str(base), str(overlay)).result
+
+    assert json.loads(str(result)) == {
+        "a": {"x": 1, "y": [3]},
+        "big": LONGER_THAN_ONE_ARGUMENT,
+    }
+
+
+@pytest.mark.integration
+def test_data_merge_when_toml_then_keeps_value_types(tmp_path: Path) -> None:
+    """Dates and floats of both files keep their types."""
+    base = tmp_path / "base.toml"
+    base.write_text("released = 2024-01-01\n[a]\nratio = 1.0\n", encoding="utf-8")
+    overlay = tmp_path / "overlay.toml"
+    overlay.write_text("[a]\nstarted = 07:32:00\nn = 2\n", encoding="utf-8")
+
+    result = data_merge(str(base), str(overlay)).result
+
+    assert tomllib.loads(str(result)) == tomllib.loads(
+        "released = 2024-01-01\n[a]\nratio = 1.0\nstarted = 07:32:00\nn = 2\n"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("list.json", "[]", "mapping at the top level"),
+        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 YAML documents"),
+    ],
+)
+def test_data_merge_when_file_is_not_one_mapping_then_raises(
+    tmp_path: Path, name: str, content: str, message: str
+) -> None:
+    """Content that cannot be merged is an error instead of being dropped."""
+    base = tmp_path / name
+    base.write_text(content, encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text('{"q": 1}', encoding="utf-8")
+
+    with pytest.raises(ToolError, match=message):
+        data_merge(str(base), str(overlay))

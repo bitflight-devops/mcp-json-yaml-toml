@@ -14,6 +14,7 @@ from typing import Any
 
 import orjson
 from ruamel.yaml import YAML
+from ruamel.yaml.tokens import AliasToken, AnchorToken, DocumentStartToken, ScalarToken
 
 # Configuration from environment variables
 
@@ -347,18 +348,41 @@ def optimize_yaml(data: Any) -> str | None:
     return stream.getvalue()
 
 
-def optimize_yaml_file(data: Any) -> str | None:
-    """Main entry point for optimizing YAML data.
+def _can_rewrite(content: str) -> bool:
+    """Check whether a YAML file uses anchors and can be rewritten without loss.
 
-    This is the function that should be called from server.py.
+    Rewriting drops comments, expands merge keys, and handles one document, so
+    a file with comments, merge keys, or several documents is left alone.
+    """
+    uses_anchors = False
+    position = 0
+    outside_scalars: list[str] = []
+    for token in YAML(typ="safe", pure=True).scan(content):
+        if isinstance(token, DocumentStartToken) and token.start_mark.index > 0:
+            return False
+        if isinstance(token, AnchorToken | AliasToken):
+            uses_anchors = True
+        elif isinstance(token, ScalarToken):
+            if token.plain and token.value == "<<":
+                return False
+            outside_scalars.append(content[position : token.start_mark.index])
+            position = token.end_mark.index
+    outside_scalars.append(content[position:])
+    return uses_anchors and not any("#" in text for text in outside_scalars)
+
+
+def optimize_yaml_file(content: str) -> str | None:
+    """Optimize the content of a YAML file that already uses anchors.
 
     Args:
-        data: Parsed YAML data structure
+        content: YAML file content
 
     Returns:
-        Optimized YAML string, or None if no optimization was performed
+        Optimized YAML string, or None if the file should stay as it is
     """
-    return optimize_yaml(data)
+    if not YAML_ANCHOR_OPTIMIZATION or not _can_rewrite(content):
+        return None
+    return optimize_yaml(YAML(typ="safe", pure=True).load(content))
 
 
 def get_optimization_stats(data: Any) -> dict[str, Any]:

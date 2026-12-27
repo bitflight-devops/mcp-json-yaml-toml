@@ -136,7 +136,7 @@ This server provides native support for **LMQL (Language Model Query Language)**
 | `constraint_list`     | List available generation constraints          |
 
 > [!NOTE]
-> Conversion **TO TOML** is not supported due to yq's internal encoder limitations for complex structures.
+> TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location.
 
 ---
 

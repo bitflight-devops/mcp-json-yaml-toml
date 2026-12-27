@@ -354,30 +354,17 @@ class TestExecuteYQ:
             execute_yq(".", input_data='{"test": "data"}')
 
     @pytest.mark.unit
-    def test_execute_yq_when_invalid_json_output_then_warns(
+    def test_execute_yq_when_invalid_json_output_then_raises(
         self, mocker: MockerFixture
     ) -> None:
-        """Test execute_yq handles JSON parse errors gracefully.
-
-        Tests: Invalid JSON output handling
-        How: Mock subprocess to return invalid JSON
-        Why: Ensure parse errors don't crash, just warn in stderr
-        """
-        # Arrange - mock invalid JSON output
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = b"invalid json {"
-        mock_result.stderr = b""
+        """Unparseable output is an error, never an empty result."""
+        mock_result = Mock(returncode=0, stdout=b"invalid json {", stderr=b"")
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act - execute yq
-        result = execute_yq(
-            ".", input_data='{"test": "data"}', output_format=FormatType.JSON
-        )
-
-        # Assert - data is None, warning in stderr
-        assert result.data is None
-        assert "Warning: Failed to parse JSON" in result.stderr
+        with pytest.raises(YQExecutionError, match="not valid JSON"):
+            execute_yq(
+                ".", input_data='{"test": "data"}', output_format=FormatType.JSON
+            )
 
     @pytest.mark.integration
     def test_execute_yq_when_real_binary_then_queries_successfully(

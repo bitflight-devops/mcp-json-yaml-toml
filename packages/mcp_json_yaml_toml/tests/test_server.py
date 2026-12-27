@@ -933,25 +933,6 @@ class TestDataConvert:
         assert converted_data["name"] == "test-app"
 
     @pytest.mark.integration
-    def test_data_convert_when_json_to_toml_then_raises_error(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data_convert rejects JSON to TOML conversion.
-
-        Tests: JSON to TOML conversion rejection
-        How: Attempt conversion and verify error
-        Why: yq cannot encode complex nested structures to TOML format
-        """
-        # Arrange - JSON config
-        # Act & Assert - conversion rejected with clear message
-        with pytest.raises(ToolError) as exc_info:
-            data_convert_fn(str(sample_json_config), "toml")
-
-        error_message = str(exc_info.value)
-        assert "not supported" in error_message.lower()
-        assert "TOML" in error_message
-
-    @pytest.mark.integration
     def test_data_convert_when_output_file_then_writes(
         self, sample_json_config: Path, tmp_path: Path
     ) -> None:

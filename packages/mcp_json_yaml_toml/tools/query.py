@@ -73,10 +73,6 @@ def data_query(
         path, input_format, document_index
     )
 
-    # Track whether output format was explicitly provided
-    output_format_explicit = output_format is not None
-
-    # Use input format as output if not specified
     # Use input format as output if not specified
     output_format_value: FormatType = (
         input_format if output_format is None else validate_format(output_format)
@@ -94,7 +90,7 @@ def data_query(
 
     except YQExecutionError as e:
         if should_fallback_toml_to_json(
-            e, output_format_explicit, output_format_value, input_format
+            e, output_format_explicit=output_format is not None
         ):
             result = execute_yq(
                 final_expression,

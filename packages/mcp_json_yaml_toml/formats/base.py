@@ -15,7 +15,11 @@ import tomlkit
 from fastmcp.exceptions import ToolError
 from ruamel.yaml import YAML
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import (
+    FormatType,
+    TOMLOutputError,
+    YQExecutionError,
+)
 
 
 class MultiDocumentYaml(UserList[Any]):
@@ -190,32 +194,21 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
 
 
 def should_fallback_toml_to_json(
-    error: YQExecutionError,
-    output_format_explicit: bool,
-    output_format: FormatType,
-    input_format: FormatType,
+    error: YQExecutionError, *, output_format_explicit: bool
 ) -> bool:
-    """Check if a TOML output failure should fall back to JSON.
+    """Check if a result that TOML cannot represent should be returned as JSON.
 
-    yq cannot encode nested/non-scalar structures as TOML output. When the output
-    format was auto-selected (not explicit), this function identifies the specific
-    error and signals the caller to retry with JSON output.
+    Lists, for example, are not valid TOML documents. When the caller did not ask
+    for TOML, and got it only because the file is TOML, JSON is the better answer.
 
     Args:
-        error: The YQExecutionError from the failed execution.
-        output_format_explicit: Whether the user explicitly requested this output format.
-        output_format: The output format that was used.
-        input_format: The input file format.
+        error: The error from the failed execution.
+        output_format_explicit: Whether the user explicitly requested the output format.
 
     Returns:
         True if the caller should retry with FormatType.JSON output.
     """
-    return (
-        not output_format_explicit
-        and output_format == FormatType.TOML
-        and input_format == FormatType.TOML
-        and "only scalars" in str(error.stderr)
-    )
+    return isinstance(error, TOMLOutputError) and not output_format_explicit
 
 
 def _validate_document_index(document_index: int | None) -> int | None:

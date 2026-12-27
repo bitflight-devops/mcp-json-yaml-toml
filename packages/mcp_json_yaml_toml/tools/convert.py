@@ -3,18 +3,87 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-import orjson
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import tool
 from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq import dump_yaml, execute_yq, load_documents
 from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
+from mcp_json_yaml_toml.toml_utils import dump_toml
+
+
+def _convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
+    """Return a file's content in another format.
+
+    Raises:
+        ToolError: If several YAML documents would make an invalid JSON file.
+        YQExecutionError: If the file cannot be parsed or converted.
+    """
+    if input_format == FormatType.YAML and output_format == FormatType.JSON:
+        document_count = len(load_documents(path, input_format))
+        if document_count > 1:
+            raise ToolError(
+                f"Conversion failed: {path} has {document_count} YAML documents, but "
+                "a JSON file holds one. Use data_query with document_index to read one."
+            )
+    return execute_yq(
+        ".", input_file=path, input_format=input_format, output_format=output_format
+    ).stdout
+
+
+def _load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
+    """Load a file whose top level is a mapping. An empty file is an empty mapping.
+
+    Raises:
+        ToolError: If the file has several documents or another top-level type.
+    """
+    documents = load_documents(path, input_format)
+    if len(documents) > 1:
+        raise ToolError(
+            f"Merge failed: {path} has {len(documents)} YAML documents, "
+            "and only single-document files can be merged"
+        )
+    data = documents[0] if documents else None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ToolError(f"Merge failed: {path} must have a mapping at the top level")
+    return data
+
+
+def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
+    """Write data in the output format.
+
+    Raises:
+        ValueError: If TOML is requested for data it cannot store.
+        YQExecutionError: If yq fails.
+    """
+    if output_format == FormatType.TOML:
+        return dump_toml(data)
+    return execute_yq(
+        ".",
+        input_data=dump_yaml(data),
+        input_format=FormatType.YAML,
+        output_format=output_format,
+    ).stdout
+
+
+def _deep_merge(base: dict[Any, Any], overlay: dict[Any, Any]) -> dict[Any, Any]:
+    """Merge overlay into base. Nested mappings merge; other values are replaced."""
+    merged = dict(base)
+    for key, value in overlay.items():
+        current = merged.get(key)
+        merged[key] = (
+            _deep_merge(current, value)
+            if isinstance(current, dict) and isinstance(value, dict)
+            else value
+        )
+    return merged
 
 
 @tool(
@@ -45,7 +114,8 @@ def data_convert(
 
     Output contract: Returns {"success": bool, "result": str, ...} or writes to file.
     Side effects: Writes to output_file if provided.
-    Failure modes: FileNotFoundError if input missing. ToolError if formats same or conversion fails.
+    Failure modes: FileNotFoundError if input missing. ToolError if formats same, conversion fails, or
+    the data has a value TOML cannot store (null, or a top level that is not a mapping).
     """
     path = resolve_file_path(file_path)
 
@@ -59,46 +129,30 @@ def data_convert(
     if input_format == output_fmt:
         raise ToolError(f"Input and output formats are the same: {input_format}")
 
-    # JSON/YAML to TOML conversion is not supported due to yq limitations
-    # yq's TOML encoder only supports scalar values, not complex nested structures
-    if output_fmt == FormatType.TOML and input_format in {
-        FormatType.JSON,
-        FormatType.YAML,
-    }:
-        raise ToolError(
-            f"Conversion from {input_format.upper()} to TOML is not supported. "
-            "The underlying yq tool cannot encode complex nested structures to TOML format. "
-            "Supported conversions: JSON<>YAML, TOML->JSON, TOML->YAML."
-        )
-
     try:
-        # Convert
-        result = execute_yq(
-            ".", input_file=path, input_format=input_format, output_format=output_fmt
-        )
+        content = _convert(path, input_format, output_fmt)
+    except YQExecutionError as e:
+        raise ToolError(f"Conversion failed: {e}") from e
 
-        # Write to file if requested
-        if output_file:
-            out_path = Path(output_file).expanduser().resolve()
-            out_path.write_text(result.stdout, encoding="utf-8")
-            return ConvertResponse(
-                success=True,
-                input_file=str(path),
-                output_file=str(out_path),
-                input_format=input_format,
-                output_format=output_fmt,
-                message=f"Converted {input_format} to {output_fmt}",
-            )
+    # Write to file if requested
+    if output_file:
+        out_path = Path(output_file).expanduser().resolve()
+        out_path.write_text(content, encoding="utf-8")
         return ConvertResponse(
             success=True,
             input_file=str(path),
+            output_file=str(out_path),
             input_format=input_format,
             output_format=output_fmt,
-            result=result.stdout,
+            message=f"Converted {input_format} to {output_fmt}",
         )
-
-    except YQExecutionError as e:
-        raise ToolError(f"Conversion failed: {e}") from e
+    return ConvertResponse(
+        success=True,
+        input_file=str(path),
+        input_format=input_format,
+        output_format=output_fmt,
+        result=content,
+    )
 
 
 @tool(
@@ -157,33 +211,17 @@ def data_merge(
     output_fmt = validate_format(output_format or format1.value)
 
     try:
-        # Read both files into JSON for merging
-        result1 = execute_yq(
-            ".", input_file=path1, input_format=format1, output_format=FormatType.JSON
+        merged = _deep_merge(
+            _load_mapping(path1, format1), _load_mapping(path2, format2)
         )
-        result2 = execute_yq(
-            ".", input_file=path2, input_format=format2, output_format=FormatType.JSON
-        )
-
-        # Merge using yq's multiply operator (*)
-        # This does a deep merge
-        merged_json = orjson.dumps(result1.data).decode() if result1.data else "{}"
-        overlay_json = orjson.dumps(result2.data).decode() if result2.data else "{}"
-
-        # Use yq to merge
-        merge_result = execute_yq(
-            f". * {overlay_json}",
-            input_data=merged_json,
-            input_format=FormatType.JSON,
-            output_format=output_fmt,
-        )
-    except YQExecutionError as e:
+        merged_content = _serialize(merged, output_fmt)
+    except (YQExecutionError, ValueError) as e:
         raise ToolError(f"Merge failed: {e}") from e
 
     # Write to file if requested
     if output_file:
         out_path = Path(output_file).expanduser().resolve()
-        out_path.write_text(merge_result.stdout, encoding="utf-8")
+        out_path.write_text(merged_content, encoding="utf-8")
         return MergeResponse(
             success=True,
             file1=str(path1),
@@ -197,5 +235,5 @@ def data_merge(
         file1=str(path1),
         file2=str(path2),
         output_format=output_fmt,
-        result=merge_result.stdout,
+        result=merged_content,
     )

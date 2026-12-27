@@ -32,7 +32,6 @@ grep DEFAULT_YQ_VERSION packages/mcp_json_yaml_toml/backends/binary_manager.py
 uv run python -c "
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import execute_yq
-# Test nested TOML output (previously limited, now supported in v4.52.2+)
 result = execute_yq('.section', input_file='test.toml', input_format=FormatType.TOML, output_format=FormatType.TOML)
 print(result.stdout)
 "
@@ -43,35 +42,25 @@ print(result.stdout)
 - **v4.52.2+**: Supports nested TOML output (earlier versions only supported scalars)
 - **TOML bug fixes**: Table scope after comments, subarray parsing
 
-## TOML Output Flow
+## TOML Handling
 
-The server handles TOML output through yq with an auto-fallback mechanism:
+yq reads and queries TOML, but do not trust it to write TOML. Even in v4.55.1 it:
 
-```
-1. User requests data from TOML file
-2. Server calls execute_yq() with output_format=FormatType.TOML
-3. yq serializes the result:
-   - For scalars: outputs valid TOML key-value
-   - For nested structures (v4.52.2+): outputs valid TOML table content
-   - For nested structures (older versions): returns error "only scalars..."
-4. If YQExecutionError with "only scalars" in stderr AND output_format was auto-selected:
-   - Server retries with FormatType.JSON (auto-fallback)
-5. If output_format was explicitly requested by user:
-   - Server raises ToolError (no fallback)
-```
+- drops nulls, or writes them as `""` inside arrays
+- writes invalid escapes for control characters
+- cannot read local dates and times (`unsupported type LocalDate`)
+- turns `1.0` into `1` when the input is JSON
 
-Key code locations:
+`execute_yq()` in `backends/yq.py` covers for this, so callers only ask for TOML:
 
-- `should_fallback_toml_to_json()` in `formats/base.py`: decides whether to fall back
-- `_handle_data_get_value()` in `services/get_operations.py`: fallback for `data`
-- `data_query()` in `tools/query.py`: fallback for `data_query`
+1. yq evaluates the expression, and the result is parsed into Python data.
+2. `dump_toml()` in `toml_utils.py` writes the data with tomlkit.
+3. For TOML input, yq's own output is returned if it holds the same data, because it keeps comments.
+4. A result TOML cannot represent (a null, a list, several tables) raises `TOMLOutputError`.
 
-The fallback ONLY triggers when:
-
-1. `output_format_explicit=False` (user didn't explicitly request TOML)
-2. `output_fmt == FormatType.TOML` (output was defaulted to TOML from input)
-3. `input_format == FormatType.TOML` (input file is TOML)
-4. `"only scalars" in str(e.stderr)` (yq returned the specific scalar limitation error)
+When the caller did not ask for TOML and got it only because the file is TOML,
+`should_fallback_toml_to_json()` in `formats/base.py` makes `data` and `data_query`
+return JSON instead of that error.
 
 ## Binary Detection and Version Requirements
 

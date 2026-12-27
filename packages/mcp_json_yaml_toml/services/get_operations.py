@@ -221,7 +221,7 @@ def _handle_data_get_value(
         )
     except YQExecutionError as e:
         if should_fallback_toml_to_json(
-            e, output_format_explicit, output_fmt, input_format
+            e, output_format_explicit=output_format_explicit
         ):
             return _handle_data_get_value(
                 path,

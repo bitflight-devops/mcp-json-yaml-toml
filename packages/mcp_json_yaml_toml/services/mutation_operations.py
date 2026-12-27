@@ -118,20 +118,7 @@ def _optimize_yaml_if_needed(path: Path) -> bool:
     Returns:
         True if optimization was applied, False otherwise
     """
-    original_content = path.read_text(encoding="utf-8")
-    if "&" not in original_content and "*" not in original_content:
-        return False
-
-    reparse_result = execute_yq(
-        ".",
-        input_file=path,
-        input_format=FormatType.YAML,
-        output_format=FormatType.JSON,
-    )
-    if reparse_result.data is None:
-        return False
-
-    optimized_yaml = optimize_yaml_file(reparse_result.data)
+    optimized_yaml = optimize_yaml_file(path.read_text(encoding="utf-8"))
     if optimized_yaml:
         path.write_text(optimized_yaml, encoding="utf-8")
         return True
