@@ -339,12 +339,18 @@ def _query_as_toml(
 ) -> YQResult:
     """Evaluate an expression and return its result as TOML.
 
-    A scalar result is returned as plain text, as yq does.
+    A scalar result is returned as plain text, as yq does. A whole TOML file is
+    returned unchanged.
 
     Raises:
         TOMLOutputError: If TOML cannot represent the result.
         YQExecutionError: If yq fails.
     """
+    if expression == "." and input_format == FormatType.TOML:
+        text = _read_input(input_data, input_file)
+        _parse_whole_input(text, input_format)
+        return YQResult(stdout=text)
+
     values = _evaluate(
         expression,
         input_data=input_data,
@@ -431,7 +437,10 @@ def execute_yq(
         return execute_yq(
             expression,
             # YAML can hold the dates, and yq reads them there
-            input_data=dump_yaml(tomllib.loads(_read_input(input_data, input_file))),
+            input_data=dump_yaml(
+                tomllib.loads(_read_input(input_data, input_file)),
+                tag_times=output_format == FormatType.TOML,
+            ),
             input_format=FormatType.YAML,
             output_format=output_format,
         )

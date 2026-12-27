@@ -15,6 +15,8 @@ from ruamel.yaml.constructor import SafeConstructor
 from ruamel.yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from ruamel.yaml.representer import SafeRepresenter
 
+_LOCAL_TIME_TAG = "!toml-local-time"
+
 
 class _TagTolerantConstructor(SafeConstructor):
     """Constructor that reads a value with an unknown tag as if it had no tag."""
@@ -35,6 +37,9 @@ def _construct_untagged(constructor: SafeConstructor, node: Any) -> Any:
 
 
 _TagTolerantConstructor.add_constructor(None, _construct_untagged)
+_TagTolerantConstructor.add_constructor(
+    _LOCAL_TIME_TAG, lambda _constructor, node: datetime.time.fromisoformat(node.value)
+)
 
 
 class _TypedRepresenter(SafeRepresenter):
@@ -47,10 +52,31 @@ _TypedRepresenter.add_representer(
 )
 
 
-def dump_yaml(data: Any) -> str:
-    """Serialize data to YAML, keeping dates and floats typed."""
+class _TaggedTimeRepresenter(SafeRepresenter):
+    """YAML representer that marks TOML's local times with a tag."""
+
+
+_TaggedTimeRepresenter.add_representer(
+    datetime.time,
+    lambda representer, value: representer.represent_scalar(
+        _LOCAL_TIME_TAG, value.isoformat()
+    ),
+)
+
+
+def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
+    """Serialize data to YAML, keeping dates and floats typed.
+
+    Args:
+        data: Data to serialize.
+        tag_times: Mark local times with a tag that ``load_yaml_documents`` reads
+            back as times. YAML has no such type, so they are strings otherwise.
+
+    Returns:
+        The YAML text.
+    """
     yaml = YAML(typ="safe", pure=True)
-    yaml.Representer = _TypedRepresenter
+    yaml.Representer = _TaggedTimeRepresenter if tag_times else _TypedRepresenter
     yaml.default_flow_style = False
     yaml.sort_base_mapping_type_on_output = False
     stream = StringIO()

@@ -176,3 +176,39 @@ def test_data_diff_when_toml_dates_differ_then_reports_change(tmp_path: Path) ->
     second.write_text(LOCAL_DATE_TOML.replace("2024", "2025"), encoding="utf-8")
 
     assert data_diff(str(first), str(second)).summary == "1 values changed"
+
+
+LOCAL_TIME_TOML = "# shift\n[day]\nstarted = 07:32:00  # early\nended = 17:00:00.5\n"
+
+
+@pytest.mark.integration
+def test_query_whole_toml_when_it_has_local_times_then_returns_it_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Comments and value types are the file's own."""
+    source = tmp_path / "day.toml"
+    source.write_text(LOCAL_TIME_TOML, encoding="utf-8")
+
+    result = data_query(str(source), ".", output_format=FormatType.TOML).result
+
+    assert result == LOCAL_TIME_TOML
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("output_format", "expected"),
+    [
+        (FormatType.TOML, "started = 07:32:00\nended = 17:00:00.5\n"),
+        (FormatType.YAML, "started: 07:32:00\nended: 17:00:00.500000\n"),
+    ],
+)
+def test_query_table_when_it_has_local_times_then_keeps_them(
+    tmp_path: Path, output_format: FormatType, expected: str
+) -> None:
+    """TOML output keeps the time type. YAML output has no trace of the tag."""
+    source = tmp_path / "day.toml"
+    source.write_text(LOCAL_TIME_TOML, encoding="utf-8")
+
+    result = data_query(str(source), ".day", output_format=output_format).result
+
+    assert result == expected
