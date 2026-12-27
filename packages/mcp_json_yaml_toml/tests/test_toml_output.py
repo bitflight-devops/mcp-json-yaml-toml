@@ -93,6 +93,9 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
         ("list.json", "[1, 2]", "mapping at the top level"),
         ("scalar.json", "42", "mapping at the top level"),
         ("documents.yaml", "a: 1\n---\nb: 2\n", "2 YAML documents"),
+        ("same_key.yaml", 'a: {1: x, "1": y}\n', r"both be 'a\.1'"),
+        ("list_key.yaml", "a:\n  ? [1, 2]\n  : x\n", r"as a key \(at 'a'\)"),
+        ("large.json", '{"a": 9223372036854775808}', r"64 bits \(at 'a'\)"),
     ],
 )
 def test_data_convert_when_toml_cannot_store_data_then_writes_nothing(
@@ -107,6 +110,22 @@ def test_data_convert_when_toml_cannot_store_data_then_writes_nothing(
         data_convert(str(source), "toml", output_file=str(target))
 
     assert not target.exists()
+
+
+@pytest.mark.integration
+def test_data_convert_when_yaml_keys_are_not_strings_then_matches_json_output(
+    tmp_path: Path,
+) -> None:
+    """A key has the same spelling in TOML as in JSON."""
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        "true: a\nnull: b\n1.5: c\n2: d\n2024-01-01: e\n", encoding="utf-8"
+    )
+
+    as_toml = data_convert(str(source), "toml").result
+    as_json = data_convert(str(source), "json").result
+
+    assert tomllib.loads(str(as_toml)) == json.loads(str(as_json))
 
 
 @pytest.mark.integration

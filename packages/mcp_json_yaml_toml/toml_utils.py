@@ -17,6 +17,9 @@ import tomlkit
 if TYPE_CHECKING:
     from pathlib import Path
 
+_MIN_INTEGER = -(2**63)
+_MAX_INTEGER = 2**63 - 1
+
 _KEY_PATH_TOKEN_RE = re.compile(
     r"""
     \[(?P<index>-?\d+)\]
@@ -79,6 +82,38 @@ def _get_child(container: Any, part: str | int, key_path: str) -> Any:
     return container[part]
 
 
+def _toml_key(key: Any, path: str) -> str:
+    """Return a mapping key as TOML text, spelled as in JSON output.
+
+    Raises:
+        TypeError: If the key is a list.
+    """
+    if key is None or isinstance(key, bool):
+        return orjson.dumps(key).decode()
+    if isinstance(key, tuple):
+        raise TypeError(f"TOML cannot use a list as a key (at '{path or '.'}')")
+    return str(key)
+
+
+def _to_toml_table(mapping: Mapping[Any, Any], path: str) -> dict[str, Any]:
+    """Convert a mapping whose keys may not be strings.
+
+    Raises:
+        TypeError: If a key is a list.
+        ValueError: If a value cannot be stored, or two keys become equal.
+    """
+    table: dict[str, Any] = {}
+    for original_key, item in mapping.items():
+        key = _toml_key(original_key, path)
+        item_path = f"{path}.{key}" if path else key
+        if key in table:
+            raise ValueError(
+                f"TOML keys are strings, so two keys would both be '{item_path}'"
+            )
+        table[key] = to_toml_value(item, item_path)
+    return table
+
+
 def to_toml_value(value: Any, path: str = "") -> Any:
     """Convert parsed data to values that TOML can represent.
 
@@ -87,17 +122,17 @@ def to_toml_value(value: Any, path: str = "") -> Any:
         path: Location of the value, used in error messages.
 
     Raises:
-        ValueError: If the data contains a null, which TOML cannot store.
+        TypeError: If a mapping key is a list.
+        ValueError: If the data contains a value TOML cannot store.
     """
     if value is None:
         raise ValueError(f"TOML cannot store null (at '{path or '.'}')")
     if isinstance(value, Mapping):
-        return {
-            str(key): to_toml_value(item, f"{path}.{key}" if path else str(key))
-            for key, item in value.items()
-        }
+        return _to_toml_table(value, path)
     if isinstance(value, list | tuple):
         return [to_toml_value(item, f"{path}[{i}]") for i, item in enumerate(value)]
+    if isinstance(value, int) and not _MIN_INTEGER <= value <= _MAX_INTEGER:
+        raise ValueError(f"TOML integers are limited to 64 bits (at '{path or '.'}')")
     return value
 
 
@@ -105,6 +140,7 @@ def dump_toml(data: Mapping[Any, Any]) -> str:
     """Serialize a mapping to TOML.
 
     Raises:
+        TypeError: If a mapping key is a list.
         ValueError: If the data contains a value TOML cannot store.
     """
     return tomlkit.dumps(to_toml_value(data))

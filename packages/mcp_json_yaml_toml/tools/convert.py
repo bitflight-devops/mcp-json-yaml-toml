@@ -23,6 +23,7 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
 
     Raises:
         ToolError: If the output format cannot hold the file's documents.
+        TypeError: If TOML is requested for a file with a list as a key.
         ValueError: If the file has a value TOML cannot store.
         YQExecutionError: If the file cannot be parsed or converted.
     """
@@ -63,6 +64,7 @@ def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
     """Write data in the output format.
 
     Raises:
+        TypeError: If TOML is requested for data with a list as a key.
         ValueError: If TOML is requested for data it cannot store.
         YQExecutionError: If yq fails.
     """
@@ -134,7 +136,7 @@ def data_convert(
 
     try:
         content = _convert(path, input_format, output_fmt)
-    except (YQExecutionError, ValueError) as e:
+    except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Conversion failed: {e}") from e
 
     # Write to file if requested
@@ -218,7 +220,7 @@ def data_merge(
             _load_mapping(path1, format1), _load_mapping(path2, format2)
         )
         merged_content = _serialize(merged, output_fmt)
-    except (YQExecutionError, ValueError) as e:
+    except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Merge failed: {e}") from e
 
     # Write to file if requested
