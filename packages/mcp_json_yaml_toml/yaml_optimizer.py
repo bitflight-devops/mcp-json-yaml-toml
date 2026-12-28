@@ -193,31 +193,6 @@ def reserve_anchor_name(proposed: str, used_names: set[str]) -> str:
     return anchor_name
 
 
-def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, str]:
-    """Assign anchor names to duplicate structures.
-
-    Args:
-        duplicates: Dict from find_duplicates() mapping hash -> occurrences
-
-    Returns:
-        Dict mapping path -> anchor_name
-        First occurrence gets anchor name, others get None (will use alias)
-    """
-    path_to_anchor: dict[str, str] = {}
-    used_names: set[str] = set()
-
-    for occurrences in duplicates.values():
-        first_path, _ = occurrences[0]
-
-        path_parts = first_path.replace("[", ".").replace("]", "").split(".")
-        proposed = path_parts[-1] if path_parts[-1] != "." else "config"
-        anchor_name = reserve_anchor_name(proposed, used_names)
-
-        path_to_anchor[first_path] = anchor_name
-
-    return path_to_anchor
-
-
 class AnchorPlanner:
     """Collects the yq assignments that replace repeated values with aliases.
 
@@ -381,35 +356,3 @@ def optimize_anchored(content: str) -> str | None:
         return None
     load = load_yaml_documents_as_written
     return share_duplicates(content, load(content)[0], uses, load)
-
-
-def get_optimization_stats(data: Any) -> dict[str, Any]:
-    """Get statistics about potential optimizations without applying them.
-
-    Useful for debugging and testing.
-
-    Args:
-        data: Parsed YAML data structure
-
-    Returns:
-        Dict with statistics about duplicates found
-    """
-    duplicates = find_duplicates(data)
-    path_to_anchor = assign_anchors(duplicates)
-
-    return {
-        "duplicates_found": len(duplicates),
-        "total_occurrences": sum(
-            len(occurrences) for occurrences in duplicates.values()
-        ),
-        "anchor_names": list(path_to_anchor.values()),
-        "duplicate_groups": [
-            {
-                "anchor": path_to_anchor.get(occurrences[0][0]),
-                "occurrences": len(occurrences),
-                "paths": [path for path, _ in occurrences],
-                "size": _get_structure_size(occurrences[0][1]),
-            }
-            for occurrences in duplicates.values()
-        ],
-    }

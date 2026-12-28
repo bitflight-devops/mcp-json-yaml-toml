@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from mcp_json_yaml_toml.yaml_optimizer import (
-    assign_anchors,
-    find_duplicates,
-    get_optimization_stats,
-    optimize_yaml,
-)
+import re
+
+from mcp_json_yaml_toml.yaml_optimizer import find_duplicates, optimize_yaml
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class TestFindDuplicates:
@@ -87,46 +85,35 @@ class TestFindDuplicates:
         assert paths == [["workflow1.steps", "workflow2.steps"]]
 
 
-class TestAssignAnchors:
-    """Test anchor name assignment."""
+class TestAnchorNames:
+    """Test the names that shared values get."""
 
-    def test_assign_anchors_when_simple_then_assigns(self) -> None:
-        """Test basic anchor assignment."""
-        duplicates = {
-            "hash1": [("job1", {"image": "node:22"}), ("job2", {"image": "node:22"})]
+    def test_optimize_when_key_has_a_dash_then_name_has_none(self) -> None:
+        block = {"image": "node:22", "retry": 1, "timeout": "30m"}
+
+        optimized = optimize_yaml({"build-prod": block, "build-dev": dict(block)})
+
+        assert optimized is not None
+        assert optimized.startswith("build-prod: &build_prod\n")
+        assert optimized.endswith("build-dev: *build_prod\n")
+
+    def test_optimize_when_two_keys_share_a_name_then_anchors_differ(self) -> None:
+        first = {"image": "node:22", "retry": 1, "timeout": "30m"}
+        second = {"image": "python:3.11", "retry": 2, "timeout": "10m"}
+        data = {
+            "a": {"config": first},
+            "b": {"config": second},
+            "c": dict(first),
+            "d": dict(second),
         }
 
-        anchors = assign_anchors(duplicates)
+        optimized = optimize_yaml(data)
 
-        assert "job1" in anchors
-        assert anchors["job1"] == "job1"
-
-    def test_assign_anchors_when_special_chars_then_sanitizes(self) -> None:
-        """Test anchor name sanitization."""
-        duplicates = {
-            "hash1": [
-                ("jobs.build-prod", {"image": "node:22"}),
-                ("jobs.build-dev", {"image": "node:22"}),
-            ]
-        }
-
-        anchors = assign_anchors(duplicates)
-
-        first_anchor = anchors.get("jobs.build-prod")
-        assert first_anchor is not None
-        assert "-" not in first_anchor
-
-    def test_assign_anchors_when_collisions_then_deduplicates(self) -> None:
-        """Test handling of anchor name collisions."""
-        duplicates = {
-            "hash1": [("config", {"a": 1}), ("other.config", {"a": 1})],
-            "hash2": [("another.config", {"b": 2}), ("yet.another.config", {"b": 2})],
-        }
-
-        anchors = assign_anchors(duplicates)
-
-        anchor_names = list(anchors.values())
-        assert len(anchor_names) == len(set(anchor_names))
+        assert optimized is not None
+        assert load_yaml_documents(optimized) == [data]
+        names = re.findall(r"config: &(\S+)", optimized)
+        assert len(names) == 2
+        assert names[0] != names[1]
 
 
 class TestOptimizeYaml:
@@ -203,37 +190,3 @@ class TestOptimizeYaml:
             "job1: *config\n"
             "job2: *config\n"
         )
-
-
-class TestGetOptimizationStats:
-    """Test optimization statistics."""
-
-    def test_get_optimization_stats_when_duplicates_then_reports(self) -> None:
-        """Test getting optimization statistics."""
-        data = {
-            "job1": {
-                "image": "node:22",
-                "cache": {"paths": ["node_modules/"]},
-                "timeout": "30m",
-            },
-            "job2": {
-                "image": "node:22",
-                "cache": {"paths": ["node_modules/"]},
-                "timeout": "30m",
-            },
-            "job3": {"image": "python:3.11"},
-        }
-
-        stats = get_optimization_stats(data)
-
-        assert stats["duplicates_found"] >= 1
-        assert stats["total_occurrences"] >= 2
-        assert len(stats["anchor_names"]) >= 1
-        assert len(stats["duplicate_groups"]) >= 1
-
-        first_group = stats["duplicate_groups"][0]
-        assert "anchor" in first_group
-        assert "occurrences" in first_group
-        assert "paths" in first_group
-        assert "size" in first_group
-        assert first_group["occurrences"] >= 2
