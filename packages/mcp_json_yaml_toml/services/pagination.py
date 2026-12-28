@@ -51,7 +51,7 @@ def _decode_cursor(cursor: str) -> int:
         offset = orjson.loads(base64.b64decode(cursor))["offset"]
     except (ValueError, TypeError, KeyError):
         offset = None
-    if not isinstance(offset, int) or offset < 0:
+    if type(offset) is not int or offset < 0:
         raise ToolError(
             "Invalid cursor. Pass the nextCursor of the previous response unchanged, "
             "or leave out cursor to get the first page."

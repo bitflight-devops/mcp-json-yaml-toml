@@ -28,6 +28,7 @@ MALFORMED_CURSORS = [
     b"{}",
     b'{"offset": "5"}',
     b'{"offset": -1}',
+    b'{"offset": true}',
 ]
 
 
