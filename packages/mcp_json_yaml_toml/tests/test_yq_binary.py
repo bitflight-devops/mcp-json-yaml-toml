@@ -396,6 +396,7 @@ class TestDownload:
         def refuse(*_: object) -> None:
             raise OSError(errno.ENOLCK, "No locks available")
 
+        pytest.importorskip("fcntl")
         # portalocker keeps its own reference to the function in fcntl
         monkeypatch.setattr(portalocker.portalocker, "LOCKER", refuse)
         github.publish(VERSION, LINUX_ASSET)
