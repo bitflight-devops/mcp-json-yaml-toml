@@ -308,6 +308,33 @@ class TestDownload:
         with portalocker.Lock(downloads / f"{binary.name}.lock"):
             assert get_yq_binary_path() == binary
 
+    def test_download_when_another_server_stalls_then_leaves_its_part_alone(
+        self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        downloads.mkdir(parents=True)
+        binary = downloads / f"yq-linux-amd64-{VERSION}"
+        part = downloads / f"{binary.name}.part"
+        part.write_bytes(RELEASED_YQ[:1])
+        monkeypatch.setattr(shared_download, "STALLED_AFTER_SECONDS", 0.1)
+
+        with portalocker.Lock(downloads / f"{binary.name}.lock"):
+            get_yq_binary_path()
+
+        assert binary.read_bytes() == RELEASED_YQ
+        assert part.read_bytes() == RELEASED_YQ[:1]
+
+    def test_download_when_it_fails_then_keeps_the_lock_that_others_wait_on(
+        self, github: FakeGitHub, downloads: Path
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        github.failures[f"{VERSION}/{LINUX_ASSET}"] = 500
+
+        with pytest.raises(YQBinaryNotFoundError):
+            get_yq_binary_path()
+
+        assert (downloads / f"yq-linux-amd64-{VERSION}.lock").exists()
+
     def test_download_when_another_server_makes_progress_then_waits_for_it(
         self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -369,9 +396,8 @@ class TestDownload:
         def refuse(*_: object) -> None:
             raise OSError(errno.ENOLCK, "No locks available")
 
-        fcntl = pytest.importorskip("fcntl")
-        monkeypatch.setattr(fcntl, "flock", refuse)
-        monkeypatch.setattr(fcntl, "lockf", refuse)
+        # portalocker keeps its own reference to the function in fcntl
+        monkeypatch.setattr(portalocker.portalocker, "LOCKER", refuse)
         github.publish(VERSION, LINUX_ASSET)
         started = time.monotonic()
 
@@ -444,8 +470,8 @@ class TestDownload:
         other_copy = downloads / f"yq-linux-amd64-{VERSION}"
 
         def respond_after_other_server(request: httpx.Request) -> httpx.Response:
-            downloads.mkdir(parents=True, exist_ok=True)
-            other_copy.write_bytes(RELEASED_YQ)
+            if request.url.path.endswith(LINUX_ASSET):
+                other_copy.write_bytes(RELEASED_YQ)
             return FakeGitHub.respond(github, request)
 
         def refuse(source: Path, target: Path) -> None:
