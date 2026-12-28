@@ -17,7 +17,6 @@ data_fn = server.data
 @pytest.mark.integration
 def test_toml_preserves_comments(tmp_path: Path) -> None:
     """Test that SET operation preserves comments in TOML files."""
-    # Create a TOML file with comments
     test_file = tmp_path / "config.toml"
     test_file.write_text("""# Database configuration
 [database]
@@ -29,7 +28,6 @@ port = 5432
 name = "myapp"
 """)
 
-    # Add a new key
     result = data_fn(
         file_path=str(test_file),
         operation="set",
@@ -37,10 +35,8 @@ name = "myapp"
         value='"admin"',
     )
 
-    # Should succeed
     assert result["success"] is True
 
-    # Read the file and verify comments are preserved
     modified_content = test_file.read_text()
     assert "# Database configuration" in modified_content
     assert "# Production host" in modified_content
@@ -60,15 +56,12 @@ port = 5432  # Default PostgreSQL port
 username = "admin"
 """)
 
-    # Delete a key
     result = data_fn(
         file_path=str(test_file), operation="delete", key_path="database.username"
     )
 
-    # Should succeed
     assert result["success"] is True
 
-    # Read the file and verify comments are preserved
     modified_content = test_file.read_text()
     assert "# Database configuration" in modified_content
     assert "# Default PostgreSQL port" in modified_content

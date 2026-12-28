@@ -30,11 +30,8 @@ class TestParseEnabledFormats:
         How: Call parse_enabled_formats with no MCP_CONFIG_FORMATS env var
         Why: Verify default behavior when environment is not configured
         """
-        # Arrange - clean environment (no MCP_CONFIG_FORMATS)
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns default formats
         assert result == DEFAULT_FORMATS
         assert len(result) == 3
         assert FormatType.JSON in result
@@ -50,13 +47,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS and call parse_enabled_formats
         Why: Verify formats can be configured via environment
         """
-        # Arrange - set environment variable
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "json,toml")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns formats from env
         assert len(result) == 2
         assert FormatType.JSON in result
         assert FormatType.TOML in result
@@ -71,13 +65,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS to single value
         Why: Verify single format can be enabled
         """
-        # Arrange - set single format
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns single format
         assert len(result) == 1
         assert result[0] == FormatType.YAML
 
@@ -90,13 +81,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS with mixed case
         Why: Ensure user-friendly configuration parsing
         """
-        # Arrange - set mixed case formats
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "JSON,Toml")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns normalized formats
         assert result == (FormatType.JSON, FormatType.TOML)
 
     def test_parse_enabled_formats_when_whitespace_around_values_then_returns_trimmed_formats(
@@ -108,13 +96,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS with extra spaces
         Why: Ensure robust parsing of user input
         """
-        # Arrange - set formats with whitespace
         monkeypatch.setenv("MCP_CONFIG_FORMATS", " json , toml ")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns trimmed formats
         assert result == (FormatType.JSON, FormatType.TOML)
 
     def test_parse_enabled_formats_when_invalid_values_then_returns_defaults(
@@ -126,13 +111,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS to invalid values
         Why: Ensure graceful degradation with bad configuration
         """
-        # Arrange - set invalid formats
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "invalid,badformat")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns defaults
         assert result == DEFAULT_FORMATS
 
     def test_parse_enabled_formats_when_empty_string_then_returns_defaults(
@@ -144,13 +126,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS to empty string
         Why: Verify empty configuration falls back to defaults
         """
-        # Arrange - set empty string
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns defaults
         assert result == DEFAULT_FORMATS
 
     def test_parse_enabled_formats_when_mix_valid_invalid_then_returns_only_valid(
@@ -162,13 +141,10 @@ class TestParseEnabledFormats:
         How: Set MCP_CONFIG_FORMATS with some valid and some invalid
         Why: Verify valid formats are parsed, invalid ones ignored
         """
-        # Arrange - set mix of valid and invalid
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "json,invalid,yaml,badformat")
 
-        # Act - parse enabled formats
         result = parse_enabled_formats()
 
-        # Assert - returns only valid formats
         assert len(result) == 2
         assert FormatType.JSON in result
         assert FormatType.YAML in result
@@ -186,11 +162,8 @@ class TestIsFormatEnabled:
         How: Check is_format_enabled for yaml
         Why: Verify YAML in default formats
         """
-        # Arrange - clean environment
-        # Act - check yaml
         result = is_format_enabled("yaml")
 
-        # Assert - yaml enabled
         assert result is True
 
     def test_is_format_enabled_when_toml_then_returns_true(
@@ -202,11 +175,8 @@ class TestIsFormatEnabled:
         How: Check is_format_enabled for toml
         Why: Verify TOML in default formats
         """
-        # Arrange - clean environment
-        # Act - check toml
         result = is_format_enabled("toml")
 
-        # Assert - toml enabled
         assert result is True
 
     def test_is_format_enabled_when_xml_then_returns_false(
@@ -218,11 +188,8 @@ class TestIsFormatEnabled:
         How: Check is_format_enabled for xml
         Why: Verify XML not in defaults
         """
-        # Arrange - clean environment
-        # Act - check xml
         result = is_format_enabled("xml")
 
-        # Assert - xml not enabled
         assert result is False
 
     def test_is_format_enabled_when_mixed_case_then_returns_true(
@@ -234,9 +201,6 @@ class TestIsFormatEnabled:
         How: Check various case variations
         Why: Ensure user-friendly API
         """
-        # Arrange - clean environment
-        # Act - check different cases
-        # Assert - all variations work
         assert is_format_enabled("JSON") is True
         assert is_format_enabled("Json") is True
         assert is_format_enabled("json") is True
@@ -251,14 +215,11 @@ class TestIsFormatEnabled:
         How: Set MCP_CONFIG_FORMATS and check format
         Why: Verify environment controls format availability
         """
-        # Arrange - enable only json
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "json")
 
-        # Act - check formats
         json_enabled = is_format_enabled("json")
         yaml_enabled = is_format_enabled("yaml")
 
-        # Assert - only json enabled
         assert json_enabled is True
         assert yaml_enabled is False
 
@@ -273,11 +234,8 @@ class TestValidateFormat:
         How: Call validate_format with 'json'
         Why: Verify valid formats are accepted
         """
-        # Arrange - valid format string
-        # Act - validate format
         result = validate_format("json")
 
-        # Assert - returns FormatType enum
         assert result == FormatType.JSON
         assert isinstance(result, FormatType)
 
@@ -288,11 +246,8 @@ class TestValidateFormat:
         How: Call validate_format with 'yaml'
         Why: Verify YAML is valid format
         """
-        # Arrange - yaml format
-        # Act - validate
         result = validate_format("yaml")
 
-        # Assert - returns YAML enum
         assert result == FormatType.YAML
 
     def test_validate_format_when_toml_then_returns_format_type(self) -> None:
@@ -302,11 +257,8 @@ class TestValidateFormat:
         How: Call validate_format with 'toml'
         Why: Verify TOML is valid format
         """
-        # Arrange - toml format
-        # Act - validate
         result = validate_format("toml")
 
-        # Assert - returns TOML enum
         assert result == FormatType.TOML
 
     def test_validate_format_when_xml_then_returns_format_type(self) -> None:
@@ -316,11 +268,8 @@ class TestValidateFormat:
         How: Call validate_format with 'xml'
         Why: Verify XML is valid format
         """
-        # Arrange - xml format
-        # Act - validate
         result = validate_format("xml")
 
-        # Assert - returns XML enum
         assert result == FormatType.XML
 
     def test_validate_format_when_mixed_case_then_returns_normalized(self) -> None:
@@ -330,9 +279,6 @@ class TestValidateFormat:
         How: Validate mixed-case format strings
         Why: Ensure user-friendly validation
         """
-        # Arrange - mixed case formats
-        # Act - validate each
-        # Assert - all work
         assert validate_format("JSON") == FormatType.JSON
         assert validate_format("Json") == FormatType.JSON
         assert validate_format("YAML") == FormatType.YAML
@@ -347,8 +293,6 @@ class TestValidateFormat:
         How: Catch ValueError and check message
         Why: Ensure helpful error messages for users
         """
-        # Arrange - invalid format
-        # Act & Assert - check error message
         with pytest.raises(ValueError) as exc_info:
             validate_format("badformat")
 
@@ -373,11 +317,8 @@ class TestGetEnabledFormatsStr:
         How: Call get_enabled_formats_str with default config
         Why: Verify string representation of defaults
         """
-        # Arrange - clean environment
-        # Act - get formats string
         result = get_enabled_formats_str()
 
-        # Assert - returns comma-separated default formats
         assert result == "json,yaml,toml"
 
     def test_get_enabled_formats_str_when_custom_config_then_returns_configured(
@@ -389,13 +330,10 @@ class TestGetEnabledFormatsStr:
         How: Set MCP_CONFIG_FORMATS and get string
         Why: Verify string representation matches config
         """
-        # Arrange - set custom formats
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml,xml")
 
-        # Act - get formats string
         result = get_enabled_formats_str()
 
-        # Assert - returns configured formats
         assert result == "yaml,xml"
 
     def test_get_enabled_formats_str_when_single_format_then_returns_single(
@@ -407,11 +345,8 @@ class TestGetEnabledFormatsStr:
         How: Set single format and get string
         Why: Verify single format string handling
         """
-        # Arrange - set single format
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "json")
 
-        # Act - get formats string
         result = get_enabled_formats_str()
 
-        # Assert - returns single format
         assert result == "json"

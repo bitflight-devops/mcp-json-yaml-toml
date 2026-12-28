@@ -20,10 +20,6 @@ if TYPE_CHECKING:
 
 data_diff_fn = server.data_diff
 
-# ---------------------------------------------------------------------------
-# Unit tests: compute_diff
-# ---------------------------------------------------------------------------
-
 
 class TestComputeDiff:
     """Tests for the compute_diff service function."""
@@ -72,11 +68,6 @@ class TestComputeDiff:
         assert result != {}
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: build_diff_statistics
-# ---------------------------------------------------------------------------
-
-
 class TestBuildDiffStatistics:
     """Tests for the build_diff_statistics service function."""
 
@@ -98,11 +89,6 @@ class TestBuildDiffStatistics:
         assert stats == {}
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: build_diff_summary
-# ---------------------------------------------------------------------------
-
-
 class TestBuildDiffSummary:
     """Tests for the build_diff_summary service function."""
 
@@ -119,11 +105,6 @@ class TestBuildDiffSummary:
         summary = build_diff_summary(stats, has_differences=True)
         assert "3 values changed" in summary
         assert "1 items added" in summary
-
-
-# ---------------------------------------------------------------------------
-# Integration tests: data_diff tool
-# ---------------------------------------------------------------------------
 
 
 class TestDataDiffTool:
@@ -218,10 +199,8 @@ class TestDataDiffTool:
         f1.write_text(json.dumps({"items": [1, 2, 3]}))
         f2.write_text(json.dumps({"items": [3, 1, 2]}))
 
-        # Without ignore_order -> has differences
         result_ordered = data_diff_fn(str(f1), str(f2), ignore_order=False)
         assert result_ordered.has_differences is True
 
-        # With ignore_order -> no differences
         result_unordered = data_diff_fn(str(f1), str(f2), ignore_order=True)
         assert result_unordered.has_differences is False

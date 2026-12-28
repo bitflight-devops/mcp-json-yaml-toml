@@ -98,7 +98,6 @@ class MCPClient:
             # Pipe closed externally during stop().
             pass
         finally:
-            # Sentinel: EOF or error — unblock any waiting _send_request.
             self._stdout_queue.put(None)
 
     def start(self) -> None:
@@ -135,7 +134,6 @@ class MCPClient:
         )
         self._stdout_thread.start()
 
-        # Perform MCP initialization handshake
         self._perform_initialization()
 
     def _perform_initialization(self) -> None:
@@ -147,7 +145,6 @@ class MCPClient:
         Raises:
             RuntimeError: If initialization fails
         """
-        # Send initialize request
         init_response = self._send_request(
             "initialize",
             {
@@ -161,7 +158,6 @@ class MCPClient:
             error_msg = f"MCP initialization failed: {init_response['error']}"
             raise RuntimeError(error_msg)
 
-        # Send initialized notification (no response expected)
         self._send_notification("notifications/initialized", {})
 
         self._initialized = True
@@ -200,12 +196,10 @@ class MCPClient:
             "id": self._request_id,
         }
 
-        # Send request
         request_json = json.dumps(request)
         self.process.stdin.write(request_json + "\n")
         self.process.stdin.flush()
 
-        # Read response via queue with timeout — never blocks forever.
         try:
             response_line = self._stdout_queue.get(timeout=_RESPONSE_TIMEOUT)
         except queue.Empty as err:
@@ -218,7 +212,6 @@ class MCPClient:
             raise RuntimeError(error_msg) from err
 
         if response_line is None:
-            # Sentinel: stdout EOF — server exited unexpectedly.
             stderr_snippet = "".join(self._stderr_lines[-20:])
             error_msg = (
                 f"MCP server stdout closed unexpectedly (method={method!r}).\n"
@@ -279,11 +272,9 @@ class MCPClient:
             error_msg = f"MCP tool call failed: {error}"
             raise RuntimeError(error_msg)
 
-        # Extract result from response
         # MCP tool responses are in result.content[0].text for text responses
         result = response.get("result", {})
 
-        # Parse the content - MCP returns content as array of content blocks
         content = result.get("content", [])
         if content and len(content) > 0:
             first_content = content[0]
@@ -292,7 +283,6 @@ class MCPClient:
                 parsed: dict[str, Any] = json.loads(text)
                 return parsed
 
-        # Fallback: return result as-is if format unexpected
         fallback_result: dict[str, Any] = result
         return fallback_result
 

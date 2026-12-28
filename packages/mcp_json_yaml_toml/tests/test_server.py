@@ -43,11 +43,8 @@ class TestDataQuery:
         How: Query .name from sample JSON config
         Why: Verify basic query operation works
         """
-        # Arrange - sample JSON config
-        # Act - query name field
         result = data_query_fn(str(sample_json_config), ".name")
 
-        # Assert - returns correct data
         assert result["success"] is True
         assert result["result"] == "test-app"
         assert result["format"] == "json"
@@ -63,11 +60,8 @@ class TestDataQuery:
         How: Query .database.host from config
         Why: Verify nested object traversal works
         """
-        # Arrange - sample config with nested data
-        # Act - query nested field
         result = data_query_fn(str(sample_json_config), ".database.host")
 
-        # Assert - returns nested value
         assert result["success"] is True
         assert result["result"] == "localhost"
 
@@ -81,11 +75,8 @@ class TestDataQuery:
         How: Query .servers[0] from config
         Why: Verify array access works
         """
-        # Arrange - config with array
-        # Act - query first array element
         result = data_query_fn(str(sample_json_config), ".servers[0]")
 
-        # Assert - returns array element
         assert result["success"] is True
         assert result["result"] == "server1.example.com"
 
@@ -99,13 +90,10 @@ class TestDataQuery:
         How: Query YAML file with JSON output format
         Why: Verify output format conversion
         """
-        # Arrange - YAML config
-        # Act - query with JSON output
         result = data_query_fn(
             str(sample_yaml_config), ".name", output_format=FormatType.JSON
         )
 
-        # Assert - returns JSON data
         assert result["success"] is True
         assert result["result"] == "test-app"
         assert result["format"] == "json"
@@ -175,8 +163,6 @@ class TestDataQuery:
         How: Query non-existent file
         Why: Verify error handling for missing files
         """
-        # Arrange - non-existent file path
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="File not found"):
             data_query_fn("/nonexistent/file.json", ".name")
 
@@ -190,8 +176,6 @@ class TestDataQuery:
         How: Use malformed yq expression
         Why: Verify error handling for bad queries
         """
-        # Arrange - sample config
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="Query failed"):
             data_query_fn(str(sample_json_config), ".bad[")
 
@@ -204,18 +188,14 @@ class TestDataQuery:
         How: Disable JSON format and try to query JSON file
         Why: Verify format restrictions are enforced
         """
-        # Arrange - disable JSON format
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml,toml")
 
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="Format 'json' is not enabled"):
             data_query_fn(str(sample_json_config), ".name")
 
 
 class TestData:
     """Test unified data tool (get, set, delete)."""
-
-    # --- GET Operations ---
 
     @pytest.mark.integration
     def test_data_get_when_simple_key_then_returns_value(
@@ -227,11 +207,8 @@ class TestData:
         How: Get 'name' key from config
         Why: Verify basic get operation
         """
-        # Arrange - sample config
-        # Act - get name key
         result = data_fn(str(sample_json_config), operation="get", key_path="name")
 
-        # Assert - returns value
         assert result["success"] is True
         assert result["result"] == "test-app"
 
@@ -245,13 +222,10 @@ class TestData:
         How: Get 'database.port' from config
         Why: Verify dot-notation path traversal
         """
-        # Arrange - config with nested structure
-        # Act - get nested key
         result = data_fn(
             str(sample_json_config), operation="get", key_path="database.port"
         )
 
-        # Assert - returns nested value
         assert result["success"] is True
         assert result["result"] == 5432
 
@@ -265,13 +239,10 @@ class TestData:
         How: Get 'servers[1]' from config
         Why: Verify array access in get
         """
-        # Arrange - config with array
-        # Act - get array element
         result = data_fn(
             str(sample_json_config), operation="get", key_path="servers[1]"
         )
 
-        # Assert - returns element
         assert result["success"] is True
         assert result["result"] == "server2.example.com"
 
@@ -285,8 +256,6 @@ class TestData:
         How: Get structure of 'database'
         Why: Verify structure summary
         """
-        # Arrange - sample config
-        # Act - get structure
         result = data_fn(
             str(sample_json_config),
             operation="get",
@@ -294,7 +263,6 @@ class TestData:
             key_path="database",
         )
 
-        # Assert - returns structure summary
         assert result["success"] is True
         assert "host" in result["result"]
         assert "port" in result["result"]
@@ -309,7 +277,6 @@ class TestData:
         How: Get schema for file
         Why: Verify schema lookup
         """
-        # Arrange - config with schema
         file_path = tmp_path / "app.json"
         schema_path = tmp_path / "app.schema.json"
         file_path.write_text(sample_json_config.read_text(encoding="utf-8"))
@@ -319,7 +286,6 @@ class TestData:
         from mcp_json_yaml_toml import server
         from mcp_json_yaml_toml.schemas import FileAssociation
 
-        # Force a fresh config with our association
         server.schema_manager.config.file_associations[str(file_path.resolve())] = (
             FileAssociation(schema_url=str(schema_path.resolve()), source="user")
         )
@@ -335,14 +301,10 @@ class TestData:
         with unittest.mock.patch.object(
             server.schema_manager, "_fetch_schema", side_effect=mock_fetch
         ):
-            # Act - get schema
             result = data_fn(str(file_path), operation="get", data_type="schema")
 
-        # Assert - returns schema
         assert result["success"] is True
         assert result["schema"]["type"] == "object"
-
-    # --- SET Operations ---
 
     @pytest.mark.integration
     def test_data_set_when_simple_value_then_updates_file(
@@ -354,20 +316,16 @@ class TestData:
         How: Set value on temp copy
         Why: Verify set operation writes to file
         """
-        # Arrange - create temp copy
         temp_config = tmp_path / "test_config.json"
         temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
 
-        # Act - set value
         result = data_fn(
             str(temp_config), operation="set", key_path="name", value='"new-name"'
         )
 
-        # Assert - file modified
         assert result["success"] is True
         assert result["result"] == "File modified successfully"
 
-        # Verify file was modified
         modified_data = json.loads(temp_config.read_text())
         assert modified_data["name"] == "new-name"
 
@@ -381,20 +339,16 @@ class TestData:
         How: Set database.port to new value
         Why: Verify nested modification works
         """
-        # Arrange - create temp copy
         temp_config = tmp_path / "test_config.json"
         temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
 
-        # Act - set nested value
         result = data_fn(
             str(temp_config), operation="set", key_path="database.port", value="3306"
         )
 
-        # Assert - file modified
         assert result["success"] is True
         assert result["result"] == "File modified successfully"
 
-        # Verify file was modified
         modified_data = json.loads(temp_config.read_text())
         assert modified_data["database"]["port"] == 3306
 
@@ -449,8 +403,6 @@ class TestData:
                 document_index=0,
             )
 
-    # --- DELETE Operations ---
-
     @pytest.mark.integration
     def test_data_delete_when_simple_key_then_removes_key(
         self, sample_json_config: Path, tmp_path: Path
@@ -461,24 +413,19 @@ class TestData:
         How: Delete 'version' key
         Why: Verify basic delete operation
         """
-        # Arrange - create temp copy
         temp_config = tmp_path / "test_config.json"
         temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
 
-        # Act - delete key
         result = data_fn(str(temp_config), operation="delete", key_path="version")
 
-        # Assert - file modified
         assert result["success"] is True
         assert result["result"] == "File modified successfully"
 
-        # Verify file was modified
         modified_data = json.loads(temp_config.read_text())
         assert "version" not in modified_data
-        assert "name" in modified_data  # Other keys preserved
+        assert "name" in modified_data
 
-    # --- TOML Nested Structure Output Tests ---
-    # Note: yq v4.52.2+ supports nested TOML output (earlier versions had scalar-only limitation)
+    # yq v4.52.2+ supports nested TOML output (earlier versions had scalar-only limitation)
 
     @pytest.mark.integration
     def test_data_get_when_toml_nested_then_succeeds(
@@ -490,14 +437,11 @@ class TestData:
         How: Get nested object from TOML without specifying output_format
         Why: Verify yq's improved TOML output support works correctly
         """
-        # Arrange - TOML file with nested structure
-        # Act - get nested object without specifying output format (defaults to TOML)
         result = data_fn(str(sample_toml_config), operation="get", key_path="database")
 
-        # Assert - TOML output succeeds with nested structures (yq v4.52.2+ improvement)
         assert result["success"] is True
         assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)  # TOML output is serialized as string
+        assert isinstance(result["result"], str)
         assert "host" in result["result"]
         assert "localhost" in result["result"]
 
@@ -511,8 +455,6 @@ class TestData:
         How: Get nested object from TOML with explicit output_format='toml'
         Why: Verify explicit TOML requests work for nested data
         """
-        # Arrange - TOML file with nested structure
-        # Act - explicitly request TOML output for nested data
         result = data_fn(
             str(sample_toml_config),
             operation="get",
@@ -520,10 +462,9 @@ class TestData:
             output_format="toml",
         )
 
-        # Assert - TOML output succeeds with nested structures (yq v4.52.2+ improvement)
         assert result["success"] is True
         assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)  # TOML output is serialized as string
+        assert isinstance(result["result"], str)
         assert "host" in result["result"]
         assert "localhost" in result["result"]
 
@@ -537,14 +478,11 @@ class TestData:
         How: Query nested object from TOML without specifying output_format
         Why: Verify data_query benefits from yq's improved TOML output support
         """
-        # Arrange - TOML file with nested structure
-        # Act - query nested object without specifying output format
         result = data_query_fn(str(sample_toml_config), ".database")
 
-        # Assert - TOML output succeeds with nested structures (yq v4.52.2+ improvement)
         assert result["success"] is True
         assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)  # TOML output is serialized as string
+        assert isinstance(result["result"], str)
         assert "host" in result["result"]
         assert "localhost" in result["result"]
 
@@ -558,16 +496,13 @@ class TestData:
         How: Query nested object with explicit output_format='toml'
         Why: Verify data_query can handle explicit TOML requests for nested data
         """
-        # Arrange - TOML file with nested structure
-        # Act - explicitly request TOML output
         result = data_query_fn(
             str(sample_toml_config), ".database", output_format=FormatType.TOML
         )
 
-        # Assert - TOML output succeeds with nested structures (yq v4.52.2+ improvement)
         assert result["success"] is True
         assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)  # TOML output is serialized as string
+        assert isinstance(result["result"], str)
         assert "host" in result["result"]
         assert "localhost" in result["result"]
 
@@ -579,13 +514,10 @@ class TestData:
 
         Tests: TOML output works for scalar values without fallback
         How: Get scalar value from TOML without specifying output_format
-        Why: Verify fallback only occurs for nested structures, not scalars
+        Why: Verify the JSON fallback for lists does not apply to scalars
         """
-        # Arrange - TOML file
-        # Act - get scalar value (defaults to TOML output)
         result = data_fn(str(sample_toml_config), operation="get", key_path="name")
 
-        # Assert - TOML output works for scalars (no fallback)
         assert result["success"] is True
         # For scalar strings, TOML output includes newline, strip for comparison
         assert result["result"].strip() == "test-app"
@@ -604,11 +536,8 @@ class TestDataSchema:
         How: Validate syntactically correct JSON
         Why: Verify validation succeeds for valid files
         """
-        # Arrange - valid JSON config
-        # Act - validate
         result = data_schema_fn(action="validate", file_path=str(sample_json_config))
 
-        # Assert - validation passes
         assert result["syntax_valid"] is True
         assert result["overall_valid"] is True
         assert "Syntax is valid" in result["syntax_message"]
@@ -623,11 +552,8 @@ class TestDataSchema:
         How: Validate malformed JSON
         Why: Verify syntax errors are caught
         """
-        # Arrange - invalid JSON
-        # Act - validate
         result = data_schema_fn(action="validate", file_path=str(invalid_json_config))
 
-        # Assert - validation fails
         assert result["syntax_valid"] is False
         assert result["overall_valid"] is False
         assert "Syntax error" in result["syntax_message"]
@@ -642,15 +568,12 @@ class TestDataSchema:
         How: Validate config against matching schema
         Why: Verify schema validation works
         """
-        # Arrange - valid config and matching schema
-        # Act - validate with schema
         result = data_schema_fn(
             action="validate",
             file_path=str(sample_json_config),
             schema_path=str(sample_json_schema),
         )
 
-        # Assert - passes schema validation
         assert result["syntax_valid"] is True
         assert result["schema_validated"] is True
         assert result["overall_valid"] is True
@@ -776,14 +699,11 @@ class TestDataSchema:
         How: Scan directory with schemas
         Why: Verify scanning works
         """
-        # Arrange - create schema file
         schema_path = tmp_path / "test.schema.json"
         schema_path.write_text("{}")
 
-        # Act - scan
         result = data_schema_fn(action="scan", search_paths=[str(tmp_path)])
 
-        # Assert - finds schema dir
         assert result["success"] is True
         assert result["discovered_count"] > 0
         assert str(tmp_path) in result["discovered_dirs"]
@@ -796,8 +716,6 @@ class TestDataSchema:
         How: Add custom directory
         Why: Verify directory registration
         """
-        # Arrange - directory
-        # Act - add dir
         data_schema_fn(action="add_dir", path=str(tmp_path))
 
         config = data_schema_fn(action="list")["config"]
@@ -811,8 +729,6 @@ class TestDataSchema:
         How: Add custom catalog
         Why: Verify catalog registration
         """
-        # Arrange
-        # Act - add catalog
         uri = "http://example.com/catalog.json"
         data_schema_fn(action="add_catalog", name="test", uri=uri)
 
@@ -833,11 +749,8 @@ class TestDataConvert:
         How: Convert JSON file to YAML format
         Why: Verify basic format conversion
         """
-        # Arrange - JSON config
-        # Act - convert to YAML
         result = data_convert_fn(str(sample_json_config), "yaml")
 
-        # Assert - conversion successful
         assert result["success"] is True
         assert result["input_format"] == "json"
         assert result["output_format"] == "yaml"
@@ -853,15 +766,11 @@ class TestDataConvert:
         How: Convert YAML file to JSON format
         Why: Verify reverse conversion
         """
-        # Arrange - YAML config
-        # Act - convert to JSON
         result = data_convert_fn(str(sample_yaml_config), "json")
 
-        # Assert - conversion successful
         assert result["success"] is True
         assert result["input_format"] == "yaml"
         assert result["output_format"] == "json"
-        # Parse to verify valid JSON
         converted_data = json.loads(result["result"])
         assert converted_data["name"] == "test-app"
 
@@ -875,15 +784,12 @@ class TestDataConvert:
         How: Convert and write to specified file
         Why: Verify file writing capability
         """
-        # Arrange - JSON config and output path
         output_file = tmp_path / "output.yaml"
 
-        # Act - convert with output file
         result = data_convert_fn(
             str(sample_json_config), "yaml", output_file=str(output_file)
         )
 
-        # Assert - file written
         assert result["success"] is True
         assert result["output_file"] == str(output_file)
         assert output_file.exists()
@@ -900,8 +806,6 @@ class TestDataConvert:
         How: Try to convert JSON to JSON
         Why: Ensure meaningless conversions are rejected
         """
-        # Arrange - JSON config
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="Input and output formats are the same"):
             data_convert_fn(str(sample_json_config), "json")
 
@@ -913,8 +817,6 @@ class TestDataConvert:
         How: Convert non-existent file
         Why: Verify error handling
         """
-        # Arrange - non-existent file
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="File not found"):
             data_convert_fn("/nonexistent/file.json", "yaml")
 
@@ -932,16 +834,13 @@ class TestDataMerge:
         How: Create two JSON files and merge them
         Why: Verify merge functionality works
         """
-        # Arrange - two JSON configs
         file1 = tmp_path / "config1.json"
         file2 = tmp_path / "config2.json"
         file1.write_text(json.dumps({"name": "app1", "version": "1.0"}))
         file2.write_text(json.dumps({"version": "2.0", "author": "test"}))
 
-        # Act - merge files
         result = data_merge_fn(str(file1), str(file2), output_format="json")
 
-        # Assert - merged correctly
         assert result["success"] is True
         merged_data = json.loads(result["result"])
         assert merged_data["name"] == "app1"  # From file1
@@ -958,16 +857,13 @@ class TestDataMerge:
         How: Merge nested objects
         Why: Verify nested merging works correctly
         """
-        # Arrange - configs with nested objects
         file1 = tmp_path / "config1.json"
         file2 = tmp_path / "config2.json"
         file1.write_text(json.dumps({"database": {"host": "localhost", "port": 5432}}))
         file2.write_text(json.dumps({"database": {"port": 3306, "user": "admin"}}))
 
-        # Act - merge
         result = data_merge_fn(str(file1), str(file2), output_format="json")
 
-        # Assert - deep merged
         merged_data = json.loads(result["result"])
         assert merged_data["database"]["host"] == "localhost"  # Preserved
         assert merged_data["database"]["port"] == 3306  # Overridden
@@ -981,17 +877,14 @@ class TestDataMerge:
         How: Merge and write to specified file
         Why: Verify file writing capability
         """
-        # Arrange - two configs and output path
         file1 = tmp_path / "config1.json"
         file2 = tmp_path / "config2.json"
         output_file = tmp_path / "merged.json"
         file1.write_text(json.dumps({"key1": "value1"}))
         file2.write_text(json.dumps({"key2": "value2"}))
 
-        # Act - merge with output file
         result = data_merge_fn(str(file1), str(file2), output_file=str(output_file))
 
-        # Assert - file written
         assert result["success"] is True
         assert result["output_file"] == str(output_file)
         assert output_file.exists()
@@ -1009,8 +902,6 @@ class TestDataMerge:
         How: Merge with non-existent first file
         Why: Verify error handling
         """
-        # Arrange - non-existent first file
-        # Act & Assert - raises ToolError
         with pytest.raises(ToolError, match="File not found"):
             data_merge_fn("/nonexistent/file.json", str(sample_json_config))
 
@@ -1258,17 +1149,15 @@ class TestEdgeCases:
         How: Create JSON file with 0o000 permissions, attempt query
         Why: Verify graceful handling of OS-level permission errors
         """
-        # Arrange - create unreadable file
         test_file = tmp_path / "unreadable.json"
         test_file.write_text('{"key": "value"}')
         test_file.chmod(0o000)
 
         try:
-            # Act & Assert - should raise error
             with pytest.raises(ToolError):
                 data_query_fn(str(test_file), ".")
         finally:
-            # Cleanup - restore permissions so tmp_path can be cleaned
+            # Restore permissions so tmp_path can be cleaned
             test_file.chmod(0o644)
 
     def test_data_query_when_binary_file_then_raises_tool_error(
@@ -1277,14 +1166,12 @@ class TestEdgeCases:
         """Test data_query handles binary content without crashing.
 
         Tests: Binary/malformed input handling
-        How: Create file with random binary bytes, give .json extension
+        How: Create file with every byte value, give .json extension
         Why: Verify server doesn't crash on non-text content
         """
-        # Arrange - create binary file with .json extension
         binary_file = tmp_path / "binary.json"
         binary_file.write_bytes(bytes(range(256)))
 
-        # Act & Assert
         with pytest.raises(ToolError, match="Query failed"):
             data_query_fn(str(binary_file), ".")
 
@@ -1305,14 +1192,12 @@ class TestEdgeCases:
         How: Create 0-byte .json file, attempt query
         Why: Verify graceful handling of empty input
         """
-        # Arrange - create empty file
         empty_file = tmp_path / "empty.json"
         empty_file.write_text("")
 
-        # Act - yq treats an empty file as null
+        # yq treats an empty file as null
         result = data_query_fn(str(empty_file), ".")
 
-        # Assert
         assert result["success"] is True
         assert result["result"] is None
 
@@ -1328,11 +1213,9 @@ class TestDataMeta:
         How: Call data with data_type='meta' and verify response fields
         Why: Verify server introspection through unified data tool
         """
-        # Arrange - no file needed for meta
-        # Act - request server info
+        # No file needed for meta
         result = data_fn(file_path="-", operation="get", data_type="meta")
 
-        # Assert - returns complete server info
         assert result.success is True
         assert result.file == "-"
         assert isinstance(result, ServerInfoResponse)
@@ -1348,15 +1231,12 @@ class TestDataMeta:
         How: Patch resolve_file_path to raise, verify meta still succeeds
         Why: Verify no file I/O occurs for meta requests
         """
-        # Arrange - patch resolve_file_path to fail
         with unittest.mock.patch(
             "mcp_json_yaml_toml.tools.data.resolve_file_path",
             side_effect=AssertionError("should not be called"),
         ):
-            # Act - request meta (should short-circuit before resolve_file_path)
             result = data_fn(file_path="-", operation="get", data_type="meta")
 
-        # Assert - succeeds without touching file resolution
         assert result.success is True
         assert isinstance(result, ServerInfoResponse)
 
@@ -1368,14 +1248,11 @@ class TestDataMeta:
         How: Call meta twice with a small sleep, compare uptime values
         Why: Verify uptime is computed dynamically, not cached
         """
-        # Arrange - first call
         result1 = data_fn(file_path="-", operation="get", data_type="meta")
 
-        # Act - wait briefly and call again
         time.sleep(0.05)
         result2 = data_fn(file_path="-", operation="get", data_type="meta")
 
-        # Assert - uptime increased
         assert isinstance(result1, ServerInfoResponse)
         assert isinstance(result2, ServerInfoResponse)
         assert result2.uptime_seconds > result1.uptime_seconds

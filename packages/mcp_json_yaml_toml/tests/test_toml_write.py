@@ -17,7 +17,7 @@ data_fn = server.data
 
 
 class TestTOMLWriteOperations:
-    """Test TOML SET and DELETE operations using tomli/tomli_w."""
+    """Test TOML SET and DELETE operations using tomlkit."""
 
     @pytest.mark.integration
     def test_toml_set_nested_table(self, tmp_path: Path) -> None:
@@ -27,7 +27,6 @@ class TestTOMLWriteOperations:
 name = "myapp"
 """)
 
-        # Add nested config
         result = data_fn(
             file_path=str(test_file),
             operation="set",
@@ -37,7 +36,6 @@ name = "myapp"
 
         assert result["success"] is True
 
-        # Verify
         modified_content = test_file.read_text()
         assert "[app.database]" in modified_content
         assert "localhost" in modified_content
@@ -52,19 +50,16 @@ port = 5432
 username = "admin"
 """)
 
-        # Delete a key
         result = data_fn(
             file_path=str(test_file), operation="delete", key_path="database.username"
         )
 
-        # Should succeed
         assert result["success"] is True
         assert result["result"] == "File modified successfully"
 
-        # Read the file and verify
         modified_content = test_file.read_text()
         assert "username" not in modified_content
-        assert "host" in modified_content  # Other keys should remain
+        assert "host" in modified_content
 
 
 @pytest.mark.integration

@@ -1,4 +1,4 @@
-"""Tests for pagination functionality in config_query and config_get tools."""
+"""Tests for pagination helpers and for paginated data_query results."""
 
 from __future__ import annotations
 
@@ -36,13 +36,10 @@ class TestCursorEncoding:
         """Test that cursors are opaque (base64 encoded)."""
         cursor = _encode_cursor(12345)
 
-        # Should be a string
         assert isinstance(cursor, str)
 
-        # Should not contain the number directly
         assert "12345" not in cursor
 
-        # Should be valid base64 (doesn't raise)
         decoded = _decode_cursor(cursor)
         assert decoded == 12345
 
@@ -50,27 +47,21 @@ class TestCursorEncoding:
         """Test that invalid cursors raise ToolError."""
         from fastmcp.exceptions import ToolError
 
-        # Invalid base64
         with pytest.raises(ToolError):
             _decode_cursor("not_valid_base64!@#$%")
-
-        # Valid base64 but not JSON
 
         bad_cursor = base64.b64encode(b"not json").decode()
         with pytest.raises(ToolError):
             _decode_cursor(bad_cursor)
 
-        # Valid JSON but missing offset
         bad_cursor = base64.b64encode(json.dumps({"wrong_key": 100}).encode()).decode()
         with pytest.raises(ToolError):
             _decode_cursor(bad_cursor)
 
-        # Negative offset
         bad_cursor = base64.b64encode(json.dumps({"offset": -100}).encode()).decode()
         with pytest.raises(ToolError):
             _decode_cursor(bad_cursor)
 
-        # Non-integer offset
         bad_cursor = base64.b64encode(
             json.dumps({"offset": "string"}).encode()
         ).decode()
@@ -106,13 +97,11 @@ class TestPaginationHelper:
         """Test navigation through a 2-page result."""
         data = "a" * 15000
 
-        # First page
         page1 = _paginate_result(data, None)
         assert len(page1["data"]) == 10000
         assert "nextCursor" in page1
         assert "advisory" not in page1  # Only 2 pages
 
-        # Second page
         page2 = _paginate_result(data, page1["nextCursor"])
         assert len(page2["data"]) == 5000
         assert "nextCursor" not in page2
@@ -120,19 +109,19 @@ class TestPaginationHelper:
 
     def test_paginate_when_multi_page_then_includes_advisory(self) -> None:
         """Test that multi-page results (>2 pages) include advisory."""
-        large_data = "b" * 25000  # 3 pages
+        large_data = "b" * 25000
 
         result = _paginate_result(large_data, None)
 
         assert "advisory" in result
         assert "3 pages" in result["advisory"]
         assert "25,000 chars" in result["advisory"]
-        assert "keys" in result["advisory"]  # Suggests querying for keys
-        assert "length" in result["advisory"]  # Suggests querying for counts
+        assert "keys" in result["advisory"]
+        assert "length" in result["advisory"]
 
     def test_paginate_when_many_pages_then_shows_correct_count(self) -> None:
         """Test that advisory shows correct page count for many pages."""
-        huge_data = "c" * 100000  # 10 pages
+        huge_data = "c" * 100000
 
         result = _paginate_result(huge_data, None)
 
@@ -141,7 +130,7 @@ class TestPaginationHelper:
 
     def test_paginate_when_all_pages_navigated_then_reconstructs_data(self) -> None:
         """Test navigating through all pages of a large result."""
-        data = "d" * 35000  # 4 pages
+        data = "d" * 35000
 
         cursor = None
         pages = []
@@ -159,7 +148,6 @@ class TestPaginationHelper:
 
         assert len(pages) == 4
         assert total_chars == 35000
-        # Reconstruct original data
         reconstructed = "".join(pages)
         assert reconstructed == data
 
@@ -168,7 +156,7 @@ class TestPaginationHelper:
         from fastmcp.exceptions import ToolError
 
         data = "e" * 5000
-        cursor = _encode_cursor(10000)  # Beyond data size
+        cursor = _encode_cursor(10000)
 
         with pytest.raises(ToolError, match="exceeds result size"):
             _paginate_result(data, cursor)
@@ -223,9 +211,7 @@ class TestBackwardCompatibility:
 
         result = _paginate_result(small_data, None)
 
-        # Should return complete data
         assert result["data"] == small_data
-        # Should not have pagination fields
         assert "nextCursor" not in result
         assert "advisory" not in result
         assert "paginated" not in result
@@ -248,7 +234,6 @@ class TestEdgeCases:
         page1 = _paginate_result(data, None)
         assert len(page1["data"]) == 10000
 
-        # Second page starts at exactly 10000
         page2 = _paginate_result(data, page1["nextCursor"])
         assert len(page2["data"]) == 10000
         assert "nextCursor" not in page2
@@ -262,15 +247,13 @@ class TestEdgeCases:
         How: Create string with multibyte chars near page boundary, paginate
         Why: Verify no character corruption at page splits
         """
-        # Arrange - fill to near boundary with ASCII, then add multibyte chars
         # Each emoji is 1 Python char but multiple UTF-8 bytes
         filler = "x" * 9995
-        multibyte_tail = "🎉🎊🎈🎁🎀🎇🎆🎃🎄🎅🎋"  # 11 emoji chars
+        multibyte_tail = "🎉🎊🎈🎁🎀🎇🎆🎃🎄🎅🎋"
         data = filler + multibyte_tail
 
         assert len(data) > 10000, "Data should exceed page size"
 
-        # Act - paginate through all pages
         cursor = None
         pages = []
         while True:
@@ -280,6 +263,5 @@ class TestEdgeCases:
                 break
             cursor = page["nextCursor"]
 
-        # Assert - reconstructed data matches original
         reconstructed = "".join(pages)
         assert reconstructed == data, "Reconstructed data should match original"
