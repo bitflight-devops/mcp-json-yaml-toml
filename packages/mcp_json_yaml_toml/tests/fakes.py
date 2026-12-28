@@ -28,11 +28,18 @@ def require_fakes_to_run(
     install = cast("Callable[..., None]", monkeypatch.setattr)
 
     def install_and_watch(*args: Any, **kwargs: Any) -> None:
-        *target, fake = args
+        arguments = (
+            dict(zip(("target", "name", "value", "raising"), args, strict=False))
+            | kwargs
+        )
+        # setattr("module.name", fake) has no value
+        fake_key = "value" if "value" in arguments else "name"
+        fake = arguments[fake_key]
         caller = sys._getframe(1).f_code.co_name
         if caller != test_name or not inspect.isfunction(fake):
             install(*args, **kwargs)
             return
+        target = [arguments[key] for key in ("target", "name") if key != fake_key]
         name = ".".join(getattr(part, "__name__", str(part)) for part in target)
         # Shared memory, because a server that the test forks may make the call
         called = calls[name] = multiprocessing.RawValue("b", 0)
@@ -42,7 +49,7 @@ def require_fakes_to_run(
             called.value = 1
             return fake(*fake_args, **fake_kwargs)
 
-        install(*target, watched, **kwargs)
+        install(**arguments | {fake_key: watched})
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(monkeypatch, "setattr", install_and_watch)

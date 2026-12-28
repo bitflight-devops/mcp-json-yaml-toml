@@ -3,21 +3,31 @@ from __future__ import annotations
 import multiprocessing
 import os
 import shutil
+from typing import Any
 
 import pytest
 
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs"),
+    [
+        ((os, "replace", lambda *_: None), {}),
+        (("os.replace", lambda *_: None), {}),
+        ((), {"target": os, "name": "replace", "value": lambda *_: None}),
+    ],
+    ids=["object", "dotted-name", "keywords"],
+)
 def test_fake_when_code_never_calls_it_then_fails_and_names_it(
-    request: pytest.FixtureRequest,
+    request: pytest.FixtureRequest, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> None:
     with (
         pytest.MonkeyPatch.context() as patch,
         pytest.raises(pytest.fail.Exception, match=r"os\.replace"),
         require_fakes_to_run(patch, request.node.originalname),
     ):
-        patch.setattr(os, "replace", lambda *_: None)
+        patch.setattr(*args, **kwargs)
 
 
 def test_fake_when_code_calls_it_then_passes(request: pytest.FixtureRequest) -> None:

@@ -13,6 +13,7 @@ import ast
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -47,17 +48,25 @@ def private_names(source: str) -> dict[str, int]:
 def main() -> int:
     """Compare the working tree with the commit where it left main."""
     base = git("merge-base", "origin/main", "HEAD").strip()
-    changed = git("diff", "--name-only", "--diff-filter=d", base, "--", "*.py")
-    known: set[str] = set()
-    for path in git("ls-tree", "-r", "--name-only", base).splitlines():
-        if path.endswith(".py"):
-            known.update(private_names(git("show", f"{base}:{path}")))
+    before = {
+        path: private_names(git("show", f"{base}:{path}"))
+        for path in git("ls-tree", "-r", "--name-only", base).splitlines()
+        if path.endswith(".py")
+    }
+    after = {
+        path: private_names(Path(path).read_text(encoding="utf-8"))
+        for path in git("ls-files", "*.py").splitlines()
+        if Path(path).exists()
+    }
+    # A name may move to another file, but not spread to one more
+    files_before = Counter(name for names in before.values() for name in names)
+    files_after = Counter(name for names in after.values() for name in names)
 
     added = [
         f"{path}:{line}: {name}: name it {name.lstrip('_')} (AGENTS.md, Code and Writing Rules)"
-        for path in changed.splitlines()
-        for name, line in private_names(Path(path).read_text(encoding="utf-8")).items()
-        if name not in known
+        for path, names in after.items()
+        for name, line in names.items()
+        if name not in before.get(path, {}) and files_after[name] > files_before[name]
     ]
     print("\n".join(added))
     return bool(added)
