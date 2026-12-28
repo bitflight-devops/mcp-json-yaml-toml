@@ -165,7 +165,7 @@ def _sanitize_anchor_name(name: str) -> str:
     """Sanitize a string to be a valid YAML anchor name.
 
     Returns:
-        Sanitized anchor name (ASCII alphanumeric + underscore, as yq requires)
+        Sanitized anchor name (alphanumeric + underscore; yq rejects non-ASCII letters)
     """
     sanitized = re.sub(r"[^A-Za-z0-9_]", "_", name)
 
@@ -178,8 +178,7 @@ def _sanitize_anchor_name(name: str) -> str:
     return sanitized
 
 
-def _choose_anchor_name(proposed: str, used_names: set[str]) -> str:
-    """Return a valid anchor name that is not in use, and record it as used."""
+def _reserve_anchor_name(proposed: str, used_names: set[str]) -> str:
     base_name = _sanitize_anchor_name(proposed)
     anchor_name = base_name
     counter = 1
@@ -208,7 +207,7 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
 
         path_parts = first_path.replace("[", ".").replace("]", "").split(".")
         proposed = path_parts[-1] if path_parts[-1] != "." else "config"
-        anchor_name = _choose_anchor_name(proposed, used_names)
+        anchor_name = _reserve_anchor_name(proposed, used_names)
 
         path_to_anchor[first_path] = anchor_name
 
@@ -216,15 +215,7 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
 
 
 class _AnchorPlanner:
-    """Finds the yq assignments that make equal values share one anchor."""
-
     def __init__(self, shared_hashes: set[str], uses: list[AnchorUse]) -> None:
-        """Start a plan for a document.
-
-        Args:
-            shared_hashes: Hashes of the structures worth sharing.
-            uses: The anchors and aliases the document already has.
-        """
         self._shared_hashes = shared_hashes
         self._aliases = {use.path: use.name for use in uses if use.is_alias}
         self._anchors = {
@@ -236,7 +227,6 @@ class _AnchorPlanner:
         self.has_new_alias = False
 
     def visit(self, value: Any, path: tuple[str | int, ...] = ()) -> None:
-        """Plan for a value and everything in it, in file order."""
         text_path = tuple(str(part) for part in path)
         is_alias = text_path in self._aliases
         struct_hash = _compute_structure_hash(value)
@@ -255,7 +245,6 @@ class _AnchorPlanner:
                 self.visit(item, (*path, index))
 
     def _holds_anchor(self, path: tuple[str, ...]) -> bool:
-        """Check whether replacing a value would remove an anchor inside it."""
         return any(
             len(anchor) > len(path) and anchor[: len(path)] == path
             for anchor in self._anchors
@@ -268,13 +257,12 @@ class _AnchorPlanner:
         *,
         is_new: bool,
     ) -> None:
-        """Make the value at a path an alias of the first equal value."""
         first_key = tuple(str(part) for part in first_path)
         name = self._anchors.get(first_key)
         if name is None:
             names = [str(part) for part in first_path if isinstance(part, str)]
             proposed = names[-1] if names else "config"
-            name = _choose_anchor_name(proposed, self._used_names)
+            name = _reserve_anchor_name(proposed, self._used_names)
             self._anchors[first_key] = name
             self.assignments.append(f'{_yq_path(first_path)} anchor = "{name}"')
         if is_new or self._aliases[tuple(str(part) for part in path)] != name:
@@ -283,24 +271,10 @@ class _AnchorPlanner:
 
 
 def _yq_path(path: tuple[str | int, ...]) -> str:
-    """Write a path as a yq expression."""
     return "." + "".join(f"[{orjson.dumps(part).decode()}]" for part in path)
 
 
 def _share_duplicates(content: str, data: Any, uses: list[AnchorUse]) -> str | None:
-    """Replace repeated structures in one YAML document with aliases.
-
-    Args:
-        content: The YAML text.
-        data: The document's data.
-        uses: The anchors and aliases the document already has.
-
-    Returns:
-        The new YAML text, or None if nothing can be shared.
-
-    Raises:
-        YQExecutionError: If yq fails.
-    """
     planner = _AnchorPlanner(set(find_duplicates(data)), uses)
     planner.visit(data)
     if not planner.has_new_alias:
@@ -339,9 +313,6 @@ def _can_rewrite(content: str) -> bool:
 
     An alias drops the comments and tags of the value it replaces, and merge keys
     make the data differ from the text, so a file with any of these is left alone.
-
-    Raises:
-        YQExecutionError: If the text is not valid YAML.
     """
     tags = query_first_document(content, "[... | tag] | unique")
     if not _PLAIN_TAGS.issuperset(tags):

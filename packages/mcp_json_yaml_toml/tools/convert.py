@@ -15,7 +15,7 @@ from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import check_yaml_as_json, dump_yaml
+from mcp_json_yaml_toml.yaml_utils import check_and_count_documents, dump_yaml
 
 
 def _convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
@@ -30,7 +30,7 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
     if output_format == FormatType.TOML:
         return dump_toml(_load_mapping(path, input_format))
     if input_format == FormatType.YAML and output_format == FormatType.JSON:
-        document_count = check_yaml_as_json(path.read_text(encoding="utf-8"))
+        document_count = check_and_count_documents(path.read_text(encoding="utf-8"))
         if document_count > 1:
             raise ToolError(
                 f"Conversion failed: {path} has {document_count} YAML documents, but "

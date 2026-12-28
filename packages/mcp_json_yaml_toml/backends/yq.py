@@ -75,11 +75,7 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
 
 
 def _toml_as_yaml(text: str, *, tag_times: bool) -> str:
-    """Rewrite TOML as YAML, because yq cannot read local dates and times in TOML.
-
-    Raises:
-        YQExecutionError: If the text is not valid TOML.
-    """
+    """Rewrite TOML as YAML, because yq cannot read local dates and times in TOML."""
     return dump_yaml(*_parse_whole_input(text, FormatType.TOML), tag_times=tag_times)
 
 

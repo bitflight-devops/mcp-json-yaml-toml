@@ -1,5 +1,3 @@
-"""Tests for loading and writing YAML through yq."""
-
 from __future__ import annotations
 
 import datetime
@@ -66,7 +64,6 @@ LOCAL_DATETIME = datetime.datetime(2024, 1, 2, 3, 4, 5)
 def test_load_when_value_is_unusual_then_keeps_its_type(
     text: str, expected: object
 ) -> None:
-    """Values keep the type they have in YAML, and yq decides what is valid."""
     [document] = load_yaml_documents(f"a: {text}\n")
 
     assert document == {"a": expected}
@@ -74,7 +71,6 @@ def test_load_when_value_is_unusual_then_keeps_its_type(
 
 
 def test_load_when_keys_look_like_other_types_then_keeps_their_text() -> None:
-    """Keys are the text in the file."""
     text = "01234: a\nyes: b\n1: c\ntrue: d\n1.0: e\n"
 
     assert load_yaml_documents(text) == [
@@ -83,7 +79,6 @@ def test_load_when_keys_look_like_other_types_then_keeps_their_text() -> None:
 
 
 def test_load_when_merge_key_comes_last_then_own_values_win() -> None:
-    """A merge key never replaces a value the mapping sets itself."""
     text = "b: &b {x: 1, y: 2}\nm: {x: 9, <<: *b}\n"
 
     assert load_yaml_documents(text)[0]["m"] == {"x": 9, "y": 2}
@@ -92,7 +87,6 @@ def test_load_when_merge_key_comes_last_then_own_values_win() -> None:
 def test_tools_when_merge_key_comes_last_then_agree_on_the_value(
     tmp_path: Path,
 ) -> None:
-    """Queries and each conversion follow the YAML rule that own values win."""
     source = tmp_path / "source.yaml"
     source.write_text("b: &b {x: 1, y: 2}\nc:\n  y: 3\n  <<: *b\n", encoding="utf-8")
 
@@ -117,20 +111,17 @@ def test_tools_when_merge_key_comes_last_then_agree_on_the_value(
     ],
 )
 def test_count_and_load_when_documents_vary_then_agree(text: str, count: int) -> None:
-    """Counting gives the number of documents that loading does."""
     assert count_yaml_documents(text) == count
     assert len(load_yaml_documents(text)) == count
 
 
 def test_load_when_expression_repeats_a_value_then_returns_each_result() -> None:
-    """Results that are the same value in the file are still separate results."""
     text = "a: 2024-01-02\nb: 1.0\n"
 
     assert load_yaml_documents(text, ".a, .a, .b") == [DATE, DATE, 1.0]
 
 
 def test_load_when_aliases_multiply_then_raises() -> None:
-    """A small file cannot make yq fill the memory."""
     lines = ["a0: &a0 [x, x]"]
     lines += [f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 9)}]" for i in range(1, 10)]
 
@@ -150,7 +141,6 @@ def test_load_when_aliases_multiply_then_raises() -> None:
 def test_load_when_python_cannot_hold_the_data_then_raises(
     tmp_path: Path, text: str, message: str
 ) -> None:
-    """Data that yq would cut off, drop or blur is an error, in JSON output too."""
     source = tmp_path / "source.yaml"
     source.write_text(text, encoding="utf-8")
 
@@ -180,7 +170,6 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
     ],
 )
 def test_dump_when_loaded_again_then_gives_the_same_value(value: Any) -> None:
-    """Writing keeps every value and type."""
     text = dump_yaml({"a": value}, tag_times=True)
 
     [document] = load_yaml_documents(text)
@@ -190,7 +179,6 @@ def test_dump_when_loaded_again_then_gives_the_same_value(value: Any) -> None:
 
 
 def test_dump_when_type_has_no_yaml_form_then_raises() -> None:
-    """An unknown type is an error, not its Python text."""
     with pytest.raises(TypeError, match="object"):
         dump_yaml({"a": object()})
 
@@ -198,7 +186,6 @@ def test_dump_when_type_has_no_yaml_form_then_raises() -> None:
 def test_query_toml_when_text_looks_like_a_date_then_it_stays_text(
     tmp_path: Path,
 ) -> None:
-    """A local date elsewhere in the file does not change a string's type."""
     source = tmp_path / "source.toml"
     source.write_text(
         '[a]\ntext = "2024-01-02T03:04:05"\nday = 2024-01-02\n', encoding="utf-8"
@@ -210,7 +197,6 @@ def test_query_toml_when_text_looks_like_a_date_then_it_stays_text(
 
 
 def test_convert_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
-    """An unreadable file is a tool error in each place that reads it."""
     source = tmp_path / "source.yaml"
     source.write_text("a: [\n", encoding="utf-8")
 
@@ -223,7 +209,6 @@ def test_convert_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
 def test_data_set_when_value_repeats_then_only_that_value_changes(
     tmp_path: Path,
 ) -> None:
-    """Sharing a value keeps the anchor's name and the style of the rest."""
     source = tmp_path / "source.yaml"
     text = "base: &base {x: 1, y: 'two', z: 3}\nweb: *base\n01: [a,   b]\n"
     source.write_text(text, encoding="utf-8")
@@ -256,12 +241,11 @@ def test_data_set_when_value_repeats_then_only_that_value_changes(
 def test_optimize_file_when_anchors_exist_then_no_alias_is_broken(
     text: str, expected: str | None
 ) -> None:
-    """Values are shared only when nothing is lost."""
     assert optimize_yaml_file(text) == expected
 
 
 def test_optimize_when_key_is_not_ascii_then_anchor_name_is_valid() -> None:
-    """yq accepts only ASCII anchor names."""
+    """yq rejects non-ASCII letters in anchor names."""
     value = {"é": [1, 2, 3], "x": [1, 2, 3]}
 
     result = optimize_yaml(value)
