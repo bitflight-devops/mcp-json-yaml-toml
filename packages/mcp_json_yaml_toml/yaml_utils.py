@@ -227,13 +227,14 @@ def _parse_timestamp(text: str) -> datetime.date | str:
 
 def _parse_integer(text: str) -> int:
     """Read an integer in any YAML notation. ``0123`` is decimal, as yq reads it."""
-    digits = text.lstrip("+-")
-    is_decimal = digits.replace("_", "").isdigit()
+    text = text.replace("_", "")
+    is_decimal = text.lstrip("+-").isdigit()
     return int(text, 10 if is_decimal else 0)
 
 
 def _parse_float(text: str) -> int | float:
     """Read a float. yq also calls ``08`` and integers over 64 bits floats."""
+    text = text.replace("_", "")
     if re.fullmatch(r"[-+]?(0[0-9]+|[0-9]{19,})", text):
         return int(text)
     # Python has no dot in "inf" and "nan"
