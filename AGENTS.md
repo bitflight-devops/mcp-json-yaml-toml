@@ -137,7 +137,7 @@ Example: `RegexConstraint` base class eliminates duplication across constraint t
 
 **Format Preservation**:
 
-- YAML → `ruamel.yaml` (preserves comments, anchors, formatting)
+- YAML → `yq` (preserves comments, anchors, formatting); do not add a YAML library
 - TOML → `tomlkit` (preserves comments, inline tables)
 - JSON → Standard library with indent preservation
 

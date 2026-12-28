@@ -135,7 +135,7 @@ mcp-json-yaml-toml/
 │   ├── lmql_constraints.py          # LMQL constraint validation
 │   ├── yaml_optimizer.py            # YAML anchor optimization
 │   ├── toml_utils.py                # TOML utilities
-│   ├── yaml_utils.py                # YAML loading and serialization
+│   ├── yaml_utils.py                # YAML loading and serialization through yq
 │   ├── config.py                    # Configuration management
 │   ├── version.py                   # Dynamic version from git tags
 │   └── tests/                       # All test files (test_*.py)
@@ -234,7 +234,7 @@ uv run pytest -n 0
 
 1. **DRY & SRP**: Extract common patterns into base classes (e.g., `RegexConstraint`)
 2. **Unified Tools**: Use parameterized `data` and `data_schema` tools (avoid tool proliferation)
-3. **Format Preservation**: Use `ruamel.yaml` and `tomlkit` to maintain comments/anchors
+3. **Format Preservation**: Use yq for YAML and `tomlkit` for TOML to maintain comments/anchors
 4. **Pagination**: Implement cursor-based pagination (10KB chunks) for large files
 
 ### Code Organization

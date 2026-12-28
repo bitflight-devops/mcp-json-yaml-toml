@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -190,11 +192,8 @@ def read_file_and_parse_value(file_path: Path, key_path: str) -> Any:
         data = json.loads(content)
         return data.get(key_path)
     if suffix in (".yaml", ".yml"):
-        from ruamel.yaml import YAML
-
-        yaml = YAML()
-        data = yaml.load(content)
-        return data.get(key_path) if data else None
+        documents = load_yaml_documents(content)
+        return documents[0].get(key_path) if documents else None
     if suffix == ".toml":
         import tomlkit
 

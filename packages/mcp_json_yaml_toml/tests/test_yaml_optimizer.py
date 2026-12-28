@@ -8,6 +8,7 @@ from mcp_json_yaml_toml.yaml_optimizer import (
     get_optimization_stats,
     optimize_yaml,
 )
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class TestFindDuplicates:
@@ -194,16 +195,7 @@ class TestOptimizeYaml:
 
         assert result is not None
 
-        from ruamel.yaml import YAML
-
-        yaml = YAML()
-        from io import StringIO
-
-        parsed = yaml.load(StringIO(result))
-
-        assert "config" in parsed
-        assert "job1" in parsed
-        assert "job2" in parsed
+        assert load_yaml_documents(result) == [data]
 
 
 class TestGetOptimizationStats:

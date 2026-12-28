@@ -46,8 +46,10 @@ class TestYqExecuteSpan:
         test_file = tmp_path / "test.json"
         test_file.write_text(json.dumps({"name": "test", "value": 42}))
 
+        # Monkeypatch get_tracer in the backends.yq_process module
         with patch(
-            "mcp_json_yaml_toml.backends.yq.get_tracer", return_value=test_tracer
+            "mcp_json_yaml_toml.backends.yq_process.get_tracer",
+            return_value=test_tracer,
         ):
             result = execute_yq(
                 expression=".",
@@ -83,7 +85,8 @@ class TestYqExecuteSpan:
         test_file.write_text("name: hello\ncount: 5\n")
 
         with patch(
-            "mcp_json_yaml_toml.backends.yq.get_tracer", return_value=test_tracer
+            "mcp_json_yaml_toml.backends.yq_process.get_tracer",
+            return_value=test_tracer,
         ):
             result = execute_yq(
                 expression=".name",
@@ -116,7 +119,8 @@ class TestYqExecuteSpan:
 
         with (
             patch(
-                "mcp_json_yaml_toml.backends.yq.get_tracer", return_value=test_tracer
+                "mcp_json_yaml_toml.backends.yq_process.get_tracer",
+                return_value=test_tracer,
             ),
             pytest.raises(YQExecutionError),
         ):

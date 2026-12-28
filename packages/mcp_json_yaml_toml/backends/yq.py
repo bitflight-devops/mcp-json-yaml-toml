@@ -8,14 +8,9 @@ loses or corrupts some values.
 from __future__ import annotations
 
 import contextlib
-import json
-import subprocess
-import tempfile
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-from ruamel.yaml.error import YAMLError
+from typing import Any
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -23,51 +18,14 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
     YQResult,
 )
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.telemetry import get_tracer
-from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import (
-    dump_yaml,
-    load_yaml_documents,
-    reject_recursion,
+from mcp_json_yaml_toml.backends.yq_process import (
+    decode_json_values,
+    parse_json_output,
+    parse_yq_error,
+    run_yq,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
-
-# Windows limits a whole command line to 32,767 characters, and Linux limits one
-# argument to 128 KiB. Longer expressions go through a file.
-_MAX_ARGUMENT_CHARS = 16_000
-
-
-def parse_yq_error(stderr: str) -> str:
-    """Parse yq error message into AI-friendly format.
-
-    Args:
-        stderr: Raw stderr output from yq
-
-    Returns:
-        Cleaned, human-readable error message
-    """
-    if not stderr:
-        return "Unknown error (no stderr output)"
-
-    lines = stderr.strip().split("\n")
-
-    error_lines = [line for line in lines if line.strip()]
-
-    if not error_lines:
-        return "Unknown error (empty stderr)"
-
-    main_error = error_lines[0]
-
-    main_error = main_error.removeprefix("Error: ")
-
-    if len(error_lines) > 1:
-        context = " | ".join(error_lines[1:3])
-        return f"{main_error} ({context})"
-
-    return main_error
+from mcp_json_yaml_toml.toml_utils import dump_toml
+from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
 
 def _validate_execute_args(
@@ -91,133 +49,6 @@ def _validate_execute_args(
         raise ValueError("null_input cannot be used with input_data or input_file")
 
 
-def _run_yq_subprocess(
-    cmd: list[str], input_data: str | None
-) -> subprocess.CompletedProcess[bytes]:
-    """Run yq subprocess with error handling.
-
-    Raises:
-        YQExecutionError: If execution fails
-    """
-    try:
-        return subprocess.run(
-            cmd,
-            input=input_data.encode("utf-8") if input_data else None,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise YQExecutionError(
-            "yq command timed out after 30 seconds", stderr=str(e), returncode=-1
-        ) from e
-    except OSError as e:
-        raise YQExecutionError(
-            f"Failed to execute yq binary: {e}", stderr=str(e), returncode=-1
-        ) from e
-
-
-def _decode_json_values(text: str) -> list[Any]:
-    """Decode consecutive JSON values, which is how yq prints several results.
-
-    Raises:
-        json.JSONDecodeError: If the text is not JSON.
-    """
-    decoder = json.JSONDecoder()
-    values: list[Any] = []
-    text = text.rstrip()
-    position = 0
-    while position < len(text):
-        if text[position].isspace():
-            position += 1
-            continue
-        value, position = decoder.raw_decode(text, position)
-        values.append(value)
-    return values
-
-
-def _parse_json_output(stdout: str) -> Any:
-    """Parse yq's JSON output. Several results become a list.
-
-    Returns:
-        The parsed value, or None when there is no output.
-
-    Raises:
-        YQExecutionError: If the output is not JSON.
-    """
-    try:
-        values = _decode_json_values(stdout)
-    except json.JSONDecodeError as e:
-        raise YQExecutionError(
-            f"yq returned output that is not valid JSON: {e}",
-            stderr=str(e),
-            returncode=0,
-        ) from e
-    if not values:
-        return None
-    return values[0] if len(values) == 1 else values
-
-
-@contextlib.contextmanager
-def _expression_arguments(expression: str) -> Generator[list[str]]:
-    """Yield the arguments that pass the expression to yq.
-
-    A long expression, such as one that sets a large value, is passed in a
-    temporary file.
-    """
-    if len(expression) <= _MAX_ARGUMENT_CHARS:
-        yield [expression]
-        return
-    with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:
-        expression_file = Path(directory) / "expression.yq"
-        expression_file.write_text(expression, encoding="utf-8")
-        yield ["--from-file", str(expression_file)]
-
-
-def _run_yq(
-    expression: str,
-    *,
-    input_data: str | None,
-    input_file: Path | str | None,
-    input_format: FormatType,
-    output_format: FormatType,
-    options: tuple[str, ...] = (),
-) -> YQResult:
-    """Run yq once and return its raw output.
-
-    Raises:
-        YQBinaryNotFoundError: If yq binary cannot be found
-        YQExecutionError: If yq execution fails
-    """
-    binary_path = get_yq_binary_path()
-    with (
-        _expression_arguments(expression) as expression_arguments,
-        get_tracer().start_as_current_span("yq.execute") as span,
-    ):
-        span.set_attribute("yq.expression", expression)
-        span.set_attribute("yq.input_format", str(input_format))
-        span.set_attribute("yq.output_format", str(output_format))
-
-        command = [str(binary_path), *options]
-        if "-n" not in options:
-            command.extend(["-p", input_format])
-        command.extend(["-o", output_format, *expression_arguments])
-        if input_file is not None:
-            command.append(str(input_file))
-        result = _run_yq_subprocess(command, input_data)
-
-        stdout = result.stdout.decode("utf-8")
-        stderr = result.stderr.decode("utf-8")
-        span.set_attribute("yq.returncode", result.returncode)
-        if result.returncode != 0:
-            raise YQExecutionError(
-                f"yq command failed: {parse_yq_error(stderr)}",
-                stderr=stderr,
-                returncode=result.returncode,
-            )
-    return YQResult(stdout=stdout, stderr=stderr, returncode=result.returncode)
-
-
 def _read_input(input_data: str | None, input_file: Path | str | None) -> str:
     """Return the input text from whichever source was given."""
     if input_file is not None:
@@ -235,11 +66,9 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
         if input_format == FormatType.TOML:
             return [tomllib.loads(text)]
         if input_format == FormatType.YAML:
-            documents = load_yaml_documents(text)
-            reject_recursion(documents)
-            return documents
-        return _decode_json_values(text)
-    except (ValueError, YAMLError) as e:
+            return load_yaml_documents(text)
+        return decode_json_values(text)
+    except ValueError as e:
         raise YQExecutionError(
             f"Invalid {input_format.upper()}: {e}", stderr=str(e), returncode=1
         ) from e
@@ -264,28 +93,20 @@ def _evaluate(
     }:
         return _parse_whole_input(_read_input(input_data, input_file), input_format)
 
-    # YAML keeps dates and floats that JSON output would lose. JSON input has
-    # neither problem, and its strings must not be reinterpreted as YAML.
-    through_yaml = input_format in {FormatType.YAML, FormatType.TOML}
-    result = _run_yq(
-        f"({expression}) | explode(.)" if through_yaml else expression,
+    if input_format in {FormatType.YAML, FormatType.TOML}:
+        text = _read_input(input_data, input_file)
+        if input_format == FormatType.TOML:
+            # yq cannot read every TOML date, but it can in YAML
+            text = dump_yaml(*_parse_whole_input(text, input_format), tag_times=True)
+        return load_yaml_documents(text, expression)
+    result = run_yq(
+        expression,
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
-        output_format=FormatType.YAML if through_yaml else FormatType.JSON,
-        options=("-0", "--unwrapScalar=false"),
+        output_format=FormatType.JSON,
     )
-    documents = result.stdout.split("\0")[:-1]
-    if not through_yaml:
-        return [_parse_json_output(document) for document in documents]
-    try:
-        return [
-            value for document in documents for value in load_yaml_documents(document)
-        ]
-    except YAMLError as e:
-        raise YQExecutionError(
-            f"Cannot parse query result: {e}", stderr=str(e), returncode=0
-        ) from e
+    return decode_json_values(result.stdout)
 
 
 def load_documents(path: Path, input_format: FormatType) -> list[Any]:
@@ -358,7 +179,7 @@ def _query_as_toml(
         if input_format != FormatType.TOML:
             return YQResult(stdout=content)
 
-    native = _run_yq(
+    native = run_yq(
         expression,
         input_data=input_data,
         input_file=input_file,
@@ -414,7 +235,7 @@ def execute_yq(
                 input_file=input_file,
                 input_format=input_format,
             )
-        result = _run_yq(
+        result = run_yq(
             expression,
             input_data=input_data,
             input_file=input_file,
@@ -437,7 +258,7 @@ def execute_yq(
         )
 
     if output_format == FormatType.JSON:
-        result.data = _parse_json_output(result.stdout)
+        result.data = parse_json_output(result.stdout)
     return result
 
 

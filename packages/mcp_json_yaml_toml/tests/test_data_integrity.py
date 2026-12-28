@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 from fastmcp.exceptions import ToolError
-from ruamel.yaml import YAML
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import (
@@ -19,6 +18,7 @@ from mcp_json_yaml_toml.server import (
     data_query,
     data_schema,
 )
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,8 +175,8 @@ def test_data_set_when_value_exceeds_argument_limit_then_writes_it(
         value_type="string",
     )
 
-    content = YAML(typ="safe").load(source.read_text(encoding="utf-8"))
-    assert content == {"a": 1, "big": LONGER_THAN_ONE_ARGUMENT}
+    documents = load_yaml_documents(source.read_text(encoding="utf-8"))
+    assert documents == [{"a": 1, "big": LONGER_THAN_ONE_ARGUMENT}]
 
 
 @pytest.mark.integration
