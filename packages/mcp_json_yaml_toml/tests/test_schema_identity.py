@@ -108,6 +108,11 @@ def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
         ),
         (URL, "config.schema.json", {"id": "https://other.example/config.schema.json"}),
         (URL, "other-name", {"$id": "https://other.example/config.schema.json"}),
+        (
+            "https://acme.example/config",
+            "other-name",
+            {"$id": "https://acme.example/config.json"},
+        ),
         (URL, "config.schema.json", ["not a schema"]),
         (URL, "config.schema.json", "{ not JSON"),
         ("https://acme.example/schema.json", "schema.json", LOCAL),
@@ -116,6 +121,7 @@ def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
         "other-id",
         "other-draft-4-id",
         "other-id-elsewhere",
+        "id-with-suffix",
         "list",
         "broken",
         "generic-name",
@@ -226,6 +232,47 @@ def test_schema_when_user_folder_is_unreadable_then_downloads_it(
     monkeypatch.setattr(owner, name, refuse_in_folder)
 
     assert schema_for(home, URL) == DOWNLOADED
+
+
+def test_schema_when_one_file_is_unreadable_then_uses_the_others(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = {"$id": URL}
+    folder = save(home / "schemas" / "readable.json", schema).parent
+    locked = save(folder / "locked.json", {})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+    allowed = os.stat
+
+    def refuse_locked(path: Any, **options: Any) -> os.stat_result:
+        if path in (locked, str(locked)):
+            raise PermissionError
+        return allowed(path, **options)
+
+    monkeypatch.setattr(os, "stat", refuse_locked)
+
+    assert schema_for(home, URL) == schema
+
+
+def test_schema_when_versions_share_an_id_then_uses_the_one_named_like_the_url(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = {"$id": URL, "title": "current"}
+    folder = save(home / "schemas" / "config.schema.json", current).parent
+    save(folder / "config.old.schema.json", {"$id": URL, "title": "old"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+    listed = Path.iterdir
+    # Folders list their files in any order, so put the old version first
+    monkeypatch.setattr(
+        Path, "iterdir", lambda path: iter(sorted(listed(path), key=lambda p: p.name))
+    )
+
+    assert schema_for(home, URL) == current
+
+
+def test_schema_when_relative_id_equals_a_path_then_it_is_no_match(home: Path) -> None:
+    save(home / EXTENSION / "bundled.json", {"$id": "config.schema.json"})
+
+    assert schema_for(home, "config.schema.json") is None
 
 
 def test_schema_when_local_copy_accepts_everything_then_uses_it(

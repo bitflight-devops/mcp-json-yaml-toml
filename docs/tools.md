@@ -231,7 +231,9 @@ Many schemas share a file name, so a local copy replaces the download only if on
 - VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
 - The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
 
-If `$schema` is a path instead of a URL, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`.
+If `$schema` is a path instead of a URL, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
+
+If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
 
 To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
 

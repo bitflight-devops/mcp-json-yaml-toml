@@ -463,12 +463,21 @@ class SchemaManager:
                 return schema
 
         wanted = normalize_schema_url(schema_url)
+        filename = _schema_filename(schema_url)
         try:
-            cached_files = [path for path in cache_dir.iterdir() if path.is_file()]
+            # Versions of a schema can share an $id, so the file named like the URL goes first
+            entries = sorted(
+                cache_dir.iterdir(), key=lambda path: (path.name != filename, path.name)
+            )
         except OSError:
             return None
-        for cached_file in cached_files:
-            schema = self._try_load_local_schema(cached_file)
+        for entry in entries:
+            try:
+                if not entry.is_file():
+                    continue
+            except OSError:
+                continue
+            schema = self._try_load_local_schema(entry)
             own_id = declared_id(schema) if schema else ""
             if own_id and normalize_schema_url(own_id) == wanted:
                 return schema
