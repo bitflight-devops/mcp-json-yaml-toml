@@ -15,7 +15,6 @@ from mcp_json_yaml_toml.lmql_constraints import (
     YQExpressionConstraint,
     YQPathConstraint,
     create_enum_constraint,
-    create_pattern_constraint,
     get_constraint_hint,
     validate_tool_input,
 )
@@ -330,17 +329,6 @@ class TestDynamicConstraints:
         assert result.valid is False
         assert result.is_partial is True
         assert "active" in result.suggestions
-
-    def test_create_pattern_constraint_when_valid_then_validates(self) -> None:
-        EmailConstraint = create_pattern_constraint(
-            "EMAIL", r"[a-z]+@[a-z]+\.[a-z]+", "Valid email address"
-        )
-
-        result = EmailConstraint.validate("test@example.com")
-        assert result.valid is True
-
-        result = EmailConstraint.validate("invalid")
-        assert result.valid is False
 
 
 class TestValidationHelpers:

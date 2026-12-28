@@ -106,7 +106,7 @@ addopts = [
     "auto",
 ]
 markers = [
-    "e2e: tests that call the server through an MCP client, run on each Python version",
+    "e2e: tests that call the server through an MCP client; CI also runs these on the oldest supported Python",
     "integration: integration tests that test multiple components together",
     "slow: tests that take significant time to run",
 ]

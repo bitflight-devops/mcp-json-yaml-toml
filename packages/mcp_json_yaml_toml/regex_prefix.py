@@ -1,8 +1,7 @@
 """Work out which text can follow the start of a regex match.
 
 ``re`` can say whether text matches, but not whether unfinished text could still
-match. This module reads a pattern into a small tree and consumes the text one
-character at a time. What is left of the tree is the pattern for the rest.
+match.
 
 Supported syntax: literals, escapes, character classes, groups, ``|``, ``*``, ``+``
 and ``?``. Other syntax raises ``ValueError``.
@@ -19,35 +18,27 @@ __all__ = ["remaining_pattern"]
 
 @dataclass(frozen=True)
 class _Chars:
-    r"""One character that matches a pattern such as ``a``, ``\d`` or ``[a-z]``."""
-
     pattern: str
 
 
 @dataclass(frozen=True)
 class _Sequence:
-    """Nodes that match one after the other. Without items, it matches no text."""
-
     items: tuple[_Node, ...] = ()
 
 
 @dataclass(frozen=True)
 class _Choice:
-    """Two or more different nodes, of which one matches."""
-
     options: tuple[_Node, ...]
 
 
 @dataclass(frozen=True)
-class _Repeat:
-    """A node that matches any number of times, including zero."""
-
+class _ZeroOrMore:
     item: _Node
 
 
-_Node = _Chars | _Sequence | _Choice | _Repeat
+_Node = _Chars | _Sequence | _Choice | _ZeroOrMore
 
-_NOTHING = _Sequence()
+_EMPTY = _Sequence()
 _TOKEN = re.compile(r"\\.|\[\^?(?:\\.|[^\\\]])+\]|[^\\\[]", re.DOTALL)
 _UNSUPPORTED = frozenset("{}^$.*+?")
 
@@ -75,7 +66,6 @@ def remaining_pattern(pattern: str, text: str) -> str | None:
 
 @lru_cache
 def _parse(pattern: str) -> _Node:
-    """Read a pattern into a tree."""
     tokens = _TOKEN.findall(pattern)
     if "".join(tokens) != pattern:
         raise ValueError(f"Unsupported pattern: {pattern}")
@@ -87,7 +77,6 @@ def _parse(pattern: str) -> _Node:
 
 
 def _parse_choice(tokens: list[str]) -> _Node:
-    """Read alternatives up to a closing parenthesis or the end."""
     options = [_parse_sequence(tokens)]
     while tokens and tokens[-1] == "|":
         tokens.pop()
@@ -96,24 +85,22 @@ def _parse_choice(tokens: list[str]) -> _Node:
 
 
 def _parse_sequence(tokens: list[str]) -> _Node:
-    """Read items up to ``|``, a closing parenthesis or the end."""
     items: list[_Node] = []
     while tokens and tokens[-1] not in {"|", ")"}:
         item = _parse_item(tokens)
-        while tokens and tokens[-1] in {"*", "+", "?"}:
+        if tokens and tokens[-1] in {"*", "+", "?"}:
             match tokens.pop():
                 case "*":
-                    item = _Repeat(item)
+                    item = _ZeroOrMore(item)
                 case "+":
-                    item = _sequence(item, _Repeat(item))
+                    item = _sequence(item, _ZeroOrMore(item))
                 case _:
-                    item = _choice(item, _NOTHING)
+                    item = _choice(item, _EMPTY)
         items.append(item)
     return _sequence(*items)
 
 
 def _parse_item(tokens: list[str]) -> _Node:
-    """Read one group or character."""
     part = tokens.pop()
     if part == "(":
         node = _parse_choice(tokens)
@@ -127,7 +114,6 @@ def _parse_item(tokens: list[str]) -> _Node:
 
 
 def _sequence(*nodes: _Node) -> _Node:
-    """Join nodes, without nesting sequences."""
     items: list[_Node] = []
     for node in nodes:
         items.extend(node.items if isinstance(node, _Sequence) else [node])
@@ -135,7 +121,6 @@ def _sequence(*nodes: _Node) -> _Node:
 
 
 def _choice(*nodes: _Node) -> _Node:
-    """Combine alternatives, without nesting or repeating any."""
     options: dict[_Node, None] = {}
     for node in nodes:
         options.update(
@@ -145,11 +130,10 @@ def _choice(*nodes: _Node) -> _Node:
 
 
 def _can_be_empty(node: _Node) -> bool:
-    """Tell whether a node matches no text."""
     match node:
         case _Chars():
             return False
-        case _Repeat():
+        case _ZeroOrMore():
             return True
         case _Sequence(items):
             return all(_can_be_empty(item) for item in items)
@@ -158,11 +142,10 @@ def _can_be_empty(node: _Node) -> bool:
 
 
 def _consume(node: _Node, char: str) -> _Node | None:
-    """Get what must follow a character, or None if the node cannot start with it."""
     match node:
         case _Chars(pattern):
-            return _NOTHING if re.fullmatch(pattern, char) else None
-        case _Repeat(item):
+            return _EMPTY if re.fullmatch(pattern, char) else None
+        case _ZeroOrMore(item):
             rest = _consume(item, char)
             return None if rest is None else _sequence(rest, node)
         case _Choice(options):
@@ -180,27 +163,25 @@ def _consume(node: _Node, char: str) -> _Node | None:
 
 
 def _to_pattern(node: _Node) -> str:
-    """Write a tree as a pattern."""
     match node:
         case _Chars(pattern):
             return pattern
-        case _Repeat(item):
+        case _ZeroOrMore(item):
             return f"{_to_group(item)}*"
         case _Sequence(items):
             return "".join(
                 f"({_to_pattern(item)})"
-                if isinstance(item, _Choice) and _NOTHING not in item.options
+                if isinstance(item, _Choice) and _EMPTY not in item.options
                 else _to_pattern(item)
                 for item in items
             )
         case _Choice(options):
-            texts = [_to_pattern(option) for option in options if option != _NOTHING]
+            texts = [_to_pattern(option) for option in options if option != _EMPTY]
             if len(texts) == len(options):
                 return "|".join(texts)
-            return f"{_to_group(_choice(*(o for o in options if o != _NOTHING)))}?"
+            return f"{_to_group(_choice(*(o for o in options if o != _EMPTY)))}?"
 
 
 def _to_group(node: _Node) -> str:
-    """Write a node so that a following ``*`` or ``?`` applies to all of it."""
     text = _to_pattern(node)
     return text if isinstance(node, _Chars) else f"({text})"

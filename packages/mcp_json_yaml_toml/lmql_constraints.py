@@ -167,11 +167,9 @@ class RegexConstraint(Constraint):
                 remaining_pattern=cls.PATTERN,
             )
 
-        # Full match - valid
         if re.fullmatch(cls.PATTERN, value):
             return ValidationResult(valid=True)
 
-        # Partial match - could become valid
         remaining = remaining_pattern(cls.PATTERN, value)
         if remaining is not None:
             return ValidationResult(
@@ -755,30 +753,6 @@ def create_enum_constraint(name: str, allowed_values: list[str]) -> type[Constra
     DynamicEnumConstraint.name = name
     DynamicEnumConstraint.description = f"One of: {', '.join(sorted(allowed_values))}"
     return DynamicEnumConstraint
-
-
-def create_pattern_constraint(
-    name: str, pattern: str, description: str = ""
-) -> type[Constraint]:
-    """Create a RegexConstraint subclass that validates values against the provided pattern.
-
-    Parameters:
-        name (str): The registry name assigned to the generated constraint class.
-        pattern (str): The regex pattern string used for validation (assigned to the class's `PATTERN`).
-        description (str): Human-readable description for the constraint; if empty, a default description is generated.
-
-    Returns:
-        constraint_cls (type[Constraint]): A new Constraint subclass whose `PATTERN` is set to `pattern` and whose `name` and `description` are set as provided.
-    """
-
-    class DynamicPatternConstraint(RegexConstraint):
-        """Dynamically created pattern constraint."""
-
-        PATTERN: ClassVar[str] = pattern
-
-    DynamicPatternConstraint.name = name
-    DynamicPatternConstraint.description = description or f"Matches pattern: {pattern}"
-    return DynamicPatternConstraint
 
 
 # =============================================================================

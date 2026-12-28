@@ -56,12 +56,12 @@ def test_remaining_pattern_when_text_is_cut_anywhere_then_matches_the_rest(
 def test_remaining_pattern_when_text_is_consumed_then_returns_what_is_left(
     pattern: str, text: str, expected: str | None
 ) -> None:
-    """The result is the shortest form that the module can give."""
     assert remaining_pattern(pattern, text) == expected
 
 
 @pytest.mark.parametrize(
-    "pattern", ["a{2}", "^a", "a$", ".", "(?:a)", "(a", "a)", "[a", "*a", "a\\"]
+    "pattern",
+    ["a{2}", "^a", "a$", ".", "(?:a)", "(a", "a)", "[a", "*a", "a\\", "a+?", "a**"],
 )
 def test_remaining_pattern_when_syntax_is_unsupported_then_raises(pattern: str) -> None:
     """A pattern is never silently misread."""
