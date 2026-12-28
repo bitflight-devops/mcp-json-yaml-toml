@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def schema_cache_dir() -> Path:
-    """Get the default directory for schemas, the catalog, and their configuration."""
+    """Get the default directory for schemas, the catalog, the IDE index, and settings."""
     return Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
 
 

@@ -82,8 +82,6 @@ class TestExpandIdePatterns:
 
 
 class TestGetIdeSchemaLocations:
-    """Tests for get_ide_schema_locations function."""
-
     def test_get_ide_schema_locations_when_env_var_set_then_includes_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -162,12 +160,9 @@ class TestGetIdeSchemaLocations:
 
 
 class TestDefaultCacheLocation:
-    """Tests for where a SchemaManager without a cache_dir keeps its files."""
-
-    def test_schema_manager_when_default_cache_then_saves_under_current_home(
+    def test_schema_manager_when_default_cache_then_saves_where_earlier_releases_did(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The configuration and the IDE index stay where earlier releases saved them."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
 
         manager = SchemaManager()
@@ -507,18 +502,18 @@ class TestLookupIdeSchema:
         folder: str,
         extension_id: str,
     ) -> None:
-        """The folder's version and platform are not part of the extension's name."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         extension = tmp_path / ".vscode" / "extensions" / folder
         extension.mkdir(parents=True)
         (extension / "tool.schema.json").write_text("{}")
         (extension / "package.json").write_text(
             json.dumps({
+                "name": "tool",
                 "contributes": {
                     "jsonValidation": [
                         {"fileMatch": "tool.json", "url": "./tool.schema.json"}
                     ]
-                }
+                },
             })
         )
 
