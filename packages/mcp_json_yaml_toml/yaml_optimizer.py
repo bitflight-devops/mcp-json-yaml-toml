@@ -22,8 +22,6 @@ from ruamel.yaml.tokens import (
     TagToken,
 )
 
-# Configuration from environment variables
-
 
 def _parse_env_int(name: str, default: int) -> int:
     """Parse an integer from environment variable with fallback."""
@@ -67,9 +65,6 @@ def _canonical_text(value: Any) -> str:
 def _compute_structure_hash(value: Any) -> str | None:
     """Compute a hash for a data structure.
 
-    Args:
-        value: The value to hash (dict, list, or primitive)
-
     Returns:
         Hash string if value is a dict or list, None otherwise
     """
@@ -81,9 +76,6 @@ def _compute_structure_hash(value: Any) -> str | None:
 
 def _get_structure_size(value: Any) -> int:
     """Get the size of a structure for threshold checking.
-
-    Args:
-        value: The value to measure
 
     Returns:
         Number of keys (for dict) or items (for list), 0 for primitives
@@ -106,21 +98,17 @@ def _traverse_structure(data: Any, path: str = "") -> list[tuple[str, Any, str |
     nodes: list[tuple[str, Any, str | None]] = []
 
     if isinstance(data, dict):
-        # Add this dict node
         struct_hash = _compute_structure_hash(data)
         nodes.append((path or ".", data, struct_hash))
 
-        # Traverse children
         for key, value in data.items():
             child_path = f"{path}.{key}" if path else str(key)
             nodes.extend(_traverse_structure(value, child_path))
 
     elif isinstance(data, list):
-        # Add this list node
         struct_hash = _compute_structure_hash(data)
         nodes.append((path or ".", data, struct_hash))
 
-        # Traverse children
         for i, item in enumerate(data):
             child_path = f"{path}[{i}]"
             nodes.extend(_traverse_structure(item, child_path))
@@ -138,22 +126,18 @@ def find_duplicates(data: Any) -> dict[str, list[tuple[str, Any]]]:
         Dict mapping structure hash -> list of (path, value) tuples
         Only includes hashes with 2+ occurrences that meet size threshold
     """
-    # Traverse and collect all nodes
     nodes = _traverse_structure(data)
 
-    # Group by hash
     hash_groups: dict[str, list[tuple[str, Any]]] = defaultdict(list)
     for path, value, struct_hash in nodes:
         if struct_hash is not None:
             hash_groups[struct_hash].append((path, value))
 
-    # Filter to only duplicates that meet thresholds
     duplicates: dict[str, list[tuple[str, Any]]] = {}
     for struct_hash, occurrences in hash_groups.items():
         if len(occurrences) < YAML_ANCHOR_MIN_DUPLICATES:
             continue
 
-        # Check size threshold (use first occurrence as representative)
         _, first_value = occurrences[0]
         if _get_structure_size(first_value) < YAML_ANCHOR_MIN_SIZE:
             continue
@@ -166,20 +150,14 @@ def find_duplicates(data: Any) -> dict[str, list[tuple[str, Any]]]:
 def _sanitize_anchor_name(name: str) -> str:
     """Sanitize a string to be a valid YAML anchor name.
 
-    Args:
-        name: The proposed anchor name
-
     Returns:
         Sanitized anchor name (alphanumeric + underscore)
     """
-    # Replace invalid characters with underscores
     sanitized = "".join(c if c.isalnum() or c == "_" else "_" for c in name)
 
-    # Ensure it starts with a letter
     if sanitized and not sanitized[0].isalpha():
         sanitized = "anchor_" + sanitized
 
-    # Ensure it's not empty
     if not sanitized:
         sanitized = "anchor"
 
@@ -200,16 +178,12 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
     used_names: set[str] = set()
 
     for occurrences in duplicates.values():
-        # Get anchor name from first occurrence's path
         first_path, _ = occurrences[0]
 
-        # Extract a meaningful name from the path
-        # E.g., "jobs.build" -> "build", "default_config" -> "default_config"
         path_parts = first_path.replace("[", ".").replace("]", "").split(".")
         base_name = path_parts[-1] if path_parts[-1] != "." else "config"
         base_name = _sanitize_anchor_name(base_name)
 
-        # Handle name collisions
         anchor_name = base_name
         counter = 1
         while anchor_name in used_names:
@@ -218,30 +192,18 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
 
         used_names.add(anchor_name)
 
-        # Assign anchor to first occurrence
         path_to_anchor[first_path] = anchor_name
 
     return path_to_anchor
 
 
 def _replace_duplicates_recursive(obj: Any, hash_to_shared: dict[str, Any]) -> Any:
-    """Recursively replace duplicate structures with shared objects.
-
-    Args:
-        obj: The object to process
-        hash_to_shared: Map of structure hash to shared object
-
-    Returns:
-        The object with duplicates replaced by shared objects
-    """
-    # Compute hash for this object
+    """Recursively replace duplicate structures with shared objects."""
     obj_hash = _compute_structure_hash(obj)
 
-    # If this object is a duplicate, replace with shared object
     if obj_hash and obj_hash in hash_to_shared:
         return hash_to_shared[obj_hash]
 
-    # Otherwise, recurse into children
     if isinstance(obj, dict):
         result: dict[Any, Any] = {}
         for key, value in obj.items():
@@ -257,10 +219,6 @@ def _build_shared_objects(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build shared objects for duplicate structures.
 
-    Args:
-        duplicates: Dict from find_duplicates()
-        path_to_anchor: Dict mapping path to anchor name
-
     Returns:
         Tuple of (hash_to_shared, shared_objects_map)
     """
@@ -272,7 +230,6 @@ def _build_shared_objects(
         anchor_name = path_to_anchor.get(first_path)
 
         if anchor_name:
-            # Create a shallow copy as the shared object
             shared_obj: Any
             if isinstance(first_value, dict):
                 shared_obj = dict(first_value)
@@ -295,23 +252,16 @@ def _create_shared_objects(
     This is the key to making ruamel.yaml generate anchors: we need to use
     the exact same Python object (by identity) for all duplicate occurrences.
 
-    Args:
-        data: The original data structure
-        duplicates: Dict from find_duplicates()
-
     Returns:
         Tuple of (modified_data, shared_objects_map)
         where shared_objects_map is {anchor_name: shared_object}
     """
-    # Assign anchors
     path_to_anchor = assign_anchors(duplicates)
 
-    # Build shared objects for each duplicate group
     hash_to_shared, shared_objects_map = _build_shared_objects(
         duplicates, path_to_anchor
     )
 
-    # Traverse the data and replace duplicates with shared objects
     modified_data = _replace_duplicates_recursive(data, hash_to_shared)
     return modified_data, shared_objects_map
 
@@ -328,17 +278,13 @@ def optimize_yaml(data: Any) -> str | None:
     if not YAML_ANCHOR_OPTIMIZATION:
         return None
 
-    # Find duplicates
     duplicates = find_duplicates(data)
 
     if not duplicates:
-        # No duplicates found, no optimization needed
         return None
 
-    # Create shared objects
     modified_data, _shared_objects = _create_shared_objects(data, duplicates)
 
-    # Use ruamel.yaml to dump with anchors
     yaml = YAML()
     yaml.default_flow_style = False
     yaml.preserve_quotes = True

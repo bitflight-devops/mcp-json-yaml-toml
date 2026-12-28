@@ -14,7 +14,6 @@ from opentelemetry import trace
 if TYPE_CHECKING:
     from opentelemetry.trace import Tracer
 
-# Module-level tracer -- no-op when SDK not configured
 _TRACER_NAME = "mcp-json-yaml-toml"
 
 

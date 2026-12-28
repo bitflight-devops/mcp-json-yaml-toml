@@ -76,10 +76,8 @@ class Constraint(ABC):
     3. Export constraint definitions for client-side use
     """
 
-    # Human-readable name for the constraint
     name: ClassVar[str] = ""
 
-    # Description for documentation/LLM context
     description: ClassVar[str] = ""
 
     @classmethod
@@ -179,7 +177,6 @@ class RegexConstraint(Constraint):
                 remaining_pattern=remaining,
             )
 
-        # Invalid - provide suggestions if available
         suggestions = cls.get_suggestions(value)
         return ValidationResult(
             valid=False, error=cls.invalid_error(value), suggestions=suggestions
@@ -228,7 +225,6 @@ class EnumConstraint(Constraint):
         if value_lower in cls.ALLOWED:
             return ValidationResult(valid=True)
 
-        # Check for partial matches (prefix)
         partial_matches = [f for f in cls.ALLOWED if f.startswith(value_lower)]
         if partial_matches:
             return ValidationResult(
@@ -280,14 +276,7 @@ class ConstraintRegistry:
         """
 
         def decorator(constraint_cls: type[Constraint]) -> type[Constraint]:
-            """Register the given Constraint subclass under the enclosing registry name and return it.
-
-            Parameters:
-                constraint_cls (type[Constraint]): The Constraint subclass to register.
-
-            Returns:
-                type[Constraint]: The same class that was registered.
-            """
+            """Register the given Constraint subclass under the enclosing registry name and return it."""
             constraint_cls.name = name
             cls._constraints[name] = constraint_cls
             return constraint_cls
@@ -335,11 +324,6 @@ class ConstraintRegistry:
             definitions (dict[str, dict[str, str | bool | list[str]]]): Mapping from constraint name to its exported definition (e.g., name, description, lmql_syntax, pattern, allowed_values, and supports_partial).
         """
         return {name: c.get_definition() for name, c in cls._constraints.items()}
-
-
-# =============================================================================
-# Built-in Constraints
-# =============================================================================
 
 
 @ConstraintRegistry.register("YQ_PATH")
@@ -504,18 +488,16 @@ class IntConstraint(Constraint):
                 valid=False, is_partial=True, error="Whitespace only - expecting digits"
             )
 
-        # Allow optional negative sign
         has_minus = stripped.startswith("-")
         check_value = stripped.removeprefix("-")
 
-        # Lone minus sign is partial (could become valid with digits)
+        # A lone minus sign could become valid with digits
         if has_minus and not check_value:
             return ValidationResult(valid=False, is_partial=True, error=None)
 
         if check_value and all(c in string.digits for c in check_value):
             return ValidationResult(valid=True)
 
-        # Find first non-digit
         for i, c in enumerate(check_value):
             if c not in string.digits:
                 return ValidationResult(
@@ -569,11 +551,9 @@ class KeyPathConstraint(RegexConstraint):
                 valid=False, is_partial=True, error="Empty key path"
             )
 
-        # If starts with dot, it's a yq path - delegate
         if value.startswith("."):
             return YQPathConstraint.validate(value)
 
-        # Use base regex validation
         return super().validate(value)
 
     @classmethod
@@ -626,10 +606,8 @@ class JSONValueConstraint(Constraint):
             orjson.loads(value)
             return ValidationResult(valid=True)
         except orjson.JSONDecodeError as e:
-            # Check for common partial patterns
             stripped = value.strip()
 
-            # Incomplete string
             if stripped.startswith('"') and not stripped.endswith('"'):
                 return ValidationResult(
                     valid=False,
@@ -637,7 +615,6 @@ class JSONValueConstraint(Constraint):
                     error="Incomplete string - missing closing quote",
                 )
 
-            # Incomplete array
             if stripped.startswith("[") and not stripped.endswith("]"):
                 return ValidationResult(
                     valid=False,
@@ -645,7 +622,6 @@ class JSONValueConstraint(Constraint):
                     error="Incomplete array - missing closing bracket",
                 )
 
-            # Incomplete object
             if stripped.startswith("{") and not stripped.endswith("}"):
                 return ValidationResult(
                     valid=False,
@@ -684,7 +660,6 @@ class FilePathConstraint(Constraint):
 
     description = "Valid file path syntax"
 
-    # Pattern for Unix-style paths (also works for most Windows paths)
     PATTERN = r"[~./]?[\w./-]+"
 
     @classmethod
@@ -697,7 +672,6 @@ class FilePathConstraint(Constraint):
         if not value:
             return ValidationResult(valid=False, error="Empty file path")
 
-        # Check for obviously invalid characters
         invalid_chars = set('<>"|?*') if not value.startswith("\\\\") else set('<>"|?')
         found_invalid = [c for c in value if c in invalid_chars]
         if found_invalid:
@@ -706,7 +680,6 @@ class FilePathConstraint(Constraint):
                 error=f"Invalid characters in path: {', '.join(repr(c) for c in found_invalid)}",
             )
 
-        # Check for null bytes
         if "\x00" in value:
             return ValidationResult(
                 valid=False, error="Null bytes not allowed in paths"
@@ -729,11 +702,6 @@ class FilePathConstraint(Constraint):
         return base
 
 
-# =============================================================================
-# Dynamic constraint factories
-# =============================================================================
-
-
 def create_enum_constraint(name: str, allowed_values: list[str]) -> type[Constraint]:
     """Create a Constraint subclass enforcing membership in a fixed set of string values.
 
@@ -753,11 +721,6 @@ def create_enum_constraint(name: str, allowed_values: list[str]) -> type[Constra
     DynamicEnumConstraint.name = name
     DynamicEnumConstraint.description = f"One of: {', '.join(sorted(allowed_values))}"
     return DynamicEnumConstraint
-
-
-# =============================================================================
-# Validation helpers for server integration
-# =============================================================================
 
 
 def validate_tool_input(

@@ -66,14 +66,12 @@ def data_query(
     """
     path = resolve_file_path(file_path)
 
-    # Check if format is enabled
     input_format: FormatType = _detect_file_format(path)
     require_format_enabled(input_format)
     document_index = validate_document_index_for_file(
         path, input_format, document_index
     )
 
-    # Use input format as output if not specified
     output_format_value: FormatType = (
         input_format if output_format is None else validate_format(output_format)
     )

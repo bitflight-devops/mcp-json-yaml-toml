@@ -77,11 +77,7 @@ class SchemaManager:
         self._session_cache: tempfile.TemporaryDirectory[str] | None = None
 
     def _load_config(self) -> SchemaConfig:
-        """Load schema configuration from file.
-
-        Returns:
-            Typed SchemaConfig dataclass.
-        """
+        """Load schema configuration from file."""
         if self.config_path.exists():
             try:
                 raw_data = orjson.loads(self.config_path.read_bytes())
@@ -94,7 +90,6 @@ class SchemaManager:
             ) as e:
                 logger.debug("Failed to load schema config: %s", e)
 
-        # Return default empty config
         return SchemaConfig()
 
     def _save_config(self) -> None:
@@ -135,9 +130,6 @@ class SchemaManager:
         except (OSError, orjson.JSONDecodeError):
             return None
 
-        # Properly narrow the type of the loaded JSON to match Schema
-        # We check if it's a dict; for full validation against Schema (dict[str, JsonType])
-        # we'd need a recursive check, but proving string keys is a good start.
         if isinstance(data, dict) and all(isinstance(k, str) for k in data):
             return data
         return None
@@ -195,13 +187,11 @@ class SchemaManager:
         filename = file_path.name
         for schema_entry in catalog.schemas:
             for pattern in schema_entry.fileMatch:
-                # Check exact filename match first (fast path)
                 if filename == pattern:
                     return SchemaInfo(
                         name=schema_entry.name, url=schema_entry.url, source="catalog"
                     )
 
-                # Check glob pattern match
                 if _match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=schema_entry.name, url=schema_entry.url, source="catalog"
@@ -217,7 +207,6 @@ class SchemaManager:
         Returns:
             Dict with schema name, url, and source if found, None otherwise.
         """
-        # 1. Check file associations first
         file_str = str(file_path.resolve())
         if file_str in self.config.file_associations:
             assoc = self.config.file_associations[file_str]
@@ -225,14 +214,12 @@ class SchemaManager:
                 name="User Association", url=assoc.schema_url, source="user"
             )
 
-        # 2. Check for $schema in content
         content_schema_url = _extract_schema_url_from_content(file_path)
         if content_schema_url:
             return SchemaInfo(
                 name="In-file $schema", url=content_schema_url, source="content"
             )
 
-        # 3. Check local IDE schema index
         filename = file_path.name
         ide_result = self._ide_provider.lookup_schema(filename, file_path)
         if ide_result:
@@ -240,7 +227,6 @@ class SchemaManager:
                 name=ide_result.name, url=ide_result.url, source=ide_result.source
             )
 
-        # 4. Check catalog
         return self._lookup_catalog_schema(file_path)
 
     def add_file_association(
@@ -296,7 +282,6 @@ class SchemaManager:
             catalog = response.json()
             self._write_cache(self.catalog_path, catalog)
         except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
-            # If fetch fails and we have a stale cache, use it
             if self.catalog_path.exists():
                 try:
                     stale: Schema = orjson.loads(self.catalog_path.read_bytes())
@@ -308,14 +293,7 @@ class SchemaManager:
         return catalog
 
     def _get_cache_path_for_url(self, url: str) -> Path:
-        """Get the cache path for a schema URL.
-
-        Args:
-            url: URL of the schema.
-
-        Returns:
-            Path where the schema would be cached.
-        """
+        """Get the cache path for a schema URL."""
         # Many schemas share a filename such as schema.json, so the URL's hash
         # keeps them apart.
         digest = hashlib.sha256(url.encode()).hexdigest()[:16]
@@ -335,19 +313,14 @@ class SchemaManager:
 
         Ensures the schema is cached locally and returns the path to the cache file.
 
-        Args:
-            url: URL of the schema to fetch.
-
         Returns:
             Path to the cached schema file, or None if fetch fails.
         """
         cache_path = self._get_cache_path_for_url(url)
 
-        # If cache is valid, return it directly
         if self._is_cache_valid(cache_path):
             return cache_path
 
-        # Try to fetch and cache the schema
         schema = self._fetch_schema(url)
 
         # A failed fetch may still leave a stale copy to use
@@ -366,9 +339,6 @@ class SchemaManager:
     def _fetch_schema(self, url: str) -> Schema | None:
         """Fetch a schema from a URL, using cache if available.
 
-        Args:
-            url: URL of the schema to fetch.
-
         Returns:
             Parsed schema dict if available, None if fetch fails and no cache exists.
         """
@@ -381,10 +351,8 @@ class SchemaManager:
             else:
                 return cached
 
-        # Check IDE caches before making network request
         ide_schema = self._fetch_from_ide_cache(_schema_filename(url), schema_url=url)
         if ide_schema:
-            # Cache it locally for future use
             self._write_cache(cache_path, ide_schema)
             return ide_schema
 
@@ -395,7 +363,6 @@ class SchemaManager:
             schema = response.json()
             self._write_cache(cache_path, schema)
         except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
-            # If fetch fails and we have a stale cache, use it
             if cache_path.exists():
                 try:
                     stale: Schema = orjson.loads(cache_path.read_bytes())
@@ -410,39 +377,22 @@ class SchemaManager:
         """Normalize schema URL for comparison.
 
         Handles domain variants between www.schemastore.org and json.schemastore.org.
-
-        Args:
-            url: URL to normalize.
-
-        Returns:
-            Normalized URL with consistent domain.
         """
-        # Normalize www.schemastore.org to json.schemastore.org for comparison
         return url.replace(
             "https://www.schemastore.org/", "https://json.schemastore.org/"
         )
 
     def _urls_match(self, url1: str, url2: str) -> bool:
-        """Check if two schema URLs match, handling domain variants.
-
-        Args:
-            url1: First URL to compare.
-            url2: Second URL to compare.
-
-        Returns:
-            True if URLs match after normalization, False otherwise.
-        """
+        """Check if two schema URLs match, handling domain variants."""
         if url1 == url2:
             return True
 
-        # Normalize both URLs and compare
         normalized1 = self._normalize_schema_url(url1)
         normalized2 = self._normalize_schema_url(url2)
 
         if normalized1 == normalized2:
             return True
 
-        # Fallback: compare just the filename portion
         filename1 = url1.rsplit("/", maxsplit=1)[-1]
         filename2 = url2.rsplit("/", maxsplit=1)[-1]
 
@@ -455,15 +405,7 @@ class SchemaManager:
     def _search_hash_based_cache(
         self, cache_dir: Path, schema_url: str
     ) -> Schema | None:
-        """Search hash-based cache (vscode-yaml style) by checking $id in content.
-
-        Args:
-            cache_dir: Directory containing hash-named schema files.
-            schema_url: URL to match against schema $id field.
-
-        Returns:
-            Parsed schema dict if found, None otherwise.
-        """
+        """Search hash-based cache (vscode-yaml style) by checking $id in content."""
         if not cache_dir.exists():
             return None
 
@@ -490,18 +432,10 @@ class SchemaManager:
         Searches for schemas by:
         1. Exact filename match (e.g., github-workflow.json)
         2. Schema $id field match for hash-based caches (e.g., vscode-yaml)
-
-        Args:
-            schema_filename: Name of the schema file to look for.
-            schema_url: Optional URL to look for in hash-based caches.
-
-        Returns:
-            Parsed schema dict if found, None otherwise.
         """
         cache_dirs = _get_ide_schema_locations()
 
         def try_load_schema(cache_dir: Path) -> Schema | None:
-            # Try exact filename match first
             schema_path = cache_dir / schema_filename
             if (
                 schema_filename not in _GENERIC_SCHEMA_FILENAMES
@@ -514,12 +448,10 @@ class SchemaManager:
                 else:
                     return loaded
 
-            # Try hash-based cache lookup
             if schema_url:
                 return self._search_hash_based_cache(cache_dir, schema_url)
             return None
 
-        # Check all directories concurrently
         with ThreadPoolExecutor(max_workers=5) as executor:
             futures = {
                 executor.submit(try_load_schema, cache_dir): cache_dir
@@ -529,7 +461,6 @@ class SchemaManager:
             for future in as_completed(futures):
                 result = future.result()
                 if result is not None:
-                    # Cancel other futures if possible
                     for f in futures:
                         f.cancel()
                     return result
@@ -537,14 +468,7 @@ class SchemaManager:
         return None
 
     def _is_cache_valid(self, path: Path) -> bool:
-        """Check if a cached file is valid and not expired.
-
-        Args:
-            path: Path to the cached file.
-
-        Returns:
-            True if cache exists and is not expired, False otherwise.
-        """
+        """Check if a cached file is valid and not expired."""
         if not path.exists():
             return False
 
@@ -570,9 +494,7 @@ class SchemaManager:
             if not search_path.exists() or not search_path.is_dir():
                 continue
 
-            # Recursively find schema directories with improved heuristics
             for root, dirs, files in os.walk(search_path):
-                # Calculate current depth
                 depth = str(root).count(os.sep) - str(search_path).count(os.sep)
                 if depth > max_depth:
                     dirs[:] = []  # Don't recurse further
@@ -581,22 +503,18 @@ class SchemaManager:
                 dir_path = Path(root)
                 is_schema_dir = False
 
-                # Heuristic 1: Directory is named "schemas" or "jsonSchemas"
                 if dir_path.name in {"schemas", "jsonSchemas"}:
                     is_schema_dir = True
 
-                # Heuristic 2: Directory contains catalog.json
                 if "catalog.json" in files:
                     is_schema_dir = True
 
-                # Heuristic 3: Directory contains .schema.json files
                 if any(f.endswith(".schema.json") for f in files):
                     is_schema_dir = True
 
                 if is_schema_dir and dir_path not in discovered:
                     discovered.append(dir_path)
 
-        # Update config
         self.config.discovered_dirs = [str(p) for p in discovered]
         self.config.last_scan = datetime.datetime.now(datetime.UTC).isoformat()
         self._save_config()

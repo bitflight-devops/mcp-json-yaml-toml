@@ -74,13 +74,6 @@ def _validate_and_write_content(
 ) -> None:
     """Validate content against schema (if present) and write to file.
 
-    Args:
-        path: Target file path
-        content: New file content string
-        schema_path: Path to schema file or None
-        input_format: File format (json, yaml, toml)
-        document_index: Optional YAML document index for multi-document files
-
     Raises:
         ToolError: If validation fails
     """
@@ -114,18 +107,7 @@ def _set_toml_value_handler(
     schema_info: SchemaInfo | None,
     schema_path: Path | None = None,
 ) -> MutationResponse:
-    """Handle TOML set operation.
-
-    Args:
-        path: Path to configuration file
-        key_path: Dot-notation key path to set
-        parsed_value: Parsed value to set
-        schema_info: Optional schema information
-        schema_path: Optional path to schema file for validation
-
-    Returns:
-        MutationResponse with operation result
-    """
+    """Handle TOML set operation."""
     try:
         modified_toml = set_toml_value(path, key_path, parsed_value)
         _validate_and_write_content(path, modified_toml, schema_path, FormatType.TOML)
@@ -153,25 +135,11 @@ def _handle_data_set(
 ) -> MutationResponse:
     """Handle SET operation.
 
-    Args:
-        path: Path to configuration file
-        key_path: Key path to set
-        value: Value to set (interpretation depends on value_type)
-        value_type: How to interpret the value parameter
-        input_format: File format type
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-        schema_manager: Schema manager instance for schema path lookup
-
-    Returns:
-        MutationResponse with operation result
-
     Raises:
         ToolError: If operation fails
     """
     parsed_value = _parse_set_value(value, value_type)
 
-    # Validating before write (Phase 9)
     schema_path: Path | None = None
     if schema_info and schema_manager is not None:
         schema_path = schema_manager.get_schema_path_for_file(path)
@@ -181,7 +149,6 @@ def _handle_data_set(
             path, key_path, parsed_value, schema_info, schema_path
         )
 
-    # YAML/JSON use yq.
     yq_value = orjson.dumps(parsed_value).decode()
     expression = (
         f".{key_path} = {yq_value}"
@@ -191,7 +158,6 @@ def _handle_data_set(
     expression = wrap_mutation_expression_for_document(expression, document_index)
 
     try:
-        # Dry run - get modified content
         modified = _edit_with_yq(path, expression, input_format)
 
         # Before the write, so that a failure leaves the file unchanged
@@ -227,15 +193,6 @@ def _delete_toml_key_handler(
 ) -> MutationResponse:
     """Handle TOML delete operation.
 
-    Args:
-        path: Path to file
-        key_path: Key path to delete
-        schema_path: Optional path to schema file
-        schema_info: Optional schema information
-
-    Returns:
-        MutationResponse with operation result
-
     Raises:
         ToolError: If operation fails
     """
@@ -265,17 +222,6 @@ def _delete_yq_key_handler(
     document_index: int | None = None,
 ) -> MutationResponse:
     """Handle YAML/JSON delete operation using yq.
-
-    Args:
-        path: Path to file
-        key_path: Key path to delete
-        input_format: File format type
-        schema_path: Optional path to schema file
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-
-    Returns:
-        MutationResponse with operation result
 
     Raises:
         ToolError: If operation fails
@@ -314,17 +260,6 @@ def _handle_data_delete(
 ) -> MutationResponse:
     """Handle DELETE operation.
 
-    Args:
-        path: Path to configuration file
-        key_path: Key path to delete
-        input_format: File format type
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-        schema_manager: Schema manager instance for schema path lookup
-
-    Returns:
-        MutationResponse with operation result
-
     Raises:
         ToolError: If operation fails
     """
@@ -350,18 +285,6 @@ def _dispatch_set_operation(
     schema_manager: SchemaManager | None = None,
 ) -> MutationResponse:
     """Dispatch SET operation to handler.
-
-    Args:
-        path: Path to configuration file
-        key_path: Key path to set
-        value: JSON string value
-        value_type: How to interpret the value parameter
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-        schema_manager: Schema manager instance for schema path lookup
-
-    Returns:
-        MutationResponse from handler
 
     Raises:
         ToolError: If validation fails or format disabled
@@ -399,16 +322,6 @@ def _dispatch_delete_operation(
     schema_manager: SchemaManager | None = None,
 ) -> MutationResponse:
     """Dispatch DELETE operation to handler.
-
-    Args:
-        path: Path to configuration file
-        key_path: Key path to delete
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-        schema_manager: Schema manager instance for schema path lookup
-
-    Returns:
-        MutationResponse from handler
 
     Raises:
         ToolError: If validation fails or format disabled

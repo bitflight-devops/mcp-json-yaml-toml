@@ -24,11 +24,7 @@ if TYPE_CHECKING:
 
 
 def _get_ide_schema_index_path() -> Path:
-    """Get the path to the IDE schema index cache file.
-
-    Returns:
-        Path to ide_schema_index.json in the cache directory.
-    """
+    """Get the path to the IDE schema index cache file."""
     return (
         Path.home()
         / ".cache"
@@ -48,13 +44,11 @@ def _extract_validation_mapping(
     if not file_match or not url:
         return None
 
-    # Normalize fileMatch to always be a list
     if isinstance(file_match, str):
         file_match = [file_match]
     elif not isinstance(file_match, list):
         return None
 
-    # Resolve relative url to absolute path
     if url.startswith("./"):
         schema_path = extension_dir / url[2:]
     elif url.startswith("/"):
@@ -62,7 +56,6 @@ def _extract_validation_mapping(
     else:
         schema_path = extension_dir / url
 
-    # Only include if the schema file actually exists
     if schema_path.exists():
         return ExtensionSchemaMapping(
             file_match=file_match,
@@ -77,12 +70,6 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
 
     Extracts `contributes.jsonValidation` and `contributes.yamlValidation`
     entries that map file patterns to bundled schema files.
-
-    Args:
-        extension_dir: Path to the extension directory (contains package.json).
-
-    Returns:
-        List of ExtensionSchemaMapping objects for discovered schemas.
     """
     mappings: list[ExtensionSchemaMapping] = []
     package_json = extension_dir / "package.json"
@@ -98,7 +85,6 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
     if not isinstance(data, dict):
         return mappings
 
-    # Extract extension ID from directory name or package.json
     extension_id = data.get("publisher", "")
     extension_name = data.get("name", "")
     if extension_id and extension_name:
@@ -115,7 +101,6 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
     if not isinstance(contributes, dict):
         return mappings
 
-    # Process both jsonValidation and yamlValidation
     for validation_key in ("jsonValidation", "yamlValidation"):
         validations = contributes.get(validation_key, [])
         if not isinstance(validations, list):
@@ -140,11 +125,9 @@ def _find_potential_extension_dirs(extension_dirs: list[Path]) -> Iterator[Path]
         if not ext_parent.exists() or not ext_parent.is_dir():
             continue
 
-        # Check if this is an extension directory itself (has package.json)
         if (ext_parent / "package.json").exists():
             yield ext_parent
         else:
-            # Scan subdirectories for extensions
             try:
                 for subdir in ext_parent.iterdir():
                     if subdir.is_dir() and (subdir / "package.json").exists():
@@ -171,9 +154,6 @@ def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
     Args:
         extension_dirs: List of IDE extension parent directories to scan
                        (e.g., ~/.antigravity/extensions/).
-
-    Returns:
-        IDESchemaIndex containing all discovered schema mappings.
     """
     all_mappings: list[ExtensionSchemaMapping] = []
     extension_mtimes = _get_extension_mtimes(extension_dirs)
@@ -197,21 +177,17 @@ class IDESchemaProvider:
 
     def get_index(self) -> IDESchemaIndex:
         """Get the IDE schema index, building and caching as needed."""
-        # Try to use in-memory cache first
         if self._cache is not None:
             return self._cache
 
-        # Try to load from disk cache
         index = self._load_index()
         if index is not None:
             self._cache = index
             return index
 
-        # Build fresh index from IDE extension directories
         extension_dirs = _expand_ide_patterns()
         index = _build_ide_schema_index(extension_dirs)
 
-        # Save to disk cache
         self._save_index(index)
         self._cache = index
 
@@ -231,14 +207,12 @@ class IDESchemaProvider:
 
         for mapping in index.mappings:
             for pattern in mapping.file_match:
-                # Check exact filename match first (fast path)
                 if filename == pattern:
                     return SchemaInfo(
                         name=mapping.extension_id,
                         url=f"file://{mapping.schema_path}",
                         source="ide",
                     )
-                # Check glob pattern match
                 if _match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=mapping.extension_id,

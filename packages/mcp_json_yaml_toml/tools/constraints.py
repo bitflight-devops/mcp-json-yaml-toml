@@ -28,10 +28,6 @@ from mcp_json_yaml_toml.models.responses import (
 
 _CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
 
-# ---------------------------------------------------------------------------
-# Resources
-# ---------------------------------------------------------------------------
-
 
 @resource("lmql://constraints", mime_type="application/json")
 def list_all_constraints() -> dict[str, Any]:
@@ -69,11 +65,6 @@ def get_constraint_definition(name: str) -> dict[str, Any]:
     return constraint.get_definition()
 
 
-# ---------------------------------------------------------------------------
-# Completions
-# ---------------------------------------------------------------------------
-
-
 def complete_argument(
     ref: PromptReference | ResourceTemplateReference,
     argument: CompletionArgument,
@@ -91,11 +82,6 @@ def complete_argument(
             if name.startswith(prefix)
         ]
     return None
-
-
-# ---------------------------------------------------------------------------
-# Tools
-# ---------------------------------------------------------------------------
 
 
 @tool(
@@ -137,13 +123,10 @@ def constraint_validate(
     """
     result = validate_tool_input(constraint_name, value)
 
-    # Build hint for invalid values
     hint_value: str | None = None
     if not result.valid:
         hint_value = get_constraint_hint(constraint_name, value)
 
-    # Collect dynamic extras (suggestions, remaining_pattern) for
-    # Pydantic's extra="allow" bucket -- exclude known model fields.
     result_dict = result.to_dict()
     known_fields = ConstraintValidateResponse.model_fields
     extras = {k: v for k, v in result_dict.items() if k not in known_fields}
@@ -184,11 +167,6 @@ def constraint_list() -> ConstraintListResponse:
             "Access constraint definitions via lmql://constraints/{name} resource."
         ),
     )
-
-
-# ---------------------------------------------------------------------------
-# Prompts
-# ---------------------------------------------------------------------------
 
 
 @prompt

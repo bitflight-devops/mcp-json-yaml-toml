@@ -58,11 +58,8 @@ for prompt in (explain_config, suggest_improvements, convert_to_schema):
 mcp.completion(complete_argument)
 
 __all__ = [
-    # Models
     "SchemaResponse",
-    # Completions
     "complete_argument",
-    # Tools
     "constraint_list",
     "constraint_validate",
     "convert_to_schema",
@@ -72,12 +69,9 @@ __all__ = [
     "data_merge",
     "data_query",
     "data_schema",
-    # Prompts
     "explain_config",
-    # Resources
     "get_constraint_definition",
     "list_all_constraints",
-    # Core objects
     "main",
     "mcp",
     "schema_manager",
@@ -85,9 +79,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 def main() -> None:  # pragma: no cover
     """Entry point for the MCP server."""
     configure_logging()

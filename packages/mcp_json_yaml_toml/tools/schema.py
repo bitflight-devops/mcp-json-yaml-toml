@@ -31,11 +31,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
 
 
-# ---------------------------------------------------------------------------
-# Schema action handlers
-# ---------------------------------------------------------------------------
-
-
 def _handle_schema_validate(
     file_path: str | None,
     schema_path: str | None,
@@ -319,11 +314,6 @@ def _handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = schema_manager.get_config()
     return {"success": True, "action": "list", "config": config}
-
-
-# ---------------------------------------------------------------------------
-# Tool decorator
-# ---------------------------------------------------------------------------
 
 
 @tool(

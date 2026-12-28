@@ -55,9 +55,6 @@ def _handle_meta_get() -> ServerInfoResponse:
 
     Returns server metadata: version, uptime, start time.
     No file I/O -- entirely in-memory.
-
-    Returns:
-        ServerInfoResponse with version, uptime_seconds, start_time_epoch.
     """
     now = datetime.datetime.now(datetime.UTC)
     uptime = (now - SERVER_START_TIME).total_seconds()
@@ -83,15 +80,7 @@ def is_schema(value: Any) -> TypeGuard[JsonType]:
 def _handle_data_get_schema(
     path: Path, schema_manager: SchemaManager
 ) -> SchemaResponse:
-    """Handle GET operation with data_type='schema'.
-
-    Args:
-        path: Path to configuration file
-        schema_manager: Schema manager instance
-
-    Returns:
-        SchemaResponse model with schema information
-    """
+    """Handle GET operation with data_type='schema'."""
     schema_info = schema_manager.get_schema_info_for_file(path)
     schema_data = schema_manager.get_schema_for_file(path)
 
@@ -118,17 +107,6 @@ def _handle_data_get_structure(
     document_index: int | None = None,
 ) -> DataResponse:
     """Handle GET operation with return_type='keys'.
-
-    Args:
-        path: Path to configuration file
-        key_path: Optional key path to query
-        input_format: File format type
-        cursor: Optional pagination cursor
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-
-    Returns:
-        DataResponse with structure summary
 
     Raises:
         ToolError: If query fails
@@ -192,19 +170,6 @@ def _handle_data_get_value(
     document_index: int | None = None,
 ) -> DataResponse:
     """Handle GET operation with return_type='all' for data values.
-
-    Args:
-        path: Path to configuration file
-        key_path: Key path to query
-        input_format: File format type
-        output_fmt: Output format
-        cursor: Optional pagination cursor
-        schema_info: Optional schema information
-        output_format_explicit: Whether output format was explicitly specified
-        document_index: Optional YAML document index for multi-document files
-
-    Returns:
-        DataResponse with data value
 
     Raises:
         ToolError: If query fails
@@ -282,20 +247,6 @@ def _dispatch_get_operation(
 ) -> DataResponse | SchemaResponse:
     """Dispatch GET operation to appropriate handler.
 
-    Args:
-        path: Path to configuration file
-        data_type: Type of request (data or schema)
-        return_type: Return type (keys or all)
-        key_path: Optional key path
-        output_format: Optional output format
-        cursor: Optional pagination cursor
-        schema_info: Optional schema information
-        document_index: Optional YAML document index for multi-document files
-        schema_manager: Schema manager instance for schema operations
-
-    Returns:
-        DataResponse or SchemaResponse from handler
-
     Raises:
         ToolError: If format disabled or validation fails
     """
@@ -310,7 +261,6 @@ def _dispatch_get_operation(
         path, input_format, document_index
     )
 
-    # Track whether output format was explicitly provided
     output_format_explicit = output_format is not None
 
     if output_format is None:

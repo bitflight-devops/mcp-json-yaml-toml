@@ -52,24 +52,19 @@ def parse_yq_error(stderr: str) -> str:
     if not stderr:
         return "Unknown error (no stderr output)"
 
-    # yq error messages typically start with "Error: "
     lines = stderr.strip().split("\n")
 
-    # Extract the main error message
     error_lines = [line for line in lines if line.strip()]
 
     if not error_lines:
         return "Unknown error (empty stderr)"
 
-    # Clean up common yq error patterns
     main_error = error_lines[0]
 
-    # Remove "Error: " prefix if present
     main_error = main_error.removeprefix("Error: ")
 
-    # Add context from additional lines if helpful
     if len(error_lines) > 1:
-        context = " | ".join(error_lines[1:3])  # Include up to 2 context lines
+        context = " | ".join(error_lines[1:3])
         return f"{main_error} ({context})"
 
     return main_error
@@ -82,12 +77,6 @@ def _validate_execute_args(
     null_input: bool,
 ) -> None:
     """Validate arguments for execute_yq.
-
-    Args:
-        input_data: Input data as string
-        input_file: Path to input file
-        in_place: Whether to modify file in place
-        null_input: Whether to use null input
 
     Raises:
         ValueError: If arguments are invalid
@@ -107,13 +96,6 @@ def _run_yq_subprocess(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
 
-    Args:
-        cmd: Command arguments
-        input_data: Input data as string (if any)
-
-    Returns:
-        Completed subprocess result
-
     Raises:
         YQExecutionError: If execution fails
     """
@@ -122,8 +104,8 @@ def _run_yq_subprocess(
             cmd,
             input=input_data.encode("utf-8") if input_data else None,
             capture_output=True,
-            check=False,  # We'll handle errors ourselves
-            timeout=30,  # 30 second timeout
+            check=False,
+            timeout=30,
         )
     except subprocess.TimeoutExpired as e:
         raise YQExecutionError(

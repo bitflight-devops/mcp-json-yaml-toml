@@ -14,9 +14,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-
-# CRITICAL: Import stdlib logging FIRST, before any package-relative imports,
-# to avoid shadowing issues.  Store as module-level reference.
 import logging as _stdlib_logging
 import os
 import sys
@@ -57,7 +54,6 @@ def configure_logging() -> None:
 
     level = os.environ.get("MCP_JYT_LOG_LEVEL", _DEFAULT_LOG_LEVEL).upper()
 
-    # Determine log file path
     log_file_override = os.environ.get("MCP_JYT_LOG_FILE", "").strip()
     log_file = (
         Path(log_file_override)
@@ -65,7 +61,6 @@ def configure_logging() -> None:
         else _DEFAULT_LOG_DIR / "server.jsonl"
     )
 
-    # JSONL file sink (primary) -- skip when running under pytest
     if not _is_testing():
         log_file.parent.mkdir(parents=True, exist_ok=True)
         logger.add(
@@ -96,7 +91,6 @@ def configure_logging() -> None:
             enqueue=False,
         )
 
-    # Install InterceptHandler on project-namespace stdlib loggers
     _install_intercept_handler()
 
 
@@ -109,13 +103,11 @@ class InterceptHandler(_stdlib_logging.Handler):
 
     def emit(self, record: _stdlib_logging.LogRecord) -> None:
         """Forward a stdlib log record to loguru."""
-        # Map stdlib level name to loguru level
         try:
             level: str | int = logger.level(record.levelname).name
         except ValueError:
             level = record.levelno
 
-        # Walk call frames to find the original caller depth
         frame = inspect.currentframe()
         depth = 0
         while frame is not None:
@@ -136,8 +128,7 @@ def _install_intercept_handler() -> None:
     """Attach InterceptHandler to ``mcp_json_yaml_toml.*`` namespace loggers only."""
     handler = InterceptHandler()
 
-    # Target the project namespace logger -- NOT the root logger
     ns_logger = _stdlib_logging.getLogger("mcp_json_yaml_toml")
     ns_logger.handlers = [handler]
     ns_logger.setLevel(_stdlib_logging.DEBUG)  # Let loguru handle filtering
-    ns_logger.propagate = False  # Don't bubble to root
+    ns_logger.propagate = False

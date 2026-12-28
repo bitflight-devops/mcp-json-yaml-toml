@@ -26,17 +26,7 @@ __all__ = ["_build_query_response"]
 def _build_query_response(
     result: Any, output_format: FormatType, path: Path, cursor: str | None
 ) -> DataResponse:
-    """Build response for data_query.
-
-    Args:
-        result: YQ execution result
-        output_format: Output format
-        path: File path
-        cursor: Pagination cursor
-
-    Returns:
-        DataResponse model instance
-    """
+    """Build response for data_query."""
     result_str = (
         result.stdout
         if output_format != FormatType.JSON
