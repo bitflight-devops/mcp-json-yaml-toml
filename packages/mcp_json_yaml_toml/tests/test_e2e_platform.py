@@ -136,6 +136,28 @@ def test_set_when_file_has_line_endings_then_keeps_them(
     )
 
 
+@pytest.mark.parametrize(
+    "value", ["Zürich ✓", pytest.param("ü" * 100_000, id="longer-than-a-command-line")]
+)
+def test_set_when_value_is_hard_to_pass_to_yq_then_writes_it(
+    mcp_client_module: MCPClient, tmp_path: Path, value: str
+) -> None:
+    config = tmp_path / "app.json"
+    config.write_text('{"city": ""}', encoding="utf-8")
+
+    mcp_client_module.call_tool(
+        "data",
+        {
+            "file_path": str(config),
+            "operation": "set",
+            "key_path": "city",
+            "value": json.dumps(value),
+        },
+    )
+
+    assert json.loads(config.read_bytes()) == {"city": value}
+
+
 def test_query_when_path_starts_with_tilde_then_reads_from_home(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
