@@ -213,6 +213,8 @@ def with_ascii_anchor_names(text: str) -> str:
     yq's error gives the position of the first one, so text that only looks like an
     anchor stays as it is.
     """
+    # A random part keeps the new names apart from the names in the file
+    prefix = secrets.token_hex(8)
     while NON_ASCII_ANCHOR_RE.search(text):
         try:
             count_yaml_documents(text)
@@ -227,7 +229,7 @@ def with_ascii_anchor_names(text: str) -> str:
             if name is None or name[0].isascii():
                 raise
             ascii_name = re.sub(
-                r"[^\x00-\x7f]", lambda match: f"_{ord(match[0]):x}_", name[0]
+                r"[^\x00-\x7f]", lambda match: f"_{prefix}_{ord(match[0]):x}_", name[0]
             )
             text = text[:start] + ascii_name + text[name.end() :]
         else:

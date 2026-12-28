@@ -398,6 +398,7 @@ def test_read_when_yq_would_accept_bad_yaml_then_raises(
             "größe: &größe {é: &é 1}\nb: *größe\nc: *é\n",
             {"größe": {"é": 1}, "b": {"é": 1}, "c": 1},
         ),
+        ("a: &é 1\nb: &_e9_ 2\nc: *é\nd: *_e9_\n", {"a": 1, "b": 2, "c": 1, "d": 2}),
         (
             "a: !x\nb: !x ''\nc: !!python/name:os.path\n",
             {"a": None, "b": "", "c": None},
