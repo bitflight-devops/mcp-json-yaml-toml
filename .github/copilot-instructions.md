@@ -169,7 +169,7 @@ The CI runs these jobs in parallel (all must pass):
 4. **lint-extra**: markdownlint, prettier, shellcheck, shfmt
 5. **validate-manifest**: `npx -y @anthropic-ai/mcpb validate manifest.json`
 6. **test**: On Linux, all tests on Python 3.11, then end-to-end tests against the installed package on 3.15; uploads coverage XML
-7. **platform**: On macOS and Windows, end-to-end tests against the installed package on Python 3.15
+7. **platform**: On main only, on macOS and Windows, end-to-end tests against the installed package on Python 3.15
 8. **coverage-summary**: Comments PR with coverage percentage
 9. **release**: Auto-tags and releases on main branch merges
 
