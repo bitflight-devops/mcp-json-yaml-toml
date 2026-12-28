@@ -431,3 +431,26 @@ def test_custom_catalog_when_path_is_relative_then_works_from_another_folder(
 
     assert info is not None
     assert info.name == "acme"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize("folder", ["my schemas", "100%25 mine"])
+def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
+    tmp_path: Path, folder: str
+) -> None:
+    directory = tmp_path / folder
+    directory.mkdir()
+    schema = directory / "rules.json"
+    schema.write_text('{"required": ["port"]}', encoding="utf-8")
+    catalog = directory / "catalog.json"
+    entry = {"name": "acme", "url": schema.as_uri(), "fileMatch": ["acme.yaml"]}
+    catalog.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    config = tmp_path / "acme.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    manager.add_custom_catalog("acme", catalog.as_uri())
+
+    assert manager.get_schema_for_file(config) == {"required": ["port"]}
+    assert manager.get_schema_path_for_file(config) == schema

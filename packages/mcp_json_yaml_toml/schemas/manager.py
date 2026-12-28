@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import httpx
 import orjson
@@ -54,6 +55,15 @@ def _schema_filename(url: str) -> str:
     """Get the filename a schema URL points to, always ending in .json."""
     name = PurePosixPath(urlsplit(url).path).name or "schema"
     return name if name.endswith(".json") else f"{name}.json"
+
+
+def local_path(uri: str) -> Path:
+    """Get the path that a file URL or a plain path names."""
+    text = uri.removeprefix("file://")
+    path = Path(text)
+    if text == uri or path.exists():
+        return path
+    return Path(url2pathname(text))
 
 
 class SchemaManager:
@@ -166,7 +176,7 @@ class SchemaManager:
 
         url = info.url
         if url.startswith("file://"):
-            return Path(url[7:])
+            return local_path(url)
 
         return self._fetch_schema_to_cache(url)
 
@@ -185,7 +195,7 @@ class SchemaManager:
 
         url = info.url
         if url.startswith("file://"):
-            schema_path = Path(url[7:])
+            schema_path = local_path(url)
             loaded = self._try_load_local_schema(schema_path)
             if loaded is not None:
                 return loaded
@@ -272,8 +282,7 @@ class SchemaManager:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
         """
         if not uri.startswith(("http://", "https://")):
-            path = Path(uri.removeprefix("file://"))
-            return self._try_load_local_schema(path)
+            return self._try_load_local_schema(local_path(uri))
 
         catalog_path = (
             self.catalog_path
