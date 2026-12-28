@@ -72,7 +72,7 @@ class AnchorUse:
     """The number of keys and values here, with an alias counted as one."""
 
 
-# UserString is not a str, so orjson, tomlkit, and jsonschema would not read it as text
+# UserString is not a str, so json, tomlkit, and jsonschema would not read it as text
 class LargeInteger(str):  # ruff: ignore[subclass-builtin]
     """An unquoted integer that yq reads as text, because 64 bits cannot hold it.
 

@@ -40,7 +40,7 @@ $ARGUMENTS
 │  ├── Plan TypeAlias definitions                                             │
 │  ├── Plan TypedDict for dict shapes                                         │
 │  ├── Plan dataclass/Pydantic models                                         │
-│  └── Plan library modernization (httpx, orjson, etc.)                       │
+│  └── Plan library modernization (httpx, tomlkit, etc.)                      │
 │           │                                                                 │
 │           ▼                                                                 │
 │  Phase 4: PLAN REVIEW (context: fork)                                       │
@@ -356,7 +356,6 @@ class UserInput(BaseModel):
 | Legacy     | Modern    | Benefit                           |
 | ---------- | --------- | --------------------------------- |
 | `requests` | `httpx`   | Async support, HTTP/2, type hints |
-| `json`     | `orjson`  | 10x faster, better types          |
 | `toml`     | `tomlkit` | Preserves formatting, comments    |
 | `argparse` | `typer`   | Type-driven CLI, auto-help        |
 | `print()`  | `rich`    | Formatted output, progress bars   |
@@ -389,10 +388,10 @@ class UserInput(BaseModel):
    - Breaking changes: Session → Client, response.json() typing
    - Async opportunity: Yes
 
-2. **json → orjson**
+2. **toml → tomlkit**
    - Files affected: serialization.py
-   - Breaking changes: orjson.dumps returns bytes
-   - Performance gain: ~10x
+   - Breaking changes: tomlkit.parse returns a TOMLDocument
+   - Benefit: Keeps comments and formatting
 
 ### Estimated Impact
 - Files to modify: 12
@@ -473,10 +472,10 @@ The reviewer produces:
 
 ### Warnings
 
-#### Warning 1: orjson bytes return
+#### Warning 1: tomlkit item types
 **Location**: Library migration section
-**Risk**: Downstream code expects str from json.dumps
-**Mitigation**: Add .decode() or update all callers
+**Risk**: Downstream code expects plain dict and str values
+**Mitigation**: Add .unwrap() or update all callers
 
 ### Verification Results
 
@@ -484,7 +483,7 @@ The reviewer produces:
 |-------|----------|--------|
 | TypeGuard narrows in if blocks | ✓ | mypy docs |
 | httpx is drop-in for requests | ✗ | API differs |
-| orjson 10x faster | ✓ | benchmark link |
+| tomlkit keeps comments | ✓ | tomlkit docs |
 
 ### Breaking Change Inventory
 
@@ -544,8 +543,8 @@ For each suggestion:
    - Reason: High breaking change risk
    - Alternative: Create separate PR after core changes
 
-3. **orjson: Added decode shim**
-   - Added: compat.dumps() wrapper returning str
+3. **tomlkit: Added unwrap shim**
+   - Added: compat.loads() wrapper returning plain dict
 
 ### Updated Implementation Order
 
@@ -581,7 +580,7 @@ uv run rg "^\s+\"\"\"" $ARGUMENTS
 
 | Doc File | Section | Change Needed |
 |----------|---------|---------------|
-| README.md | Installation | Add orjson dependency |
+| README.md | Installation | Add tomlkit dependency |
 | docs/api.md | fetch_data() | Update return type |
 | CHANGELOG.md | Unreleased | Add type improvements |
 

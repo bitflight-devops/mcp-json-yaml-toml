@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-import orjson
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -16,6 +15,7 @@ from mcp_json_yaml_toml.formats.base import (
     key_path_expression,
     wrap_mutation_expression_for_document,
 )
+from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
@@ -163,9 +163,8 @@ def set_value(
     def edit() -> str:
         if input_format == FormatType.TOML:
             return set_toml_value(path, key_path, parsed_value)
-        expression = (
-            f"{key_path_expression(key_path)} = {orjson.dumps(parsed_value).decode()}"
-        )
+        json_value = expand_small_floats(dump_json(parsed_value))
+        expression = f"{key_path_expression(key_path)} = {json_value}"
         return edit_with_yq(
             path,
             wrap_mutation_expression_for_document(expression, document_index),

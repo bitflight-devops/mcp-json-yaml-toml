@@ -16,9 +16,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
-import orjson
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.regex_prefix import remaining_pattern
 
 if TYPE_CHECKING:
@@ -603,9 +603,9 @@ class JSONValueConstraint(Constraint):
             )
 
         try:
-            orjson.loads(value)
+            load_json(value)
             return ValidationResult(valid=True)
-        except orjson.JSONDecodeError as e:
+        except ValueError as e:
             stripped = value.strip()
 
             if stripped.startswith('"') and not stripped.endswith('"'):

@@ -21,20 +21,6 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ---
 
-### `orjson` (>=3.10.0)
-
-**Purpose**: Fast JSON parsing and serialization
-
-**Usage**:
-
-- Parsing JSON values in `data` tool's `set` operation
-- High-performance JSON handling for large JSON/YAML/TOML files
-- Used instead of stdlib `json` for performance-critical paths
-
-**Files**: `backends/yq.py`, `formats/base.py`, `schemas/`, `services/`, `tools/convert.py`, `lmql_constraints.py`, `yaml_optimizer.py`
-
----
-
 ### `tomlkit` (>=0.13.0)
 
 **Purpose**: Style-preserving TOML parser and writer
@@ -117,7 +103,6 @@ This document describes each dependency and its specific usage within the MCP JS
 | Dependency           | Purpose                        | Status          |
 | -------------------- | ------------------------------ | --------------- |
 | `fastmcp`            | MCP server framework           | Core            |
-| `orjson`             | Fast JSON parsing              | Core            |
 | `tomlkit`            | Style-preserving TOML          | Core            |
 | `json-strong-typing` | Type safety & dataclasses      | Core            |
 | `jsonschema`         | Schema validation              | Core            |
