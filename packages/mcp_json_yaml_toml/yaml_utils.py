@@ -22,9 +22,6 @@ if TYPE_CHECKING:
 
 _LOCAL_TIME_TAG = "!toml-local-time"
 
-# yq's default lets a merge key replace a value the mapping sets itself.
-_SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
-
 # YAML limits a key to 1024 characters unless it is marked with "?".
 _MAX_SIMPLE_KEY_CHARS = 500
 
@@ -82,7 +79,7 @@ def _query_json(
         input_file=None,
         input_format=FormatType.YAML,
         output_format=FormatType.JSON,
-        options=("-I0", _SPEC_MERGE),
+        options=("-I0",),
     )
     return decode_json_values(result.stdout, decoder)
 
@@ -354,7 +351,7 @@ def _evaluate_as_documents(text: str, expression: str) -> str:
         input_file=None,
         input_format=FormatType.YAML,
         output_format=FormatType.YAML,
-        options=("-0", "--unwrapScalar=false", _SPEC_MERGE),
+        options=("-0", "--unwrapScalar=false"),
     )
     return "\n".join(f"---\n{item}" for item in result.stdout.split("\0")[:-1])
 

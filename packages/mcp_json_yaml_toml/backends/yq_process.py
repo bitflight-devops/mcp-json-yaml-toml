@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 # argument to 128 KiB. Longer expressions go through a file.
 _MAX_ARGUMENT_CHARS = 16_000
 
+# yq's default lets a merge key replace a value the mapping sets itself.
+_SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
+
 
 def parse_yq_error(stderr: str) -> str:
     """Parse yq error message into AI-friendly format.
@@ -162,7 +165,7 @@ def run_yq(
         span.set_attribute("yq.input_format", str(input_format))
         span.set_attribute("yq.output_format", str(output_format))
 
-        command = [str(binary_path), *options]
+        command = [str(binary_path), _SPEC_MERGE, *options]
         if "-n" not in options:
             command.extend(["-p", input_format])
         command.extend(["-o", output_format, *expression_arguments])

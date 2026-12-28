@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import json
 import math
+import tomllib
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -81,6 +83,22 @@ def test_load_when_merge_key_comes_last_then_own_values_win() -> None:
     text = "b: &b {x: 1, y: 2}\nm: {x: 9, <<: *b}\n"
 
     assert load_yaml_documents(text)[0]["m"] == {"x": 9, "y": 2}
+
+
+def test_tools_when_merge_key_comes_last_then_agree_on_the_value(
+    tmp_path: Path,
+) -> None:
+    """Queries and each conversion follow the YAML rule that own values win."""
+    source = tmp_path / "source.yaml"
+    source.write_text("b: &b {x: 1, y: 2}\nc:\n  y: 3\n  <<: *b\n", encoding="utf-8")
+
+    as_json = data_convert(str(source), "json").result
+    as_toml = data_convert(str(source), "toml").result
+    queried = data_query(str(source), ".c.y", output_format=FormatType.JSON).result
+
+    assert json.loads(str(as_json))["c"] == {"x": 1, "y": 3}
+    assert tomllib.loads(str(as_toml))["c"] == {"x": 1, "y": 3}
+    assert queried == 3
 
 
 @pytest.mark.parametrize(
