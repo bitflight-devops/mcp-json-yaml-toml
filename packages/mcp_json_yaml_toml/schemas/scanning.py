@@ -69,7 +69,7 @@ def _expand_ide_patterns() -> list[Path]:
 
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
-    """Get the directories listed under a key of schema_config.json that exist."""
+    """Get the existing directories that add_dir (custom_cache_dirs) or a scan (discovered_dirs) saved."""
     home = Path.home()
 
     config_path = (
@@ -104,11 +104,6 @@ def get_user_schema_dirs() -> list[Path]:
 
 
 def _get_ide_schema_locations() -> list[Path]:
-    """Get every directory that may hold a copy of a schema.
-
-    The user's own directories come first, then the ones that a scan found, then
-    known IDE patterns from default_schema_stores.json.
-    """
     return [
         *get_user_schema_dirs(),
         *get_saved_schema_dirs("discovered_dirs"),

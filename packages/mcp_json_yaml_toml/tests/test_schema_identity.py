@@ -1,5 +1,3 @@
-"""Tests that a local file is used as a schema only when it is the schema asked for."""
-
 from __future__ import annotations
 
 import json
@@ -24,7 +22,6 @@ EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 def home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> Path:
-    """A home directory of its own, with a network that serves every schema."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
     mocker.patch(
@@ -44,7 +41,6 @@ def save(path: Path, content: Any) -> Path:
 
 
 def schema_for(home: Path, url: str) -> Any:
-    """Get the schema that a file naming this URL is validated against."""
     config = save(home / "project" / "settings.json", {"$schema": url})
     return SchemaManager().get_schema_for_file(config)
 
@@ -52,7 +48,6 @@ def schema_for(home: Path, url: str) -> Any:
 def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
     home: Path,
 ) -> None:
-    """An extension's manifest is not the schema for package.json files."""
     save(home / EXTENSION / "package.json", {"name": "tool", "publisher": "acme"})
 
     assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
@@ -61,7 +56,6 @@ def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
 def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
     home: Path,
 ) -> None:
-    """A scan finds the folders of unrelated projects."""
     save(home / "other" / "app.schema.json", {})
     save(home / "other" / "package.json", {"name": "other"})
     SchemaManager().scan_for_schema_dirs([home / "other"])
@@ -74,7 +68,6 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
 def test_schema_when_user_folder_has_it_by_name_then_uses_it(
     home: Path, monkeypatch: pytest.MonkeyPatch, added_with: str, schema: Any
 ) -> None:
-    """A schema without a URL of its own is found by name where the user put it."""
     folder = save(home / "schemas" / "config.schema.json", schema).parent
     if added_with == "add_dir":
         SchemaManager().add_custom_dir(folder)
@@ -110,7 +103,6 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
 def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
     home: Path, monkeypatch: pytest.MonkeyPatch, url: str, name: str, content: Any
 ) -> None:
-    """A shared file name does not outweigh what the file says it is."""
     folder = save(home / "schemas" / name, content).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
@@ -136,7 +128,6 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
 def test_schema_when_extension_has_it_by_id_then_uses_it(
     home: Path, url: str, schema: Any
 ) -> None:
-    """The URL that a schema gives itself identifies it, whatever the file is called."""
     save(home / EXTENSION / "bundled.json", schema)
 
     assert schema_for(home, url) == schema
@@ -161,10 +152,9 @@ def test_schema_when_editor_cached_it_then_finds_it_by_url_hash(
     assert schema_for(home, URL) == schema
 
 
-def test_schema_when_user_folder_and_editor_cache_differ_then_url_beats_name(
+def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     home: Path,
 ) -> None:
-    """A name is weaker evidence than a URL, in whichever folder each is found."""
     exact = {"$id": URL}
     SchemaManager().add_custom_dir(
         save(home / "schemas" / "config.schema.json", LOCAL).parent

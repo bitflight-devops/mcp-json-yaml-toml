@@ -74,10 +74,7 @@ def declared_url(schema: Schema) -> str | None:
 
 
 def normalize_schema_url(url: str) -> str:
-    """Give a Schema Store schema one URL out of the four that serve it.
-
-    Schema Store answers on two hosts, with and without the .json suffix.
-    """
+    """Give a Schema Store schema one URL out of the four that serve it."""
     for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
         if url.startswith(host):
             return (
@@ -409,7 +406,6 @@ class SchemaManager:
     def _search_hash_based_cache(
         self, cache_dir: Path, schema_url: str
     ) -> Schema | None:
-        """Find the schema that was saved for a URL, or that gives the URL as its own."""
         for name in editor_cache_filenames(schema_url):
             schema = self._try_load_local_schema(cache_dir / name)
             if schema is not None:
@@ -426,12 +422,6 @@ class SchemaManager:
         return None
 
     def _fetch_from_ide_cache(self, schema_url: str) -> Schema | None:
-        """Find a local copy of the schema at a URL.
-
-        Unrelated files share names such as package.json and config.schema.json, so
-        a file name counts only in a directory that the user added for schemas, and
-        only if the schema does not give itself another URL.
-        """
         cache_dirs = _get_ide_schema_locations()
 
         with ThreadPoolExecutor(max_workers=5) as executor:
@@ -450,6 +440,7 @@ class SchemaManager:
         filename = _schema_filename(schema_url)
         if filename in _GENERIC_SCHEMA_FILENAMES:
             return None
+        # Elsewhere, unrelated files share names such as package.json and config.schema.json
         for user_dir in get_user_schema_dirs():
             schema = self._try_load_local_schema(user_dir / filename)
             if schema and declared_url(schema) is None:
