@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _LOCAL_TIME_TAG = "!toml-local-time"
+_EXPLICIT_FLOAT_TAG = "!!explicit-float"
 
 # In a test, yq reached its 30-second time limit before it wrote this many values
 _MAX_ALIASED_VALUES = 1_000_000
@@ -195,10 +196,12 @@ def _marking_expression(text: str, marker: str) -> str:
         local_time = f'{custom} | select(tag == "{_LOCAL_TIME_TAG}")'
         tag_implied_by_text = "(to_string | from_yaml | tag)"
         string_tag = '"!!str"'
+        explicit_float = '.. | select(tag == "!!float" and style != "")'
         steps += [
             f"({local_time}) |= {_marked(marker, 'tag')}",
             f"({tagged_plain}) |= {_marked(marker, tag_implied_by_text)}",
             f"({custom}) |= {_marked(marker, string_tag)}",
+            f"({explicit_float}) |= " + _marked(marker, f'"{_EXPLICIT_FLOAT_TAG}"'),
         ]
     date_text_as_timestamp = '(tag | sub("!!str", "!!timestamp"))'
     steps.append(
@@ -234,21 +237,25 @@ def _parse_integer(text: str) -> int:
     return int(text, 10 if is_decimal else 0)
 
 
-def _parse_float(text: str) -> int | float:
-    """Read a float. yq also calls ``08`` and integers over 64 bits floats."""
-    text = text.replace("_", "")
-    if re.fullmatch(r"[-+]?(0[0-9]+|[0-9]{19,})", text):
-        return int(text)
-    return float(re.sub(r"\.(?=inf|nan)", "", text.lower()))
+def _parse_float(text: str) -> float:
+    return float(re.sub(r"\.(?=inf|nan)", "", text.replace("_", "").lower()))
+
+
+def _parse_untagged_float(text: str) -> int | float:
+    """Read what yq takes for a float, which includes ``08`` and large integers."""
+    if re.fullmatch(r"[-+]?(0[0-9]+|[0-9]{19,})", text.replace("_", "")):
+        return _parse_integer(text)
+    return _parse_float(text)
 
 
 _PARSERS: dict[str, Callable[[str], Any]] = {
     "!!bool": lambda text: text.lower() == "true",
-    "!!float": _parse_float,
+    "!!float": _parse_untagged_float,
     "!!int": _parse_integer,
     "!!null": lambda _text: None,
     "!!str": str,
     "!!timestamp": _parse_timestamp_or_text,
+    _EXPLICIT_FLOAT_TAG: _parse_float,
     _LOCAL_TIME_TAG: datetime.time.fromisoformat,
 }
 

@@ -123,6 +123,33 @@ def test_load_when_expression_repeats_a_value_then_returns_each_result() -> None
     assert load_yaml_documents(text, ".a, .a, .b") == [DATE, DATE, 1.0]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("!!float 1234567890123456789", 1234567890123456789.0),
+        ("!!float 123_456_789_012_345_678_901", 123456789012345678901.0),
+        ("!!float 08", 8.0),
+        ("&a !!float 1234567890123456789", 1234567890123456789.0),
+    ],
+)
+def test_load_when_integer_has_float_tag_then_returns_float(
+    text: str, expected: float
+) -> None:
+    loaded = load_yaml_documents(f"- {text}\n" + ("- *a\n" if "&a" in text else ""))[0]
+
+    assert loaded == [expected] * len(loaded)
+    assert {type(value) for value in loaded} == {float}
+
+
+def test_convert_when_integer_has_float_tag_then_toml_has_float(tmp_path: Path) -> None:
+    path = tmp_path / "in.yaml"
+    path.write_text("n: !!float 1234567890123456789\n", encoding="utf-8")
+
+    result = data_convert(str(path), "toml")
+
+    assert type(tomllib.loads(result["result"])["n"]) is float
+
+
 def _doubling_aliases(anchored: str, times: int) -> str:
     lines = [f"a0: &a0 {anchored}"]
     lines += [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, times + 1)]
