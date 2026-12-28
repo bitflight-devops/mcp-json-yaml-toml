@@ -165,6 +165,13 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
+def write_file(path: Path, content: str) -> None:
+    """Write text with the line endings most common in the file, or LF if it is new."""
+    current = path.read_bytes() if path.exists() else b""
+    mostly_crlf = current.count(b"\r\n") * 2 > current.count(b"\n")
+    path.write_text(content, encoding="utf-8", newline="\r\n" if mostly_crlf else "\n")
+
+
 def should_fallback_toml_to_json(
     error: YQExecutionError, *, output_format_explicit: bool
 ) -> bool:
@@ -265,4 +272,5 @@ __all__ = [
     "validate_document_index_for_file",
     "wrap_expression_for_document",
     "wrap_mutation_expression_for_document",
+    "write_file",
 ]
