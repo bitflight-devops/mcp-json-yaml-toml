@@ -11,13 +11,11 @@ from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
-    _detect_file_format,
     _parse_content_for_validation,
+    check_input_file,
     resolve_file_path,
-    validate_document_index_for_file,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -43,11 +41,7 @@ def _handle_schema_validate(
         raise ToolError("file_path required for validate action")
     file_path_obj = resolve_file_path(file_path)
 
-    input_format = _detect_file_format(file_path_obj)
-    require_format_enabled(input_format)
-    document_index = validate_document_index_for_file(
-        file_path_obj, input_format, document_index
-    )
+    input_format, document_index = check_input_file(file_path_obj, document_index)
 
     validation_results: dict[str, Any] = {
         "file": str(file_path_obj),
