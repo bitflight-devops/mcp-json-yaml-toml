@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 # Windows limits a whole command line to 32,767 characters, and Linux limits one
-# argument to 128 KiB. Longer expressions go through a file.
+# argument to 128 KiB.
 _MAX_ARGUMENT_CHARS = 16_000
 
 # yq's default lets a merge key replace a value the mapping sets itself.

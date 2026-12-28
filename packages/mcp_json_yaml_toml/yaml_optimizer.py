@@ -24,7 +24,6 @@ from mcp_json_yaml_toml.yaml_utils import (
     query_first_document,
 )
 
-# Tags that say no more than the value itself
 _PLAIN_TAGS = frozenset({
     "",
     "!!bool",

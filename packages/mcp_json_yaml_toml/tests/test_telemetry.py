@@ -46,7 +46,6 @@ class TestYqExecuteSpan:
         test_file = tmp_path / "test.json"
         test_file.write_text(json.dumps({"name": "test", "value": 42}))
 
-        # Monkeypatch get_tracer in the backends.yq_process module
         with patch(
             "mcp_json_yaml_toml.backends.yq_process.get_tracer",
             return_value=test_tracer,

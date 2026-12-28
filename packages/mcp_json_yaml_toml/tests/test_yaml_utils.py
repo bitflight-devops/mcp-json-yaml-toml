@@ -237,12 +237,10 @@ def test_data_set_when_value_repeats_then_only_that_value_changes(
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # The second value has its own anchor, which an alias uses
         (
             "a: &a [1, 2, 3]\nb: &b [1, 2, 3]\nc: *b\n",
             "a: &a [1, 2, 3]\nb: *a\nc: *a\n",
         ),
-        # Replacing the second value would remove an anchor that is in use
         ("a: {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\n", None),
         ("a: &a [1, 2, 3]\nb: &a [1, 2, 3]\nc: *a\n", None),
         ("a: &a [1, 2, 3]\nb: !T [1, 2, 3]\n", None),

@@ -22,10 +22,6 @@ if TYPE_CHECKING:
 
 _LOCAL_TIME_TAG = "!toml-local-time"
 
-# YAML limits a key to 1024 characters unless it is marked with "?".
-_MAX_SIMPLE_KEY_CHARS = 500
-
-# Expanding aliases of aliases can fill the memory from a very small file.
 _MIN_EXPANSION_LIMIT = 100_000
 _MAX_EXPANSION_RATIO = 10
 
@@ -191,15 +187,15 @@ def _marking_expression(text: str, marker: str) -> str:
             '.. | select(kind == "scalar" and (tag | '
             'test("^!!(str|int|float|bool|null|timestamp)$") | not))'
         )
-        plain = (
+        tagged_plain = (
             f'{custom} | select(style == "tagged" and tag != "!!binary"'
             ' and to_string != "")'
         )
         local_time = f'{custom} | select(tag == "{_LOCAL_TIME_TAG}")'
+        tag_implied_by_text = "(to_string | from_yaml | tag)"
         steps += [
             f'({local_time}) |= {{"{marker}": tag + " " + to_string}}',
-            # Without its tag, a plain value has the type its text implies
-            f'({plain}) |= {{"{marker}": (to_string | from_yaml | tag) + " " + to_string}}',
+            f'({tagged_plain}) |= {{"{marker}": {tag_implied_by_text} + " " + to_string}}',
             f'({custom}) |= {{"{marker}": "!!str " + to_string}}',
         ]
     steps.append(
@@ -286,9 +282,8 @@ def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
         _check_aliases(uses)
     if expression != ".":
         text = _evaluate_as_documents(text, expression)
-    # Random, so that no key in the file can equal it
-    marker = secrets.token_hex(8)
-    return _load_strictly(text, _marking_expression(text, marker), marker)
+    random_key = secrets.token_hex(8)
+    return _load_strictly(text, _marking_expression(text, random_key), random_key)
 
 
 def check_yaml_as_json(text: str) -> int:
@@ -381,12 +376,6 @@ def _quote(text: str) -> str:
     )
 
 
-def _write_key(key: str) -> str:
-    """Write a mapping key, marked with "?" if it is long."""
-    text = _quote(key)
-    return f"? {text}" if len(text) > _MAX_SIMPLE_KEY_CHARS else text
-
-
 def _write_float(value: float) -> str:
     """Write a float so that YAML reads it as one."""
     if math.isnan(value):
@@ -433,7 +422,7 @@ def _write_flow(value: Any, *, tag_times: bool) -> str:
     """
     if isinstance(value, dict):
         items = [
-            f"{_write_key(key)}: {_write_flow(item, tag_times=tag_times)}"
+            f"{_quote(key)}: {_write_flow(item, tag_times=tag_times)}"
             for key, item in value.items()
         ]
         return "{" + ", ".join(items) + "}"
