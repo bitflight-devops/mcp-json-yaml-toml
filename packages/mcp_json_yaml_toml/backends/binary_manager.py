@@ -6,21 +6,19 @@ version management, and caching. Decoupled from query execution (ARCH-03).
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
 import logging
 import os
 import platform
 import re
 import shutil
 import subprocess
-import uuid
+import threading
 from pathlib import Path
 
 import httpx
-import portalocker
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
+from mcp_json_yaml_toml.backends.shared_download import download
 
 GITHUB_REPO = "mikefarah/yq"
 
@@ -36,53 +34,40 @@ DEFAULT_YQ_CHECKSUMS: dict[str, str] = {
     "yq_linux_amd64": "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9",
     "yq_linux_arm64": "69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9",
     "yq_windows_amd64.exe": "a9d709afb70d6ac5dc1a4e710560158c856b62041ca2759aa7fdb2b1f8929878",
+    "yq_windows_arm64.exe": "61df85a6fb61fbd44fd3f73032463ebbdbe9ba630e46ab46bd0820b82ef6d1a7",
 }
 
 logger = logging.getLogger(__name__)
 
+PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
+
+download_lock = threading.Lock()
+
+
+def requested_version() -> str | None:
+    """Return the release tag that YQ_VERSION names, or None if it is not set."""
+    version = os.environ.get("YQ_VERSION", "").strip()
+    return f"v{version.removeprefix('v')}" if version else None
+
 
 def get_yq_version() -> str:
-    """Get the yq version to use for downloads.
+    """Get the yq version to download.
 
-    Reads the YQ_VERSION environment variable if set, otherwise returns
-    the pinned DEFAULT_YQ_VERSION. This ensures reproducible builds by
-    defaulting to a tested version rather than always fetching "latest".
+    Defaults to a tested version rather than the latest, for reproducibility.
 
     Returns:
         Version string (e.g., "v4.52.2")
     """
-    version = os.environ.get("YQ_VERSION", "").strip()
-    if version:
-        if not version.startswith("v"):
-            version = f"v{version}"
-        return version
-    return DEFAULT_YQ_VERSION
+    return requested_version() or DEFAULT_YQ_VERSION
 
 
-def _get_storage_location() -> Path:
-    """Get the storage location for downloaded yq binaries with fallback.
+def find_downloaded(locations: list[Path]) -> Path | None:
+    """Return the first location that holds a file.
 
-    Priority:
-    1. ~/.local/bin/ (if writable) - standard user binary location
-    2. Package directory binaries/ (fallback if ~/.local/bin/ not accessible)
-
-    Returns:
-        Path to storage directory (created if it doesn't exist and writable)
+    Path.exists raises PermissionError in a home that the user cannot read, on
+    Python versions before 3.14. os.access returns False.
     """
-    local_bin = Path.home() / ".local" / "bin"
-    try:
-        local_bin.mkdir(parents=True, exist_ok=True)
-        test_file = local_bin / ".write_test"
-        test_file.touch()
-        test_file.unlink()
-    except (OSError, PermissionError):
-        pass
-    else:
-        return local_bin
-
-    pkg_binaries = Path(__file__).parent.parent / "binaries"
-    pkg_binaries.mkdir(parents=True, exist_ok=True)
-    return pkg_binaries
+    return next((path for path in locations if os.access(path, os.F_OK)), None)
 
 
 def _get_download_headers() -> dict[str, str]:
@@ -102,25 +87,6 @@ def _get_download_headers() -> dict[str, str]:
         headers["Authorization"] = f"Bearer {github_token}"
 
     return headers
-
-
-def _download_file(url: str, dest_path: Path) -> None:
-    """Download a file from URL to destination path.
-
-    Raises:
-        YQError: If download fails
-    """
-    headers = _get_download_headers()
-
-    try:
-        with httpx.Client(timeout=60.0) as client:
-            response = client.get(url, headers=headers, follow_redirects=True)
-            response.raise_for_status()
-            dest_path.write_bytes(response.content)
-    except httpx.HTTPStatusError as e:
-        raise YQError(f"Failed to download {url}: HTTP {e.response.status_code}") from e
-    except httpx.RequestError as e:
-        raise YQError(f"Network error downloading {url}: {e}") from e
 
 
 def _get_checksums(version: str) -> dict[str, str]:
@@ -151,7 +117,7 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     The default pinned version uses bundled checksums instead.
 
     Args:
-        version: The release version tag (e.g., "v4.50.0")
+        version: The release version tag (e.g., "v4.50.1")
 
     Returns:
         Dictionary mapping binary names to their SHA256 checksums
@@ -185,115 +151,32 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     return checksums
 
 
-def _cleanup_old_versions(
-    storage_dir: Path, platform_prefix: str, current_binary: str
-) -> None:
-    """Clean up old version binaries after a successful download.
-
-    Removes old versioned binaries for the same platform to prevent disk space
-    accumulation. For example, when downloading yq-linux-amd64-v4.53.0, this
-    will remove yq-linux-amd64-v4.52.2 if it exists.
+def download_release(asset: str, version: str, locations: list[Path]) -> Path:
+    """Download a yq release asset to the first location that can be written.
 
     Args:
-        storage_dir: Directory containing yq binaries
-        platform_prefix: Platform/arch prefix (e.g., "yq-linux-amd64")
-        current_binary: Current binary filename to keep (e.g., "yq-linux-amd64-v4.53.0")
-    """
-    for old_binary in storage_dir.glob(f"{platform_prefix}-v*"):
-        if old_binary.name != current_binary:
-            try:
-                old_binary.unlink()
-                logger.info("Cleaned up old version: %s", old_binary.name)
-            except OSError as e:
-                logger.warning(
-                    "Note: Could not remove old binary %s: %s", old_binary.name, e
-                )
-
-
-def _verify_checksum(file_path: Path, expected_hash: str) -> bool:
-    """Verify a file's SHA256 checksum."""
-    sha256 = hashlib.sha256()
-    sha256.update(file_path.read_bytes())
-    actual_hash = sha256.hexdigest()
-    return actual_hash == expected_hash
-
-
-def _download_yq_binary(
-    binary_name: str,
-    github_name: str,
-    dest_path: Path,
-    version: str,
-    platform_prefix: str,
-) -> None:
-    """Download and verify a single yq binary with cross-platform file locking.
-
-    Uses portalocker for cross-platform file locking to ensure only one process
-    downloads the binary. Other processes block until the lock is released.
-    After successful download, cleans up old versions of the same platform binary.
-
-    Args:
-        binary_name: Local filename (e.g., "yq-linux-amd64-v4.52.2")
-        github_name: GitHub release asset name (e.g., "yq_linux_amd64")
-        dest_path: Destination path for downloaded binary
+        asset: GitHub release asset name (e.g., "yq_linux_amd64")
         version: Release version tag (e.g., "v4.48.2")
-        platform_prefix: Platform/arch prefix without version (e.g., "yq-linux-amd64")
+        locations: Where yq may be saved, best first
 
     Raises:
-        YQError: If download or verification fails
+        YQError: If download or verification fails, or no location can be written
     """
-    if dest_path.exists():
-        logger.debug("Binary already exists at %s", dest_path)
-        return
+    logger.info("Downloading yq %s for your platform...", version)
+    checksums = _get_checksums(version)
+    if asset not in checksums:
+        raise YQError(f"No checksum found for {asset}")
 
-    lock_path = dest_path.with_suffix(".lock")
-
-    # Timeout calculation: 14MB binary @ 500 Kbps = ~224s, plus overhead for checksums/redirects
-    # Using 300s (5 min) to accommodate slow connections while not blocking indefinitely
-    lock_timeout = 300
-
-    with portalocker.Lock(lock_path, timeout=lock_timeout) as _lock:
-        # Another process may have finished the download while we waited for the lock
-        if dest_path.exists():
-            logger.debug(
-                "Binary already downloaded by another process at %s", dest_path
-            )
-            return
-
-        logger.info("Downloading yq %s for your platform...", version)
-
-        logger.info("Fetching checksums...")
-        checksums = _get_checksums(version)
-
-        if github_name not in checksums:
-            raise YQError(f"No checksum found for {github_name}")
-
-        temp_path = dest_path.with_suffix(f".tmp.{uuid.uuid4().hex[:8]}")
-
+    url = f"https://github.com/{GITHUB_REPO}/releases/download/{version}/{asset}"
+    errors = []
+    for path in locations:
         try:
-            url = f"https://github.com/{GITHUB_REPO}/releases/download/{version}/{github_name}"
-            logger.info("Downloading %s...", github_name)
-            _download_file(url, temp_path)
-
-            logger.info("Verifying checksum...")
-            if not _verify_checksum(temp_path, checksums[github_name]):
-                raise YQError(f"Checksum verification failed for {github_name}")
-
-            if os.name != "nt":
-                temp_path.chmod(0o755)
-
-            temp_path.rename(dest_path)
-            logger.info("Successfully downloaded and verified %s", binary_name)
-
-            _cleanup_old_versions(dest_path.parent, platform_prefix, binary_name)
-
-        finally:
-            with contextlib.suppress(OSError):
-                if temp_path.exists():
-                    temp_path.unlink()
-
-    # Clean up lock file (best effort - may fail if another process is using it)
-    with contextlib.suppress(OSError):
-        lock_path.unlink()
+            download(url, path, checksums[asset], _get_download_headers())
+        except OSError as e:
+            errors.append(f"Could not save yq to {path}: {e}")
+        else:
+            return path
+    raise YQError("\n".join(errors))
 
 
 def _get_yq_version_string(yq_path: Path) -> str | None:
@@ -315,7 +198,7 @@ def _get_yq_version_string(yq_path: Path) -> str | None:
         # mikefarah/yq outputs: "yq (https://github.com/mikefarah/yq/) version v4.x.x"
         if "mikefarah/yq" not in version_output:
             return None
-        match = re.search(r"version\s+(v[\d.]+)", version_output)
+        match = re.search(r"version\s+(v\S+)", version_output)
         if match:
             return match.group(1)
         return None
@@ -362,10 +245,8 @@ def _find_system_yq() -> Path | None:
     Checks if yq is available in the system PATH (e.g., installed via
     homebrew, apt, chocolatey, or go install). Only returns the path if:
     1. It's the mikefarah/yq (Go-based) version, not the Python yq wrapper
-    2. Its version is >= our pinned DEFAULT_YQ_VERSION (minimum required version)
-
-    This ensures the system yq has all required features (like nested TOML output
-    support added in v4.52.2) while allowing newer compatible versions.
+    2. It is the version that YQ_VERSION names or, if that is not set, at least
+       DEFAULT_YQ_VERSION, because older ones lack features that the server needs
 
     Returns:
         Path to system yq binary if found with compatible version, None otherwise
@@ -382,22 +263,27 @@ def _find_system_yq() -> Path | None:
             )
             return None
 
-        pinned_version = get_yq_version()
-        if _version_meets_minimum(system_version, pinned_version):
+        requested = requested_version()
+        if requested:
+            usable = system_version == requested
+            needed = requested
+        else:
+            usable = _version_meets_minimum(system_version, DEFAULT_YQ_VERSION)
+            needed = f">= {DEFAULT_YQ_VERSION}"
+        if usable:
             return path
 
         logger.warning(
-            "Found yq %s at %s but need >= %s. Will download minimum required version.",
+            "Found yq %s at %s but need %s. Will download yq %s instead.",
             system_version,
             yq_path,
-            pinned_version,
+            needed,
+            get_yq_version(),
         )
     return None
 
 
-def _get_platform_binary_info(
-    system: str, arch: str, version: str
-) -> tuple[str, str, str]:
+def _get_platform_binary_info(system: str, arch: str, version: str) -> tuple[str, str]:
     """Get platform-specific binary naming information.
 
     Args:
@@ -406,29 +292,21 @@ def _get_platform_binary_info(
         version: yq version string (e.g., v4.52.2)
 
     Returns:
-        Tuple of (platform_prefix, binary_name, github_name)
+        Tuple of (binary_name, github_name)
 
     Raises:
         YQBinaryNotFoundError: If the platform is not supported
     """
-    if system == "linux":
-        platform_prefix = f"yq-linux-{arch}"
-        binary_name = f"{platform_prefix}-{version}"
-        github_name = f"yq_linux_{arch}"
-    elif system == "darwin":
-        platform_prefix = f"yq-darwin-{arch}"
-        binary_name = f"{platform_prefix}-{version}"
-        github_name = f"yq_darwin_{arch}"
-    elif system == "windows":
-        platform_prefix = f"yq-windows-{arch}"
-        binary_name = f"{platform_prefix}-{version}.exe"
-        github_name = f"yq_windows_{arch}.exe"
-    else:
+    if system not in {"linux", "darwin", "windows"}:
         raise YQBinaryNotFoundError(
             f"Unsupported operating system: {system}. "
             f"Supported systems: Linux, Darwin (macOS), Windows"
         )
-    return platform_prefix, binary_name, github_name
+    extension = ".exe" if system == "windows" else ""
+    return (
+        f"yq-{system}-{arch}-{version}{extension}",
+        f"yq_{system}_{arch}{extension}",
+    )
 
 
 def get_yq_binary_path() -> Path:
@@ -469,15 +347,14 @@ def get_yq_binary_path() -> Path:
 
     version = get_yq_version()
 
-    platform_prefix, binary_name, github_name = _get_platform_binary_info(
-        system, arch, version
-    )
+    binary_name, github_name = _get_platform_binary_info(system, arch, version)
 
-    storage_dir = _get_storage_location()
-    storage_binary = storage_dir / binary_name
-
-    if storage_binary.exists():
-        return storage_binary
+    locations = [
+        Path.home() / ".local" / "bin" / binary_name,
+        PACKAGE_BINARIES / binary_name,
+    ]
+    if downloaded := find_downloaded(locations):
+        return downloaded
 
     system_yq = _find_system_yq()
     if system_yq:
@@ -491,27 +368,17 @@ def get_yq_binary_path() -> Path:
         "  macOS: brew install yq | Windows: choco install yq | Linux: snap install yq"
     )
 
-    try:
-        _download_yq_binary(
-            binary_name, github_name, storage_binary, version, platform_prefix
-        )
-
-        if storage_binary.exists():
-            logger.info(
-                "Auto-download successful. Binary stored at: %s", storage_binary
-            )
-            return storage_binary
-
-        raise YQBinaryNotFoundError(
-            "Binary download completed but file not found at expected location"
-        )
-
-    except YQError as e:
-        raise YQBinaryNotFoundError(
-            f"yq binary not found for {system}/{arch} and auto-download failed: {e}\n"
-            f"Attempted storage location: {storage_binary}\n"
-            f"Please ensure you have write permissions to ~/.local/bin/ or the package directory"
-        ) from e
+    with download_lock:
+        if downloaded := find_downloaded(locations):
+            return downloaded
+        try:
+            binary = download_release(github_name, version, locations)
+        except YQError as e:
+            raise YQBinaryNotFoundError(
+                f"yq binary not found for {system}/{arch} and auto-download failed: {e}"
+            ) from e
+    logger.info("Auto-download successful. Binary stored at: %s", binary)
+    return binary
 
 
 def validate_yq_binary() -> tuple[bool, str]:
@@ -550,20 +417,19 @@ __all__ = [
     "DEFAULT_YQ_CHECKSUMS",
     "DEFAULT_YQ_VERSION",
     "GITHUB_REPO",
-    "_cleanup_old_versions",
-    "_download_file",
-    "_download_yq_binary",
+    "PACKAGE_BINARIES",
     "_find_system_yq",
     "_get_checksums",
     "_get_download_headers",
     "_get_platform_binary_info",
-    "_get_storage_location",
     "_get_yq_version_string",
     "_parse_version",
-    "_verify_checksum",
     "_version_meets_minimum",
+    "download_release",
     "fetch_checksums_from_github",
+    "find_downloaded",
     "get_yq_binary_path",
     "get_yq_version",
+    "requested_version",
     "validate_yq_binary",
 ]

@@ -6,11 +6,11 @@ import fnmatch
 import re
 from pathlib import Path
 
-import orjson
 import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 # Matches strings as well as comments, so that "https://..." is not a comment.
@@ -28,12 +28,12 @@ def _strip_json_comments(text: str) -> str:
 def _extract_from_json(content: str) -> str | None:
     """Extract $schema from JSON/JSONC content."""
     try:
-        data = orjson.loads(content)
-    except orjson.JSONDecodeError:
+        data = load_json(content)
+    except ValueError:
         try:
             clean_content = _strip_json_comments(content)
-            data = orjson.loads(clean_content)
-        except orjson.JSONDecodeError:
+            data = load_json(clean_content)
+        except ValueError:
             return None
 
     if isinstance(data, dict):

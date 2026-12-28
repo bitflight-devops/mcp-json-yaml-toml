@@ -1011,10 +1011,6 @@ class TestAIAgentVersionStrings:
         How: Send version strings that are not valid JSON, expect MCP error response
         Why: Demonstrates that AI agents get an error for some strings but not others
 
-        These version strings are NOT valid JSON numbers, so orjson.loads()
-        fails with a parse error. This is a DIFFERENT failure mode than
-        the type coercion bug - these at least fail loudly.
-
         Note: MCP returns errors with isError=true in the result, not as protocol
         errors. The error message is returned as text content, not JSON.
         """

@@ -16,10 +16,10 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 import httpx
-import orjson
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     _extract_schema_url_from_content,
@@ -79,12 +79,19 @@ def local_path(uri: str) -> Path:
     return path if is_unescaped else Path(url2pathname(text))
 
 
+def read_json(response: httpx.Response) -> Schema:
+    """Parse a downloaded JSON document, in whichever UTF encoding it uses."""
+    content = response.content
+    document: Schema = load_json(content.decode(json.detect_encoding(content)))
+    return document
+
+
 def download_catalog(url: str) -> Schema | None:
     """Download a schema catalog, or return None if the URL does not give one."""
     try:
         response = httpx.get(url, timeout=10.0)
         response.raise_for_status()
-        catalog: Schema = response.json()
+        catalog = read_json(response)
     except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
         return None
     return None if parse_catalog(catalog) is None else catalog
@@ -123,14 +130,9 @@ class SchemaManager:
         """Load schema configuration from file."""
         if self.config_path.exists():
             try:
-                raw_data = orjson.loads(self.config_path.read_bytes())
+                raw_data = load_json(self.config_path.read_bytes())
                 return json_to_object(SchemaConfig, raw_data)
-            except (
-                orjson.JSONDecodeError,
-                JsonKeyError,
-                JsonTypeError,
-                JsonValueError,
-            ) as e:
+            except (ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
                 logger.debug("Failed to load schema config: %s", e)
 
         return SchemaConfig()
@@ -139,7 +141,7 @@ class SchemaManager:
         """Save schema configuration to file."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.config_path.write_bytes(
-            orjson.dumps(object_to_json(self.config), option=orjson.OPT_INDENT_2)
+            dump_json(object_to_json(self.config), indent=2).encode()
         )
 
     def load_catalog(self, uri: str) -> SchemaCatalog | None:
@@ -172,7 +174,7 @@ class SchemaManager:
             bytes_data = schema_path.read_bytes()
             if not bytes_data:
                 return None
-            data = orjson.loads(bytes_data)
+            data = load_json(bytes_data)
         except (OSError, ValueError):
             return None
 
@@ -313,8 +315,8 @@ class SchemaManager:
         )
         if self._is_cache_valid(catalog_path):
             try:
-                cached: Schema = orjson.loads(catalog_path.read_bytes())
-            except orjson.JSONDecodeError:
+                cached: Schema = load_json(catalog_path.read_bytes())
+            except ValueError:
                 pass  # Invalid cache, re-fetch
             else:
                 return cached
@@ -328,8 +330,8 @@ class SchemaManager:
             self.failed_catalog_requests[uri] = time.monotonic()
 
         try:
-            stale: Schema = orjson.loads(catalog_path.read_bytes())
-        except (OSError, orjson.JSONDecodeError):
+            stale: Schema = load_json(catalog_path.read_bytes())
+        except (OSError, ValueError):
             return None
         return stale
 
@@ -345,8 +347,7 @@ class SchemaManager:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            # orjson does not write integers above 64 bits
-            path.write_text(json.dumps(content), encoding="utf-8")
+            path.write_bytes(dump_json(content).encode())
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
@@ -375,7 +376,7 @@ class SchemaManager:
         if self._session_cache is None:
             self._session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
         session_path = Path(self._session_cache.name) / cache_path.name
-        session_path.write_bytes(orjson.dumps(schema))
+        session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
     def _fetch_schema(self, url: str) -> Schema | None:
@@ -387,8 +388,8 @@ class SchemaManager:
         cache_path = self._get_cache_path_for_url(url)
         if self._is_cache_valid(cache_path):
             try:
-                cached: Schema = orjson.loads(cache_path.read_bytes())
-            except orjson.JSONDecodeError:
+                cached: Schema = load_json(cache_path.read_bytes())
+            except ValueError:
                 pass
             else:
                 return cached
@@ -402,13 +403,13 @@ class SchemaManager:
         try:
             response = httpx.get(url, timeout=10.0)
             response.raise_for_status()
-            schema = response.json()
+            schema = read_json(response)
             self._write_cache(cache_path, schema)
         except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
             if cache_path.exists():
                 try:
-                    stale: Schema = orjson.loads(cache_path.read_bytes())
-                except orjson.JSONDecodeError:
+                    stale: Schema = load_json(cache_path.read_bytes())
+                except ValueError:
                     pass
                 else:
                     return stale
@@ -455,14 +456,14 @@ class SchemaManager:
             if not cached_file.is_file():
                 continue
             try:
-                content = orjson.loads(cached_file.read_bytes())
+                content = load_json(cached_file.read_bytes())
                 if isinstance(content, dict):
                     schema_id = content.get("$id")
                     if isinstance(schema_id, str) and self._urls_match(
                         schema_id, schema_url
                     ):
                         return content
-            except (orjson.JSONDecodeError, OSError):
+            except (ValueError, OSError):
                 continue
         return None
 
@@ -484,8 +485,8 @@ class SchemaManager:
                 and schema_path.exists()
             ):
                 try:
-                    loaded: Schema = orjson.loads(schema_path.read_bytes())
-                except orjson.JSONDecodeError:
+                    loaded: Schema = load_json(schema_path.read_bytes())
+                except ValueError:
                     pass
                 else:
                     return loaded
