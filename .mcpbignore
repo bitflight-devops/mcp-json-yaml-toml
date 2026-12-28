@@ -28,6 +28,7 @@ fixtures/
 # CI/CD and dev tooling configs
 .github/
 .pre-commit-config.yaml
+uv.toml
 .markdownlint-cli2.jsonc
 .shellcheckrc
 
