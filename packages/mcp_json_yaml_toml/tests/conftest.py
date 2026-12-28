@@ -368,7 +368,6 @@ def home(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
-    """Start servers for a user whose home directory is new."""
     clients: list[MCPClient] = []
 
     def start(**env: str) -> MCPClient:

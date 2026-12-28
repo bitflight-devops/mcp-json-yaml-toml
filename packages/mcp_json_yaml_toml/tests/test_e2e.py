@@ -182,7 +182,6 @@ def test_diff_when_value_changes_type_then_names_both_types(
 def test_session_when_agent_corrects_an_edit_then_file_holds_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    """An agent finds the tools, reads a long file, edits it, and checks the edit."""
     (home / "services.schema.json").write_text(
         json.dumps({
             "properties": {

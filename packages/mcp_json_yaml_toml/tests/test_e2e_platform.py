@@ -1,5 +1,3 @@
-"""Run real servers through the behavior that each operating system does differently."""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +24,6 @@ PORT_MUST_BE_TEXT = json.dumps({"properties": {"port": {"type": "string"}}})
 def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    """Both servers answer, and the new home holds one yq and nothing else."""
     (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
     path_without_yq = os.pathsep.join(
         directory
@@ -70,7 +67,6 @@ def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
 def test_validate_when_editor_extension_has_schema_then_applies_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    """A schema that an installed VS Code extension brings is found by file name."""
     extension = home / ".vscode" / "extensions" / "acme.widget-1.0.0"
     extension.mkdir(parents=True)
     (extension / "package.json").write_text(
@@ -98,7 +94,6 @@ def test_validate_when_editor_extension_has_schema_then_applies_it(
 def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    """MCP_SCHEMA_CACHE_DIRS is split at the separator that the system uses."""
     cache_dirs = [home / "first", home / "second"]
     for directory in cache_dirs:
         directory.mkdir()
@@ -123,7 +118,6 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
 def test_set_when_file_has_line_endings_then_keeps_them(
     mcp_client_module: MCPClient, tmp_path: Path, newline: bytes
 ) -> None:
-    """The system's own line ending never replaces the file's."""
     config = tmp_path / "app.yaml"
     config.write_bytes(b"# server\nport: 80\nhost: a\n".replace(b"\n", newline))
 
@@ -145,7 +139,6 @@ def test_set_when_file_has_line_endings_then_keeps_them(
 def test_query_when_path_starts_with_tilde_then_reads_from_home(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    """A client can name a file relative to the user's home directory."""
     (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
 
     result = start_server().call_tool(

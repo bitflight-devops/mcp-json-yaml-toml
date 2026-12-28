@@ -42,14 +42,6 @@ _RESPONSE_TIMEOUT: float = 30.0
 
 
 def server_command() -> list[str]:
-    """Get the command for the server in this checkout, or in MCP_SERVER_DIR.
-
-    CI sets MCP_SERVER_DIR to a directory that holds the server as installed from
-    the wheel, so that the tests run what users get.
-
-    Raises:
-        FileNotFoundError: If MCP_SERVER_DIR does not hold a server.
-    """
     # Absolute paths, because the server's own PATH may lead to neither program
     directory = os.environ.get("MCP_SERVER_DIR")
     if directory is None:
@@ -125,10 +117,6 @@ class MCPClient:
 
     def start(self) -> None:
         """Start the MCP server subprocess.
-
-        Spawns the server and performs the MCP initialization handshake. Background
-        daemon threads are started to drain stderr and read stdout so that Windows
-        pipe buffers never fill.
 
         Raises:
             RuntimeError: If server fails to start or initialize
@@ -271,7 +259,6 @@ class MCPClient:
         self.process.stdin.flush()
 
     def list_tools(self) -> dict[str, dict[str, Any]]:
-        """Get the definition of each tool by its name."""
         response = self._send_request("tools/list", {})
         return {tool["name"]: tool for tool in response["result"]["tools"]}
 
