@@ -24,7 +24,7 @@ def require_fakes_to_run(
     Such a test passes whatever the code does with the thing it means to fake.
     Fakes from fixtures are not checked, because not every test needs them.
     """
-    calls: dict[str, Any] = {}
+    calls: list[tuple[str, Any]] = []
     install = cast("Callable[..., None]", monkeypatch.setattr)
 
     def install_and_watch(*args: Any, **kwargs: Any) -> None:
@@ -42,7 +42,8 @@ def require_fakes_to_run(
         target = [arguments[key] for key in ("target", "name") if key != fake_key]
         name = ".".join(getattr(part, "__name__", str(part)) for part in target)
         # Shared memory, because a server that the test forks may make the call
-        called = calls[name] = multiprocessing.RawValue("b", 0)
+        called = multiprocessing.RawValue("b", 0)
+        calls.append((name, called))
 
         @functools.wraps(fake)
         def watched(*fake_args: Any, **fake_kwargs: Any) -> Any:
@@ -54,7 +55,7 @@ def require_fakes_to_run(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(monkeypatch, "setattr", install_and_watch)
         yield
-    if not_called := [name for name, called in calls.items() if not called.value]:
+    if not_called := [name for name, called in calls if not called.value]:
         pytest.fail(
             f"The code never called the fake for {', '.join(not_called)}, so this test"
             " passes without it. Patch the name that the code uses, or drop the fake."
