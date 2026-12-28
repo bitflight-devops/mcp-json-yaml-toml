@@ -192,6 +192,20 @@ def _expression_arguments(expression: str) -> Generator[list[str]]:
         yield ["--from-file", str(expression_file)]
 
 
+def _read_file(path: Path | str) -> bytes:
+    """Read an input file.
+
+    Raises:
+        YQExecutionError: If the file cannot be read.
+    """
+    try:
+        return Path(path).read_bytes()
+    except OSError as e:
+        raise YQExecutionError(
+            f"Cannot read {path}: {e.strerror}", stderr=str(e), returncode=1
+        ) from e
+
+
 def _run_yq(
     expression: str,
     *,
@@ -222,7 +236,7 @@ def _run_yq(
         command.extend(["-o", output_format, *expression_arguments])
         stdin = input_data.encode("utf-8") if input_data else None
         if input_file is not None:
-            content = Path(input_file).read_bytes()
+            content = _read_file(input_file)
             if b"\r\n" in content and "-i" not in options:
                 # yq adds blank lines after comments, or moves them, in CRLF input
                 stdin = content.replace(b"\r\n", b"\n")
@@ -245,7 +259,7 @@ def _run_yq(
 def _read_input(input_data: str | None, input_file: Path | str | None) -> str:
     """Return the input text from whichever source was given."""
     if input_file is not None:
-        return Path(input_file).read_text(encoding="utf-8")
+        return _read_file(input_file).decode("utf-8").replace("\r\n", "\n")
     return input_data or ""
 
 
