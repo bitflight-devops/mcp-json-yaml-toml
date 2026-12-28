@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import httpx
+import portalocker
 import pytest
 
 from mcp_json_yaml_toml.backends import binary_manager
@@ -268,6 +269,32 @@ class TestDownload:
         requests = request_log.read_text(encoding="utf-8").split()
         assert requests.count(f"{RELEASES}{VERSION}/{LINUX_ASSET}") == 1
 
+    def test_download_when_another_server_never_finishes_then_downloads_itself(
+        self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        downloads.mkdir(parents=True)
+        binary = downloads / f"yq-linux-amd64-{VERSION}"
+        monkeypatch.setattr(binary_manager, "DOWNLOAD_WAIT_SECONDS", 0.1)
+
+        with portalocker.Lock(downloads / f"{binary.name}.lock"):
+            assert get_yq_binary_path() == binary
+
+    def test_download_when_file_system_has_no_locks_then_downloads_at_once(
+        self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_: object) -> None:
+            raise OSError(errno.ENOLCK, "No locks available")
+
+        fcntl = pytest.importorskip("fcntl")
+        monkeypatch.setattr(fcntl, "flock", refuse)
+        monkeypatch.setattr(fcntl, "lockf", refuse)
+        github.publish(VERSION, LINUX_ASSET)
+        started = time.monotonic()
+
+        assert get_yq_binary_path() == downloads / f"yq-linux-amd64-{VERSION}"
+        assert time.monotonic() - started < 5
+
     @pytest.mark.parametrize(
         "home_name",
         [
@@ -308,7 +335,7 @@ class TestDownload:
         ):
             get_yq_binary_path()
 
-        assert not downloads.exists()
+        assert not list(downloads.iterdir())
 
     def test_download_when_disk_full_then_says_so_and_leaves_nothing_behind(
         self, github: FakeGitHub, downloads: Path, package_downloads: Path

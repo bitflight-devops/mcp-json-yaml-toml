@@ -17,10 +17,15 @@ import subprocess
 import threading
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
+import portalocker
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 GITHUB_REPO = "mikefarah/yq"
 
@@ -44,6 +49,9 @@ logger = logging.getLogger(__name__)
 PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
 
 download_lock = threading.Lock()
+
+# Enough for 15 MB at 500 kbit/s
+DOWNLOAD_WAIT_SECONDS = 300
 
 
 def requested_version() -> str | None:
@@ -190,11 +198,38 @@ def download_release(asset: str, version: str) -> bytes:
     return content
 
 
+@contextlib.contextmanager
+def only_downloader(locations: list[Path]) -> Generator[None]:
+    """Wait until no other server downloads yq, and make others wait meanwhile.
+
+    The wait only saves downloads. If a file system has no locks, or a download takes
+    too long, this server goes on without one, because save_binary is safe anyway.
+    """
+    for path in locations:
+        lock_file = path.with_name(f"{path.name}.lock")
+        lock = portalocker.Lock(lock_file, timeout=DOWNLOAD_WAIT_SECONDS)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock.acquire()
+        except (OSError, portalocker.exceptions.BaseLockException) as e:
+            logger.debug("Could not lock %s: %s", lock_file, e)
+            continue
+        try:
+            yield
+        finally:
+            lock.release()
+            # Windows keeps the file while another server waits, and that one deletes it
+            with contextlib.suppress(OSError):
+                lock_file.unlink()
+        return
+    yield
+
+
 def save_binary(content: bytes, locations: list[Path]) -> Path:
     """Save yq to the first location that can be written.
 
-    Servers that download at the same time write separate files, and the last
-    one to finish replaces the others' identical copy.
+    Each server writes a file of its own, so if two download at the same time, the
+    last one to finish replaces the other's identical copy.
 
     Raises:
         YQError: If no location can be written
@@ -406,7 +441,7 @@ def get_yq_binary_path() -> Path:
         "  macOS: brew install yq | Windows: choco install yq | Linux: snap install yq"
     )
 
-    with download_lock:
+    with download_lock, only_downloader(locations):
         if downloaded := find_downloaded(locations):
             return downloaded
         try:

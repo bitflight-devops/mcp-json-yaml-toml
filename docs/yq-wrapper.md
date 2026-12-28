@@ -345,7 +345,7 @@ set, only that exact version is used. Otherwise, the pinned version or any newer
 
 **Storage Locations (in order of preference):**
 
-A download goes to the first location that can be written. A cached binary is used without writing to its directory, so several servers can share one home directory.
+A download goes to the first location that can be written. If another server is already downloading, this one waits up to five minutes for it. A cached binary is used without writing to its directory, so several servers can share one home directory.
 
 - `~/.local/bin/yq-<platform>-<arch>-<version>` - User binary directory (preferred)
 - `<package>/binaries/yq-<platform>-<arch>-<version>` - Package directory (fallback)
