@@ -175,11 +175,13 @@ class TestPaginationIntegration:
         assert len(pages) > 1
         assert json.loads("".join(pages)) == data
 
-    @pytest.mark.parametrize("cursor", ["2", *map(encoded, MALFORMED_CURSORS)])
+    @pytest.mark.parametrize(
+        "cursor",
+        [pytest.param("2", id="page-number"), *map(encoded, MALFORMED_CURSORS)],
+    )
     def test_data_query_when_cursor_is_malformed_then_says_where_to_get_one(
         self, tmp_path: Path, cursor: str
     ) -> None:
-        """An agent that makes up a cursor, such as a page number, learns how to go on."""
         test_file = tmp_path / "config.json"
         test_file.write_text('{"a": 1}')
 
