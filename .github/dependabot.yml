@@ -30,7 +30,6 @@ updates:
         patterns:
           - "fastmcp"
           - "orjson"
-          - "ruamel.yaml"
           - "tomlkit"
           - "httpx"
         update-types:

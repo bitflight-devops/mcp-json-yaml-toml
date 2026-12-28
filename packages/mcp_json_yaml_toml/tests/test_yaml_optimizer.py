@@ -192,18 +192,17 @@ class TestOptimizeYaml:
 
         result = optimize_yaml(data)
 
-        assert result is not None
-
-        from ruamel.yaml import YAML
-
-        yaml = YAML()
-        from io import StringIO
-
-        parsed = yaml.load(StringIO(result))
-
-        assert "config" in parsed
-        assert "job1" in parsed
-        assert "job2" in parsed
+        assert result == (
+            "config: &config\n"
+            "  image: node:22\n"
+            "  cache:\n"
+            "    paths:\n"
+            "      - node_modules/\n"
+            "  env:\n"
+            "    NODE_ENV: production\n"
+            "job1: *config\n"
+            "job2: *config\n"
+        )
 
 
 class TestGetOptimizationStats:
