@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -14,6 +13,8 @@ from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
 
 
@@ -363,9 +364,10 @@ def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
         "acme", str(write_catalog(tmp_path, name="acme", file_match=pattern))
     )
 
-    in_folder = manager.get_schema_info_for_file(tmp_path / file)
+    config = tmp_path / file
+    in_folder = manager.get_schema_info_for_file(config)
     monkeypatch.chdir(tmp_path)
-    relative = manager.get_schema_info_for_file(Path(file))
+    relative = manager.get_schema_info_for_file(config.relative_to(tmp_path))
 
     assert (in_folder is not None) is applies
     assert (relative is not None) is applies
