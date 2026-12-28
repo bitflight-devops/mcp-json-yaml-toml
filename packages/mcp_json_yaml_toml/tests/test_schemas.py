@@ -541,7 +541,6 @@ class TestExtractSchemaUrlFromContent:
 def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
     tmp_path: Path,
 ) -> None:
-    """The server creates a manager on import, so a damaged file must not stop it."""
     config = tmp_path / "schema_config.json"
     config.write_bytes(b'{"custom_cache_dirs": ["\xff"]}')
 

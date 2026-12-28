@@ -14,29 +14,31 @@ from typing import Any, NoReturn
 
 ESCAPED_SURROGATE_RE = re.compile(r"\\u[dD][89a-fA-F]")
 
-# Matches strings as well, so that the text "5e-05" is not a number.
-STRING_OR_SMALL_FLOAT_RE = re.compile(r'"(?:\\.|[^"\\])*+"|(-?\d(?:\.\d+)?e-05)')
+STRING_OR_SMALL_FLOAT_RE = re.compile(
+    r'"(?:\\.|[^"\\])*+"|(?P<small_float>-?\d(?:\.\d+)?e-05)'
+)
 
 
 def reject_constant(name: str) -> NoReturn:
-    """Reject the NaN and Infinity literals.
-
-    Raises:
-        ValueError: Always.
-    """
+    """Reject the NaN and Infinity literals."""
     raise ValueError(f"{name} is not valid JSON")
 
 
 def parse_finite_float(text: str) -> float:
-    """Convert a JSON number that has a fraction or an exponent.
-
-    Raises:
-        ValueError: If the number would become infinity.
-    """
+    """Convert a JSON number that has a fraction or an exponent."""
     number = float(text)
     if math.isinf(number):
         raise ValueError("Number is too large for a 64-bit float")
     return number
+
+
+def reject_unpaired_surrogates(value: Any) -> None:
+    """Reject strings that UTF-8 cannot store.
+
+    Raises:
+        ValueError: If a string holds half of a surrogate pair.
+    """
+    json.dumps(value, ensure_ascii=False).encode()
 
 
 def load_json(source: str | bytes) -> Any:
@@ -51,8 +53,7 @@ def load_json(source: str | bytes) -> Any:
             text, parse_constant=reject_constant, parse_float=parse_finite_float
         )
         if ESCAPED_SURROGATE_RE.search(text):
-            # Fails for a surrogate without its pair
-            json.dumps(value, ensure_ascii=False).encode()
+            reject_unpaired_surrogates(value)
     except RecursionError as e:
         raise ValueError("JSON is nested too deeply") from e
     return value
@@ -84,6 +85,10 @@ def expand_small_floats(json_text: str) -> str:
     YAML 1.1 readers such as PyYAML take ``5e-05`` for a string.
     """
     return STRING_OR_SMALL_FLOAT_RE.sub(
-        lambda match: format(Decimal(match[1]), "f") if match[1] else match[0],
+        lambda match: (
+            format(Decimal(match["small_float"]), "f")
+            if match["small_float"]
+            else match[0]
+        ),
         json_text,
     )
