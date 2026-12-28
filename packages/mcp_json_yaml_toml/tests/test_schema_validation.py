@@ -465,8 +465,6 @@ def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
         "https://[acme.example/catalog.json",
         "http://[your-host]/catalog.json",
         f"file:///{'a' * 300}.json",
-        "file:////server/share/catalog.json",
-        "file:////[server/catalog.json",
     ],
 )
 def test_custom_catalog_when_uri_is_bad_then_other_files_still_work(

@@ -168,3 +168,30 @@ def test_query_when_path_starts_with_tilde_then_reads_from_home(
     )
 
     assert result["result"].strip() == "80"
+
+
+@pytest.mark.parametrize(
+    "uri", ["file:////server.invalid/share/catalog.json", "file:////[server/a.json"]
+)
+def test_set_when_a_catalog_url_names_an_unknown_server_then_still_edits(
+    home: Path, start_server: Callable[..., MCPClient], uri: str
+) -> None:
+    config = home / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+    server = start_server()
+
+    added = server.call_tool(
+        "data_schema", {"action": "add_catalog", "name": "mine", "uri": uri}
+    )
+    server.call_tool(
+        "data",
+        {
+            "file_path": str(config),
+            "operation": "set",
+            "key_path": "port",
+            "value": "81",
+        },
+    )
+
+    assert "could not be loaded" in added["message"]
+    assert config.read_text(encoding="utf-8") == "port: 81\n"
