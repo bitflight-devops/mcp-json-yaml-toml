@@ -133,7 +133,7 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     The default pinned version uses bundled checksums instead.
 
     Args:
-        version: The release version tag (e.g., "v4.50.0")
+        version: The release version tag (e.g., "v4.50.1")
 
     Returns:
         Dictionary mapping binary names to their SHA256 checksums

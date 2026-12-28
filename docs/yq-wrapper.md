@@ -327,7 +327,7 @@ The wrapper automatically manages yq binaries with these features:
 **Version Selection:**
 
 - Uses a pinned, tested version by default
-- Override with `YQ_VERSION` environment variable (e.g., `YQ_VERSION=v4.50.0`)
+- Override with `YQ_VERSION` environment variable (e.g., `YQ_VERSION=v4.50.1`)
 - Zero GitHub API calls—checksums are bundled, only CDN download needed
 
 **Binary Discovery Priority:**
@@ -356,6 +356,7 @@ Binary filenames include the version (e.g., `yq-linux-amd64-<version>`), which m
 
 - Updating the pinned version automatically triggers a new download
 - Old versions stay, because another server may still use them. Each takes about 15 MB, and you can delete the ones you no longer need
+- A server that is killed while it saves a download can leave a `.tmp` file, which you can delete
 - Setting `YQ_VERSION` env var uses a separate cached binary per version
 
 **First-Use Setup:**
@@ -392,7 +393,7 @@ print(f"yq binary: {binary_path}")
 
 ```bash
 # Use a specific yq version
-export YQ_VERSION=v4.50.0
+export YQ_VERSION=v4.50.1
 uvx mcp-json-yaml-toml
 ```
 

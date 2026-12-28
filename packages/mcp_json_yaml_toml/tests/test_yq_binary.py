@@ -283,10 +283,12 @@ class TestDownload:
 
         with (
             disk_with_room_for(len(RELEASED_YQ) // 2),
-            pytest.raises(YQBinaryNotFoundError, match="File too large"),
+            pytest.raises(YQBinaryNotFoundError, match="File too large") as error,
         ):
             get_yq_binary_path()
 
+        assert str(downloads) in str(error.value)
+        assert str(package_downloads) in str(error.value)
         assert not [*downloads.iterdir(), *package_downloads.iterdir()]
 
     def test_download_when_another_server_runs_its_new_copy_then_uses_that(
