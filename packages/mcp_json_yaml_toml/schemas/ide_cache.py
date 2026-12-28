@@ -17,21 +17,15 @@ from mcp_json_yaml_toml.schemas.models import (
     IDESchemaIndex,
     SchemaInfo,
 )
-from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns
+from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns, schema_cache_dir
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
-def _get_ide_schema_index_path() -> Path:
+def get_ide_schema_index_path() -> Path:
     """Get the path to the IDE schema index cache file."""
-    return (
-        Path.home()
-        / ".cache"
-        / "mcp-json-yaml-toml"
-        / "schemas"
-        / "ide_schema_index.json"
-    )
+    return schema_cache_dir() / "ide_schema_index.json"
 
 
 def _extract_validation_mapping(
@@ -224,7 +218,7 @@ class IDESchemaProvider:
 
     def _load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""
-        index_path = _get_ide_schema_index_path()
+        index_path = get_ide_schema_index_path()
         if not index_path.exists():
             return None
 
@@ -248,7 +242,7 @@ class IDESchemaProvider:
 
     def _save_index(self, index: IDESchemaIndex) -> None:
         """Save IDE schema index to cache file."""
-        index_path = _get_ide_schema_index_path()
+        index_path = get_ide_schema_index_path()
         # Without a writable cache, the index is rebuilt in the next process
         with contextlib.suppress(OSError):
             index_path.parent.mkdir(parents=True, exist_ok=True)

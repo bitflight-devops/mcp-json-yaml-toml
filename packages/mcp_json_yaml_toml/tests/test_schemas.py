@@ -14,8 +14,8 @@ from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
 from mcp_json_yaml_toml.schemas.scanning import (
     _expand_ide_patterns,
-    _get_ide_schema_locations,
     _load_default_ide_patterns,
+    get_ide_schema_locations,
 )
 
 
@@ -82,7 +82,7 @@ class TestExpandIdePatterns:
 
 
 class TestGetIdeSchemaLocations:
-    """Tests for _get_ide_schema_locations function."""
+    """Tests for get_ide_schema_locations function."""
 
     def test_get_ide_schema_locations_when_env_var_set_then_includes_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -97,7 +97,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert schema_dir in locations
 
@@ -116,7 +116,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert dir1 in locations
         assert dir2 in locations
@@ -132,7 +132,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert nonexistent not in locations
 
@@ -156,9 +156,29 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert custom_dir in locations
+
+
+class TestDefaultCacheLocation:
+    """Tests for where a SchemaManager without a cache_dir keeps its files."""
+
+    def test_schema_manager_when_default_cache_then_saves_under_current_home(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The configuration and the IDE index stay where earlier releases saved them."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+        manager = SchemaManager()
+        manager.add_custom_dir(tmp_path)
+        manager.get_ide_provider().get_index()
+
+        saved = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
+        assert {path.name for path in saved.iterdir()} == {
+            "ide_schema_index.json",
+            "schema_config.json",
+        }
 
 
 class TestSchemaManagerFetchFromIdeCache:
@@ -176,7 +196,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -194,7 +214,7 @@ class TestSchemaManagerFetchFromIdeCache:
         cache_dir.mkdir()
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -214,7 +234,7 @@ class TestSchemaManagerFetchFromIdeCache:
         bad_schema.write_text("{ not valid json")
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -236,7 +256,7 @@ class TestSchemaManagerFetchFromIdeCache:
         (cache2 / "found.schema.json").write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache1, cache2],
         )
 
@@ -263,7 +283,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -294,7 +314,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
