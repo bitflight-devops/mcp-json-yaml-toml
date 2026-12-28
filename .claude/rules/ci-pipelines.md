@@ -50,7 +50,7 @@ Jobs run on push to main and pull requests to main, unless the table names one o
 | Job                 | What it checks                                                               |
 | ------------------- | ---------------------------------------------------------------------------- |
 | `format`            | `ruff format --check`                                                        |
-| `lint`              | `ruff check --output-format=github`                                          |
+| `lint`              | `ruff check`, and no new private Python names                                |
 | `typecheck`         | `ty check packages/`                                                         |
 | `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                    |
 | `validate-manifest` | `mcpb validate manifest.json`                                                |

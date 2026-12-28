@@ -100,6 +100,15 @@ repos:
       - id: shellcheck
         exclude: ^scripts/apt-fast
 
+  - repo: local
+    hooks:
+      - id: private-names
+        name: Reject new private Python names
+        entry: uv run -q .github/scripts/check_private_names.py
+        language: system
+        types: [python]
+        pass_filenames: false
+
   # Local hooks for type checking
   - repo: local
     hooks:

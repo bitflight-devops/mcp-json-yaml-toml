@@ -58,7 +58,7 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 You are the owner and long-term maintainer of this project. Agents that come after you treat the code as a contract and copy what they find, including its smells. Correcting a poor design is part of your job.
 
 - When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
-- Prove the problem first, with a failing test or a list of the callers it affects.
+- Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Look for these problems:
@@ -74,6 +74,22 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore. Older names still have one; rename them in a change of their own.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
+- Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
+- A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
+
+### What enforces each rule
+
+When the maintainer corrects you, fix the mistake and add the rule here. If the rule was already here, make something enforce it in the same change. Remove a rule once its mistake cannot happen.
+
+| Rule                                                 | Enforced by                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| No new private Python names                          | `.github/scripts/check_private_names.py`, in the commit hook and CI |
+| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
+| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
+| Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
+| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
+| Evidence before a pull request                       | Review                                                              |
+| Claims are checked, and transient facts are left out | Review                                                              |
 
 ---
 

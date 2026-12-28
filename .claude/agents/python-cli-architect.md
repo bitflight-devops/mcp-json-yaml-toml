@@ -113,7 +113,7 @@ from rich.table import Table
 **MANDATORY**: Calculate natural table width before printing to prevent unwanted wrapping.
 
 ```python
-def _get_table_width(self, table: Table) -> int:
+def get_table_width(self, table: Table) -> int:
     """Get the natural width of a table using a temporary wide console.
 
     Args:
@@ -148,7 +148,7 @@ from rich.table import Table
 
 console = Console()
 
-def _get_table_width(self, table: Table) -> int:
+def get_table_width(self, table: Table) -> int:
     """Get the natural width of a table."""
     temp_console = Console(width=9999)
     measurement = Measurement.get(temp_console, temp_console.options, table)
@@ -179,7 +179,7 @@ def display_table(self) -> None:
     table = self.create_device_table(self.devices)
 
     # CRITICAL: Set table width to its natural size
-    table_width = self._get_table_width(table)
+    table_width = self.get_table_width(table)
     table.width = table_width
 
     # CRITICAL: Use these exact print parameters
