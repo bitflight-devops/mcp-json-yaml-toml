@@ -41,10 +41,8 @@ DEFAULT_YQ_CHECKSUMS: dict[str, str] = {
 
 logger = logging.getLogger(__name__)
 
-# Holds yq when the home directory cannot
 PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
 
-# Parallel first calls share one download
 download_lock = threading.Lock()
 
 
@@ -94,11 +92,6 @@ def _get_download_headers() -> dict[str, str]:
 
 
 def _download_file(url: str) -> bytes:
-    """Download a file.
-
-    Raises:
-        YQError: If download fails
-    """
     headers = _get_download_headers()
 
     try:

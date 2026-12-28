@@ -204,7 +204,6 @@ class TestDownload:
     def test_download_when_already_downloaded_then_writes_nothing(
         self, downloads: Path
     ) -> None:
-        """Servers that share a home must not disturb each other."""
         downloads.mkdir(parents=True)
         binary = downloads / f"yq-linux-amd64-{VERSION}"
         binary.touch()
