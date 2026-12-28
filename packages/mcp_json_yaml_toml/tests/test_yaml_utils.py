@@ -41,6 +41,10 @@ LOCAL_DATETIME = datetime.datetime(2024, 1, 2, 3, 4, 5)
         ("2024-01-02T03:04:05", LOCAL_DATETIME),
         ('"2024-01-02T03:04:05"', "2024-01-02T03:04:05"),
         ("2024-01-02T03:04:05Z", LOCAL_DATETIME.replace(tzinfo=datetime.UTC)),
+        ("!T 2024-01-02T03:04:05", LOCAL_DATETIME),
+        ('!T "2024-01-02T03:04:05"', "2024-01-02T03:04:05"),
+        ("-0", 0),
+        ("-0.0", -0.0),
         ("1.0", 1.0),
         ("1e3", 1000.0),
         ("-.inf", -math.inf),
@@ -117,6 +121,22 @@ def test_count_and_load_when_documents_vary_then_agree(text: str, count: int) ->
     assert len(load_yaml_documents(text)) == count
 
 
+@pytest.mark.parametrize(
+    ("text", "expression", "expected"),
+    [
+        ("a: []\n", ".a[]", []),
+        ("a: 1\n", "select(false)", []),
+        ("a: null\n", ".a", [None]),
+        ("# note\n", '{"x": null}', [{"x": None}]),
+        ("# note\n", ".", []),
+    ],
+)
+def test_load_when_expression_finds_nothing_then_no_null_is_invented(
+    text: str, expression: str, expected: list[Any]
+) -> None:
+    assert load_yaml_documents(text, expression) == expected
+
+
 def test_load_when_expression_repeats_a_value_then_returns_each_result() -> None:
     text = "a: 2024-01-02\nb: 1.0\n"
 
@@ -129,16 +149,15 @@ def test_load_when_expression_repeats_a_value_then_returns_each_result() -> None
         ("!!float 1234567890123456789", 1234567890123456789.0),
         ("!!float 123_456_789_012_345_678_901", 123456789012345678901.0),
         ("!!float 08", 8.0),
-        ("&a !!float 1234567890123456789", 1234567890123456789.0),
     ],
 )
 def test_load_when_integer_has_float_tag_then_returns_float(
     text: str, expected: float
 ) -> None:
-    loaded = load_yaml_documents(f"- {text}\n" + ("- *a\n" if "&a" in text else ""))[0]
+    [loaded] = load_yaml_documents(f"a: &a {text}\nb: *a\n")
 
-    assert loaded == [expected] * len(loaded)
-    assert {type(value) for value in loaded} == {float}
+    assert loaded == {"a": expected, "b": expected}
+    assert type(loaded["a"]) is type(loaded["b"]) is float
 
 
 def test_convert_when_integer_has_float_tag_then_toml_has_float(tmp_path: Path) -> None:
@@ -150,7 +169,7 @@ def test_convert_when_integer_has_float_tag_then_toml_has_float(tmp_path: Path) 
     assert type(tomllib.loads(result["result"])["n"]) is float
 
 
-def _doubling_aliases(anchored: str, times: int) -> str:
+def doubling_aliases(anchored: str, times: int) -> str:
     lines = [f"a0: &a0 {anchored}"]
     lines += [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, times + 1)]
     return "\n".join(lines) + "\n"
@@ -160,16 +179,16 @@ def _doubling_aliases(anchored: str, times: int) -> str:
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param(_doubling_aliases("[x, x]", 25), id="many-aliases"),
+        pytest.param(doubling_aliases("[x, x]", 25), id="many-aliases"),
         pytest.param(
-            _doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 8), id="long-list"
+            doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 8), id="long-list"
         ),
         pytest.param(
-            _doubling_aliases(f"{{{', '.join(f'k{i}: x' for i in range(2500))}}}", 8),
+            doubling_aliases(f"{{{', '.join(f'k{i}: x' for i in range(2500))}}}", 8),
             id="large-mapping",
         ),
         pytest.param(
-            "---\n".join([_doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 5)] * 4),
+            "---\n".join([doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 5)] * 4),
             id="several-documents",
         ),
     ],
@@ -210,31 +229,34 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("value", "written"),
     [
-        "2024-01-02T03:04:05",
-        "2024-01-02",
-        LOCAL_DATETIME,
-        DATE,
-        datetime.time(7, 32),
-        1.0,
-        1e22,
-        -math.inf,
-        2**64,
-        "null",
-        "<<",
-        "a\x85\u2028\ufeffb\x7f",
-        "a\n\nb\n",
-        {"k" * 2000: "", "": [], "a.b*": {}},
+        ("2024-01-02T03:04:05", " '2024-01-02T03:04:05'"),
+        ("2024-01-02", " '2024-01-02'"),
+        (LOCAL_DATETIME, " 2024-01-02T03:04:05"),
+        (DATE, " 2024-01-02"),
+        (datetime.time(7, 32), " !toml-local-time 07:32:00"),
+        (1.0, " 1.0"),
+        (1e22, " 1e+22"),
+        (-math.inf, " -.inf"),
+        (2**64, " 18446744073709551616"),
+        ("null", ' "null"'),
+        ("<<", ' "<<"'),
+        ("a\x85\u2028\ufeffb\x7f", r' "a\N\L\uFEFFb\x7F"'),
+        ("a\n\nb\n", " |\n  a\n\n  b"),
+        (
+            {"k" * 2000: "", "": [], "a.b*": {}},
+            f'\n  ? {"k" * 2000}\n  : ""\n  "": []\n  a.b*: {{}}',
+        ),
     ],
 )
-def test_dump_when_loaded_again_then_gives_the_same_value(value: Any) -> None:
+def test_dump_when_value_is_unusual_then_writes_it_with_its_type(
+    value: Any, written: str
+) -> None:
     text = dump_yaml({"a": value}, tag_times=True)
 
-    [document] = load_yaml_documents(text)
-
-    assert document == {"a": value}
-    assert type(document["a"]) is type(value)
+    assert text == f"a:{written}\n"
+    assert load_yaml_documents(text) == [{"a": value}]
 
 
 def test_dump_when_type_has_no_yaml_form_then_raises() -> None:
@@ -289,13 +311,37 @@ def test_data_set_when_value_repeats_then_only_that_value_changes(
             "a: &a [1, 2, 3]\nb: &b [1, 2, 3]\nc: *b\n",
             "a: &a [1, 2, 3]\nb: *a\nc: *a\n",
         ),
-        ("a: {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\n", None),
+        (
+            (
+                "a: {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\n"
+                "d: {p: 1, q: 2, r: 3}\n"
+            ),
+            "a: &a {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\nd: *a\n",
+        ),
+        ('b: &b 1\nc: *b\n"*": [1, 2, 3]\nd: [1, 2, 3]\n', None),
         ("a: &a [1, 2, 3]\nb: &a [1, 2, 3]\nc: *a\n", None),
+        (
+            "k: &k web\n*k : 1\nb: [1, 2, 3]\nc: [1, 2, 3]\n",
+            "k: &k web\n*k : 1\nb: &b [1, 2, 3]\nc: *b\n",
+        ),
+        ("a: &a {x: 1, y: 2, z: 3}\nb: {z: 3, y: 2, x: 1}\n", None),
+        ("a: &a {x: 1, y: 2, z: 3}\nb: !!map {z: 3, y: 2, x: 1}\n", None),
         ("a: &a [1, 2, 3]\nb: !T [1, 2, 3]\n", None),
         ("a: &a [1, 2, 3]\nb: [1, 2, 3] # why\n", None),
         ("a: &a [1, 2, 3]\n---\nb: [1, 2, 3]\n", None),
     ],
-    ids=["own-anchor", "inner-anchor", "reused-name", "tag", "comment", "documents"],
+    ids=[
+        "own-anchor",
+        "inner-anchor",
+        "asterisk-key",
+        "reused-name",
+        "alias-key",
+        "key-order",
+        "tagged-key-order",
+        "tag",
+        "comment",
+        "documents",
+    ],
 )
 def test_optimize_file_when_anchors_exist_then_no_alias_is_broken(
     text: str, expected: str | None
@@ -314,3 +360,120 @@ def test_optimize_when_key_is_not_ascii_then_anchor_name_is_valid() -> None:
     assert (
         execute_yq(".", input_data=result, input_format=FormatType.YAML).data == value
     )
+
+
+@pytest.mark.parametrize("read", [load_yaml_documents, check_and_count_documents])
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("a: &a [x]\nb: {? *a : 1}\n", "list or mapping as a key .at 'b'"),
+        ("a: &a {x: 1}\nb:\n  *a : 1\n", "list or mapping as a key .at 'b'"),
+        ("a: &a {x: 1}\nb: &b {x: 2}\nc:\n  <<: *a\n  <<: *b\n", "duplicate key '<<'"),
+        ("a: &a 1\n---\nb: *a\n", "unknown anchor 'a'"),
+    ],
+)
+def test_read_when_yq_would_accept_bad_yaml_then_raises(
+    read: Callable[[str], object], text: str, message: str
+) -> None:
+    with pytest.raises(YQExecutionError, match=message):
+        read(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "name: &name web\n*name : {image: x}\nb: *name\n",
+            {"name": "web", "web": {"image": "x"}, "b": "web"},
+        ),
+        (
+            "x:\n  k: &k name\n  *k : &m {a: 1}\ny: *m\n",
+            {"x": {"k": "name", "name": {"a": 1}}, "y": {"a": 1}},
+        ),
+        (
+            "size: &größe 1\nb: [*größe, '&größe', x &größe]\n",
+            {"size": 1, "b": [1, "&größe", "x &größe"]},
+        ),
+        (
+            "größe: &größe {é: &é 1}\nb: *größe\nc: *é\n",
+            {"größe": {"é": 1}, "b": {"é": 1}, "c": 1},
+        ),
+        (
+            "a: !x\nb: !x ''\nc: !!python/name:os.path\n",
+            {"a": None, "b": "", "c": None},
+        ),
+        (
+            "- !x ---\n- !x ...\n- !x <<\n- !x 5\n- !x a\n\n  b\n",
+            ["---", "...", "<<", 5, "a\nb"],
+        ),
+        (
+            "- 2024-01-15 10:30:00 -0800\n- 2024-01-15T10:30:00+0530\n- 2024-1-5\n",
+            ["2024-01-15 10:30:00 -0800", "2024-01-15T10:30:00+0530", "2024-1-5"],
+        ),
+    ],
+)
+def test_load_when_yq_reads_yaml_differently_then_keeps_the_data(
+    text: str, expected: Any
+) -> None:
+    assert load_yaml_documents(text) == [expected]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "=",
+        "2024-02-30",
+        "0xFFFFFFFFFFFFFFFFFF",
+        "1e400",
+        "-0o7777777777777777777777777",
+    ],
+)
+def test_dump_when_string_looks_like_another_type_then_quotes_it(text: str) -> None:
+    dumped = dump_yaml({"a": text, "b": ["plain", 1]})
+
+    assert dumped == f"a: '{text}'\nb:\n  - plain\n  - 1\n"
+    assert load_yaml_documents(dumped) == [{"a": text, "b": ["plain", 1]}]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("2024-01-02T03:04:05.123456789Z", "2024-01-02T03:04:05.123456111Z"),
+        ("2024-01-02T03:04:05.123456111Z", "2024-01-02T03:04:05.123456222Z"),
+        ("1.10", "1.1"),
+    ],
+)
+def test_set_when_scalars_are_written_differently_then_keeps_both(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    text = (
+        "k: &k {q: 1}\nr: *k\n"
+        f"a:\n  m: {first}\n  n: 1\n  o: 2\nb:\n  m: {second}\n  n: 1\n  o: 2\n"
+    )
+    path = tmp_path / "in.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    data(str(path), "set", key_path="new", value="1")
+
+    assert path.read_text(encoding="utf-8") == text + "new: 1\n"
+
+
+def test_query_when_block_string_is_last_then_toml_keeps_its_newline(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "in.toml"
+    path.write_text('[t]\nd = 2024-01-02\ns = """a \nb\n"""\n', encoding="utf-8")
+
+    result = data_query(str(path), ".t", output_format=FormatType.TOML)
+
+    assert tomllib.loads(result["result"]) == {"d": DATE, "s": "a \nb\n"}
+
+
+def test_query_when_two_documents_match_then_toml_error_counts_two(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "in.yaml"
+    path.write_text("a: {x: 1}\n---\na: {y: 2}\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="there are 2 results"):
+        data_query(str(path), ".a", output_format=FormatType.TOML)

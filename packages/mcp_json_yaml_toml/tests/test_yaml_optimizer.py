@@ -8,7 +8,6 @@ from mcp_json_yaml_toml.yaml_optimizer import (
     get_optimization_stats,
     optimize_yaml,
 )
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class TestFindDuplicates:
@@ -193,9 +192,17 @@ class TestOptimizeYaml:
 
         result = optimize_yaml(data)
 
-        assert result is not None
-
-        assert load_yaml_documents(result) == [data]
+        assert result == (
+            "config: &config\n"
+            "  image: node:22\n"
+            "  cache:\n"
+            "    paths:\n"
+            "      - node_modules/\n"
+            "  env:\n"
+            "    NODE_ENV: production\n"
+            "job1: *config\n"
+            "job2: *config\n"
+        )
 
 
 class TestGetOptimizationStats:

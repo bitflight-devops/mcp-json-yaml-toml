@@ -74,7 +74,7 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
         ) from e
 
 
-def _toml_as_yaml(text: str, *, tag_times: bool) -> str:
+def toml_as_yaml(text: str, *, tag_times: bool) -> str:
     """Rewrite TOML as YAML, because yq cannot read local dates and times in TOML."""
     return dump_yaml(*_parse_whole_input(text, FormatType.TOML), tag_times=tag_times)
 
@@ -101,7 +101,7 @@ def _evaluate(
     if input_format in {FormatType.YAML, FormatType.TOML}:
         text = _read_input(input_data, input_file)
         if input_format == FormatType.TOML:
-            text = _toml_as_yaml(text, tag_times=True)
+            text = toml_as_yaml(text, tag_times=True)
         return load_yaml_documents(text, expression)
     result = run_yq(
         expression,
@@ -252,7 +252,7 @@ def execute_yq(
             raise
         return execute_yq(
             expression,
-            input_data=_toml_as_yaml(
+            input_data=toml_as_yaml(
                 _read_input(input_data, input_file),
                 tag_times=output_format == FormatType.TOML,
             ),

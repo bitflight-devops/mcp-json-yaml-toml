@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -190,15 +191,15 @@ def read_file_and_parse_value(file_path: Path, key_path: str) -> Any:
 
     if suffix == ".json":
         data = json.loads(content)
-        return data.get(key_path)
+        return data[key_path]
     if suffix in (".yaml", ".yml"):
-        documents = load_yaml_documents(content)
-        return documents[0].get(key_path) if documents else None
+        data = execute_yq(".", input_data=content, input_format=FormatType.YAML).data
+        return data[key_path]
     if suffix == ".toml":
         import tomlkit
 
         data = tomlkit.parse(content)
-        return data.get(key_path)
+        return data[key_path]
     error_msg = f"Unsupported file format: {suffix}"
     raise ValueError(error_msg)
 

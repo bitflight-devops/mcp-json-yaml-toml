@@ -10,7 +10,7 @@ import hashlib
 import os
 import re
 from collections import defaultdict
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import orjson
 
@@ -21,10 +21,14 @@ from mcp_json_yaml_toml.yaml_utils import (
     dump_yaml,
     find_anchor_uses,
     load_yaml_documents,
+    load_yaml_documents_as_written,
     query_first_document,
 )
 
-_PLAIN_TAGS = frozenset({
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+PLAIN_TAGS = frozenset({
     "",
     "!!bool",
     "!!float",
@@ -64,12 +68,11 @@ YAML_ANCHOR_OPTIMIZATION = _parse_env_bool("YAML_ANCHOR_OPTIMIZATION", default=T
 def _canonical_text(value: Any) -> str:
     """Describe a value so that only equal values of equal types share a text.
 
-    JSON would not do: it writes a date like a string, and NaN like a null.
+    JSON would not do: it writes a date like a string, and NaN like a null. The order
+    of keys counts, because an alias would change it.
     """
     if isinstance(value, dict):
-        items = sorted(
-            f"{key!r}: {_canonical_text(item)}" for key, item in value.items()
-        )
+        items = [f"{key!r}: {_canonical_text(item)}" for key, item in value.items()]
         return "{" + ", ".join(items) + "}"
     if isinstance(value, list):
         return "[" + ", ".join(_canonical_text(item) for item in value) + "]"
@@ -178,7 +181,8 @@ def _sanitize_anchor_name(name: str) -> str:
     return sanitized
 
 
-def _reserve_anchor_name(proposed: str, used_names: set[str]) -> str:
+def reserve_anchor_name(proposed: str, used_names: set[str]) -> str:
+    """Return an anchor name that yq accepts and that is not in ``used_names`` yet."""
     base_name = _sanitize_anchor_name(proposed)
     anchor_name = base_name
     counter = 1
@@ -207,33 +211,40 @@ def assign_anchors(duplicates: dict[str, list[tuple[str, Any]]]) -> dict[str, st
 
         path_parts = first_path.replace("[", ".").replace("]", "").split(".")
         proposed = path_parts[-1] if path_parts[-1] != "." else "config"
-        anchor_name = _reserve_anchor_name(proposed, used_names)
+        anchor_name = reserve_anchor_name(proposed, used_names)
 
         path_to_anchor[first_path] = anchor_name
 
     return path_to_anchor
 
 
-class _AnchorPlanner:
+class AnchorPlanner:
+    """Collects the yq assignments that replace repeated values with aliases.
+
+    The first of the equal values keeps its anchor, and the others lose theirs.
+    """
+
     def __init__(self, shared_hashes: set[str], uses: list[AnchorUse]) -> None:
-        self._shared_hashes = shared_hashes
-        self._aliases = {use.path: use.name for use in uses if use.is_alias}
-        self._anchors = {
+        """Start from the hashes of repeated values and the file's own anchors."""
+        self.shared_hashes = shared_hashes
+        self.aliases = {use.path: use.name for use in uses if use.is_alias}
+        self.anchors = {
             use.path: use.name for use in uses if not use.is_alias and not use.is_key
         }
-        self._used_names = {use.name for use in uses}
-        self._first_paths: dict[str, tuple[str | int, ...]] = {}
+        self.used_names = {use.name for use in uses}
+        self.first_paths: dict[str, tuple[str | int, ...]] = {}
         self.assignments: list[str] = []
         self.has_new_alias = False
 
     def visit(self, value: Any, path: tuple[str | int, ...] = ()) -> None:
+        """Plan aliases for a value and, if it is not shared, for what it contains."""
         text_path = tuple(str(part) for part in path)
-        is_alias = text_path in self._aliases
+        is_alias = text_path in self.aliases
         struct_hash = _compute_structure_hash(value)
-        if struct_hash in self._shared_hashes:
-            first_path = self._first_paths.setdefault(struct_hash, path)
-            if first_path != path and not self._holds_anchor(text_path):
-                self._share(first_path, path, is_new=not is_alias)
+        if struct_hash in self.shared_hashes:
+            first_path = self.first_paths.setdefault(struct_hash, path)
+            if first_path != path and not self.holds_anchor(text_path):
+                self.share(first_path, path, is_new=not is_alias)
                 return
         if is_alias:
             return
@@ -244,38 +255,49 @@ class _AnchorPlanner:
             for index, item in enumerate(value):
                 self.visit(item, (*path, index))
 
-    def _holds_anchor(self, path: tuple[str, ...]) -> bool:
+    def holds_anchor(self, path: tuple[str, ...]) -> bool:
+        """Check for an anchor inside a value, which an alias would remove."""
         return any(
             len(anchor) > len(path) and anchor[: len(path)] == path
-            for anchor in self._anchors
+            for anchor in self.anchors
         )
 
-    def _share(
+    def share(
         self,
         first_path: tuple[str | int, ...],
         path: tuple[str | int, ...],
         *,
         is_new: bool,
     ) -> None:
+        """Point ``path`` at the first equal value, which gets an anchor if needed."""
         first_key = tuple(str(part) for part in first_path)
-        name = self._anchors.get(first_key)
+        name = self.anchors.get(first_key)
         if name is None:
             names = [str(part) for part in first_path if isinstance(part, str)]
             proposed = names[-1] if names else "config"
-            name = _reserve_anchor_name(proposed, self._used_names)
-            self._anchors[first_key] = name
-            self.assignments.append(f'{_yq_path(first_path)} anchor = "{name}"')
-        if is_new or self._aliases[tuple(str(part) for part in path)] != name:
-            self.assignments.append(f'{_yq_path(path)} alias = "{name}"')
+            name = reserve_anchor_name(proposed, self.used_names)
+            self.anchors[first_key] = name
+            self.assignments.append(f'{yq_path(first_path)} anchor = "{name}"')
+        if is_new or self.aliases[tuple(str(part) for part in path)] != name:
+            self.assignments.append(f'{yq_path(path)} alias = "{name}"')
         self.has_new_alias = self.has_new_alias or is_new
 
 
-def _yq_path(path: tuple[str | int, ...]) -> str:
+def yq_path(path: tuple[str | int, ...]) -> str:
+    """Write a path as yq reads it, for example ``.["a"][0]``."""
     return "." + "".join(f"[{orjson.dumps(part).decode()}]" for part in path)
 
 
-def _share_duplicates(content: str, data: Any, uses: list[AnchorUse]) -> str | None:
-    planner = _AnchorPlanner(set(find_duplicates(data)), uses)
+def share_duplicates(
+    content: str, data: Any, uses: list[AnchorUse], load: Callable[[str], list[Any]]
+) -> str | None:
+    """Replace repeated values in YAML text with aliases.
+
+    Returns:
+        The new text, or None if nothing repeats or ``load`` reads the new text as
+        different data.
+    """
+    planner = AnchorPlanner(set(find_duplicates(data)), uses)
     planner.visit(data)
     if not planner.has_new_alias:
         return None
@@ -287,7 +309,7 @@ def _share_duplicates(content: str, data: Any, uses: list[AnchorUse]) -> str | N
         output_format=FormatType.YAML,
     ).stdout
     # yq reads "*" in a key as a pattern, so check that no other value changed
-    is_same = _canonical_text(load_yaml_documents(optimized)) == _canonical_text([data])
+    is_same = _canonical_text(load(optimized)) == _canonical_text([data])
     return optimized if is_same else None
 
 
@@ -305,7 +327,7 @@ def optimize_yaml(data: Any) -> str | None:
     """
     if not YAML_ANCHOR_OPTIMIZATION or not find_duplicates(data):
         return None
-    return _share_duplicates(dump_yaml(data), data, [])
+    return share_duplicates(dump_yaml(data), data, [], load_yaml_documents)
 
 
 def _can_rewrite(content: str) -> bool:
@@ -315,7 +337,7 @@ def _can_rewrite(content: str) -> bool:
     make the data differ from the text, so a file with any of these is left alone.
     """
     tags = query_first_document(content, "[... | tag] | unique")
-    if not _PLAIN_TAGS.issuperset(tags):
+    if not PLAIN_TAGS.issuperset(tags):
         return False
     without_comments = run_yq(
         '... comments=""',
@@ -339,18 +361,25 @@ def optimize_yaml_file(content: str) -> str | None:
     if not YAML_ANCHOR_OPTIMIZATION:
         return None
     try:
-        documents = find_anchor_uses(content)
-        if len(documents) != 1 or not documents[0]:
-            return None
-        uses = documents[0]
-        names = [use.name for use in uses if not use.is_alias]
-        # A name used twice means that an alias depends on where it stands
-        if len(names) != len(set(names)) or not _can_rewrite(content):
-            return None
-        return _share_duplicates(content, load_yaml_documents(content)[0], uses)
+        return optimize_anchored(content)
     except (YQExecutionError, RecursionError):
         # yq accepts duplicate keys and an anchor inside itself; this does not
         return None
+
+
+def optimize_anchored(content: str) -> str | None:
+    """Do the work of ``optimize_yaml_file``, and raise what yq reports."""
+    documents = find_anchor_uses(content)
+    if len(documents) != 1 or not documents[0]:
+        return None
+    uses = documents[0]
+    names = [use.name for use in uses if not use.is_alias]
+    # A name used twice means that an alias depends on where it stands
+    has_reused_name = len(names) != len(set(names))
+    if has_reused_name or not _can_rewrite(content):
+        return None
+    load = load_yaml_documents_as_written
+    return share_duplicates(content, load(content)[0], uses, load)
 
 
 def get_optimization_stats(data: Any) -> dict[str, Any]:

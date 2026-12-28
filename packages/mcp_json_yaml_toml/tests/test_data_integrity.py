@@ -18,7 +18,6 @@ from mcp_json_yaml_toml.server import (
     data_query,
     data_schema,
 )
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -159,9 +158,16 @@ def test_data_delete_when_toml_array_index_then_removes_element(tmp_path: Path) 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("suffix", ["json", "yaml"])
+@pytest.mark.parametrize(
+    ("suffix", "expected"),
+    [
+        ("json", f'{{\n  "a": 1,\n  "big": "{LONGER_THAN_ONE_ARGUMENT}"\n}}\n'),
+        ("yaml", f'{{"a": 1, big: {LONGER_THAN_ONE_ARGUMENT}}}\n'),
+    ],
+    ids=["json", "yaml"],
+)
 def test_data_set_when_value_exceeds_argument_limit_then_writes_it(
-    tmp_path: Path, suffix: str
+    tmp_path: Path, suffix: str, expected: str
 ) -> None:
     """Values larger than the operating system's argument limit are written."""
     source = tmp_path / f"source.{suffix}"
@@ -175,8 +181,7 @@ def test_data_set_when_value_exceeds_argument_limit_then_writes_it(
         value_type="string",
     )
 
-    documents = load_yaml_documents(source.read_text(encoding="utf-8"))
-    assert documents == [{"a": 1, "big": LONGER_THAN_ONE_ARGUMENT}]
+    assert source.read_text(encoding="utf-8") == expected
 
 
 @pytest.mark.integration

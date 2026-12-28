@@ -18,10 +18,10 @@ if TYPE_CHECKING:
 
 # Windows limits a whole command line to 32,767 characters, and Linux limits one
 # argument to 128 KiB.
-_MAX_ARGUMENT_CHARS = 16_000
+MAX_ARGUMENT_CHARS = 16_000
 
 # yq's default lets a merge key replace a value the mapping sets itself.
-_SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
+SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
 
 
 def parse_yq_error(stderr: str) -> str:
@@ -54,7 +54,7 @@ def parse_yq_error(stderr: str) -> str:
     return main_error
 
 
-def _run_yq_subprocess(
+def run_yq_subprocess(
     cmd: list[str], input_data: str | None
 ) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
@@ -126,13 +126,13 @@ def parse_json_output(stdout: str) -> Any:
 
 
 @contextlib.contextmanager
-def _expression_arguments(expression: str) -> Generator[list[str]]:
+def expression_arguments(expression: str) -> Generator[list[str]]:
     """Yield the arguments that pass the expression to yq.
 
     A long expression, such as one that sets a large value, is passed in a
     temporary file.
     """
-    if len(expression) <= _MAX_ARGUMENT_CHARS:
+    if len(expression) <= MAX_ARGUMENT_CHARS:
         yield [expression]
         return
     with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:
@@ -158,20 +158,20 @@ def run_yq(
     """
     binary_path = get_yq_binary_path()
     with (
-        _expression_arguments(expression) as expression_arguments,
+        expression_arguments(expression) as expression_args,
         get_tracer().start_as_current_span("yq.execute") as span,
     ):
         span.set_attribute("yq.expression", expression)
         span.set_attribute("yq.input_format", str(input_format))
         span.set_attribute("yq.output_format", str(output_format))
 
-        command = [str(binary_path), _SPEC_MERGE, *options]
+        command = [str(binary_path), SPEC_MERGE, *options]
         if "-n" not in options:
             command.extend(["-p", input_format])
-        command.extend(["-o", output_format, *expression_arguments])
+        command.extend(["-o", output_format, *expression_args])
         if input_file is not None:
             command.append(str(input_file))
-        result = _run_yq_subprocess(command, input_data)
+        result = run_yq_subprocess(command, input_data)
 
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")
