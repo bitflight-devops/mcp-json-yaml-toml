@@ -54,7 +54,8 @@ def _extract_from_yaml(content: str) -> str | None:
     if modeline_match:
         return modeline_match.group(1)
 
-    if "$schema" not in content:
+    # A backslash may be part of an escaped spelling of the key
+    if "$schema" not in content and "\\" not in content:
         return None
     try:
         url = query_first_document(content, '.["$schema"]')
