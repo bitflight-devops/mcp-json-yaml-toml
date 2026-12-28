@@ -11,7 +11,7 @@ from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data, data_convert, data_query
+from mcp_json_yaml_toml.server import data, data_convert, data_merge, data_query
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml, optimize_yaml_file
 from mcp_json_yaml_toml.yaml_utils import (
     check_and_count_documents,
@@ -56,12 +56,6 @@ LOCAL_DATETIME = datetime.datetime(2024, 1, 2, 3, 4, 5)
         ("1_000.5", 1000.5),
         ("0b11", 3),
         ("0x1F", 31),
-        ("0xFFFFFFFFFFFFFFFFFF", 2**72 - 1),
-        ("-0xFFFF_FFFFFFFFFFFFFF", 1 - 2**72),
-        ("+0o1000000000000000000000000", 2**72),
-        ("0x_FFFFFFFFFFFFFFFFFF", 2**72 - 1),
-        ("0b1" + "0" * 72, 2**72),
-        ("!Num 0xFFFFFFFFFFFFFFFFFF", 2**72 - 1),
         ("!!str 0xFFFFFFFFFFFFFFFFFF", "0xFFFFFFFFFFFFFFFFFF"),
         ('"0xFFFFFFFFFFFFFFFFFF"', "0xFFFFFFFFFFFFFFFFFF"),
         ('!Text "0xFFFFFFFFFFFFFFFFFF"', "0xFFFFFFFFFFFFFFFFFF"),
@@ -489,3 +483,57 @@ def test_query_when_two_documents_match_then_toml_error_counts_two(
 
     with pytest.raises(ToolError, match="there are 2 results"):
         data_query(str(path), ".a", output_format=FormatType.TOML)
+
+
+ADDRESS = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "text",
+    [
+        ADDRESS,
+        "0x" + "0" * 20 + "F" * 20,
+        "0x" + "F" * 8000,
+        "-0xFFFF_FFFFFFFFFFFFFF",
+        "0x_FFFFFFFFFFFFFFFFFF",
+        "+0o1000000000000000000000000",
+        "0b1" + "0" * 72,
+    ],
+)
+def test_merge_when_integer_is_large_then_text_and_quotes_are_kept(
+    tmp_path: Path, text: str
+) -> None:
+    first = tmp_path / "first.yaml"
+    first.write_text(f"plain: {text}\ntagged: !Num {text}\n", encoding="utf-8")
+    second = tmp_path / "second.yaml"
+    second.write_text(f"quoted: '{text}'\n", encoding="utf-8")
+
+    merged = {
+        output_format: data_merge(str(first), str(second), output_format).result or ""
+        for output_format in ("yaml", "json", "toml")
+    }
+
+    expected = {"plain": text, "tagged": text, "quoted": text}
+    assert merged["yaml"] == f"plain: {text}\ntagged: {text}\nquoted: '{text}'\n"
+    assert json.loads(merged["json"]) == expected
+    assert tomllib.loads(merged["toml"]) == expected
+
+
+@pytest.mark.integration
+def test_set_when_string_looks_like_a_large_integer_then_schema_accepts_it(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "schema.json"
+    schema.write_text('{"properties": {"addr": {"type": "string"}}}', encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        f"# yaml-language-server: $schema={schema.as_uri()}\naddr: x\n",
+        encoding="utf-8",
+    )
+
+    data(str(config), "set", key_path="addr", value=ADDRESS, value_type="string")
+    data(str(config), "set", key_path="port", value="1", value_type="number")
+
+    converted = data_convert(str(config), "toml").result or ""
+    assert tomllib.loads(converted) == {"addr": ADDRESS, "port": 1}
