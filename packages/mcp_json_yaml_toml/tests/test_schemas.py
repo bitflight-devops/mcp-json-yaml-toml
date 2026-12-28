@@ -631,7 +631,13 @@ def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -
     config = tmp_path / "app.json"
     config.write_text('{"$schema": "https://example.com/s.json", "v": NaN}', "utf-8")
 
-    with patch.object(httpx, "get", side_effect=httpx.ConnectError("offline")):
+    served = httpx.Response(
+        200,
+        json={"type": "object"},
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    with patch.object(httpx, "get", return_value=served):
         schema = SchemaManager(cache_dir=tmp_path).get_schema_for_file(config)
 
     assert schema is None
