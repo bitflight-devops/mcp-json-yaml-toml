@@ -1241,6 +1241,18 @@ class TestDataMeta:
         assert isinstance(result, ServerInfoResponse)
 
     @pytest.mark.integration
+    def test_data_when_structure_spans_many_pages_then_advises_narrower_query(
+        self, tmp_path: Path
+    ) -> None:
+        """A long key listing gets the same advice as a long value."""
+        path = tmp_path / "many.json"
+        path.write_text(json.dumps({f"key{i}": i for i in range(1500)}), "utf-8")
+
+        result = data_fn(str(path), operation="get", return_type="keys")
+
+        assert "Result spans 3 pages" in result["advisory"]
+
+    @pytest.mark.integration
     def test_data_when_meta_type_then_uptime_increases_over_time(self) -> None:
         """Test uptime_seconds increases between successive meta calls.
 

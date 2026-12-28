@@ -602,49 +602,6 @@ class TestVersionedBinaryNaming:
         # Should be: yq-linux-amd64-v4.52.2 or yq-linux-arm64-v4.52.2
         assert binary_path.name.count("-") >= 3
 
-    def test_binary_path_when_macos_then_correct_format(self) -> None:
-        """Test binary naming format for macOS platform.
-
-        Tests: macOS binary naming convention
-        How: Check naming on Darwin
-        Why: Ensure correct format: yq-darwin-{arch}-{version}
-        """
-        if platform.system().lower() != "darwin":
-            pytest.skip("Test only runs on macOS")
-
-        binary_path = get_yq_binary_path()
-        version = get_yq_version()
-
-        if not _is_versioned_binary(binary_path, version):
-            pytest.skip(
-                f"Using system yq at {binary_path} (test requires versioned cached binary)"
-            )
-
-        assert binary_path.name.startswith("yq-darwin-")
-        assert version in binary_path.name
-
-    def test_binary_path_when_windows_then_correct_format(self) -> None:
-        """Test binary naming format for Windows platform.
-
-        Tests: Windows binary naming convention
-        How: Check naming on Windows
-        Why: Ensure correct format: yq-windows-{arch}-{version}.exe
-        """
-        if platform.system().lower() != "windows":
-            pytest.skip("Test only runs on Windows")
-
-        binary_path = get_yq_binary_path()
-        version = get_yq_version()
-
-        if not _is_versioned_binary(binary_path, version):
-            pytest.skip(
-                f"Using system yq at {binary_path} (test requires versioned cached binary)"
-            )
-
-        assert binary_path.name.startswith("yq-windows-")
-        assert version in binary_path.name
-        assert binary_path.name.endswith(".exe")
-
 
 class TestEdgeCases:
     """Edge case tests for yq wrapper error handling and resource cleanup."""

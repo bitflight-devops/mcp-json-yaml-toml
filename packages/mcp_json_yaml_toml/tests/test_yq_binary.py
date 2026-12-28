@@ -511,6 +511,9 @@ class TestSystemYq:
         "script",
         [
             pytest.param("#!/bin/sh\necho 'yq 3.4.3'\n", id="python-yq"),
+            pytest.param(
+                "#!/bin/sh\necho 'yq version v9.0.0'\n", id="another-program-named-yq"
+            ),
             pytest.param(f"{version_script('v9.0.0')}exit 1\n", id="fails"),
             pytest.param("#!/missing/interpreter\n", id="cannot-start"),
             pytest.param(

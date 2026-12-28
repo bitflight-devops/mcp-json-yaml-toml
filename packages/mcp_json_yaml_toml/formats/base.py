@@ -19,7 +19,8 @@ from mcp_json_yaml_toml.backends.base import (
     TOMLOutputError,
     YQExecutionError,
 )
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+from mcp_json_yaml_toml.config import require_format_enabled
+from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
 class MultiDocumentYaml(UserList[Any]):
@@ -202,7 +203,10 @@ def validate_document_index_for_file(
     if input_format != FormatType.YAML:
         raise ToolError("document_index is only supported for YAML input files")
     path = Path(file_path)
-    document_count = len(load_yaml_documents(path.read_text(encoding="utf-8")))
+    try:
+        document_count = count_yaml_documents(path.read_text(encoding="utf-8"))
+    except YQExecutionError as e:
+        raise ToolError(f"Cannot count the documents in {path}: {e}") from e
     if validated_index >= document_count:
         raise ToolError(
             f"Document index {validated_index} out of range (found {document_count} documents)"
@@ -228,12 +232,34 @@ def wrap_mutation_expression_for_document(
     return f"with(select(documentIndex == {validated_index}); {expression})"
 
 
+def check_input_file(
+    path: Path, document_index: int | None = None
+) -> tuple[FormatType, int | None]:
+    """Get the format of a file that a tool may read, and a document index it has.
+
+    Raises:
+        ToolError: If the format is unknown or disabled, or the document is missing.
+    """
+    input_format = _detect_file_format(path)
+    require_format_enabled(input_format)
+    return input_format, validate_document_index_for_file(
+        path, input_format, document_index
+    )
+
+
+def key_path_expression(key_path: str) -> str:
+    """Get the yq expression for a key path, whose leading dot is optional."""
+    return key_path if key_path.startswith(".") else f".{key_path}"
+
+
 __all__ = [
     "MultiDocumentYaml",
     "_detect_file_format",
     "_parse_content_for_validation",
     "_parse_set_value",
     "_parse_typed_json",
+    "check_input_file",
+    "key_path_expression",
     "resolve_file_path",
     "should_fallback_toml_to_json",
     "validate_document_index_for_file",

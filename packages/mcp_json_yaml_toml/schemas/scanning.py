@@ -18,6 +18,11 @@ CACHE_EXPIRY_SECONDS = 24 * 60 * 60
 logger = logging.getLogger(__name__)
 
 
+def schema_cache_dir() -> Path:
+    """Get the default directory for schemas, the catalog, the IDE index, and settings."""
+    return Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
+
+
 def _load_default_ide_patterns() -> list[str]:
     """Load default IDE schema patterns from bundled JSON file."""
     try:
@@ -68,18 +73,15 @@ def _expand_ide_patterns() -> list[Path]:
     return locations
 
 
-def _get_ide_schema_locations() -> list[Path]:
+def get_ide_schema_locations() -> list[Path]:
     """Get IDE schema cache locations from config, environment, and patterns.
 
     Checks config file first, then MCP_SCHEMA_CACHE_DIRS environment variable,
     then known IDE patterns from default_schema_stores.json.
     """
     locations = []
-    home = Path.home()
 
-    config_path = (
-        home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
-    )
+    config_path = schema_cache_dir() / "schema_config.json"
     if config_path.exists():
         try:
             config = orjson.loads(config_path.read_bytes())

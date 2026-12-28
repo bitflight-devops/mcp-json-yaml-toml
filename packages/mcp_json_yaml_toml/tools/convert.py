@@ -15,7 +15,7 @@ from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import dump_yaml
+from mcp_json_yaml_toml.yaml_utils import check_and_count_documents, dump_yaml
 
 
 def _convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
@@ -30,12 +30,20 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
     if output_format == FormatType.TOML:
         return dump_toml(_load_mapping(path, input_format))
     if input_format == FormatType.YAML and output_format == FormatType.JSON:
-        document_count = len(load_documents(path, input_format))
+        content = path.read_text(encoding="utf-8")
+        document_count = check_and_count_documents(content)
         if document_count > 1:
             raise ToolError(
                 f"Conversion failed: {path} has {document_count} YAML documents, but "
                 "a JSON file holds one. Use data_query with document_index to read one."
             )
+        # The file may have changed, so convert the text that was checked
+        return execute_yq(
+            ".",
+            input_data=content,
+            input_format=input_format,
+            output_format=output_format,
+        ).stdout
     return execute_yq(
         ".", input_file=path, input_format=input_format, output_format=output_format
     ).stdout
@@ -70,9 +78,12 @@ def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
     """
     if output_format == FormatType.TOML:
         return dump_toml(data)
+    content = dump_yaml(data)
+    if output_format == FormatType.YAML:
+        return content
     return execute_yq(
         ".",
-        input_data=dump_yaml(data),
+        input_data=content,
         input_format=FormatType.YAML,
         output_format=output_format,
     ).stdout

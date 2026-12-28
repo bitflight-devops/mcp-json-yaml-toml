@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
 from mcp_json_yaml_toml.schemas.scanning import (
     _expand_ide_patterns,
-    _get_ide_schema_locations,
     _load_default_ide_patterns,
+    get_ide_schema_locations,
 )
 
 
@@ -82,8 +82,6 @@ class TestExpandIdePatterns:
 
 
 class TestGetIdeSchemaLocations:
-    """Tests for _get_ide_schema_locations function."""
-
     def test_get_ide_schema_locations_when_env_var_set_then_includes_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -97,7 +95,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert schema_dir in locations
 
@@ -116,7 +114,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert dir1 in locations
         assert dir2 in locations
@@ -132,7 +130,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert nonexistent not in locations
 
@@ -156,9 +154,26 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert custom_dir in locations
+
+
+class TestDefaultCacheLocation:
+    def test_schema_manager_when_default_cache_then_saves_where_earlier_releases_did(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+        manager = SchemaManager()
+        manager.add_custom_dir(tmp_path)
+        manager.get_ide_provider().get_index()
+
+        saved = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
+        assert {path.name for path in saved.iterdir()} == {
+            "ide_schema_index.json",
+            "schema_config.json",
+        }
 
 
 class TestSchemaManagerFetchFromIdeCache:
@@ -176,7 +191,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -194,7 +209,7 @@ class TestSchemaManagerFetchFromIdeCache:
         cache_dir.mkdir()
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -214,7 +229,7 @@ class TestSchemaManagerFetchFromIdeCache:
         bad_schema.write_text("{ not valid json")
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -236,7 +251,7 @@ class TestSchemaManagerFetchFromIdeCache:
         (cache2 / "found.schema.json").write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache1, cache2],
         )
 
@@ -263,7 +278,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -294,7 +309,7 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file.write_text(json.dumps(schema_data))
 
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
+            "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations",
             lambda: [cache_dir],
         )
 
@@ -469,6 +484,43 @@ class TestLookupIdeSchema:
         result = provider.lookup_schema("unknown.json", tmp_path / "unknown.json")
 
         assert result is None
+
+    @pytest.mark.parametrize(
+        ("folder", "extension_id"),
+        [
+            ("davidanson.vscode-markdownlint-0.60.0", "davidanson.vscode-markdownlint"),
+            ("ms-python.python-2026.1.0", "ms-python.python"),
+            ("ms-python.python-2026.1.0-linux-x64", "ms-python.python"),
+            ("ms-python.python-2026.1.0-win32-arm64", "ms-python.python"),
+            ("redhat.vscode-yaml", "redhat.vscode-yaml"),
+        ],
+    )
+    def test_lookup_schema_when_manifest_has_no_publisher_then_names_folder_extension(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        folder: str,
+        extension_id: str,
+    ) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        extension = tmp_path / ".vscode" / "extensions" / folder
+        extension.mkdir(parents=True)
+        (extension / "tool.schema.json").write_text("{}")
+        (extension / "package.json").write_text(
+            json.dumps({
+                "name": "tool",
+                "contributes": {
+                    "jsonValidation": [
+                        {"fileMatch": "tool.json", "url": "./tool.schema.json"}
+                    ]
+                },
+            })
+        )
+
+        found = IDESchemaProvider().lookup_schema("tool.json", tmp_path / "tool.json")
+
+        assert found is not None
+        assert found.name == extension_id
 
 
 class TestIdeSchemaIntegration:

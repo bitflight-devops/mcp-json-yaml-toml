@@ -14,8 +14,8 @@
 
 ### Required Tools
 
-- **Python**: 3.11-3.15 (CI runs all tests on 3.15 and end-to-end tests on 3.11)
-- **uv**: Package manager (replaces pip/poetry/pipenv)
+- **Python**: 3.11-3.15 (CI runs all tests on 3.11 and end-to-end tests on 3.15)
+- **uv**: 0.13.0 or later, enforced by `uv.toml` (replaces pip/poetry/pipenv)
 - **Node.js**: Required for markdown/prettier linting (npx commands)
 
 ### Initial Setup
@@ -135,7 +135,7 @@ mcp-json-yaml-toml/
 │   ├── lmql_constraints.py          # LMQL constraint validation
 │   ├── yaml_optimizer.py            # YAML anchor optimization
 │   ├── toml_utils.py                # TOML utilities
-│   ├── yaml_utils.py                # YAML loading and serialization
+│   ├── yaml_utils.py                # YAML loading and serialization through yq
 │   ├── config.py                    # Configuration management
 │   ├── version.py                   # Dynamic version from git tags
 │   └── tests/                       # All test files (test_*.py)
@@ -168,9 +168,10 @@ The CI runs these jobs in parallel (all must pass):
 3. **typecheck**: `uv run ty check packages/`
 4. **lint-extra**: markdownlint, prettier, shellcheck, shfmt
 5. **validate-manifest**: `npx -y @anthropic-ai/mcpb validate manifest.json`
-6. **test**: All tests on Python 3.15 and end-to-end tests on 3.11, on Linux, macOS and Windows; uploads coverage XML
-7. **coverage-summary**: Comments PR with coverage percentage
-8. **release**: Auto-tags and releases on main branch merges
+6. **test**: On Linux, all tests on Python 3.11, then end-to-end tests against the installed package on 3.15; uploads coverage XML
+7. **platform**: On main only, on macOS and Windows, end-to-end tests against the installed package on Python 3.15
+8. **coverage-summary**: Comments PR with coverage percentage
+9. **release**: Auto-tags and releases on main branch merges
 
 ## Testing Guidelines
 
@@ -234,7 +235,7 @@ uv run pytest -n 0
 
 1. **DRY & SRP**: Extract common patterns into base classes (e.g., `RegexConstraint`)
 2. **Unified Tools**: Use parameterized `data` and `data_schema` tools (avoid tool proliferation)
-3. **Format Preservation**: Use `ruamel.yaml` and `tomlkit` to maintain comments/anchors
+3. **Format Preservation**: Use yq for YAML and `tomlkit` for TOML to maintain comments/anchors
 4. **Pagination**: Implement cursor-based pagination (10KB chunks) for large files
 
 ### Code Organization
