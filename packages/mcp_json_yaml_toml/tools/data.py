@@ -16,8 +16,9 @@ from mcp_json_yaml_toml.models.responses import (
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.get_operations import (
-    _dispatch_get_operation,
-    _handle_meta_get,
+    get_data,
+    get_schema,
+    get_server_info,
 )
 from mcp_json_yaml_toml.services.mutation_operations import (
     _dispatch_delete_operation,
@@ -96,24 +97,22 @@ def data(
     - delete: Remove key/element at key_path (always writes to file)
     """
     if data_type == "meta":
-        return _handle_meta_get()
+        return get_server_info()
 
     path = resolve_file_path(file_path)
 
-    schema_info = schema_manager.get_schema_info_for_file(path)
-
     match operation:
         case "get":
-            return _dispatch_get_operation(
+            if data_type == "schema":
+                return get_schema(path, schema_manager)
+            return get_data(
                 path,
-                data_type,
-                return_type,
                 key_path,
-                output_format,
-                cursor,
-                schema_info,
-                document_index,
-                schema_manager,
+                return_type=return_type,
+                output_format=output_format,
+                cursor=cursor,
+                document_index=document_index,
+                schema_manager=schema_manager,
             )
         case "set":
             return _dispatch_set_operation(
@@ -121,13 +120,17 @@ def data(
                 key_path,
                 value,
                 value_type,
-                schema_info,
+                schema_manager.get_schema_info_for_file(path),
                 document_index,
                 schema_manager,
             )
         case "delete":
             return _dispatch_delete_operation(
-                path, key_path, schema_info, document_index, schema_manager
+                path,
+                key_path,
+                schema_manager.get_schema_info_for_file(path),
+                document_index,
+                schema_manager,
             )
         case _:
             assert_never(operation)

@@ -53,6 +53,22 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 
 ---
 
+## Ownership
+
+You are the owner and long-term maintainer of this project. Agents that come after you treat the code as a contract and copy what they find, including its smells. Correcting a poor design is part of your job.
+
+- When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
+- Prove the problem first, with a failing test or a list of the callers it affects.
+- Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
+- Read the open pull requests first, so that two corrections do not collide.
+- Look for these problems:
+  - The same steps repeated in several callers. Put them in one module.
+  - A function that only passes its arguments on. Remove it.
+  - A setting that is saved and never read, or code that only tests call. Make it work or delete it.
+  - A dependency that is optional in the signature but always needed. Require it.
+
+---
+
 ## Code and Writing Rules
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore. Older names still have one; rename them in a change of their own.
@@ -68,6 +84,8 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 ```bash
 uv sync  # Install dependencies and dev-tools
 ```
+
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
 
 ### Dependency Management
 

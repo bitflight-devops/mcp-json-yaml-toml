@@ -148,6 +148,7 @@ This server provides constraints in the style of **LMQL (Language Model Query La
 git clone https://github.com/bitflight-devops/mcp-json-yaml-toml.git
 cd mcp-json-yaml-toml
 uv sync
+uv run prek install # Check every commit
 ```
 
 ### Testing
