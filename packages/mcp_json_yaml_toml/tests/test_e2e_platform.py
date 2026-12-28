@@ -114,6 +114,26 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     assert "$.port" in result["schema_message"]
 
 
+@pytest.mark.parametrize("folder", ["schemas", "my schemas", "Schémas #1", "100%"])
+def test_schema_when_config_names_it_by_file_url_then_is_applied(
+    mcp_client_module: MCPClient, tmp_path: Path, folder: str
+) -> None:
+    schema = tmp_path / folder / "app.schema.json"
+    schema.parent.mkdir()
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"$schema": schema.as_uri(), "port": 80}), encoding="utf-8"
+    )
+
+    result = mcp_client_module.call_tool(
+        "data_schema", {"action": "validate", "file_path": str(config)}
+    )
+
+    assert result["overall_valid"] is False
+    assert "$.port" in result["schema_message"]
+
+
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
 def test_set_when_file_has_line_endings_then_keeps_them(
     mcp_client_module: MCPClient, tmp_path: Path, newline: bytes
