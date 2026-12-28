@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
+
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.backends.shared_download import fetch_and_install
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +67,34 @@ def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
     assert re.fullmatch(
         rf"yq-{platform.system().lower()}-\w+-v[\d.]+{extension}", installed[0]
     )
+
+
+def test_install_when_yq_is_running_then_leaves_one_working_copy(
+    tmp_path: Path,
+) -> None:
+    """Windows refuses to replace a program while it runs."""
+    content = get_yq_binary_path().read_bytes()
+    yq = tmp_path / get_yq_binary_path().name
+    yq.write_bytes(content)
+    yq.chmod(0o755)
+    part = tmp_path / "yq.part"
+    part.write_bytes(content)
+
+    with subprocess.Popen(
+        [str(yq), ".port"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as running:
+        fetch_and_install(
+            "https://unused.example/yq",
+            part,
+            yq,
+            hashlib.sha256(content).hexdigest(),
+            {},
+        )
+        output, _ = running.communicate(b"port: 80")
+
+    assert output.strip() == b"80"
+    assert yq.read_bytes() == content
+    assert list(tmp_path.iterdir()) == [yq]
 
 
 def test_validate_when_editor_extension_has_schema_then_applies_it(

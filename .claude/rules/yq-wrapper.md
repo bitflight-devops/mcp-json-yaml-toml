@@ -70,8 +70,9 @@ This project uses the Go-based mikefarah/yq, NOT the Python kislyuk/yq.
 
 1. Check if yq is in PATH
 2. Verify it's mikefarah/yq (contains "mikefarah/yq" in version output)
-3. Check version is >= `DEFAULT_YQ_VERSION` (minimum required)
-4. If version is older, download the pinned version instead
+3. If `YQ_VERSION` is set, accept only that exact version
+4. Otherwise, accept `DEFAULT_YQ_VERSION` or newer
+5. If the version does not fit, download the one from `get_yq_version()` instead
 
 This ensures reproducible behavior - older system yq versions may lack required
 features (e.g., nested TOML output support added in v4.52.2).
