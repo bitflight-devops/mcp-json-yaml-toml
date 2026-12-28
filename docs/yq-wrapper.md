@@ -331,7 +331,7 @@ The wrapper automatically manages yq binaries with these features:
 **Binary Discovery Priority:**
 
 1. **YQ_BINARY_PATH** - Explicit user override (custom installation path)
-2. **Cached versioned binary** - Check `~/.local/bin/yq-{platform}-{arch}-{version}`
+2. **Cached versioned binary** - Look for `yq-{platform}-{arch}-{version}` in the storage locations below
 3. **System PATH** - Look for `yq` installed via package manager (homebrew, apt, chocolatey)
 4. **Auto-download** - Download from GitHub releases CDN if none found
 5. Verify SHA256 checksums (bundled for default version, fetched for custom versions)
@@ -341,6 +341,8 @@ mikefarah/yq (Go-based), not the Python `yq` wrapper (kislyuk/yq). If Python yq 
 found, it's skipped and auto-download proceeds.
 
 **Storage Locations (in order of preference):**
+
+A download goes to the first location that can be written. A cached binary is used without writing to its directory, so several servers can share one home directory.
 
 - `~/.local/bin/yq-<platform>-<arch>-<version>` - User binary directory (preferred)
 - `<package>/binaries/yq-<platform>-<arch>-<version>` - Package directory (fallback)
@@ -443,7 +445,7 @@ If you get `YQBinaryNotFoundError`:
 If auto-download fails, you can manually:
 
 1. Download yq from <https://github.com/mikefarah/yq/releases>
-2. Place it in `~/.local/bin/` with appropriate name (`yq-linux-amd64`, `yq-darwin-amd64`, etc.)
+2. Place it in `~/.local/bin/` with the name from [Platform Support](#platform-support), including the version
 3. Make it executable: `chmod +x ~/.local/bin/yq-*`
 
 **Check your setup:**

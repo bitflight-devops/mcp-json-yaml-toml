@@ -40,6 +40,9 @@ DEFAULT_YQ_CHECKSUMS: dict[str, str] = {
 
 logger = logging.getLogger(__name__)
 
+# Holds yq when the home directory cannot
+PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
+
 # Parallel first calls share one download
 download_lock = threading.Lock()
 
@@ -62,30 +65,13 @@ def get_yq_version() -> str:
     return DEFAULT_YQ_VERSION
 
 
-def _get_storage_location() -> Path:
-    """Get the storage location for downloaded yq binaries with fallback.
+def find_downloaded(locations: list[Path]) -> Path | None:
+    """Return the first location that holds a file.
 
-    Priority:
-    1. ~/.local/bin/ (if writable) - standard user binary location
-    2. Package directory binaries/ (fallback if ~/.local/bin/ not accessible)
-
-    Returns:
-        Path to storage directory (created if it doesn't exist and writable)
+    Path.exists raises PermissionError in a home that the user cannot read, on
+    Python versions before 3.14. os.access returns False.
     """
-    local_bin = Path.home() / ".local" / "bin"
-    try:
-        local_bin.mkdir(parents=True, exist_ok=True)
-        test_file = local_bin / ".write_test"
-        test_file.touch()
-        test_file.unlink()
-    except (OSError, PermissionError):
-        pass
-    else:
-        return local_bin
-
-    pkg_binaries = Path(__file__).parent.parent / "binaries"
-    pkg_binaries.mkdir(parents=True, exist_ok=True)
-    return pkg_binaries
+    return next((path for path in locations if os.access(path, os.F_OK)), None)
 
 
 def _get_download_headers() -> dict[str, str]:
@@ -236,26 +222,31 @@ def download_release(asset: str, version: str) -> bytes:
     return content
 
 
-def save_binary(content: bytes, path: Path) -> None:
-    """Save yq so that other servers see either no file or the whole file.
+def save_binary(content: bytes, locations: list[Path]) -> Path:
+    """Save yq to the first location that can be written.
 
     Servers that download at the same time write separate files, and the last
     one to finish replaces the others' identical copy.
 
     Raises:
-        YQError: If the file cannot be written
+        YQError: If no location can be written
     """
-    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_bytes(content)
-        temporary.chmod(0o755)
-        temporary.replace(path)
-    except OSError as e:
-        with contextlib.suppress(OSError):
-            temporary.unlink()
-        # Windows refuses to replace yq while another server runs it
-        if not path.exists():
-            raise YQError(f"Could not save yq to {path}: {e}") from e
+    errors = []
+    for path in locations:
+        temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_bytes(content)
+            temporary.chmod(0o755)
+            temporary.replace(path)
+        except OSError as e:
+            errors.append(f"Could not save yq to {path}: {e}")
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+        # Windows refuses to replace the copy that another server runs, so use that one
+        if find_downloaded([path]):
+            return path
+    raise YQError("\n".join(errors))
 
 
 def _get_yq_version_string(yq_path: Path) -> str | None:
@@ -435,11 +426,12 @@ def get_yq_binary_path() -> Path:
         system, arch, version
     )
 
-    storage_dir = _get_storage_location()
-    storage_binary = storage_dir / binary_name
-
-    if storage_binary.exists():
-        return storage_binary
+    locations = [
+        Path.home() / ".local" / "bin" / binary_name,
+        PACKAGE_BINARIES / binary_name,
+    ]
+    if downloaded := find_downloaded(locations):
+        return downloaded
 
     system_yq = _find_system_yq()
     if system_yq:
@@ -454,19 +446,17 @@ def get_yq_binary_path() -> Path:
     )
 
     with download_lock:
-        if storage_binary.exists():
-            return storage_binary
+        if downloaded := find_downloaded(locations):
+            return downloaded
         try:
-            save_binary(download_release(github_name, version), storage_binary)
+            binary = save_binary(download_release(github_name, version), locations)
         except YQError as e:
             raise YQBinaryNotFoundError(
-                f"yq binary not found for {system}/{arch} and auto-download failed: {e}\n"
-                f"Attempted storage location: {storage_binary}\n"
-                f"Please ensure you have write permissions to ~/.local/bin/ or the package directory"
+                f"yq binary not found for {system}/{arch} and auto-download failed: {e}"
             ) from e
-    _cleanup_old_versions(storage_dir, platform_prefix, binary_name)
-    logger.info("Auto-download successful. Binary stored at: %s", storage_binary)
-    return storage_binary
+    _cleanup_old_versions(binary.parent, platform_prefix, binary_name)
+    logger.info("Auto-download successful. Binary stored at: %s", binary)
+    return binary
 
 
 def validate_yq_binary() -> tuple[bool, str]:
@@ -505,18 +495,19 @@ __all__ = [
     "DEFAULT_YQ_CHECKSUMS",
     "DEFAULT_YQ_VERSION",
     "GITHUB_REPO",
+    "PACKAGE_BINARIES",
     "_cleanup_old_versions",
     "_download_file",
     "_find_system_yq",
     "_get_checksums",
     "_get_download_headers",
     "_get_platform_binary_info",
-    "_get_storage_location",
     "_get_yq_version_string",
     "_parse_version",
     "_version_meets_minimum",
     "download_release",
     "fetch_checksums_from_github",
+    "find_downloaded",
     "get_yq_binary_path",
     "get_yq_version",
     "save_binary",

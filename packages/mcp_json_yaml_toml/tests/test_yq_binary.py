@@ -5,11 +5,15 @@ import errno
 import hashlib
 import os
 import platform
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.backends import binary_manager
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.backends.binary_manager import (
     DEFAULT_YQ_VERSION,
@@ -103,6 +107,13 @@ def linux_without_yq(
     simulate_machine(monkeypatch, "Linux", "x86_64")
 
 
+@pytest.fixture(autouse=True)
+def package_downloads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = tmp_path / "package" / "binaries"
+    monkeypatch.setattr(binary_manager, "PACKAGE_BINARIES", directory)
+    return directory
+
+
 @contextlib.contextmanager
 def disk_with_room_for(size: int) -> Generator[None]:
     resource = pytest.importorskip("resource")
@@ -184,6 +195,68 @@ class TestDownload:
         assert get_yq_binary_path() == binary
         assert not github.requested
 
+    def test_download_when_already_downloaded_then_writes_nothing(
+        self, downloads: Path
+    ) -> None:
+        """Servers that share a home must not disturb each other."""
+        downloads.mkdir(parents=True)
+        binary = downloads / f"yq-linux-amd64-{VERSION}"
+        binary.touch()
+        os.utime(downloads, (0, 0))
+
+        assert get_yq_binary_path() == binary
+        assert downloads.stat().st_mtime == 0
+
+    def test_download_when_called_in_parallel_then_downloads_once(
+        self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        everyone_ready = threading.Barrier(4)
+
+        def respond_slowly(request: httpx.Request) -> httpx.Response:
+            time.sleep(0.1)
+            return FakeGitHub.respond(github, request)
+
+        def call_when_everyone_ready(_: int) -> Path:
+            everyone_ready.wait()
+            return get_yq_binary_path()
+
+        monkeypatch.setattr(github, "respond", respond_slowly)
+
+        with ThreadPoolExecutor() as pool:
+            binaries = set(pool.map(call_when_everyone_ready, range(4)))
+
+        assert len(binaries) == 1
+        assert github.requested.count(f"{VERSION}/{LINUX_ASSET}") == 1
+
+    @pytest.mark.parametrize(
+        "home_name",
+        [
+            "file",
+            # Fails every access, also for root, as a home that the user cannot read
+            pytest.param("x" * 300, id="inaccessible"),
+        ],
+    )
+    def test_download_when_home_unusable_then_keeps_it_in_the_package(
+        self,
+        home_name: str,
+        github: FakeGitHub,
+        package_downloads: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (tmp_path / "file").touch()
+        monkeypatch.setenv("HOME", str(tmp_path / home_name))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / home_name))
+        github.publish(VERSION, LINUX_ASSET)
+
+        binary = get_yq_binary_path()
+
+        assert binary == package_downloads / f"yq-linux-amd64-{VERSION}"
+        github.requested.clear()
+        assert get_yq_binary_path() == binary
+        assert not github.requested
+
     def test_download_when_checksum_differs_then_leaves_no_binary_behind(
         self, github: FakeGitHub, downloads: Path
     ) -> None:
@@ -196,10 +269,10 @@ class TestDownload:
         ):
             get_yq_binary_path()
 
-        assert b"tampered" not in [file.read_bytes() for file in downloads.iterdir()]
+        assert not downloads.exists()
 
     def test_download_when_disk_full_then_says_so_and_leaves_nothing_behind(
-        self, github: FakeGitHub, downloads: Path
+        self, github: FakeGitHub, downloads: Path, package_downloads: Path
     ) -> None:
         github.publish(VERSION, LINUX_ASSET)
 
@@ -209,7 +282,7 @@ class TestDownload:
         ):
             get_yq_binary_path()
 
-        assert not list(downloads.iterdir())
+        assert not [*downloads.iterdir(), *package_downloads.iterdir()]
 
     def test_download_when_another_server_runs_its_new_copy_then_uses_that(
         self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
