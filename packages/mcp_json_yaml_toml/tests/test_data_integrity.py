@@ -537,7 +537,9 @@ def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
         pytest.param(str(2**64), id="integer-over-64-bits"),
         pytest.param("1" * 5000, id="integer-over-python-limit"),
         pytest.param(r'{"\udc80": 1}', id="unpaired-surrogate"),
-        pytest.param("[" * TOO_DEEP + "]" * TOO_DEEP, id="too-deep"),
+        pytest.param("[" * 301 + "]" * 301, id="too-deep-list"),
+        pytest.param('{"a":' * 301 + "1" + "}" * 301, id="too-deep-mapping"),
+        pytest.param("[" * TOO_DEEP + "]" * TOO_DEEP, id="too-deep-to-parse"),
     ],
 )
 def test_data_set_when_value_cannot_be_stored_exactly_then_keeps_the_file(
@@ -550,6 +552,27 @@ def test_data_set_when_value_cannot_be_stored_exactly_then_keeps_the_file(
         data(str(source), "set", key_path="v", value=value)
 
     assert source.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("source.json", '{"v": 1}\n'),
+        ("source.yaml", "v: 1\n"),
+        ("source.toml", "v = 1\n"),
+    ],
+)
+def test_data_set_when_value_is_as_deep_as_allowed_then_stores_it(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+
+    data(str(source), "set", key_path="v", value="[" * 300 + "]" * 300)
+
+    stored = source.read_text(encoding="utf-8")
+    assert stored.count("[") + stored.count("- ") == 300
 
 
 @pytest.mark.integration

@@ -12,6 +12,9 @@ import re
 from decimal import Decimal
 from typing import Any, NoReturn
 
+# yq needs seconds to write 1,000 levels, and Python cannot recurse much deeper
+MAX_NESTING = 300
+
 ESCAPED_SURROGATE_RE = re.compile(r"\\u[dD][89a-fA-F]")
 
 STRING_OR_SMALL_FLOAT_RE = re.compile(
@@ -41,6 +44,26 @@ def reject_unpaired_surrogates(value: Any) -> None:
     json.dumps(value, ensure_ascii=False).encode()
 
 
+def reject_deep_nesting(value: Any) -> None:
+    """Reject lists and mappings nested deeper than MAX_NESTING.
+
+    Raises:
+        ValueError: If the value is nested too deeply.
+    """
+    level = [value]
+    for _ in range(MAX_NESTING):
+        level = [
+            child
+            for parent in level
+            if isinstance(parent, dict | list)
+            for child in (parent.values() if isinstance(parent, dict) else parent)
+            if isinstance(child, dict | list)
+        ]
+        if not level:
+            return
+    raise ValueError(f"JSON is nested more than {MAX_NESTING} levels deep")
+
+
 def load_json(source: str | bytes) -> Any:
     """Parse JSON text, or bytes that hold UTF-8 without a byte order mark.
 
@@ -56,6 +79,7 @@ def load_json(source: str | bytes) -> Any:
             reject_unpaired_surrogates(value)
     except RecursionError as e:
         raise ValueError("JSON is nested too deeply") from e
+    reject_deep_nesting(value)
     return value
 
 
