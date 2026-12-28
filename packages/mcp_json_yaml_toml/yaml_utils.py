@@ -33,10 +33,8 @@ TIMESTAMP = (
 )
 TIMESTAMP_RE = re.compile(TIMESTAMP)
 DATE_WITH_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+[0-9]")
-BASED_INTEGER = (
-    "[-+]?0(?:x[0-9a-fA-F][0-9a-fA-F_]*|o[0-7][0-7_]*|b[01][01_]*)"  # base 16, 8, or 2
-)
-# yq reads a number like this as text if it does not fit in 64 bits
+# Base 16, 8, or 2. yq reads such a number as text if it does not fit in 64 bits.
+BASED_INTEGER = "[-+]?0(?:x_*[0-9a-fA-F][0-9a-fA-F_]*|o_*[0-7][0-7_]*|b_*[01][01_]*)"
 BASED_INTEGER_RE = re.compile(BASED_INTEGER)
 
 
@@ -48,8 +46,8 @@ def yq_is_text_like(pattern: str) -> str:
 
 # Text that yq reads as a string without quotes, but other YAML readers may not
 AMBIGUOUS_TEXT_RE = re.compile(
-    rf"(=|{TIMESTAMP}|[-+]?(0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+"
-    r"|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?))"
+    rf"(=|{TIMESTAMP}|{BASED_INTEGER}"
+    r"|[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?)"
 )
 
 ANCHOR_ERROR_RE = re.compile(

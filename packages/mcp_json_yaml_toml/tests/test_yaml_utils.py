@@ -59,6 +59,7 @@ LOCAL_DATETIME = datetime.datetime(2024, 1, 2, 3, 4, 5)
         ("0xFFFFFFFFFFFFFFFFFF", 2**72 - 1),
         ("-0xFFFF_FFFFFFFFFFFFFF", 1 - 2**72),
         ("+0o1000000000000000000000000", 2**72),
+        ("0x_FFFFFFFFFFFFFFFFFF", 2**72 - 1),
         ("0b1" + "0" * 72, 2**72),
         ("!Num 0xFFFFFFFFFFFFFFFFFF", 2**72 - 1),
         ("!!str 0xFFFFFFFFFFFFFFFFFF", "0xFFFFFFFFFFFFFFFFFF"),
@@ -435,6 +436,8 @@ def test_load_when_yq_reads_yaml_differently_then_keeps_the_data(
         "0xFFFFFFFFFFFFFFFFFF",
         "1e400",
         "-0o7777777777777777777777777",
+        "0xFFFF_FFFFFFFFFFFFFF",
+        "0x_FFFFFFFFFFFFFFFFFF",
     ],
 )
 def test_dump_when_string_looks_like_another_type_then_quotes_it(text: str) -> None:
