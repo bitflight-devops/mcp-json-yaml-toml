@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,10 +26,8 @@ def home(
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
     mocker.patch(
-        "httpx.get",
-        side_effect=lambda url, **_: httpx.Response(
-            200, json=DOWNLOADED, request=httpx.Request("GET", url)
-        ),
+        "httpx.HTTPTransport.handle_request",
+        side_effect=lambda _: httpx.Response(200, json=DOWNLOADED),
     )
     return tmp_path
 
@@ -137,6 +136,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
         (URL, {"$id": URL}),
         (URL, {"id": URL}),
         (URL, {"id": f"{URL}#"}),
+        (f"{URL}#", {"$id": URL}),
         (URL, {"$id": URL.replace("https:", "http:")}),
         ("urn:acme:config", {"$id": "urn:acme:config"}),
         (
@@ -151,7 +151,8 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
     ids=[
         "id",
         "draft-4-id",
-        "empty-fragment",
+        "empty-fragment-in-id",
+        "empty-fragment-in-url",
         "http",
         "urn",
         "store-host",
@@ -205,20 +206,24 @@ def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     assert schema_for(home, URL) == exact
 
 
-@pytest.mark.parametrize("denied", ["iterdir", "stat"])
+@pytest.mark.parametrize("denied", ["list", "stat"])
 def test_schema_when_user_folder_is_unreadable_then_downloads_it(
     home: Path, monkeypatch: pytest.MonkeyPatch, denied: str
 ) -> None:
-    folder = save(home / "schemas" / "other.json", LOCAL).parent
+    """The folder holds the schema, so a fake that is not called fails the test."""
+    folder = save(home / "schemas" / "other.json", {"$id": URL}).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
-    allowed = getattr(Path, denied)
+    # Path.is_file() calls os.stat on every Python, but not always Path.stat
+    owner, name = (Path, "iterdir") if denied == "list" else (os, "stat")
+    allowed = getattr(owner, name)
 
-    def refuse_in_folder(path: Path, **options: Any) -> Any:
-        if folder in (path / "file" if denied == "iterdir" else path).parents:
+    def refuse_in_folder(path: str | Path, **options: Any) -> Any:
+        entry = Path(path, "any") if denied == "list" else Path(path)
+        if folder in entry.parents:
             raise PermissionError
         return allowed(path, **options)
 
-    monkeypatch.setattr(Path, denied, refuse_in_folder)
+    monkeypatch.setattr(owner, name, refuse_in_folder)
 
     assert schema_for(home, URL) == DOWNLOADED
 
