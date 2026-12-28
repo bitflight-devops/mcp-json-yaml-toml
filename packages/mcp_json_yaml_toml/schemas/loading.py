@@ -118,6 +118,7 @@ def _match_glob_pattern(file_path: Path, pattern: str) -> bool:
     Supports:
     - ** for matching any directory depth
     - * for matching any filename part
+    - A pattern without **, which matches in any folder
     - Negation patterns like !(config) are not supported
 
     Args:
@@ -138,4 +139,6 @@ def _match_glob_pattern(file_path: Path, pattern: str) -> bool:
             path_str, suffix
         )
 
-    return fnmatch.fnmatch(path_str, pattern)
+    if "/" not in pattern:
+        return fnmatch.fnmatch(file_path.name, pattern)
+    return fnmatch.fnmatch(path_str, "*/" + pattern.removeprefix("/"))
