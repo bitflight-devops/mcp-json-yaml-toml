@@ -37,6 +37,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     CACHE_EXPIRY_SECONDS,
     SCHEMA_STORE_CATALOG_URL,
     get_ide_schema_locations,
+    get_user_schema_dirs,
     schema_cache_dir,
 )
 
@@ -70,6 +71,43 @@ def _schema_filename(url: str) -> str:
         path = url
     name = PurePosixPath(path).name or "schema"
     return name if name.endswith(".json") else f"{name}.json"
+
+
+def editor_cache_filenames(url: str) -> tuple[str, str]:
+    """Get the names that vscode-yaml and VS Code give their copy of a URL's schema.
+
+    https://github.com/redhat-developer/vscode-yaml/blob/1.23.0/src/json-schema-cache.ts#L53-L58
+    https://github.com/microsoft/vscode/blob/1.151.1/extensions/json-language-features/client/src/node/schemaCache.ts#L145-L147
+    """
+    encoded = url.encode()
+    return (
+        hashlib.md5(encoded, usedforsecurity=False).hexdigest(),
+        f"{hashlib.sha256(encoded).hexdigest()}.schema.json",
+    )
+
+
+def is_url(reference: str) -> bool:
+    """Tell a URL from a path and from a name such as urn:acme:config."""
+    return "://" in reference
+
+
+def declared_id(schema: Schema) -> str:
+    """Get the URL or URN that a schema gives itself, but not a relative one."""
+    schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
+    return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
+
+
+def normalize_schema_url(url: str) -> str:
+    """Give the URLs that serve the same schema one form."""
+    url = url.removesuffix("#")
+    if url.startswith("http://"):
+        url = f"https://{url.removeprefix('http://')}"
+    for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
+        if url.startswith(host):
+            return (
+                f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
+            )
+    return url
 
 
 def local_path(uri: str) -> Path:
@@ -434,8 +472,8 @@ class SchemaManager:
             else:
                 return cached
 
-        ide_schema = self._fetch_from_ide_cache(_schema_filename(url), schema_url=url)
-        if ide_schema:
+        ide_schema = self._fetch_from_ide_cache(url)
+        if ide_schema is not None:
             self._write_cache(cache_path, ide_schema)
             return ide_schema
 
@@ -454,88 +492,41 @@ class SchemaManager:
             return None
         return schema
 
-    def _normalize_schema_url(self, url: str) -> str:
-        """Normalize schema URL for comparison.
-
-        Handles domain variants between www.schemastore.org and json.schemastore.org.
-        """
-        return url.replace(
-            "https://www.schemastore.org/", "https://json.schemastore.org/"
-        )
-
-    def _urls_match(self, url1: str, url2: str) -> bool:
-        """Check if two schema URLs match, handling domain variants."""
-        if url1 == url2:
-            return True
-
-        normalized1 = self._normalize_schema_url(url1)
-        normalized2 = self._normalize_schema_url(url2)
-
-        if normalized1 == normalized2:
-            return True
-
-        filename1 = url1.rsplit("/", maxsplit=1)[-1]
-        filename2 = url2.rsplit("/", maxsplit=1)[-1]
-
-        return (
-            filename1 == filename2
-            and filename1.endswith(".json")
-            and filename1 not in _GENERIC_SCHEMA_FILENAMES
-        )
-
     def _search_hash_based_cache(
         self, cache_dir: Path, schema_url: str
     ) -> Schema | None:
-        """Search hash-based cache (vscode-yaml style) by checking $id in content."""
-        if not cache_dir.exists():
-            return None
+        for name in editor_cache_filenames(schema_url):
+            schema = self._try_load_local_schema(cache_dir / name)
+            if schema is not None:
+                return schema
 
-        for cached_file in cache_dir.iterdir():
-            if not cached_file.is_file():
-                continue
+        wanted = normalize_schema_url(schema_url)
+        filename = _schema_filename(schema_url)
+        try:
+            # Versions of a schema can share an $id, so the file named like the URL goes first
+            entries = sorted(
+                cache_dir.iterdir(), key=lambda path: (path.name != filename, path.name)
+            )
+        except OSError:
+            return None
+        for entry in entries:
             try:
-                content = load_json(cached_file.read_bytes())
-                if isinstance(content, dict):
-                    schema_id = content.get("$id")
-                    if isinstance(schema_id, str) and self._urls_match(
-                        schema_id, schema_url
-                    ):
-                        return content
-            except (ValueError, OSError):
+                if not entry.is_file():
+                    continue
+            except OSError:
                 continue
+            schema = self._try_load_local_schema(entry)
+            own_id = declared_id(schema) if schema else ""
+            if own_id and normalize_schema_url(own_id) == wanted:
+                return schema
         return None
 
-    def _fetch_from_ide_cache(
-        self, schema_filename: str, schema_url: str | None = None
-    ) -> Schema | None:
-        """Try to find schema in IDE cache locations using concurrent checking.
-
-        Searches for schemas by:
-        1. Exact filename match (e.g., github-workflow.json)
-        2. Schema $id field match for hash-based caches (e.g., vscode-yaml)
-        """
+    def _fetch_from_ide_cache(self, schema_url: str) -> Schema | None:
         cache_dirs = get_ide_schema_locations()
-
-        def try_load_schema(cache_dir: Path) -> Schema | None:
-            schema_path = cache_dir / schema_filename
-            if (
-                schema_filename not in _GENERIC_SCHEMA_FILENAMES
-                and schema_path.exists()
-            ):
-                try:
-                    loaded: Schema = load_json(schema_path.read_bytes())
-                except ValueError:
-                    pass
-                else:
-                    return loaded
-
-            if schema_url:
-                return self._search_hash_based_cache(cache_dir, schema_url)
-            return None
 
         with ThreadPoolExecutor(max_workers=5) as executor:
             futures = {
-                executor.submit(try_load_schema, cache_dir): cache_dir
+                executor.submit(self._search_hash_based_cache, cache_dir, schema_url)
                 for cache_dir in cache_dirs
             }
 
@@ -546,6 +537,16 @@ class SchemaManager:
                         f.cancel()
                     return result
 
+        filename = _schema_filename(schema_url)
+        if filename in _GENERIC_SCHEMA_FILENAMES:
+            return None
+        # Elsewhere, unrelated files share names such as package.json and config.schema.json
+        for user_dir in get_user_schema_dirs():
+            schema = self._try_load_local_schema(user_dir / filename)
+            if schema is not None and not (
+                is_url(schema_url) and is_url(declared_id(schema))
+            ):
+                return schema
         return None
 
     def _is_cache_valid(self, path: Path) -> bool:

@@ -225,6 +225,18 @@ The `data_schema` tool acts as the central hub for schema management. It automat
 3.  **Local IDE Cache**: Discovers schemas from VS Code/Cursor.
 4.  **Auto-Detection**: Glob-based matching via your own catalogs, then SchemaStore.org.
 
+Many schemas share a file name, so a local copy replaces the download only if one of these is true:
+
+- The copy's `$id` (`id` in Draft 4) is the schema's URL or URN.
+- VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
+- The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
+
+If `$schema` is a path instead of a URL, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
+
+If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
+
+To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
+
 #### `validate`
 
 Validate file syntax and optionally against schema:
@@ -520,13 +532,13 @@ The `data_query` tool uses yq v4 syntax (jq-compatible):
 
 Configure server behavior:
 
-| Variable                     | Default                       | Description                         |
-| ---------------------------- | ----------------------------- | ----------------------------------- |
-| `MCP_CONFIG_FORMATS`         | `json,yaml,toml`              | Enabled formats                     |
-| `MCP_SCHEMA_CACHE_DIRS`      | `~/.cache/mcp-json-yaml-toml` | Schema search paths                 |
-| `YAML_ANCHOR_OPTIMIZATION`   | `true`                        | Auto-generate YAML anchors          |
-| `YAML_ANCHOR_MIN_SIZE`       | `3`                           | Min structure size for anchoring    |
-| `YAML_ANCHOR_MIN_DUPLICATES` | `2`                           | Min duplicates to trigger anchoring |
+| Variable                     | Default          | Description                                                      |
+| ---------------------------- | ---------------- | ---------------------------------------------------------------- |
+| `MCP_CONFIG_FORMATS`         | `json,yaml,toml` | Enabled formats                                                  |
+| `MCP_SCHEMA_CACHE_DIRS`      | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
+| `YAML_ANCHOR_OPTIMIZATION`   | `true`           | Auto-generate YAML anchors                                       |
+| `YAML_ANCHOR_MIN_SIZE`       | `3`              | Min structure size for anchoring                                 |
+| `YAML_ANCHOR_MIN_DUPLICATES` | `2`              | Min duplicates to trigger anchoring                              |
 
 ---
 
