@@ -20,10 +20,7 @@ from mcp_json_yaml_toml.services.get_operations import (
     get_schema,
     get_server_info,
 )
-from mcp_json_yaml_toml.services.mutation_operations import (
-    _dispatch_delete_operation,
-    _dispatch_set_operation,
-)
+from mcp_json_yaml_toml.services.mutation_operations import delete_value, set_value
 
 
 @tool(
@@ -115,22 +112,20 @@ def data(
                 schema_manager=schema_manager,
             )
         case "set":
-            return _dispatch_set_operation(
+            return set_value(
                 path,
                 key_path,
                 value,
                 value_type,
-                schema_manager.get_schema_info_for_file(path),
-                document_index,
-                schema_manager,
+                document_index=document_index,
+                schema_manager=schema_manager,
             )
         case "delete":
-            return _dispatch_delete_operation(
+            return delete_value(
                 path,
                 key_path,
-                schema_manager.get_schema_info_for_file(path),
-                document_index,
-                schema_manager,
+                document_index=document_index,
+                schema_manager=schema_manager,
             )
         case _:
             assert_never(operation)
