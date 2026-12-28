@@ -22,5 +22,3 @@ disable=SC2312
 disable=SC2044
 disable=SC2317
 disable=SC2139
-
-ignore=~/.zshrc,~/.antigen,functions/shlocksmith_plugin_load,functions/shlocksmith_plugin_unload,*.zsh
