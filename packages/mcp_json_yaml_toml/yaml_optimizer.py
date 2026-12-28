@@ -307,6 +307,7 @@ def share_duplicates(
         input_file=None,
         input_format=FormatType.YAML,
         output_format=FormatType.YAML,
+        has_file_content=True,
     ).stdout
     # yq reads "*" in a key as a pattern, so check that no other value changed
     is_same = _canonical_text(load(optimized)) == _canonical_text([data])
