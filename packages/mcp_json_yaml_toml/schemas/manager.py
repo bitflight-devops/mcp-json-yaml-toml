@@ -27,6 +27,7 @@ from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
     SchemaCatalog,
     SchemaConfig,
+    SchemaEntry,
     SchemaInfo,
 )
 from mcp_json_yaml_toml.schemas.scanning import (
@@ -36,6 +37,8 @@ from mcp_json_yaml_toml.schemas.scanning import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
@@ -99,20 +102,31 @@ class SchemaManager:
             orjson.dumps(object_to_json(self.config), option=orjson.OPT_INDENT_2)
         )
 
-    def get_catalog(self) -> SchemaCatalog | None:
-        """Get the Schema Store catalog as a typed SchemaCatalog dataclass.
+    def load_catalog(self, uri: str) -> SchemaCatalog | None:
+        """Load a schema catalog from a URL, a file URL, or a file path.
 
         Returns:
-            SchemaCatalog dataclass if available, None if fetch fails and no cache exists.
+            The catalog, or None if it is unavailable and no copy is cached.
         """
-        raw_catalog = self._get_raw_catalog()
+        raw_catalog = self._get_raw_catalog(uri)
         if raw_catalog is None:
             return None
         try:
             return json_to_object(SchemaCatalog, raw_catalog)
         except (JsonKeyError, JsonTypeError, JsonValueError) as e:
-            logger.debug("Failed to parse catalog as SchemaCatalog: %s", e)
+            logger.debug("Failed to parse catalog %s: %s", uri, e)
             return None
+
+    def catalog_entries(self) -> Iterator[SchemaEntry]:
+        """List the schemas in every catalog, the custom ones first.
+
+        Yields:
+            Each schema of the custom catalogs, then each schema of Schema Store.
+        """
+        for uri in (*self.config.custom_catalogs.values(), SCHEMA_STORE_CATALOG_URL):
+            catalog = self.load_catalog(uri)
+            if catalog:
+                yield from catalog.schemas
 
     def get_ide_provider(self) -> IDESchemaProvider:
         """Get the IDE schema provider instance."""
@@ -179,20 +193,10 @@ class SchemaManager:
         return self._fetch_schema(url)
 
     def _lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
-        """Look up schema in the Schema Store catalog."""
-        catalog = self.get_catalog()
-        if not catalog:
-            return None
-
-        filename = file_path.name
-        for schema_entry in catalog.schemas:
+        """Look up a file's schema in the catalogs."""
+        for schema_entry in self.catalog_entries():
             for pattern in schema_entry.fileMatch:
-                if filename == pattern:
-                    return SchemaInfo(
-                        name=schema_entry.name, url=schema_entry.url, source="catalog"
-                    )
-
-                if _match_glob_pattern(file_path, pattern):
+                if file_path.name == pattern or _match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=schema_entry.name, url=schema_entry.url, source="catalog"
                     )
@@ -261,15 +265,24 @@ class SchemaManager:
             return True
         return False
 
-    def _get_raw_catalog(self) -> Schema | None:
-        """Get the Schema Store catalog, using cache if available.
+    def _get_raw_catalog(self, uri: str) -> Schema | None:
+        """Get a catalog, using the cache if it was downloaded before.
 
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
         """
-        if self._is_cache_valid(self.catalog_path):
+        if not uri.startswith(("http://", "https://")):
+            path = Path(uri.removeprefix("file://"))
+            return self._try_load_local_schema(path)
+
+        catalog_path = (
+            self.catalog_path
+            if uri == SCHEMA_STORE_CATALOG_URL
+            else self._get_cache_path_for_url(uri)
+        )
+        if self._is_cache_valid(catalog_path):
             try:
-                cached: Schema = orjson.loads(self.catalog_path.read_bytes())
+                cached: Schema = orjson.loads(catalog_path.read_bytes())
             except orjson.JSONDecodeError:
                 pass  # Invalid cache, re-fetch
             else:
@@ -277,14 +290,14 @@ class SchemaManager:
 
         catalog: Schema | None = None
         try:
-            response = httpx.get(SCHEMA_STORE_CATALOG_URL, timeout=10.0)
+            response = httpx.get(uri, timeout=10.0)
             response.raise_for_status()
             catalog = response.json()
-            self._write_cache(self.catalog_path, catalog)
+            self._write_cache(catalog_path, catalog)
         except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
-            if self.catalog_path.exists():
+            if catalog_path.exists():
                 try:
-                    stale: Schema = orjson.loads(self.catalog_path.read_bytes())
+                    stale: Schema = orjson.loads(catalog_path.read_bytes())
                 except orjson.JSONDecodeError:
                     pass
                 else:
@@ -536,9 +549,11 @@ class SchemaManager:
         """Add a custom schema catalog.
 
         Args:
-            name: Friendly name for the catalog.
+            name: Friendly name for the catalog. The same name replaces its URI.
             uri: URL or file path to catalog.json.
         """
+        if "://" not in uri:
+            uri = str(Path(uri).expanduser().resolve())
         self.config.custom_catalogs[name] = uri
         self._save_config()
 
