@@ -5,7 +5,7 @@
 **mcp-json-yaml-toml** is a token-efficient, schema-aware MCP (Model Context Protocol) server for safely reading and modifying JSON, YAML, and TOML files. It provides AI assistants with structured data manipulation tools that preserve comments and formatting while enforcing schema validation.
 
 - **Size**: ~2.4MB, 28 Python files
-- **Stack**: Python 3.11-3.14, FastMCP, uv package manager, hatchling build backend
+- **Stack**: Python 3.11-3.15, FastMCP, uv package manager, hatchling build backend
 - **Architecture**: 100% local processing, no API keys required
 - **Cross-Platform**: Works seamlessly on Windows, Linux, and macOS (any system where yq binary is supported)
 - **Key Features**: yq-based transformations, SchemaStore.org integration, LMQL constraint validation
@@ -14,7 +14,7 @@
 
 ### Required Tools
 
-- **Python**: 3.11-3.14 (CI tests against 3.11, 3.12, 3.13, 3.14)
+- **Python**: 3.11-3.15 (CI runs all tests on 3.15 and end-to-end tests on 3.11)
 - **uv**: Package manager (replaces pip/poetry/pipenv)
 - **Node.js**: Required for markdown/prettier linting (npx commands)
 
@@ -168,7 +168,7 @@ The CI runs these jobs in parallel (all must pass):
 3. **typecheck**: `uv run ty check packages/`
 4. **lint-extra**: markdownlint, prettier, shellcheck, shfmt
 5. **validate-manifest**: `npx -y @anthropic-ai/mcpb validate manifest.json`
-6. **test**: Matrix across Python 3.11-3.14, uploads coverage XML
+6. **test**: All tests on Python 3.15 and end-to-end tests on 3.11, on Linux, macOS and Windows; uploads coverage XML
 7. **coverage-summary**: Comments PR with coverage percentage
 8. **release**: Auto-tags and releases on main branch merges
 

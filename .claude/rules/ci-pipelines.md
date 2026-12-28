@@ -47,16 +47,16 @@ The release job uses `secrets.RELEASE_TOKEN` (not `GITHUB_TOKEN`) to create rele
 
 All jobs run on push to main and pull requests to main.
 
-| Job                 | What it checks                                                    |
-| ------------------- | ----------------------------------------------------------------- |
-| `format`            | `ruff format --check`                                             |
-| `lint`              | `ruff check --output-format=github`                               |
-| `typecheck`         | `ty check packages/`                                              |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                         |
-| `validate-manifest` | `mcpb validate manifest.json`                                     |
-| `test`              | pytest + coverage, matrix: Python 3.11-3.14 × Linux/macOS/Windows |
-| `coverage-summary`  | PR comment with coverage % (PR only)                              |
-| `release`           | Tag + GitHub release (main push only, after all above pass)       |
+| Job                 | What it checks                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `format`            | `ruff format --check`                                                                           |
+| `lint`              | `ruff check --output-format=github`                                                             |
+| `typecheck`         | `ty check packages/`                                                                            |
+| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                       |
+| `validate-manifest` | `mcpb validate manifest.json`                                                                   |
+| `test`              | On Linux, macOS and Windows: all tests on Python 3.15, then end-to-end tests (`-m e2e`) on 3.11 |
+| `coverage-summary`  | PR comment with coverage % (PR only)                                                            |
+| `release`           | Tag + GitHub release (main push only, after all above pass)                                     |
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
