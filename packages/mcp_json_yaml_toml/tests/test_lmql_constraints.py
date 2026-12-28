@@ -15,7 +15,6 @@ from mcp_json_yaml_toml.lmql_constraints import (
     YQExpressionConstraint,
     YQPathConstraint,
     create_enum_constraint,
-    create_pattern_constraint,
     get_constraint_hint,
     validate_tool_input,
 )
@@ -331,17 +330,6 @@ class TestDynamicConstraints:
         assert result.is_partial is True
         assert "active" in result.suggestions
 
-    def test_create_pattern_constraint_when_valid_then_validates(self) -> None:
-        EmailConstraint = create_pattern_constraint(
-            "EMAIL", r"[a-z]+@[a-z]+\.[a-z]+", "Valid email address"
-        )
-
-        result = EmailConstraint.validate("test@example.com")
-        assert result.valid is True
-
-        result = EmailConstraint.validate("invalid")
-        assert result.valid is False
-
 
 class TestValidationHelpers:
     """Tests for validation helper functions."""
@@ -368,33 +356,3 @@ class TestValidationHelpers:
         hint = get_constraint_hint("YQ_PATH", "users")
         assert hint is not None
         assert "." in hint  # Should mention the missing dot
-
-
-class TestLMQLRegexIntegration:
-    """Tests verifying LMQL Regex integration works correctly."""
-
-    def test_regex_when_fullmatch_then_evaluates(self) -> None:
-        """Test that LMQL Regex.fullmatch works as expected."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+")
-        assert r.fullmatch(".test") is True
-        assert r.fullmatch("test") is False
-
-    def test_regex_when_is_prefix_then_checks_partial(self) -> None:
-        """Test that LMQL Regex.is_prefix works for partial validation."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+\.[a-z]+")
-        assert r.is_prefix(".test") is True  # Could complete to .test.more
-        assert r.is_prefix(".test.") is True  # Could complete to .test.x
-        assert r.is_prefix("test") is False  # Can never match
-
-    def test_regex_when_derivative_then_computes(self) -> None:
-        """Test that LMQL Regex.d (derivative) works."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+\.[a-z]+")
-        d = r.d(".test")
-        assert d is not None
-        assert d.pattern  # Should have remaining pattern

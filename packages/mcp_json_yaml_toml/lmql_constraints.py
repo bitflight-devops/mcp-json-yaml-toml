@@ -1,8 +1,8 @@
-"""LMQL-based constraint validation for MCP server inputs.
+"""LMQL-style constraint validation for MCP server inputs.
 
-This module provides server-side validation using LMQL's Regex class for pattern
-matching with partial/incremental validation support. Constraints can validate
-complete inputs or check if partial inputs could still become valid.
+This module provides server-side validation with partial/incremental validation
+support. Constraints can validate complete inputs or check if partial inputs could
+still become valid.
 
 The constraints defined here are exposed to LLM clients via MCP resources,
 enabling client-side constrained generation using LMQL or similar tools.
@@ -10,6 +10,7 @@ enabling client-side constrained generation using LMQL or similar tools.
 
 from __future__ import annotations
 
+import re
 import string
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -17,7 +18,8 @@ from typing import TYPE_CHECKING, ClassVar
 
 import orjson
 from fastmcp.exceptions import ToolError
-from lmql.ops.regex import Regex
+
+from mcp_json_yaml_toml.regex_prefix import remaining_pattern
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -152,7 +154,7 @@ class RegexConstraint(Constraint):
 
     @classmethod
     def validate(cls, value: str) -> ValidationResult:
-        """Validate a string against the constraint's LMQL regex and detect partial matches that can be completed.
+        """Validate a string against the constraint's regex and detect partial matches that can be completed.
 
         Returns:
             ValidationResult: Outcome of validation. `valid` is `True` for a full match. If not valid, `is_partial` is `True` when the input could be completed to a valid value and `remaining_pattern` contains the regex fragment expected next. `error` contains a human-readable message for empty, incomplete, or invalid input; `suggestions` may include possible corrections.
@@ -165,20 +167,15 @@ class RegexConstraint(Constraint):
                 remaining_pattern=cls.PATTERN,
             )
 
-        regex = Regex(cls.PATTERN)
-
-        # Full match - valid
-        if regex.fullmatch(value):
+        if re.fullmatch(cls.PATTERN, value):
             return ValidationResult(valid=True)
 
-        # Partial match - could become valid
-        if regex.is_prefix(value):
-            derivative = regex.d(value)
-            remaining = derivative.pattern if derivative else None
+        remaining = remaining_pattern(cls.PATTERN, value)
+        if remaining is not None:
             return ValidationResult(
                 valid=False,
                 is_partial=True,
-                error=f"Incomplete input. Continue with: {remaining or '...'}",
+                error=f"Incomplete input. Continue with: {remaining}",
                 remaining_pattern=remaining,
             )
 
@@ -756,30 +753,6 @@ def create_enum_constraint(name: str, allowed_values: list[str]) -> type[Constra
     DynamicEnumConstraint.name = name
     DynamicEnumConstraint.description = f"One of: {', '.join(sorted(allowed_values))}"
     return DynamicEnumConstraint
-
-
-def create_pattern_constraint(
-    name: str, pattern: str, description: str = ""
-) -> type[Constraint]:
-    """Create a RegexConstraint subclass that validates values against the provided pattern.
-
-    Parameters:
-        name (str): The registry name assigned to the generated constraint class.
-        pattern (str): The regex pattern string used for validation (assigned to the class's `PATTERN`).
-        description (str): Human-readable description for the constraint; if empty, a default description is generated.
-
-    Returns:
-        constraint_cls (type[Constraint]): A new Constraint subclass whose `PATTERN` is set to `pattern` and whose `name` and `description` are set as provided.
-    """
-
-    class DynamicPatternConstraint(RegexConstraint):
-        """Dynamically created pattern constraint."""
-
-        PATTERN: ClassVar[str] = pattern
-
-    DynamicPatternConstraint.name = name
-    DynamicPatternConstraint.description = description or f"Matches pattern: {pattern}"
-    return DynamicPatternConstraint
 
 
 # =============================================================================

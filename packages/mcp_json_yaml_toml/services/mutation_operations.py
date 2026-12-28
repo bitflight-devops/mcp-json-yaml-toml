@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
+    unavailable_schema_message,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
@@ -42,6 +43,26 @@ __all__ = [
     "_set_toml_value_handler",
     "_validate_and_write_content",
 ]
+
+
+def _edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
+    """Return the content of a file after an edit, without writing it.
+
+    Raises:
+        OSError: If the file cannot be read.
+        UnicodeDecodeError: If a file with CRLF is not UTF-8.
+        YQExecutionError: If yq fails.
+    """
+    content = path.read_bytes()
+    # yq adds blank lines after comments, or moves them, in CRLF input
+    has_crlf = b"\r\n" in content
+    return execute_yq(
+        expression,
+        input_data=content.replace(b"\r\n", b"\n").decode() if has_crlf else None,
+        input_file=None if has_crlf else path,
+        input_format=input_format,
+        output_format=input_format,
+    ).stdout
 
 
 def _validate_and_write_content(
@@ -72,7 +93,18 @@ def _validate_and_write_content(
             if not is_valid:
                 raise ToolError(f"Schema validation failed: {msg}")
 
-    path.write_text(content, encoding="utf-8")
+    current = path.read_bytes()
+    crlf_count = current.count(b"\r\n")
+    newline = "\r\n" if crlf_count * 2 > current.count(b"\n") else "\n"
+    path.write_text(content, encoding="utf-8", newline=newline)
+
+
+def _skipped_validation_note(
+    schema_info: SchemaInfo | None, schema_path: Path | None
+) -> str | None:
+    if schema_info is None or schema_path is not None:
+        return None
+    return f"Not validated: {unavailable_schema_message(schema_info)}"
 
 
 def _set_toml_value_handler(
@@ -104,6 +136,7 @@ def _set_toml_value_handler(
             success=True,
             result="File modified successfully",
             file=str(path),
+            message=_skipped_validation_note(schema_info, schema_path),
             schema_info=schema_info,
         )
 
@@ -159,26 +192,14 @@ def _handle_data_set(
 
     try:
         # Dry run - get modified content
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=input_format,
-            in_place=False,
-        )
+        modified = _edit_with_yq(path, expression, input_format)
 
         # Before the write, so that a failure leaves the file unchanged
         optimized_yaml = (
-            optimize_yaml_file(result.stdout)
-            if input_format == FormatType.YAML
-            else None
+            optimize_yaml_file(modified) if input_format == FormatType.YAML else None
         )
         _validate_and_write_content(
-            path,
-            optimized_yaml or result.stdout,
-            schema_path,
-            input_format,
-            document_index,
+            path, optimized_yaml or modified, schema_path, input_format, document_index
         )
 
     except YQExecutionError as e:
@@ -187,14 +208,16 @@ def _handle_data_set(
         raise ToolError(f"Set operation failed: {e}") from e
     else:
         optimized = optimized_yaml is not None
+        notes = [
+            "File modified and optimized with YAML anchors" if optimized else None,
+            _skipped_validation_note(schema_info, schema_path),
+        ]
         return MutationResponse(
             success=True,
             result="File modified successfully",
             file=str(path),
             optimized=optimized,
-            message="File modified and optimized with YAML anchors"
-            if optimized
-            else None,
+            message=". ".join(note for note in notes if note) or None,
             schema_info=schema_info,
         )
 
@@ -228,6 +251,7 @@ def _delete_toml_key_handler(
         success=True,
         result="File modified successfully",
         file=str(path),
+        message=_skipped_validation_note(schema_info, schema_path),
         schema_info=schema_info,
     )
 
@@ -262,15 +286,9 @@ def _delete_yq_key_handler(
     expression = wrap_mutation_expression_for_document(expression, document_index)
 
     try:
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=input_format,
-            in_place=False,
-        )
+        modified = _edit_with_yq(path, expression, input_format)
         _validate_and_write_content(
-            path, result.stdout, schema_path, input_format, document_index
+            path, modified, schema_path, input_format, document_index
         )
     except YQExecutionError as e:
         raise ToolError(f"Delete operation failed: {e}") from e
@@ -281,6 +299,7 @@ def _delete_yq_key_handler(
         success=True,
         result="File modified successfully",
         file=str(path),
+        message=_skipped_validation_note(schema_info, schema_path),
         schema_info=schema_info,
     )
 

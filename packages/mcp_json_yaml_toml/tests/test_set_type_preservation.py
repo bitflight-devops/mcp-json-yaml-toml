@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
+pytestmark = pytest.mark.e2e
+
 # ==============================================================================
 # Test Fixtures
 # ==============================================================================

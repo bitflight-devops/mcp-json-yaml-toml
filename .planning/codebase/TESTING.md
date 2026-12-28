@@ -35,6 +35,7 @@ uv run pytest --cov-report=html # Generate HTML coverage report
 
 **Test Markers:**
 
+- `@pytest.mark.e2e`: Tests that call the server through an MCP client. CI runs these on the oldest supported Python too
 - `@pytest.mark.integration`: Tests requiring real yq binary execution
 - `@pytest.mark.slow`: Tests with significant runtime
 - `@pytest.mark.unit`: Tests with mocked dependencies (implicit, not heavily used)
@@ -252,7 +253,7 @@ uv run pytest --cov-report=html --cov=packages/mcp_json_yaml_toml
 - Framework: Custom `MCPClient` class in `mcp_protocol_client.py`
 - Approach: Spawn server subprocess, send JSON-RPC requests, verify protocol behavior
 - Example: Tests in `test_fastmcp_integration.py` using `mcp_client` fixture
-- Location: `test_fastmcp_integration.py`, marked with `@pytest.mark.protocol`
+- Location: `test_fastmcp_integration.py`, `test_set_type_preservation.py` and `test_e2e.py`, marked with `@pytest.mark.e2e`
 
 ## Common Patterns
 

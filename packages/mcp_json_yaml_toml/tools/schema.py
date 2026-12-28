@@ -22,6 +22,7 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
+    unavailable_schema_message,
 )
 
 if TYPE_CHECKING:
@@ -85,6 +86,12 @@ def _handle_schema_validate(
             parsed_data, schema_file, per_document_schema_files, document_index
         )
     )
+    if schema_file is None and per_document_schema_files is None:
+        schema_info = schema_manager.get_schema_info_for_file(file_path_obj)
+        if schema_info is not None:
+            validation_results["schema_message"] = unavailable_schema_message(
+                schema_info
+            )
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (
         validation_results["schema_validated"] or not schema_was_checked

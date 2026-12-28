@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -214,3 +214,82 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     found = after.lookup_schema(config.name, config)
     assert found is not None
     assert found.name == "acme.tool"
+
+
+@pytest.fixture
+def schemas_unavailable(mocker: MockerFixture) -> None:
+    mocker.patch("httpx.get", side_effect=httpx.ConnectError("offline"))
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("app.json", '{"$schema": "https://unavailable.example/a.json", "port": 1}'),
+        ("app.yaml", "$schema: https://unavailable.example/a.json\nport: 1\n"),
+        ("app.toml", '"$schema" = "https://unavailable.example/a.json"\nport = 1\n'),
+    ],
+)
+def test_edit_when_schema_is_unavailable_then_says_it_was_not_validated(
+    tmp_path: Path, name: str, content: str, operation: Literal["set", "delete"]
+) -> None:
+    """The edit goes through, but does not look like a validated one."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+    value = "2" if operation == "set" else None
+
+    result = data(str(source), operation, key_path="port", value=value)
+
+    assert result["success"] is True
+    assert "Not validated" in result["message"]
+    assert "https://unavailable.example/a.json" in result["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_validate_when_schema_is_unavailable_then_names_the_schema(
+    tmp_path: Path,
+) -> None:
+    """A schema that cannot be loaded is not reported as no schema."""
+    source = tmp_path / "app.json"
+    source.write_text(
+        '{"$schema": "https://unavailable.example/a.json"}', encoding="utf-8"
+    )
+
+    result = data_schema("validate", str(source))
+
+    assert result["schema_validated"] is False
+    assert "https://unavailable.example/a.json" in result["schema_message"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("body", [b"<html>login</html>", b"", b"\xff\xfe"])
+def test_edit_when_schema_server_answers_without_json_then_edits(
+    tmp_path: Path, mocker: MockerFixture, body: bytes
+) -> None:
+    """A login page in place of the schema and the catalog does not block an edit."""
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, content=body, request=httpx.Request("GET", url)
+        ),
+    )
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+    )
+    with_schema = tmp_path / "app.json"
+    with_schema.write_text('{"$schema": "https://portal.example/a.json", "port": 1}')
+    plain = tmp_path / "plain.json"
+    plain.write_text('{"port": 1}')
+
+    result = data(str(with_schema), "set", key_path="port", value="2")
+    data(str(plain), "set", key_path="port", value="2")
+
+    assert "Not validated" in result["message"]
+    assert json.loads(with_schema.read_text())["port"] == 2
+    assert json.loads(plain.read_text()) == {"port": 2}

@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
     from fastmcp.client.client import CallToolResult
 
+pytestmark = pytest.mark.e2e
+
 
 def extract_text_response(result: CallToolResult) -> dict[str, Any]:
     """Extract and parse JSON response from CallToolResult.

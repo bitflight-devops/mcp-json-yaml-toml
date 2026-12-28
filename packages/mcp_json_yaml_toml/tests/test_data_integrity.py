@@ -424,3 +424,93 @@ def test_data_merge_when_keys_are_equal_only_in_python_then_keeps_both(
     result = data_merge(str(base), str(overlay), output_format="json").result
 
     assert json.loads(str(result)) == {"true": "base", "1": "overlay"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize(
+    ("name", "content", "after_delete"),
+    [
+        ("a.yaml", "# top\n# more\nport: 1 # x\nhost: a\n", "# top\n# more\nhost: a\n"),
+        (
+            "a.toml",
+            "# top\n# more\nport = 1 # x\nhost = 1\n",
+            "# top\n# more\nhost = 1\n",
+        ),
+        (
+            "nested.yaml",
+            "port: 1\n# database\ndb:\n  # primary\n  host: a\n",
+            "# database\ndb:\n  # primary\n  host: a\n",
+        ),
+        ("a.json", '{\n  "port": 1,\n  "host": 1\n}\n', '{\n  "host": 1\n}\n'),
+    ],
+)
+def test_edit_when_file_has_line_endings_then_keeps_them(
+    tmp_path: Path,
+    name: str,
+    content: str,
+    after_delete: str,
+    operation: Literal["set", "delete"],
+    newline: str,
+) -> None:
+    """An edit gives the same bytes on every system, without extra lines."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8", newline=newline)
+    value = "2" if operation == "set" else None
+    expected = content.replace("1", "2", 1) if operation == "set" else after_delete
+
+    data(str(source), operation, key_path="port", value=value)
+
+    assert source.read_bytes() == expected.replace("\n", newline).encode()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_edit_when_second_document_starts_with_comment_then_comment_stays(
+    tmp_path: Path, newline: str
+) -> None:
+    """A comment does not move to the document before it."""
+    source = tmp_path / "a.yaml"
+    source.write_text(
+        "a: 1\n---\n# second\nport: 1\n", encoding="utf-8", newline=newline
+    )
+
+    data(str(source), "set", key_path="port", value="2", document_index=1)
+
+    expected = "a: 1\n---\n# second\nport: 2\n"
+    assert source.read_bytes() == expected.replace("\n", newline).encode()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b"# top\r\na: 1\nb: 2\n", b"# top\na: 9\nb: 2\n"),
+        (b"# top\na: 1\r\nb: 2\r\n", b"# top\r\na: 9\r\nb: 2\r\n"),
+    ],
+    ids=["mostly-lf", "mostly-crlf"],
+)
+def test_edit_when_line_endings_are_mixed_then_uses_the_most_common(
+    tmp_path: Path, content: bytes, expected: bytes
+) -> None:
+    """One odd line does not change the ending of every other line."""
+    source = tmp_path / "a.yaml"
+    source.write_bytes(content)
+
+    data(str(source), "set", key_path="a", value="9")
+
+    assert source.read_bytes() == expected
+
+
+@pytest.mark.integration
+def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The rest of the comment does not become a key."""
+    source = tmp_path / "a.yaml"
+    source.write_bytes(b"# old\rdebug: true\nport: 1\n")
+
+    data(str(source), "set", key_path="port", value="2")
+
+    assert source.read_bytes() == b"# old\rdebug: true\nport: 2\n"

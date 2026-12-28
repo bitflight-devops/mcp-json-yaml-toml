@@ -44,7 +44,7 @@ AI coding tools often destroy structured data files:
 - **Safe modifications**: **Enforced validation on write**; preserve comments and formatting.
 - **Multi-format**: JSON, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
-- **Constraint-based guided generation**: Native LMQL support for proactive validation of partial inputs.
+- **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
 - **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
 
@@ -111,7 +111,7 @@ The server automatically identifies the correct JSON schema for your files using
 
 ## LMQL & Guided Generation
 
-This server provides native support for **LMQL (Language Model Query Language)** to enable **Guided Generation**. This allows AI agents to validate partial inputs (e.g., path expressions) incrementally before execution.
+This server provides constraints in the style of **LMQL (Language Model Query Language)** to enable **Guided Generation**. This allows AI agents to validate partial inputs (e.g., path expressions) incrementally before execution.
 
 - **Incremental Validation**: Check partial inputs (e.g., `.data.us`) and get the remaining pattern needed.
 - **Improved Reliability**: Eliminate syntax errors by guiding the LLM toward valid tool inputs.
@@ -253,5 +253,5 @@ The `Read` tool loads the entire file into context. `~/.claude.json` is a large 
 ---
 
 <p align="center">
-  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a>, <a href="https://github.com/mikefarah/yq">yq</a>, and <a href="https://github.com/eth-sri/lmql">LMQL</a>
+  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>, with constraints inspired by <a href="https://github.com/eth-sri/lmql">LMQL</a>
 </p>

@@ -90,20 +90,6 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ---
 
-### `lmql` (>=0.7.0)
-
-**Purpose**: Guided generation and input validation
-
-**Usage**:
-
-- `constraint_validate` tool - Partial and complete input validation
-- `constraint_list` tool - Listing available steering constraints
-- Uses regex derivative technology to provide remaining patterns for continuous generation.
-
-**Files**: `lmql_constraints.py`
-
----
-
 ### `json-strong-typing` (>=0.4.2)
 
 **Purpose**: Enhanced type safety and automated deserialization
@@ -154,7 +140,6 @@ This document describes each dependency and its specific usage within the MCP JS
 | `orjson`             | Fast JSON parsing              | Core            |
 | `ruamel.yaml`        | YAML anchor optimization       | Core            |
 | `tomlkit`            | Style-preserving TOML          | Core            |
-| `lmql`               | Guided generation              | Core            |
 | `json-strong-typing` | Type safety & dataclasses      | Core            |
 | `jsonschema`         | Schema validation              | Core            |
 | `referencing`        | Schema registry management     | Core (internal) |

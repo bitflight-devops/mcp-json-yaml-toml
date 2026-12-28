@@ -38,7 +38,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**.
+> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be downloaded, for example when offline, the change is still made and `message` says that it was not validated. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
 
 \*Required for certain operations
 
@@ -236,7 +236,7 @@ Validate file syntax and optionally against schema:
 }
 ```
 
-The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares.
+The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. If the file has a schema that cannot be loaded, `schema_validated` is `false` and the message names the schema.
 
 #### `associate`
 
@@ -554,9 +554,9 @@ This will show yq command execution details in server logs.
 
 ## `constraint_validate`
 
-Validate input values against LMQL-powered constraints with support for partial matching.
+Validate input values against LMQL-style constraints with support for partial matching.
 
-This tool is designed to help LLMs generate valid inputs for the other tools. It uses LMQL's regex derivative technology to detect not only complete matches but also partial matches that could become valid with more characters.
+This tool is designed to help LLMs generate valid inputs for the other tools. It detects not only complete matches but also partial matches that could become valid with more characters.
 
 ### Parameters
 
@@ -698,7 +698,7 @@ Returns all constraint definitions for the LLM to understand available validatio
 
 ## Deep Dive: LMQL Constraints
 
-The `constraint_validate` tool exposes server-side validation logic powered by [LMQL](https://lmql.ai). While traditional validation is binary (valid/invalid), LMQL constraints support **partial validation**, which is crucial for modern AI agent workflows.
+The `constraint_validate` tool exposes server-side validation in the style of [LMQL](https://lmql.ai). While traditional validation is binary (valid/invalid), LMQL constraints support **partial validation**, which is crucial for modern AI agent workflows.
 
 ### Partial Validation & `remaining_pattern`
 

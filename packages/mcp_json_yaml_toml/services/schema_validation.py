@@ -29,7 +29,14 @@ if TYPE_CHECKING:
 
     from jsonschema.protocols import Validator
 
+    from mcp_json_yaml_toml.schemas import SchemaInfo
+
 MAX_ERRORS = 20
+
+
+def unavailable_schema_message(schema: SchemaInfo) -> str:
+    """Say that a file's schema is known but could not be loaded."""
+    return f"The schema for this file could not be loaded ({schema.url})"
 
 
 def _validate_against_schema_documents(
@@ -188,4 +195,5 @@ __all__ = [
     "_parse_content_for_validation",
     "_validate_against_schema",
     "_validate_against_schema_documents",
+    "unavailable_schema_message",
 ]

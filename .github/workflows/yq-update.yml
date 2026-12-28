@@ -67,7 +67,7 @@ jobs:
 
       - name: Set up Python
         if: steps.check.outputs.needs_update == 'true'
-        run: uv python install 3.12
+        run: uv python install 3.15
 
       - name: Install dependencies
         if: steps.check.outputs.needs_update == 'true'

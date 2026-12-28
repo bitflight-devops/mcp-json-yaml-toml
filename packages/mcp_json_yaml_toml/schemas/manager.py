@@ -295,12 +295,7 @@ class SchemaManager:
             response.raise_for_status()
             catalog = response.json()
             self._write_cache(self.catalog_path, catalog)
-        except (
-            httpx.HTTPError,
-            httpx.TimeoutException,
-            OSError,
-            orjson.JSONDecodeError,
-        ):
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
             # If fetch fails and we have a stale cache, use it
             if self.catalog_path.exists():
                 try:
@@ -399,12 +394,7 @@ class SchemaManager:
             response.raise_for_status()
             schema = response.json()
             self._write_cache(cache_path, schema)
-        except (
-            httpx.HTTPError,
-            httpx.TimeoutException,
-            OSError,
-            orjson.JSONDecodeError,
-        ):
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
             # If fetch fails and we have a stale cache, use it
             if cache_path.exists():
                 try:
