@@ -138,6 +138,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
         (URL, {"id": URL}),
         (URL, {"id": f"{URL}#"}),
         (URL, {"$id": URL.replace("https:", "http:")}),
+        ("urn:acme:config", {"$id": "urn:acme:config"}),
         (
             "https://www.schemastore.org/github-workflow.json",
             {"$id": "https://json.schemastore.org/github-workflow.json"},
@@ -152,6 +153,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
         "draft-4-id",
         "empty-fragment",
         "http",
+        "urn",
         "store-host",
         "store-host-without-suffix",
     ],
@@ -228,3 +230,11 @@ def test_schema_when_local_copy_accepts_everything_then_uses_it(
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, URL) == {}
+
+
+def test_schema_when_reference_holds_a_nul_character_then_finds_none(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(home))
+
+    assert schema_for(home, "a\0.json") is None

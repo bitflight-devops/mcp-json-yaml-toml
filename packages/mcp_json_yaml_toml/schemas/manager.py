@@ -72,10 +72,10 @@ def is_url(reference: str) -> bool:
     return "://" in reference
 
 
-def declared_url(schema: Schema) -> str | None:
-    """Get the URL that a schema gives itself. A relative one does not say where it is."""
+def declared_id(schema: Schema) -> str:
+    """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
-    return schema_id if isinstance(schema_id, str) and is_url(schema_id) else None
+    return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
 
 
 def normalize_schema_url(url: str) -> str:
@@ -163,7 +163,7 @@ class SchemaManager:
             if not bytes_data:
                 return None
             data = orjson.loads(bytes_data)
-        except (OSError, orjson.JSONDecodeError):
+        except (OSError, ValueError):
             return None
 
         if isinstance(data, dict) and all(isinstance(k, str) for k in data):
@@ -424,8 +424,8 @@ class SchemaManager:
             return None
         for cached_file in cached_files:
             schema = self._try_load_local_schema(cached_file)
-            own_url = declared_url(schema) if schema else None
-            if own_url and normalize_schema_url(own_url) == wanted:
+            own_id = declared_id(schema) if schema else ""
+            if own_id and normalize_schema_url(own_id) == wanted:
                 return schema
         return None
 
@@ -451,7 +451,9 @@ class SchemaManager:
         # Elsewhere, unrelated files share names such as package.json and config.schema.json
         for user_dir in get_user_schema_dirs():
             schema = self._try_load_local_schema(user_dir / filename)
-            if schema is not None and not (is_url(schema_url) and declared_url(schema)):
+            if schema is not None and not (
+                is_url(schema_url) and is_url(declared_id(schema))
+            ):
                 return schema
         return None
 
