@@ -85,6 +85,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 uv sync  # Install dependencies and dev-tools
 ```
 
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
+
 ### Dependency Management
 
 ```bash

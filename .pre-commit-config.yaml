@@ -8,6 +8,10 @@
 # - https://hugovk.dev/blog/2025/ready-prek-go/
 # - https://pydevtools.com/blog/prek-pre-commit-but-fast/
 
+default_install_hook_types:
+  - commit-msg
+  - pre-commit
+
 default_stages:
   - commit-msg
   - pre-commit
@@ -18,8 +22,6 @@ repos:
     hooks:
       - id: sync-pre-commit-deps
 
-  # WORKAROUND: prek bug https://github.com/j178/prek/issues/1194
-  # commit-msg hooks don't receive the commit message file on Linux
   - repo: local
     hooks:
       - id: conventional-pre-commit
@@ -27,7 +29,7 @@ repos:
         stages: [commit-msg]
         language: system
         always_run: true
-        entry: uv run --with conventional-pre-commit conventional-pre-commit --strict --force-scope .git/COMMIT_EDITMSG
+        entry: uv run --with conventional-pre-commit conventional-pre-commit --force-scope
 
   # Standard pre-commit hooks for general file maintenance
   - repo: https://github.com/pre-commit/pre-commit-hooks
