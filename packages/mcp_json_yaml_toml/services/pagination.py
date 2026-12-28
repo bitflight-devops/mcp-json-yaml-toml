@@ -48,15 +48,15 @@ def _decode_cursor(cursor: str) -> int:
         ToolError: If cursor is invalid or malformed
     """
     try:
-        cursor_data = base64.b64decode(cursor.encode())
-        data = orjson.loads(cursor_data)
-        offset = data.get("offset")
-        if not isinstance(offset, int) or offset < 0:
-            raise ToolError("Invalid cursor: offset must be non-negative integer")
-    except (ValueError, orjson.JSONDecodeError) as e:
-        raise ToolError(f"Invalid cursor format: {e}") from e
-    else:
-        return offset
+        offset = orjson.loads(base64.b64decode(cursor))["offset"]
+    except (ValueError, TypeError, KeyError):
+        offset = None
+    if not isinstance(offset, int) or offset < 0:
+        raise ToolError(
+            "Invalid cursor. Pass the nextCursor of the previous response unchanged, "
+            "or leave out cursor to get the first page."
+        )
+    return offset
 
 
 def _paginate_result(

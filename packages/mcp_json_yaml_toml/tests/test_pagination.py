@@ -7,6 +7,7 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import data_query
@@ -18,6 +19,20 @@ from mcp_json_yaml_toml.services.pagination import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+MALFORMED_CURSORS = [
+    b"10000",
+    b"[1]",
+    b"null",
+    b"not json",
+    b"{}",
+    b'{"offset": "5"}',
+    b'{"offset": -1}',
+]
+
+
+def encoded(content: bytes) -> str:
+    return base64.b64encode(content).decode()
 
 
 class TestCursorEncoding:
@@ -42,31 +57,6 @@ class TestCursorEncoding:
 
         decoded = _decode_cursor(cursor)
         assert decoded == 12345
-
-    def test_decode_cursor_when_invalid_input_then_raises_tool_error(self) -> None:
-        """Test that invalid cursors raise ToolError."""
-        from fastmcp.exceptions import ToolError
-
-        with pytest.raises(ToolError):
-            _decode_cursor("not_valid_base64!@#$%")
-
-        bad_cursor = base64.b64encode(b"not json").decode()
-        with pytest.raises(ToolError):
-            _decode_cursor(bad_cursor)
-
-        bad_cursor = base64.b64encode(json.dumps({"wrong_key": 100}).encode()).decode()
-        with pytest.raises(ToolError):
-            _decode_cursor(bad_cursor)
-
-        bad_cursor = base64.b64encode(json.dumps({"offset": -100}).encode()).decode()
-        with pytest.raises(ToolError):
-            _decode_cursor(bad_cursor)
-
-        bad_cursor = base64.b64encode(
-            json.dumps({"offset": "string"}).encode()
-        ).decode()
-        with pytest.raises(ToolError):
-            _decode_cursor(bad_cursor)
 
 
 class TestPaginationHelper:
@@ -153,8 +143,6 @@ class TestPaginationHelper:
 
     def test_paginate_when_cursor_beyond_data_then_raises_error(self) -> None:
         """Test that cursor offset beyond data size raises error."""
-        from fastmcp.exceptions import ToolError
-
         data = "e" * 5000
         cursor = _encode_cursor(10000)
 
@@ -186,6 +174,17 @@ class TestPaginationIntegration:
 
         assert len(pages) > 1
         assert json.loads("".join(pages)) == data
+
+    @pytest.mark.parametrize("cursor", ["2", *map(encoded, MALFORMED_CURSORS)])
+    def test_data_query_when_cursor_is_malformed_then_says_where_to_get_one(
+        self, tmp_path: Path, cursor: str
+    ) -> None:
+        """An agent that makes up a cursor, such as a page number, learns how to go on."""
+        test_file = tmp_path / "config.json"
+        test_file.write_text('{"a": 1}')
+
+        with pytest.raises(ToolError, match="nextCursor"):
+            data_query(str(test_file), ".", cursor=cursor)
 
     def test_paginate_when_yaml_content_then_preserves_formatting(self) -> None:
         """Test that YAML formatted strings paginate correctly."""
