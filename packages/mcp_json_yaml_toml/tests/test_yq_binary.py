@@ -1,0 +1,378 @@
+"""Tests for finding and downloading yq, through the functions that callers use.
+
+Every test has its own home directory and PATH, and never reaches the network.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import platform
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+
+from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.backends.binary_manager import (
+    DEFAULT_YQ_VERSION,
+    get_yq_binary_path,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+RELEASES = "https://github.com/mikefarah/yq/releases/download/"
+FILE_HOST = "release-assets.githubusercontent.com"
+
+VERSION = "v4.52.2"
+LINUX_ASSET = "yq_linux_amd64"
+RELEASED_YQ = bytes(range(256))
+
+
+class FakeGitHub:
+    """Answers as GitHub does, which redirects release files to another host."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.failures: dict[str, int | httpx.RequestError] = {}
+        self.requested: list[str] = []
+
+    def publish(self, version: str, asset: str) -> None:
+        """Add a release with one asset.
+
+        As upstream, the checksums file has one hash per algorithm on each line,
+        and SHA-256 is the 18th.
+        """
+        sha256 = hashlib.sha256(RELEASED_YQ).hexdigest()
+        hashes = ["0" * 64] * 17 + [sha256, "f" * 64]
+        self.files[f"{version}/{asset}"] = RELEASED_YQ
+        self.files[f"{version}/checksums"] = " ".join([asset, *hashes]).encode()
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == FILE_HOST:
+            return httpx.Response(200, content=self.files[request.url.path[1:]])
+
+        file = str(request.url).removeprefix(RELEASES)
+        self.requested.append(file)
+        failure = self.failures.get(file)
+        if isinstance(failure, httpx.RequestError):
+            raise failure
+        if failure or file not in self.files:
+            return httpx.Response(failure or 404)
+        return httpx.Response(302, headers={"Location": f"https://{FILE_HOST}/{file}"})
+
+
+@pytest.fixture(autouse=True)
+def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
+    fake = FakeGitHub()
+    monkeypatch.setattr(
+        httpx.HTTPTransport,
+        "handle_request",
+        lambda transport, request: fake.respond(request),
+    )
+    return fake
+
+
+@pytest.fixture
+def path_directory(tmp_path: Path) -> Path:
+    """The only directory on PATH."""
+    directory = tmp_path / "path"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def downloads(
+    tmp_path: Path, path_directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Simulate a Linux x86_64 machine without yq, and return where downloads go."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("PATH", str(path_directory))
+    monkeypatch.setenv("YQ_VERSION", VERSION)
+    monkeypatch.delenv("YQ_BINARY_PATH", raising=False)
+    simulate_machine(monkeypatch, "Linux", "x86_64")
+    return home / ".local" / "bin"
+
+
+def simulate_machine(
+    monkeypatch: pytest.MonkeyPatch, system: str, processor: str
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: processor)
+
+
+class TestDownload:
+    @pytest.mark.parametrize(
+        ("system", "processor", "asset", "file_name"),
+        [
+            ("Linux", "x86_64", "yq_linux_amd64", "yq-linux-amd64-v4.52.2"),
+            ("Linux", "aarch64", "yq_linux_arm64", "yq-linux-arm64-v4.52.2"),
+            ("Darwin", "x86_64", "yq_darwin_amd64", "yq-darwin-amd64-v4.52.2"),
+            ("Darwin", "arm64", "yq_darwin_arm64", "yq-darwin-arm64-v4.52.2"),
+            (
+                "Windows",
+                "AMD64",
+                "yq_windows_amd64.exe",
+                "yq-windows-amd64-v4.52.2.exe",
+            ),
+        ],
+    )
+    def test_download_when_platform_supported_then_installs_its_asset(
+        self,
+        system: str,
+        processor: str,
+        asset: str,
+        file_name: str,
+        github: FakeGitHub,
+        downloads: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        simulate_machine(monkeypatch, system, processor)
+        github.publish(VERSION, asset)
+
+        binary = get_yq_binary_path()
+
+        assert binary == downloads / file_name
+        assert binary.read_bytes() == RELEASED_YQ
+        assert os.access(binary, os.X_OK)
+        assert list(downloads.iterdir()) == [binary]
+
+    @pytest.mark.parametrize(
+        ("system", "processor", "message"),
+        [
+            ("FreeBSD", "amd64", "Unsupported operating system: freebsd"),
+            ("Linux", "riscv64", "Unsupported architecture: riscv64"),
+        ],
+        ids=["system", "processor"],
+    )
+    def test_download_when_platform_unsupported_then_names_it(
+        self, system: str, processor: str, message: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        simulate_machine(monkeypatch, system, processor)
+
+        with pytest.raises(YQBinaryNotFoundError, match=message):
+            get_yq_binary_path()
+
+    def test_download_when_already_downloaded_then_makes_no_request(
+        self, github: FakeGitHub
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        binary = get_yq_binary_path()
+        assert github.requested
+        github.requested.clear()
+
+        assert get_yq_binary_path() == binary
+        assert not github.requested
+
+    def test_download_when_checksum_differs_then_leaves_no_binary_behind(
+        self, github: FakeGitHub, downloads: Path
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        github.files[f"{VERSION}/{LINUX_ASSET}"] = b"tampered"
+
+        with pytest.raises(
+            YQBinaryNotFoundError,
+            match="Checksum verification failed for yq_linux_amd64",
+        ):
+            get_yq_binary_path()
+
+        assert b"tampered" not in [file.read_bytes() for file in downloads.iterdir()]
+
+    def test_download_when_pinned_version_then_trusts_only_bundled_checksum(
+        self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checksums file on GitHub that matches a replaced binary has no effect."""
+        monkeypatch.delenv("YQ_VERSION")
+        github.publish(DEFAULT_YQ_VERSION, LINUX_ASSET)
+
+        with pytest.raises(YQBinaryNotFoundError, match="Checksum verification failed"):
+            get_yq_binary_path()
+
+        assert github.requested == [f"{DEFAULT_YQ_VERSION}/{LINUX_ASSET}"]
+
+    def test_download_when_release_lacks_asset_then_names_it(
+        self, github: FakeGitHub
+    ) -> None:
+        github.publish(VERSION, "yq_linux_386")
+
+        with pytest.raises(
+            YQBinaryNotFoundError, match="No checksum found for yq_linux_amd64"
+        ):
+            get_yq_binary_path()
+
+    @pytest.mark.parametrize(
+        ("file", "description"),
+        [
+            ("checksums", f"checksums for {VERSION}"),
+            (LINUX_ASSET, f"{RELEASES}{VERSION}/{LINUX_ASSET}"),
+        ],
+        ids=["checksums", "binary"],
+    )
+    @pytest.mark.parametrize(
+        ("failure", "message"),
+        [
+            (404, "Failed to download {}: HTTP 404"),
+            (503, "Failed to download {}: HTTP 503"),
+            (
+                httpx.ConnectError("connection refused"),
+                "Network error downloading {}: connection refused",
+            ),
+        ],
+        ids=["missing", "unavailable", "unreachable"],
+    )
+    def test_download_when_github_fails_then_reports_file_and_cause(
+        self,
+        file: str,
+        description: str,
+        failure: int | httpx.RequestError,
+        message: str,
+        github: FakeGitHub,
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        github.failures[f"{VERSION}/{file}"] = failure
+
+        with pytest.raises(YQBinaryNotFoundError) as error:
+            get_yq_binary_path()
+
+        assert message.format(description) in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("system", "processor", "asset", "replaced"),
+        [
+            (
+                "Linux",
+                "x86_64",
+                LINUX_ASSET,
+                {"yq-linux-amd64-v4.50.0", "yq-linux-amd64-v4.51.0"},
+            ),
+            (
+                "Windows",
+                "AMD64",
+                "yq_windows_amd64.exe",
+                {"yq-windows-amd64-v4.50.0.exe"},
+            ),
+        ],
+    )
+    def test_download_when_older_ones_exist_then_removes_those_of_same_platform(
+        self,
+        system: str,
+        processor: str,
+        asset: str,
+        replaced: set[str],
+        github: FakeGitHub,
+        downloads: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        existing = {
+            "yq",
+            "yq-darwin-amd64-v4.50.0",
+            "yq-linux-amd64-v4.50.0",
+            "yq-linux-amd64-v4.51.0",
+            "yq-linux-arm64-v4.50.0",
+            "yq-windows-amd64-v4.50.0.exe",
+        }
+        downloads.mkdir(parents=True)
+        for name in existing:
+            (downloads / name).touch()
+        simulate_machine(monkeypatch, system, processor)
+        github.publish(VERSION, asset)
+
+        binary = get_yq_binary_path()
+
+        remaining = {file.name for file in downloads.iterdir()}
+        assert remaining == existing - replaced | {binary.name}
+
+
+def version_script(version: str) -> str:
+    return (
+        f"#!/bin/sh\necho 'yq (https://github.com/mikefarah/yq/) version {version}'\n"
+    )
+
+
+def install_yq(directory: Path, script: str) -> Path:
+    yq = directory / "yq"
+    yq.write_text(script)
+    yq.chmod(0o755)
+    return yq
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the yq on PATH is a shell script")
+class TestSystemYq:
+    PINNED_MAJOR, PINNED_MINOR, *_ = DEFAULT_YQ_VERSION.removeprefix("v").split(".")
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            DEFAULT_YQ_VERSION,
+            pytest.param(
+                f"v{PINNED_MAJOR}.1{PINNED_MINOR}.0", id="newer-but-sorts-first"
+            ),
+            pytest.param(f"v{int(PINNED_MAJOR) + 1}.0.0", id="newer-major"),
+        ],
+    )
+    def test_system_yq_when_recent_enough_then_used(
+        self,
+        version: str,
+        path_directory: Path,
+        github: FakeGitHub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("YQ_VERSION")
+        system_yq = install_yq(path_directory, version_script(version))
+
+        assert get_yq_binary_path() == system_yq
+        assert not github.requested
+
+    @pytest.mark.parametrize(
+        ("required", "installed"),
+        [
+            ("v4.52.2", "v4.51.0"),
+            pytest.param("v4.52.2", "v4.9.9", id="older-but-sorts-last"),
+            ("v4.53.1-rc1", "v4.53.0"),
+        ],
+    )
+    def test_system_yq_when_too_old_then_downloads_required_version(
+        self,
+        required: str,
+        installed: str,
+        path_directory: Path,
+        github: FakeGitHub,
+        downloads: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setenv("YQ_VERSION", required)
+        install_yq(path_directory, version_script(installed))
+        github.publish(required, LINUX_ASSET)
+
+        assert get_yq_binary_path() == downloads / f"yq-linux-amd64-{required}"
+        assert installed in caplog.text
+        assert f"need >= {required}" in caplog.text
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            pytest.param("#!/bin/sh\necho 'yq 3.4.3'\n", id="python-yq"),
+            pytest.param(f"{version_script('v9.0.0')}exit 1\n", id="fails"),
+            pytest.param("#!/missing/interpreter\n", id="cannot-start"),
+            pytest.param(
+                f"#!/bin/sh\n/bin/sleep 20\n{version_script('v9.0.0')}", id="hangs"
+            ),
+        ],
+    )
+    def test_system_yq_when_not_mikefarah_yq_then_downloads_instead(
+        self,
+        script: str,
+        path_directory: Path,
+        github: FakeGitHub,
+        downloads: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        install_yq(path_directory, script)
+        github.publish(VERSION, LINUX_ASSET)
+
+        assert get_yq_binary_path() == downloads / f"yq-linux-amd64-{VERSION}"
+        assert "not mikefarah/yq" in caplog.text
