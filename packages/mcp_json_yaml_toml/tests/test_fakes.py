@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
+from mcp_json_yaml_toml.tests.fakes import must_not_run, require_fakes_to_run
 
 
 @pytest.mark.parametrize(
@@ -52,6 +52,25 @@ def test_fake_when_code_calls_it_then_passes(request: pytest.FixtureRequest) -> 
         patch.setattr(shutil, "which", lambda name: f"/fake/{name}")
 
         assert shutil.which("yq") == "/fake/yq"
+
+
+def test_must_not_run_when_code_never_calls_it_then_passes(
+    request: pytest.FixtureRequest,
+) -> None:
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        require_fakes_to_run(patch, request.node.originalname),
+    ):
+        patch.setattr(os, "replace", must_not_run)
+
+
+def test_must_not_run_when_code_calls_it_then_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shutil, "which", must_not_run)
+
+    with pytest.raises(pytest.fail.Exception, match="must not call"):
+        shutil.which("yq")
 
 
 def test_fake_when_a_fixture_installs_it_then_may_stay_unused(

@@ -4,7 +4,8 @@
 # ///
 """Fail when a change adds a Python name with a leading underscore.
 
-Names that main already has are allowed until they are renamed.
+Names that main already has are allowed until they are renamed. So are names that
+also end with an underscore, such as __init__ and Enum's _missing_.
 """
 
 from __future__ import annotations
@@ -40,14 +41,20 @@ def private_names(source: str) -> dict[str, int]:
                 pass
             case _:
                 continue
-        if name.startswith("_") and name.strip("_") and not name.endswith("__"):
+        if name.startswith("_") and not name.endswith("_"):
             names.setdefault(name, node.lineno)
     return names
 
 
 def main() -> int:
     """Compare the working tree with the commit where it left main."""
-    base = git("merge-base", "origin/main", "HEAD").strip()
+    try:
+        base = git("merge-base", "origin/main", "HEAD").strip()
+    except subprocess.CalledProcessError:
+        print(
+            "Cannot compare with main. Run: git fetch origin main:refs/remotes/origin/main"
+        )
+        return 1
     before = {
         path: private_names(git("show", f"{base}:{path}"))
         for path in git("ls-tree", "-r", "--name-only", base).splitlines()

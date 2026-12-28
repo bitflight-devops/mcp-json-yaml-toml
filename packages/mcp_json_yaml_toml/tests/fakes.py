@@ -15,6 +15,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
 
+def must_not_run(*_: object, **__: object) -> None:
+    """Take the place of a function that the code must not call in this test."""
+    pytest.fail("The code called a function that this test says it must not call.")
+
+
 @contextmanager
 def require_fakes_to_run(
     monkeypatch: pytest.MonkeyPatch, test_name: str
@@ -36,7 +41,7 @@ def require_fakes_to_run(
         fake_key = "value" if "value" in arguments else "name"
         fake = arguments[fake_key]
         caller = sys._getframe(1).f_code.co_name
-        if caller != test_name or not inspect.isfunction(fake):
+        if caller != test_name or not inspect.isfunction(fake) or fake is must_not_run:
             install(*args, **kwargs)
             return
         target = [arguments[key] for key in ("target", "name") if key != fake_key]
@@ -57,6 +62,7 @@ def require_fakes_to_run(
         yield
     if not_called := [name for name, called in calls if not called.value]:
         pytest.fail(
-            f"The code never called the fake for {', '.join(not_called)}, so this test"
-            " passes without it. Patch the name that the code uses, or drop the fake."
+            f"The code never called the fake for {', '.join(not_called)}, so it"
+            " proves nothing. Patch the name that the code uses. If the code must not"
+            " call it, patch in must_not_run from tests/fakes.py."
         )
