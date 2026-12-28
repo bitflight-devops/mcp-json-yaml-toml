@@ -29,6 +29,7 @@ Both threads are daemons, so they never prevent process exit.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -38,6 +39,25 @@ from typing import Any
 
 # Seconds to wait for a JSON-RPC response before raising an error.
 _RESPONSE_TIMEOUT: float = 30.0
+
+
+def server_command() -> list[str]:
+    """Get the command for the server in this checkout, or in MCP_SERVER_DIR.
+
+    CI sets MCP_SERVER_DIR to a directory that holds the server as installed from
+    the wheel, so that the tests run what users get.
+
+    Raises:
+        FileNotFoundError: If MCP_SERVER_DIR does not hold a server.
+    """
+    # Absolute paths, because the server's own PATH may lead to neither program
+    directory = os.environ.get("MCP_SERVER_DIR")
+    if directory is None:
+        return [shutil.which("uv") or "uv", "run", "--no-sync", "mcp-json-yaml-toml"]
+    server = shutil.which("mcp-json-yaml-toml", path=directory)
+    if server is None:
+        raise FileNotFoundError(f"No server in MCP_SERVER_DIR ({directory!r})")
+    return [server]
 
 
 @dataclass
@@ -106,9 +126,9 @@ class MCPClient:
     def start(self) -> None:
         """Start the MCP server subprocess.
 
-        Spawns ``uv run --no-sync mcp-json-yaml-toml`` and performs MCP initialization
-        handshake. Background daemon threads are started to drain stderr and
-        read stdout so that Windows pipe buffers never fill.
+        Spawns the server and performs the MCP initialization handshake. Background
+        daemon threads are started to drain stderr and read stdout so that Windows
+        pipe buffers never fill.
 
         Raises:
             RuntimeError: If server fails to start or initialize
@@ -117,8 +137,7 @@ class MCPClient:
         self._stderr_lines = []
 
         self.process = subprocess.Popen(
-            # Absolute, because the PATH in env may not lead to uv
-            [shutil.which("uv") or "uv", "run", "--no-sync", "mcp-json-yaml-toml"],
+            server_command(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -251,6 +270,11 @@ class MCPClient:
         self.process.stdin.write(notification_json + "\n")
         self.process.stdin.flush()
 
+    def list_tools(self) -> dict[str, dict[str, Any]]:
+        """Get the definition of each tool by its name."""
+        response = self._send_request("tools/list", {})
+        return {tool["name"]: tool for tool in response["result"]["tools"]}
+
     def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Call an MCP tool via JSON-RPC protocol.
 
@@ -285,6 +309,8 @@ class MCPClient:
             first_content = content[0]
             if first_content.get("type") == "text":
                 text = first_content.get("text", "{}")
+                if result.get("isError"):
+                    raise RuntimeError(f"MCP tool call failed: {text}")
                 parsed: dict[str, Any] = json.loads(text)
                 return parsed
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
@@ -176,3 +177,46 @@ def test_diff_when_value_changes_type_then_names_both_types(
 
     change = result["differences"]["type_changes"]["root['port']"]
     assert (change["old_type"], change["new_type"]) == ("int", "str")
+
+
+def test_session_when_agent_corrects_an_edit_then_file_holds_it(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """An agent finds the tools, reads a long file, edits it, and checks the edit."""
+    (home / "services.schema.json").write_text(
+        json.dumps({
+            "properties": {
+                "services": {"items": {"properties": {"port": {"type": "integer"}}}}
+            }
+        }),
+        encoding="utf-8",
+    )
+    original = (
+        "# yaml-language-server: $schema=https://schemas.invalid/services.schema.json\n"
+        "services:\n"
+        + "".join(f"  - name: api-{n}\n    port: {8000 + n}\n" for n in range(800))
+    )
+    services = home / "services.yaml"
+    services.write_text(original, encoding="utf-8", newline="\n")
+    file = {"file_path": str(services)}
+    server = start_server(MCP_SCHEMA_CACHE_DIRS=str(home))
+
+    assert {"data_query", "data", "data_schema"} <= server.list_tools().keys()
+
+    read = {**file, "expression": "."}
+    pages = [server.call_tool("data_query", read)]
+    while (cursor := pages[-1].get("nextCursor")) and len(pages) < 10:
+        pages.append(server.call_tool("data_query", {**read, "cursor": cursor}))
+    assert len(pages) > 1
+    assert "".join(page["result"] for page in pages) == original
+
+    edit = {**file, "operation": "set", "key_path": "services[3].port"}
+    with pytest.raises(RuntimeError, match=r"\$\.services\[3\]\.port.*'integer'"):
+        server.call_tool("data", {**edit, "value": '"9003"'})
+    assert services.read_text(encoding="utf-8") == original
+    server.call_tool("data", {**edit, "value": "9003"})
+
+    check = server.call_tool("data_schema", {**file, "action": "validate"})
+    assert check["schema_validated"] is True
+    port = server.call_tool("data_query", {**file, "expression": ".services[3].port"})
+    assert port["result"].strip() == "9003"
