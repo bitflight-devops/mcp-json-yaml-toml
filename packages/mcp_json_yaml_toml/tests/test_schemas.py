@@ -22,18 +22,6 @@ from mcp_json_yaml_toml.schemas.scanning import (
 class TestLoadDefaultIdePatterns:
     """Tests for _load_default_ide_patterns function."""
 
-    def test_load_default_ide_patterns_when_called_then_returns_nonempty_list(
-        self,
-    ) -> None:
-        """Verify patterns are loaded from default_schema_stores.json."""
-        patterns = _load_default_ide_patterns()
-
-        assert isinstance(patterns, list)
-        # The bundled file should have patterns
-        assert len(patterns) > 0
-        # All patterns should be strings
-        assert all(isinstance(p, str) for p in patterns)
-
     def test_load_default_ide_patterns_when_called_then_contains_home_expansion(
         self,
     ) -> None:
@@ -48,17 +36,16 @@ class TestLoadDefaultIdePatterns:
 class TestExpandIdePatterns:
     """Tests for _expand_ide_patterns function."""
 
-    def test_expand_ide_patterns_when_no_matching_paths_then_returns_list(
-        self, tmp_path: Path
+    def test_expand_ide_patterns_when_path_missing_then_returns_empty_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Verify empty list when no IDE paths exist."""
-        # The default patterns won't match in a fresh tmp_path
-        # This tests the function doesn't crash when paths don't exist
-        locations = _expand_ide_patterns()
+        """Paths that do not exist are left out."""
+        monkeypatch.setattr(
+            "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
+            lambda: [str(tmp_path / "missing")],
+        )
 
-        assert isinstance(locations, list)
-        # All returned items should be Path objects
-        assert all(isinstance(p, Path) for p in locations)
+        assert _expand_ide_patterns() == []
 
     def test_expand_ide_patterns_when_glob_pattern_then_expands_correctly(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -486,9 +473,18 @@ class TestLookupIdeSchema:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify None is returned when no patterns match."""
-        from mcp_json_yaml_toml.schemas import IDESchemaIndex, IDESchemaProvider
+        from mcp_json_yaml_toml.schemas import (
+            ExtensionSchemaMapping,
+            IDESchemaIndex,
+            IDESchemaProvider,
+        )
 
-        mock_index = IDESchemaIndex(mappings=[])
+        mapping = ExtensionSchemaMapping(
+            file_match=[".myconfig.json"],
+            schema_path="/path/to/schema.json",
+            extension_id="test.extension",
+        )
+        mock_index = IDESchemaIndex(mappings=[mapping])
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
 
         provider = IDESchemaProvider()

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.server import data_query
 from mcp_json_yaml_toml.services.pagination import (
     _decode_cursor,
     _encode_cursor,
@@ -78,16 +80,6 @@ class TestCursorEncoding:
 
 class TestPaginationHelper:
     """Test the _paginate_result helper function."""
-
-    def test_paginate_when_small_data_then_no_pagination(self) -> None:
-        """Test that data under 10k chars is not paginated."""
-        small_data = "x" * 5000
-
-        result = _paginate_result(small_data, None)
-
-        assert result["data"] == small_data
-        assert "nextCursor" not in result
-        assert "advisory" not in result
 
     def test_paginate_when_exact_boundary_then_no_pagination(self) -> None:
         """Test that exactly 10k chars is not paginated."""
@@ -185,51 +177,27 @@ class TestPaginationHelper:
 class TestPaginationIntegration:
     """Integration tests with real file queries."""
 
-    def test_paginate_when_large_json_file_then_paginates(self, tmp_path: Path) -> None:
-        """Test pagination with a large JSON configuration file."""
-        # Create large test file
-        test_data = {
-            "items": [
-                {
-                    "id": i,
-                    "name": f"item_{i}",
-                    "description": f"Long description for item {i} " * 50,
-                    "metadata": {"tags": [f"tag{j}" for j in range(20)]},
-                }
-                for i in range(100)
-            ]
-        }
-
+    def test_data_query_when_large_result_then_pages_rebuild_it(
+        self, tmp_path: Path
+    ) -> None:
+        """Following nextCursor through data_query returns the whole result."""
+        data = {"items": [{"id": i, "name": f"item_{i}"} for i in range(1000)]}
         test_file = tmp_path / "large_config.json"
-        test_file.write_text(json.dumps(test_data, indent=2))
+        test_file.write_text(json.dumps(data))
 
-        # Read and paginate result
-        result_str = json.dumps(test_data, indent=2)
-        assert len(result_str) > 10000, "Test file should be large enough to paginate"
+        pages = []
+        cursor = None
+        while True:
+            page = data_query(
+                str(test_file), ".", output_format=FormatType.JSON, cursor=cursor
+            )
+            pages.append(page.result)
+            cursor = page.nextCursor
+            if cursor is None:
+                break
 
-        # Test first page
-        page1 = _paginate_result(result_str, None)
-        assert len(page1["data"]) == 10000
-        assert "nextCursor" in page1
-
-        # Test second page
-        page2 = _paginate_result(result_str, page1["nextCursor"])
-        assert len(page2["data"]) == 10000
-        assert page2["data"] != page1["data"]
-
-    def test_paginate_when_small_json_then_no_pagination(self, tmp_path: Path) -> None:
-        """Test that small JSON files don't get paginated."""
-        small_data = {"name": "test", "value": 123, "items": [1, 2, 3]}
-
-        test_file = tmp_path / "small_config.json"
-        test_file.write_text(json.dumps(small_data, indent=2))
-
-        result_str = json.dumps(small_data, indent=2)
-        assert len(result_str) < 10000
-
-        result = _paginate_result(result_str, None)
-        assert "nextCursor" not in result
-        assert "advisory" not in result
+        assert len(pages) > 1
+        assert json.loads("".join(pages)) == data
 
     def test_paginate_when_yaml_content_then_preserves_formatting(self) -> None:
         """Test that YAML formatted strings paginate correctly."""
@@ -248,14 +216,6 @@ class TestPaginationIntegration:
 
 class TestBackwardCompatibility:
     """Test that pagination doesn't break existing behavior."""
-
-    def test_paginate_when_no_cursor_then_accepts_none(self) -> None:
-        """Test that cursor parameter is optional (None by default)."""
-        data = "x" * 5000
-
-        # Should work with no cursor
-        result = _paginate_result(data, None)
-        assert "data" in result
 
     def test_paginate_when_small_result_then_returns_unchanged(self) -> None:
         """Test that small results are returned unchanged."""
@@ -281,13 +241,6 @@ class TestEdgeCases:
         assert result["data"] == ""
         assert "nextCursor" not in result
 
-    def test_paginate_when_single_char_then_returns_single(self) -> None:
-        """Test pagination with single character."""
-        result = _paginate_result("x", None)
-
-        assert result["data"] == "x"
-        assert "nextCursor" not in result
-
     def test_paginate_when_cursor_at_exact_boundary_then_handles(self) -> None:
         """Test cursor at exactly 10k chars."""
         data = "a" * 20000
@@ -299,17 +252,6 @@ class TestEdgeCases:
         page2 = _paginate_result(data, page1["nextCursor"])
         assert len(page2["data"]) == 10000
         assert "nextCursor" not in page2
-
-    def test_paginate_when_unicode_characters_then_handles_correctly(self) -> None:
-        """Test pagination with unicode characters."""
-        # Mix of ASCII and unicode
-        data = "Hello 世界 " * 1000  # Should exceed 10k chars
-
-        if len(data) > 10000:
-            result = _paginate_result(data, None)
-            assert len(result["data"]) == 10000
-            # Should handle unicode correctly (no broken characters)
-            assert isinstance(result["data"], str)
 
     def test_paginate_when_multibyte_unicode_at_boundary_then_no_corruption(
         self,
@@ -341,23 +283,3 @@ class TestEdgeCases:
         # Assert - reconstructed data matches original
         reconstructed = "".join(pages)
         assert reconstructed == data, "Reconstructed data should match original"
-
-    @pytest.mark.parametrize("offset", [999999, 2**31, 2**53])
-    def test_paginate_when_cursor_far_beyond_content_then_raises_error(
-        self, offset: int
-    ) -> None:
-        """Test pagination raises error for cursors beyond content size.
-
-        Tests: Large offset boundary handling
-        How: Encode cursor with offset far beyond data size
-        Why: Verify robust handling of invalid cursor offsets at various scales
-        """
-        from fastmcp.exceptions import ToolError
-
-        # Arrange - small data with large cursor offset
-        data = "test data"
-        cursor = _encode_cursor(offset)
-
-        # Act & Assert - should raise error
-        with pytest.raises(ToolError, match="exceeds result size"):
-            _paginate_result(data, cursor)

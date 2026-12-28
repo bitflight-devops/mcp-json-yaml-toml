@@ -23,13 +23,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from _pytest.logging import LogCaptureFixture
-    from pytest_mock import MockerFixture
 
 # ==============================================================================
 # Test Configuration
 # ==============================================================================
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -171,48 +168,6 @@ servers = ["server1.example.com", "server2.example.com"]
     return file_path
 
 
-@pytest.fixture
-def sample_xml_config(tmp_path: Path) -> Path:
-    """Create sample XML file for testing.
-
-    Tests: XML format handling
-    How: Write sample XML config to temp file
-    Why: Enable testing XML-specific features
-
-    Args:
-        tmp_path: Pytest temporary directory
-
-    Returns:
-        Path to created XML file
-    """
-    xml_content = """<?xml version="1.0" encoding="UTF-8"?>
-<config>
-    <name>test-app</name>
-    <version>1.0.0</version>
-    <database>
-        <host>localhost</host>
-        <port>5432</port>
-        <credentials>
-            <username>admin</username>
-            <password>secret</password>
-        </credentials>
-    </database>
-    <features>
-        <enabled>true</enabled>
-        <beta>false</beta>
-    </features>
-    <servers>
-        <server>server1.example.com</server>
-        <server>server2.example.com</server>
-    </servers>
-</config>
-"""
-
-    file_path = tmp_path / "config.xml"
-    file_path.write_text(xml_content, encoding="utf-8")
-    return file_path
-
-
 # ==============================================================================
 # Schema Fixtures
 # ==============================================================================
@@ -316,74 +271,9 @@ def invalid_json_config(tmp_path: Path) -> Path:
     return file_path
 
 
-@pytest.fixture
-def invalid_yaml_config(tmp_path: Path) -> Path:
-    """Create invalid YAML file for error testing.
-
-    Tests: YAML syntax error handling
-    How: Write malformed YAML to temp file
-    Why: Verify error handling for invalid syntax
-
-    Args:
-        tmp_path: Pytest temporary directory
-
-    Returns:
-        Path to created invalid YAML file
-    """
-    file_path = tmp_path / "invalid.yaml"
-    file_path.write_text(
-        "name: test\n  bad_indent: value\nmore: [unclosed", encoding="utf-8"
-    )
-    return file_path
-
-
 # ==============================================================================
 # Mock Subprocess Fixtures
 # ==============================================================================
-
-
-@pytest.fixture
-def mock_yq_success(mocker: MockerFixture) -> Any:
-    """Mock successful yq subprocess execution.
-
-    Tests: Successful yq execution path
-    How: Mock subprocess.run to return successful result
-    Why: Enable unit testing without real yq binary
-
-    Args:
-        mocker: pytest-mock fixture
-
-    Returns:
-        Mocked subprocess.run function
-    """
-    mock_result = mocker.Mock()
-    mock_result.returncode = 0
-    mock_result.stdout = b'{"result": "success"}'
-    mock_result.stderr = b""
-
-    return mocker.patch("subprocess.run", return_value=mock_result)
-
-
-@pytest.fixture
-def mock_yq_failure(mocker: MockerFixture) -> Any:
-    """Mock failed yq subprocess execution.
-
-    Tests: Failed yq execution path
-    How: Mock subprocess.run to return error result
-    Why: Enable testing error handling without triggering real errors
-
-    Args:
-        mocker: pytest-mock fixture
-
-    Returns:
-        Mocked subprocess.run function
-    """
-    mock_result = mocker.Mock()
-    mock_result.returncode = 1
-    mock_result.stdout = b""
-    mock_result.stderr = b"Error: invalid expression"
-
-    return mocker.patch("subprocess.run", return_value=mock_result)
 
 
 # ==============================================================================
@@ -411,36 +301,6 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch: Pytest monkeypatch fixture
     """
     monkeypatch.delenv("MCP_CONFIG_FORMATS", raising=False)
-    parse_enabled_formats.cache_clear()
-
-
-@pytest.fixture
-def json_only_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Set environment to enable only JSON format.
-
-    Tests: Format filtering via environment
-    How: Set MCP_CONFIG_FORMATS to "json" and clear config cache
-    Why: Test format-specific behavior
-
-    Args:
-        monkeypatch: Pytest monkeypatch fixture
-    """
-    monkeypatch.setenv("MCP_CONFIG_FORMATS", "json")
-    parse_enabled_formats.cache_clear()
-
-
-@pytest.fixture
-def multi_format_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Set environment to enable multiple formats.
-
-    Tests: Multiple format configuration
-    How: Set MCP_CONFIG_FORMATS to "json,yaml,toml" and clear config cache
-    Why: Test multi-format scenarios
-
-    Args:
-        monkeypatch: Pytest monkeypatch fixture
-    """
-    monkeypatch.setenv("MCP_CONFIG_FORMATS", "json,yaml,toml")
     parse_enabled_formats.cache_clear()
 
 

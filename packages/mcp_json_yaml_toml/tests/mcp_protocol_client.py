@@ -33,7 +33,7 @@ import queue
 import subprocess
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any
 
 # Seconds to wait for a JSON-RPC response before raising an error.
 _RESPONSE_TIMEOUT: float = 30.0
@@ -322,35 +322,3 @@ class MCPClient:
             self._stdout_thread = None
 
         self._initialized = False
-
-    def __enter__(self) -> Self:
-        """Context manager entry - starts the client."""
-        self.start()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: Any,
-    ) -> None:
-        """Context manager exit - stops the client."""
-        self.stop()
-
-
-def call_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Convenience function to call an MCP tool via protocol.
-
-    Creates a temporary MCP client, calls the tool, and returns the result.
-    Use this for simple one-off calls. For multiple calls, use MCPClient
-    context manager directly for efficiency.
-
-    Args:
-        tool_name: Name of the tool to call
-        arguments: Tool arguments
-
-    Returns:
-        Tool result as dictionary
-    """
-    with MCPClient() as client:
-        return client.call_tool(tool_name, arguments)

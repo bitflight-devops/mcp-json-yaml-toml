@@ -29,18 +29,6 @@ class TestValidationResult:
         assert result.error is None
         assert result.is_partial is False
 
-    def test_validation_result_when_invalid_then_has_error(self) -> None:
-        result = ValidationResult(valid=False, error="Invalid input")
-        assert result.valid is False
-        assert result.error == "Invalid input"
-
-    def test_validation_result_when_partial_then_has_remaining(self) -> None:
-        result = ValidationResult(
-            valid=False, is_partial=True, remaining_pattern="[a-z]+"
-        )
-        assert result.is_partial is True
-        assert result.remaining_pattern == "[a-z]+"
-
     def test_validation_result_when_minimal_then_dict_minimal(self) -> None:
         result = ValidationResult(valid=True)
         d = result.to_dict()
@@ -93,17 +81,6 @@ class TestYQPathConstraint:
         assert result.valid is False
         assert result.is_partial is True
 
-    def test_yq_path_when_get_definition_then_returns_expected(self) -> None:
-        """
-        Verify that YQPathConstraint.get_definition() returns a definition dict containing the expected keys.
-
-        Asserts that the definition's "name" is "YQ_PATH" and that the keys "pattern" and "examples" are present.
-        """
-        defn = YQPathConstraint.get_definition()
-        assert defn["name"] == "YQ_PATH"
-        assert "pattern" in defn
-        assert "examples" in defn
-
 
 class TestYQExpressionConstraint:
     """Tests for YQ_EXPRESSION constraint."""
@@ -153,13 +130,6 @@ class TestConfigFormatConstraint:
         result = ConfigFormatConstraint.validate("")
         assert result.valid is False
         assert result.is_partial is True
-
-    def test_config_format_when_get_definition_then_has_allowed_values(self) -> None:
-        defn = ConfigFormatConstraint.get_definition()
-        assert "allowed_values" in defn
-        allowed = defn["allowed_values"]
-        assert isinstance(allowed, list)
-        assert "json" in allowed
 
 
 class TestIntConstraint:

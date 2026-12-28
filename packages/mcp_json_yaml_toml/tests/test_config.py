@@ -91,16 +91,13 @@ class TestParseEnabledFormats:
         Why: Ensure user-friendly configuration parsing
         """
         # Arrange - set mixed case formats
-        monkeypatch.setenv("MCP_CONFIG_FORMATS", "JSON,Yaml,TOML")
+        monkeypatch.setenv("MCP_CONFIG_FORMATS", "JSON,Toml")
 
         # Act - parse enabled formats
         result = parse_enabled_formats()
 
         # Assert - returns normalized formats
-        assert len(result) == 3
-        assert FormatType.JSON in result
-        assert FormatType.YAML in result
-        assert FormatType.TOML in result
+        assert result == (FormatType.JSON, FormatType.TOML)
 
     def test_parse_enabled_formats_when_whitespace_around_values_then_returns_trimmed_formats(
         self, monkeypatch: pytest.MonkeyPatch
@@ -112,16 +109,13 @@ class TestParseEnabledFormats:
         Why: Ensure robust parsing of user input
         """
         # Arrange - set formats with whitespace
-        monkeypatch.setenv("MCP_CONFIG_FORMATS", " json , yaml , toml ")
+        monkeypatch.setenv("MCP_CONFIG_FORMATS", " json , toml ")
 
         # Act - parse enabled formats
         result = parse_enabled_formats()
 
         # Assert - returns trimmed formats
-        assert len(result) == 3
-        assert FormatType.JSON in result
-        assert FormatType.YAML in result
-        assert FormatType.TOML in result
+        assert result == (FormatType.JSON, FormatType.TOML)
 
     def test_parse_enabled_formats_when_invalid_values_then_returns_defaults(
         self, monkeypatch: pytest.MonkeyPatch
@@ -182,22 +176,6 @@ class TestParseEnabledFormats:
 
 class TestIsFormatEnabled:
     """Test is_format_enabled function."""
-
-    def test_is_format_enabled_when_json_then_returns_true(
-        self, clean_environment: None
-    ) -> None:
-        """Test is_format_enabled returns True for default formats.
-
-        Tests: Default format checking
-        How: Check if JSON is enabled with default config
-        Why: Verify default formats are enabled
-        """
-        # Arrange - clean environment
-        # Act - check if json enabled
-        result = is_format_enabled("json")
-
-        # Assert - json is enabled by default
-        assert result is True
 
     def test_is_format_enabled_when_yaml_then_returns_true(
         self, clean_environment: None
@@ -359,18 +337,6 @@ class TestValidateFormat:
         assert validate_format("Json") == FormatType.JSON
         assert validate_format("YAML") == FormatType.YAML
         assert validate_format("Yaml") == FormatType.YAML
-
-    def test_validate_format_when_invalid_then_raises_valueerror(self) -> None:
-        """Test validate_format raises ValueError for invalid format.
-
-        Tests: Invalid format rejection
-        How: Call validate_format with invalid string
-        Why: Ensure validation catches bad input
-        """
-        # Arrange - invalid format
-        # Act & Assert - raises ValueError
-        with pytest.raises(ValueError, match="Invalid format 'invalid'"):
-            validate_format("invalid")
 
     def test_validate_format_when_invalid_then_error_includes_valid_formats(
         self,

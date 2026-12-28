@@ -88,24 +88,3 @@ job1:
         # Should still have anchors
         assert "&" in modified_content
         assert "*" in modified_content
-
-    @pytest.mark.integration
-    def test_set_operation_no_optimization_for_json(self, tmp_path: Path) -> None:
-        """Test that JSON files are not optimized."""
-        # Create a JSON file
-        test_file = tmp_path / "config.json"
-        test_file.write_text('{"job1": {"image": "node:22"}}')
-
-        # Modify it
-        result = data_fn(
-            file_path=str(test_file),
-            operation="set",
-            key_path="job2",
-            value='{"image": "node:22"}',
-        )
-
-        # Should succeed
-        assert result["success"] is True
-
-        # Should NOT have optimized (JSON doesn't support anchors)
-        assert result.get("optimized") is not True

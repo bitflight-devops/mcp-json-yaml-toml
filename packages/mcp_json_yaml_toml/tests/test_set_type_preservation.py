@@ -472,9 +472,6 @@ class TestNumericTypePreservation:
         Tests: Whole number float type preservation through MCP protocol
         How: Set float 5.0 via protocol, verify it remains float (not integer 5)
         Why: Explicit floats like 3.0 should remain floats through the protocol
-
-        Note: JSON/YAML may not distinguish 3 from 3.0 during serialization,
-        but when explicitly set as 3.0, behavior should be consistent.
         """
         # Arrange - select appropriate fixture
         config_map = {
@@ -487,10 +484,9 @@ class TestNumericTypePreservation:
         # Act - set a whole number as float via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "float_whole", "5.0")
 
-        # Assert - value is numeric (JSON doesn't distinguish int/float for whole numbers)
         actual_value = read_file_and_parse_value(file_path, "float_whole")
-        assert isinstance(actual_value, (int, float)), (
-            f"Expected numeric, got {type(actual_value).__name__}: {actual_value!r}"
+        assert isinstance(actual_value, float), (
+            f"Expected float, got {type(actual_value).__name__}: {actual_value!r}"
         )
         assert actual_value == pytest.approx(5.0)
 

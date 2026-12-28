@@ -20,33 +20,6 @@ class TestTOMLWriteOperations:
     """Test TOML SET and DELETE operations using tomli/tomli_w."""
 
     @pytest.mark.integration
-    def test_toml_set_operation(self, tmp_path: Path) -> None:
-        """Test that SET operation works for TOML files."""
-        # Create a TOML file
-        test_file = tmp_path / "config.toml"
-        test_file.write_text("""[database]
-host = "localhost"
-port = 5432
-""")
-
-        # Add a new key
-        result = data_fn(
-            file_path=str(test_file),
-            operation="set",
-            key_path="database.username",
-            value='"admin"',
-        )
-
-        # Should succeed
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-
-        # Read the file and verify
-        modified_content = test_file.read_text()
-        assert "username" in modified_content
-        assert "admin" in modified_content
-
-    @pytest.mark.integration
     def test_toml_set_nested_table(self, tmp_path: Path) -> None:
         """Test setting a nested table in TOML."""
         test_file = tmp_path / "config.toml"

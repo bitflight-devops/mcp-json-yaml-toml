@@ -71,34 +71,25 @@ class TestFindDuplicates:
     def test_find_duplicates_when_single_occurrence_then_ignores(self) -> None:
         """Test that single occurrences are not flagged."""
         data = {
-            "job1": {"image": "node:22", "cache": {"paths": ["node_modules/"]}},
-            "job2": {"image": "python:3.11", "cache": {"paths": ["dist/"]}},
+            "job1": {"image": "node:22", "cache": ["node_modules/"], "retry": 1},
+            "job2": {"image": "python:3.11", "cache": ["dist/"], "retry": 2},
         }
 
         duplicates = find_duplicates(data)
 
-        # Should not find duplicates (each structure is unique)
         assert len(duplicates) == 0
 
     def test_find_duplicates_when_list_structures_then_detects(self) -> None:
         """Test finding duplicate list structures."""
         data = {
-            "workflow1": {
-                "steps": ["checkout", "npm install", "npm test"],
-                "timeout": "10m",
-                "retry": 3,
-            },
-            "workflow2": {
-                "steps": ["checkout", "npm install", "npm test"],
-                "timeout": "10m",
-                "retry": 3,
-            },
+            "workflow1": {"steps": ["checkout", "npm install", "npm test"]},
+            "workflow2": {"steps": ["checkout", "npm install", "npm test"]},
         }
 
         duplicates = find_duplicates(data)
 
-        # Should find duplicate steps list
-        assert len(duplicates) >= 1
+        paths = [[path for path, _ in group] for group in duplicates.values()]
+        assert paths == [["workflow1.steps", "workflow2.steps"]]
 
 
 class TestAssignAnchors:

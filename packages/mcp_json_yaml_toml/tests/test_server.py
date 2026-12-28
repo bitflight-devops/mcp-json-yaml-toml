@@ -399,31 +399,6 @@ class TestData:
         assert modified_data["database"]["port"] == 3306
 
     @pytest.mark.integration
-    def test_data_set_when_in_place_then_modifies_file(
-        self, sample_json_config: Path, tmp_path: Path
-    ) -> None:
-        """Test data set modifies file in place.
-
-        Tests: In-place file modification
-        How: Create temp copy and set with in_place=True
-        Why: Verify in-place modification works
-        """
-        # Arrange - create temp copy
-        temp_config = tmp_path / "temp_config.json"
-        temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
-
-        # Act - set value in place
-        result = data_fn(
-            str(temp_config), operation="set", key_path="name", value='"modified"'
-        )
-
-        # Assert - file modified
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-        modified_data = json.loads(temp_config.read_text())
-        assert modified_data["name"] == "modified"
-
-    @pytest.mark.integration
     def test_data_set_when_multi_document_yaml_then_updates_target_document(
         self, sample_multi_document_yaml_config: Path
     ) -> None:
@@ -501,29 +476,6 @@ class TestData:
         modified_data = json.loads(temp_config.read_text())
         assert "version" not in modified_data
         assert "name" in modified_data  # Other keys preserved
-
-    @pytest.mark.integration
-    def test_data_delete_when_in_place_then_modifies_file(
-        self, sample_json_config: Path, tmp_path: Path
-    ) -> None:
-        """Test data delete modifies file in place.
-
-        Tests: In-place deletion
-        How: Create temp copy and delete with in_place=True
-        Why: Verify in-place deletion works
-        """
-        # Arrange - create temp copy
-        temp_config = tmp_path / "temp_config.json"
-        temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
-
-        # Act - delete in place
-        result = data_fn(str(temp_config), operation="delete", key_path="version")
-
-        # Assert - file modified
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-        modified_data = json.loads(temp_config.read_text())
-        assert "version" not in modified_data
 
     # --- TOML Nested Structure Output Tests ---
     # Note: yq v4.52.2+ supports nested TOML output (earlier versions had scalar-only limitation)
@@ -846,11 +798,10 @@ class TestDataSchema:
         """
         # Arrange - directory
         # Act - add dir
-        result = data_schema_fn(action="add_dir", path=str(tmp_path))
+        data_schema_fn(action="add_dir", path=str(tmp_path))
 
-        # Assert - added
-        assert result["success"] is True
-        assert result["directory"] == str(tmp_path)
+        config = data_schema_fn(action="list")["config"]
+        assert str(tmp_path.resolve()) in config.custom_cache_dirs
 
     @pytest.mark.integration
     def test_data_schema_when_add_catalog_then_registers(self) -> None:
@@ -862,29 +813,11 @@ class TestDataSchema:
         """
         # Arrange
         # Act - add catalog
-        result = data_schema_fn(
-            action="add_catalog", name="test", uri="http://example.com/catalog.json"
-        )
+        uri = "http://example.com/catalog.json"
+        data_schema_fn(action="add_catalog", name="test", uri=uri)
 
-        # Assert - added
-        assert result["success"] is True
-        assert result["name"] == "test"
-
-    @pytest.mark.integration
-    def test_data_schema_when_list_then_returns_config(self) -> None:
-        """Test data_schema list shows config.
-
-        Tests: List configuration
-        How: List schemas
-        Why: Verify list operation
-        """
-        # Arrange
-        # Act - list
-        result = data_schema_fn(action="list")
-
-        # Assert - returns config
-        assert result["success"] is True
-        assert "config" in result
+        config = data_schema_fn(action="list")["config"]
+        assert config.custom_catalogs["test"] == uri
 
 
 class TestDataConvert:
@@ -1039,28 +972,6 @@ class TestDataMerge:
         assert merged_data["database"]["host"] == "localhost"  # Preserved
         assert merged_data["database"]["port"] == 3306  # Overridden
         assert merged_data["database"]["user"] == "admin"  # Added
-
-    @pytest.mark.integration
-    def test_data_merge_when_different_formats_then_merges(
-        self, sample_json_config: Path, sample_yaml_config: Path
-    ) -> None:
-        """Test data_merge merges different formats.
-
-        Tests: Cross-format merging
-        How: Merge JSON and YAML files
-        Why: Verify format-agnostic merging
-        """
-        # Arrange - JSON and YAML configs
-        # Act - merge different formats
-        result = data_merge_fn(
-            str(sample_json_config), str(sample_yaml_config), output_format="json"
-        )
-
-        # Assert - merged successfully
-        assert result["success"] is True
-        merged_data = json.loads(result["result"])
-        assert "name" in merged_data
-        assert "database" in merged_data
 
     @pytest.mark.integration
     def test_data_merge_when_output_file_then_writes(self, tmp_path: Path) -> None:
@@ -1263,11 +1174,10 @@ class TestConstraintTools:
         How: Check that constraints have descriptions
         Why: Verify constraints are self-documenting
         """
-        result = constraint_list_fn()
+        constraints = constraint_list_fn()["constraints"]
 
-        for constraint in result["constraints"]:
-            assert "name" in constraint
-            assert "description" in constraint
+        assert constraints
+        assert all(constraint["description"] for constraint in constraints)
 
 
 class TestConstraintResources:
@@ -1328,16 +1238,6 @@ class TestConstraintResources:
         assert "yaml" in allowed
         assert "toml" in allowed
 
-    def test_constraint_registry_when_unknown_then_returns_none(self) -> None:
-        """Test unknown constraint returns None.
-
-        Tests: Unknown constraint handling in resource
-        How: Request non-existent constraint via registry
-        Why: Verify proper handling for unknown constraints
-        """
-        result = ConstraintRegistry.get("NONEXISTENT")
-        assert result is None
-
 
 class TestEdgeCases:
     """Edge case tests for MCP tool error handling."""
@@ -1388,27 +1288,15 @@ class TestEdgeCases:
         with pytest.raises(ToolError, match="Query failed"):
             data_query_fn(str(binary_file), ".")
 
-    def test_data_query_when_json_with_bom_then_handles_gracefully(
+    def test_data_query_when_json_with_bom_then_raises_tool_error(
         self, tmp_path: Path
     ) -> None:
-        """Test data_query handles UTF-8 BOM gracefully.
-
-        Tests: BOM marker handling
-        How: Create JSON file with UTF-8 BOM prefix
-        Why: Verify server handles BOM without crashing
-        """
-        # Arrange - create JSON file with BOM
+        """A JSON file with a UTF-8 BOM gives a clear error, not a crash."""
         bom_file = tmp_path / "bom.json"
         bom_file.write_bytes(b"\xef\xbb\xbf" + b'{"key": "value"}')
 
-        # Act - either success or clear error is acceptable
-        try:
-            result = data_query_fn(str(bom_file), ".")
-            # Assert - if successful, result should have data
-            assert "result" in result
-        except ToolError:
-            # ToolError is acceptable -- BOM may cause parse failure
-            pass
+        with pytest.raises(ToolError, match="Query failed"):
+            data_query_fn(str(bom_file), ".")
 
     def test_data_query_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
         """Test data_query handles empty files without crashing.
@@ -1491,25 +1379,3 @@ class TestDataMeta:
         assert isinstance(result1, ServerInfoResponse)
         assert isinstance(result2, ServerInfoResponse)
         assert result2.uptime_seconds > result1.uptime_seconds
-
-    @pytest.mark.integration
-    def test_data_when_data_type_unchanged_then_still_works(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test existing data_type='data' operations are unaffected.
-
-        Tests: Regression -- existing behavior preserved
-        How: Call data with data_type='data' and return_type='keys'
-        Why: Verify adding 'meta' didn't break existing code paths
-        """
-        # Arrange - sample JSON config
-        # Act - use existing data_type='data' path
-        result = data_fn(
-            str(sample_json_config),
-            operation="get",
-            data_type="data",
-            return_type="keys",
-        )
-
-        # Assert - existing behavior works
-        assert result["success"] is True
