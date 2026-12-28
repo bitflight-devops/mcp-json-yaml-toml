@@ -338,6 +338,33 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    ("pattern", "file", "applies"),
+    [
+        ("appsettings.*.json", "app/appsettings.dev.json", True),
+        ("appsettings.*.json", "app/old.appsettings.dev.json", False),
+        ("evcc*.yaml", "evcc/app.yaml", False),
+        (".config/tool-*.yaml", "app/.config/tool-a.yaml", True),
+        (".config/tool-*.yaml", "app/tool-a.yaml", False),
+        ("*.tool.yaml", "app/a.tool.yaml", True),
+        ("**/tool/*.yaml", "app/tool/a.yaml", True),
+    ],
+)
+def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
+    tmp_path: Path, pattern: str, file: str, applies: bool
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog(
+        "acme", str(write_catalog(tmp_path, name="acme", file_match=pattern))
+    )
+
+    info = manager.get_schema_info_for_file(tmp_path / file)
+
+    assert (info is not None) is applies
+
+
+@pytest.mark.integration
 def test_custom_catalog_when_given_as_url_then_is_downloaded_once(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
