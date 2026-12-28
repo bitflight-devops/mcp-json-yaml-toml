@@ -50,7 +50,13 @@ def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
     with ThreadPoolExecutor() as pool:
         assert list(pool.map(query, servers)) == ["80", "80"]
 
-    installed = [file.name for file in (home / ".local" / "bin").iterdir()]
+    # Windows cannot delete the lock file while the other server has it open
+    ignored = ".lock" if os.name == "nt" else None
+    installed = [
+        file.name
+        for file in (home / ".local" / "bin").iterdir()
+        if file.suffix != ignored
+    ]
     extension = r"\.exe" if os.name == "nt" else ""
     assert len(installed) == 1
     assert re.fullmatch(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import multiprocessing
 import os
 import platform
 import threading
@@ -233,6 +234,39 @@ class TestDownload:
 
         assert len(binaries) == 1
         assert github.requested.count(f"{VERSION}/{LINUX_ASSET}") == 1
+
+    @pytest.mark.skipif(
+        "fork" not in multiprocessing.get_all_start_methods(),
+        reason="The fake GitHub reaches another process only through fork",
+    )
+    def test_download_when_servers_start_together_then_only_one_downloads(
+        self, github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        request_log = tmp_path / "requests"
+        context = multiprocessing.get_context("fork")
+        everyone_ready = context.Barrier(4)
+
+        def respond_slowly(request: httpx.Request) -> httpx.Response:
+            with request_log.open("a", encoding="utf-8") as log:
+                log.write(f"{request.url}\n")
+            time.sleep(0.2)
+            return FakeGitHub.respond(github, request)
+
+        def start_server() -> None:
+            everyone_ready.wait()
+            get_yq_binary_path()
+
+        monkeypatch.setattr(github, "respond", respond_slowly)
+        servers = [context.Process(target=start_server) for _ in range(4)]
+        for server in servers:
+            server.start()
+        for server in servers:
+            server.join(timeout=30)
+
+        assert [server.exitcode for server in servers] == [0] * 4
+        requests = request_log.read_text(encoding="utf-8").split()
+        assert requests.count(f"{RELEASES}{VERSION}/{LINUX_ASSET}") == 1
 
     @pytest.mark.parametrize(
         "home_name",

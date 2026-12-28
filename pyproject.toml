@@ -37,6 +37,7 @@ dependencies = [
     "jsonschema>=4.26.0",
     "loguru>=0.7.3",
     "orjson>=3.11.7",
+    "portalocker>=3.2.0",
     "tomlkit>=0.14.0",
 ]
 
