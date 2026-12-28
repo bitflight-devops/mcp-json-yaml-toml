@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
@@ -105,7 +106,7 @@ def test_schema_cache_when_urls_share_filename_then_keeps_them_apart(
 
     mocker.patch("httpx.get", side_effect=respond)
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     titles = []
@@ -140,7 +141,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
@@ -169,7 +170,7 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
     schema_path = SchemaManager(tmp_path / "cache").get_schema_path_for_file(config)
@@ -188,7 +189,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     module = "mcp_json_yaml_toml.schemas.ide_cache"
     mocker.patch(f"{module}._expand_ide_patterns", return_value=[extensions])
     mocker.patch(
-        f"{module}._get_ide_schema_index_path", return_value=tmp_path / "index.json"
+        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
     )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").get_ide_provider()
@@ -220,7 +221,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
 def schemas_unavailable(mocker: MockerFixture) -> None:
     mocker.patch("httpx.get", side_effect=httpx.ConnectError("offline"))
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
 
@@ -280,7 +281,7 @@ def test_edit_when_schema_server_answers_without_json_then_edits(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
     with_schema = tmp_path / "app.json"
     with_schema.write_text('{"$schema": "https://portal.example/a.json", "port": 1}')
@@ -293,3 +294,339 @@ def test_edit_when_schema_server_answers_without_json_then_edits(
     assert "Not validated" in result["message"]
     assert json.loads(with_schema.read_text())["port"] == 2
     assert json.loads(plain.read_text()) == {"port": 2}
+
+
+def write_catalog(directory: Path, *, name: str, file_match: str) -> Path:
+    """Write a catalog with one schema, which requires a ``port``."""
+    schema = directory / f"{name}.schema.json"
+    schema.write_text('{"required": ["port"]}', encoding="utf-8")
+    catalog = directory / f"{name}.catalog.json"
+    catalog.write_text(
+        json.dumps({
+            "version": 1,
+            "schemas": [
+                {
+                    "name": name,
+                    "description": "",
+                    "url": f"file://{schema}",
+                    "fileMatch": [file_match],
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    return catalog
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_custom_catalog_when_file_matches_then_its_schema_applies(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "acme.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    assert manager.get_schema_for_file(config) is None
+
+    manager.add_custom_catalog(
+        "acme", str(write_catalog(tmp_path, name="acme", file_match="acme.yaml"))
+    )
+
+    assert manager.get_schema_for_file(config) == {"required": ["port"]}
+    restarted = SchemaManager(cache_dir=tmp_path / "cache")
+    assert restarted.get_schema_for_file(config) == {"required": ["port"]}
+
+
+@pytest.mark.integration
+def test_custom_catalog_when_given_as_url_then_is_downloaded_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    requested: list[str] = []
+
+    def respond(url: str, **_: object) -> httpx.Response:
+        requested.append(url)
+        if url != "https://acme.example/catalog.json":
+            raise httpx.ConnectError("offline")
+        return httpx.Response(
+            200, content=catalog.read_bytes(), request=httpx.Request("GET", url)
+        )
+
+    mocker.patch("httpx.get", side_effect=respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("acme", "https://acme.example/catalog.json")
+
+    for _ in range(2):
+        info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+        assert info is not None
+        assert info.name == "acme"
+    assert requested == ["https://acme.example/catalog.json"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_custom_catalog_when_unreadable_then_other_catalogs_still_apply(
+    tmp_path: Path,
+) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("broken", str(broken))
+    manager.add_custom_catalog("missing", str(tmp_path / "missing.json"))
+    manager.add_custom_catalog(
+        "acme", str(write_catalog(tmp_path, name="acme", file_match="acme.yaml"))
+    )
+
+    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+
+    assert info is not None
+    assert info.name == "acme"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_associate_when_schema_is_in_custom_catalog_then_finds_it_by_name(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    catalog = write_catalog(tmp_path, name="acme", file_match="other.yaml")
+    config = tmp_path / "app.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+
+    data_schema("add_catalog", name="mine", uri=str(catalog))
+    data_schema("associate", file_path=str(config), schema_name="acme")
+
+    assert data_schema("validate", file_path=str(config))["overall_valid"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    "uri", ["missing.json", "https://unavailable.example/catalog.json"]
+)
+def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
+    tmp_path: Path, mocker: MockerFixture, uri: str
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+
+    response = data_schema("add_catalog", name="mine", uri=uri)
+
+    assert "could not be loaded" in response["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_custom_catalog_when_path_is_relative_then_works_from_another_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    monkeypatch.chdir(tmp_path)
+    manager.add_custom_catalog("acme", catalog.name)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+
+    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+
+    assert info is not None
+    assert info.name == "acme"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize("folder", ["my schemas", "100%25 mine"])
+def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
+    tmp_path: Path, folder: str
+) -> None:
+    directory = tmp_path / folder
+    directory.mkdir()
+    schema = directory / "rules.json"
+    schema.write_text('{"required": ["port"]}', encoding="utf-8")
+    catalog = directory / "catalog.json"
+    entry = {"name": "acme", "url": schema.as_uri(), "fileMatch": ["acme.yaml"]}
+    catalog.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    config = tmp_path / "acme.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    manager.add_custom_catalog("acme", catalog.as_uri())
+
+    assert manager.get_schema_for_file(config) == {"required": ["port"]}
+    assert manager.get_schema_path_for_file(config) == schema
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://[acme.example/catalog.json",
+        "http://[your-host]/catalog.json",
+        f"file:///{'a' * 300}.json",
+    ],
+)
+def test_custom_catalog_when_uri_is_bad_then_other_files_still_work(
+    tmp_path: Path, mocker: MockerFixture, uri: str
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+
+    response = data_schema("add_catalog", name="mine", uri=uri)
+    data(str(config), "set", key_path="host", value="b", value_type="string")
+
+    assert "could not be loaded" in response["message"]
+    assert config.read_text(encoding="utf-8") == "host: b\n"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_associated_schema_when_url_is_bad_then_the_file_can_still_be_edited(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+    manager.add_file_association(config, "https://[acme.example/schema.json")
+
+    response = data(str(config), "set", key_path="host", value="b", value_type="string")
+
+    assert response["success"] is True
+    assert config.read_text(encoding="utf-8") == "host: b\n"
+
+
+@pytest.mark.integration
+def test_associated_schema_when_file_cannot_be_opened_then_the_edit_is_refused(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("host: a\n", encoding="utf-8")
+    manager.add_file_association(config, f"file:///{'a' * 300}.json")
+
+    with pytest.raises(ToolError, match="Failed to load schema"):
+        data(str(config), "set", key_path="host", value="b", value_type="string")
+
+    assert config.read_text(encoding="utf-8") == "host: a\n"
+
+
+@pytest.mark.integration
+def test_add_catalog_when_the_server_was_corrected_then_loads_the_new_copy(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    bodies = [b'{"unknown": 1}', catalog.read_bytes()]
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, content=bodies.pop(0), request=httpx.Request("GET", url)
+        ),
+    )
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    uri = "https://acme.example/catalog.json"
+
+    first = data_schema("add_catalog", name="mine", uri=uri)
+    second = data_schema("add_catalog", name="mine", uri=uri)
+
+    assert "could not be loaded" in first["message"]
+    assert second["message"] == "Custom catalog added"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("body", [None, b'{"unknown": 1}'])
+def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_at_once(
+    tmp_path: Path, mocker: MockerFixture, body: bytes | None
+) -> None:
+    requested: list[str] = []
+
+    def respond(url: str, **_: object) -> httpx.Response:
+        requested.append(url)
+        if body is None:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(200, content=body, request=httpx.Request("GET", url))
+
+    mocker.patch("httpx.get", side_effect=respond)
+    uri = "https://acme.example/catalog.json"
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("mine", uri)
+
+    for _ in range(3):
+        manager.get_schema_info_for_file(tmp_path / "app.yaml")
+    assert requested.count(uri) == 1
+
+    manager.add_custom_catalog("mine", uri)
+    manager.get_schema_info_for_file(tmp_path / "app.yaml")
+    assert requested.count(uri) == 2
+
+
+@pytest.mark.integration
+def test_catalog_when_it_holds_a_huge_integer_then_still_applies(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    content = json.loads(catalog.read_text(encoding="utf-8"))
+    content["version"] = 2**70
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, json=content, request=httpx.Request("GET", url)
+        ),
+    )
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("mine", "https://acme.example/catalog.json")
+
+    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+
+    assert info is not None
+    assert info.name == "acme"
+
+
+@pytest.mark.integration
+def test_edit_when_file_is_deeper_than_a_value_may_be_then_applies_its_schema(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "app.schema.json"
+    schema.write_text('{"properties": {"port": {"type": "integer"}}}', "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(
+        f'{{"$schema": "{schema.as_uri()}", "port": 1, "v": {"[" * 400 + "]" * 400}}}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ToolError, match=r"\$\.port"):
+        data(str(config), "set", key_path="port", value='"text"')
+
+    data(str(config), "set", key_path="port", value="2")
+    assert '"port": 2' in config.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cache_is_writable", [True, False])
+def test_edit_when_downloaded_schema_is_not_json_then_says_it_was_not_validated(
+    tmp_path: Path, mocker: MockerFixture, *, cache_is_writable: bool
+) -> None:
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, content=b'{"maximum": NaN}', request=httpx.Request("GET", url)
+        ),
+    )
+    cache = tmp_path / "cache"
+    if not cache_is_writable:
+        cache.touch()
+    mocker.patch(
+        "mcp_json_yaml_toml.tools.data.schema_manager", SchemaManager(cache_dir=cache)
+    )
+    config = tmp_path / "app.json"
+    config.write_text('{"$schema": "https://a.example/s.json", "a": 1}', "utf-8")
+
+    result = data(str(config), "set", key_path="a", value="4")
+
+    assert "Not validated" in result["message"]

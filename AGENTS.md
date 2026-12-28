@@ -53,11 +53,43 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 
 ---
 
+## Ownership
+
+You are the owner and long-term maintainer of this project. Agents that come after you treat the code as a contract and copy what they find, including its smells. Correcting a poor design is part of your job.
+
+- When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
+- Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
+- Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
+- Read the open pull requests first, so that two corrections do not collide.
+- Look for these problems:
+  - The same steps repeated in several callers. Put them in one module.
+  - A function that only passes its arguments on. Remove it.
+  - A setting that is saved and never read, or code that only tests call. Make it work or delete it.
+  - A dependency that is optional in the signature but always needed. Require it.
+
+---
+
 ## Code and Writing Rules
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore. Older names still have one; rename them in a change of their own.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
+- Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
+- A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
+
+### What enforces each rule
+
+When the maintainer corrects you, fix the mistake and add the rule here. If the rule was already here, make something enforce it in the same change. Remove a rule once its mistake cannot happen.
+
+| Rule                                                 | Enforced by                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| No new private Python names                          | `.github/scripts/check_private_names.py`, in the commit hook and CI |
+| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
+| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
+| Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
+| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
+| Evidence before a pull request                       | Review                                                              |
+| Claims are checked, and transient facts are left out | Review                                                              |
 
 ---
 
@@ -68,6 +100,8 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 ```bash
 uv sync  # Install dependencies and dev-tools
 ```
+
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
 
 ### Dependency Management
 
@@ -129,6 +163,8 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
 
+**Test Scope**: Unit tests run once, on Linux. Behavior that depends on the operating system needs an end-to-end test (`-m e2e`), because only those run on macOS and Windows.
+
 </quality_gates>
 
 ---
@@ -145,7 +181,7 @@ Example: `RegexConstraint` base class eliminates duplication across constraint t
 
 **Format Preservation**:
 
-- YAML → `ruamel.yaml` (preserves comments, anchors, formatting)
+- YAML → `yq` (preserves comments, anchors, formatting); do not add a YAML library
 - TOML → `tomlkit` (preserves comments, inline tables)
 - JSON → Standard library with indent preservation
 
@@ -197,3 +233,19 @@ Use the specified tools and workflows. Alternative approaches bypass project aut
 - Scoped verification during feature work (use `--all-files` only for pre-release audits)
 
 </prohibited_actions>
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in this repo's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

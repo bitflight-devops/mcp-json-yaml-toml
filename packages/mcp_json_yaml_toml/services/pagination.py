@@ -1,7 +1,6 @@
 """Pagination logic for cursor-based result chunking and structure summarization.
 
 Extracted from server.py to reduce complexity and create a focused, testable module.
-This module is fully self-contained with no project-internal dependencies.
 """
 
 from __future__ import annotations
@@ -9,8 +8,9 @@ from __future__ import annotations
 import base64
 from typing import Any
 
-import orjson
 from fastmcp.exceptions import ToolError
+
+from mcp_json_yaml_toml.json_utils import dump_json, load_json
 
 __all__ = [
     "ADVISORY_PAGE_THRESHOLD",
@@ -37,7 +37,7 @@ def _encode_cursor(offset: int) -> str:
     Args:
         offset: Character offset into result string
     """
-    cursor_data = orjson.dumps({"offset": offset})
+    cursor_data = dump_json({"offset": offset}).encode()
     return base64.b64encode(cursor_data).decode()
 
 
@@ -48,15 +48,15 @@ def _decode_cursor(cursor: str) -> int:
         ToolError: If cursor is invalid or malformed
     """
     try:
-        cursor_data = base64.b64decode(cursor.encode())
-        data = orjson.loads(cursor_data)
-        offset = data.get("offset")
-        if not isinstance(offset, int) or offset < 0:
-            raise ToolError("Invalid cursor: offset must be non-negative integer")
-    except (ValueError, orjson.JSONDecodeError) as e:
-        raise ToolError(f"Invalid cursor format: {e}") from e
-    else:
-        return offset
+        offset = load_json(base64.b64decode(cursor))["offset"]
+    except (ValueError, TypeError, KeyError):
+        offset = None
+    if type(offset) is not int or offset < 0:
+        raise ToolError(
+            "Invalid cursor. Pass the nextCursor of the previous response unchanged, "
+            "or leave out cursor to get the first page."
+        )
+    return offset
 
 
 def _paginate_result(

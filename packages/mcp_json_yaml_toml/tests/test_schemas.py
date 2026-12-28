@@ -6,16 +6,19 @@ import json
 import os
 import time
 from pathlib import Path
+from unittest.mock import patch
 
+import httpx
 import pytest
 
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
+from mcp_json_yaml_toml.schemas.models import SchemaConfig
 from mcp_json_yaml_toml.schemas.scanning import (
     _expand_ide_patterns,
-    _get_ide_schema_locations,
     _load_default_ide_patterns,
+    get_ide_schema_locations,
 )
 
 
@@ -82,8 +85,6 @@ class TestExpandIdePatterns:
 
 
 class TestGetIdeSchemaLocations:
-    """Tests for _get_ide_schema_locations function."""
-
     def test_get_ide_schema_locations_when_env_var_set_then_includes_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -97,7 +98,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert schema_dir in locations
 
@@ -116,7 +117,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert dir1 in locations
         assert dir2 in locations
@@ -132,7 +133,7 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert nonexistent not in locations
 
@@ -156,9 +157,26 @@ class TestGetIdeSchemaLocations:
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
         )
 
-        locations = _get_ide_schema_locations()
+        locations = get_ide_schema_locations()
 
         assert custom_dir in locations
+
+
+class TestDefaultCacheLocation:
+    def test_schema_manager_when_default_cache_then_saves_where_earlier_releases_did(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+        manager = SchemaManager()
+        manager.add_custom_dir(tmp_path)
+        manager.get_ide_provider().get_index()
+
+        saved = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
+        assert {path.name for path in saved.iterdir()} == {
+            "ide_schema_index.json",
+            "schema_config.json",
+        }
 
 
 class TestParseExtensionSchemas:
@@ -323,6 +341,43 @@ class TestLookupIdeSchema:
 
         assert result is None
 
+    @pytest.mark.parametrize(
+        ("folder", "extension_id"),
+        [
+            ("davidanson.vscode-markdownlint-0.60.0", "davidanson.vscode-markdownlint"),
+            ("ms-python.python-2026.1.0", "ms-python.python"),
+            ("ms-python.python-2026.1.0-linux-x64", "ms-python.python"),
+            ("ms-python.python-2026.1.0-win32-arm64", "ms-python.python"),
+            ("redhat.vscode-yaml", "redhat.vscode-yaml"),
+        ],
+    )
+    def test_lookup_schema_when_manifest_has_no_publisher_then_names_folder_extension(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        folder: str,
+        extension_id: str,
+    ) -> None:
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        extension = tmp_path / ".vscode" / "extensions" / folder
+        extension.mkdir(parents=True)
+        (extension / "tool.schema.json").write_text("{}")
+        (extension / "package.json").write_text(
+            json.dumps({
+                "name": "tool",
+                "contributes": {
+                    "jsonValidation": [
+                        {"fileMatch": "tool.json", "url": "./tool.schema.json"}
+                    ]
+                },
+            })
+        )
+
+        found = IDESchemaProvider().lookup_schema("tool.json", tmp_path / "tool.json")
+
+        assert found is not None
+        assert found.name == extension_id
+
 
 class TestIdeSchemaIntegration:
     """Integration tests for IDE schema discovery with SchemaManager."""
@@ -388,3 +443,54 @@ class TestExtractSchemaUrlFromContent:
 
         assert url is None
         assert time.perf_counter() - started < 5
+
+
+def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "schema_config.json"
+    config.write_bytes(b'{"custom_cache_dirs": ["\xff"]}')
+
+    assert SchemaManager(cache_dir=tmp_path).config == SchemaConfig()
+
+
+@pytest.mark.parametrize("reference", ["https://example.com/s.json", "local.json"])
+def test_get_schema_when_schema_and_editor_files_are_not_utf8_then_finds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference: str
+) -> None:
+    not_utf8 = b'{"$id": "https://example.com/s.json", "title": "\xff"}'
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    server_cache = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
+    server_cache.mkdir(parents=True)
+    (server_cache / "schema_config.json").write_bytes(not_utf8)
+    editor_cache = tmp_path / "editor"
+    editor_cache.mkdir()
+    (editor_cache / "0a1b2c").write_bytes(not_utf8)
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(editor_cache))
+    local_schema = tmp_path / "local.json"
+    local_schema.write_bytes(not_utf8)
+    config = tmp_path / "app.json"
+    url = local_schema.as_uri() if reference == "local.json" else reference
+    config.write_text(json.dumps({"$schema": url}), encoding="utf-8")
+
+    with patch.object(httpx, "get", side_effect=httpx.ConnectError("offline")):
+        schema = SchemaManager(cache_dir=tmp_path / "cache").get_schema_for_file(config)
+
+    assert schema is None
+
+
+def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -> None:
+    config = tmp_path / "app.json"
+    config.write_text('{"$schema": "https://example.com/s.json", "v": NaN}', "utf-8")
+
+    served = httpx.Response(
+        200,
+        json={"type": "object"},
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    with patch.object(httpx, "get", return_value=served):
+        schema = SchemaManager(cache_dir=tmp_path).get_schema_for_file(config)
+
+    assert schema is None

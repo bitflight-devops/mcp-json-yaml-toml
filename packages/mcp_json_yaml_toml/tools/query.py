@@ -4,22 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastmcp.exceptions import ToolError
 from fastmcp.tools import tool
 from pydantic import Field
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.config import require_format_enabled, validate_format
-from mcp_json_yaml_toml.formats.base import (
-    _detect_file_format,
-    resolve_file_path,
-    should_fallback_toml_to_json,
-    validate_document_index_for_file,
-    wrap_expression_for_document,
-)
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.services.query_operations import _build_query_response
+from mcp_json_yaml_toml.services.query_operations import query_file
 
 
 @tool(
@@ -64,37 +55,10 @@ def data_query(
     Side effects: None (read-only).
     Failure modes: FileNotFoundError if file missing. ToolError if format disabled or query fails.
     """
-    path = resolve_file_path(file_path)
-
-    input_format: FormatType = _detect_file_format(path)
-    require_format_enabled(input_format)
-    document_index = validate_document_index_for_file(
-        path, input_format, document_index
+    return query_file(
+        resolve_file_path(file_path),
+        expression,
+        output_format=output_format,
+        cursor=cursor,
+        document_index=document_index,
     )
-
-    output_format_value: FormatType = (
-        input_format if output_format is None else validate_format(output_format)
-    )
-    final_expression = wrap_expression_for_document(expression, document_index)
-
-    try:
-        result = execute_yq(
-            final_expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=output_format_value,
-        )
-        return _build_query_response(result, output_format_value, path, cursor)
-
-    except YQExecutionError as e:
-        if should_fallback_toml_to_json(
-            e, output_format_explicit=output_format is not None
-        ):
-            result = execute_yq(
-                final_expression,
-                input_file=path,
-                input_format=input_format,
-                output_format=FormatType.JSON,
-            )
-            return _build_query_response(result, FormatType.JSON, path, cursor)
-        raise ToolError(f"Query failed: {e}") from e

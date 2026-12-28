@@ -45,18 +45,25 @@ The release job uses the built-in `GITHUB_TOKEN`. GitHub starts no workflow for 
 
 ## Quality Gates — `.github/workflows/test.yml`
 
-All jobs run on push to main and pull requests to main.
+Jobs run on push to main and pull requests to main, unless the table names one of them.
 
-| Job                 | What it checks                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------------- |
-| `format`            | `ruff format --check`                                                                           |
-| `lint`              | `ruff check --output-format=github`                                                             |
-| `typecheck`         | `ty check packages/`                                                                            |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                       |
-| `validate-manifest` | `mcpb validate manifest.json`                                                                   |
-| `test`              | On Linux, macOS and Windows: all tests on Python 3.15, then end-to-end tests (`-m e2e`) on 3.11 |
-| `coverage-summary`  | PR comment with coverage % (PR only)                                                            |
-| `release`           | Tag + GitHub release (main push only, after all above pass)                                     |
+| Job                 | What it checks                                                               |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `format`            | `ruff format --check`                                                        |
+| `lint`              | `ruff check`, and no new private Python names                                |
+| `typecheck`         | `ty check packages/`                                                         |
+| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                    |
+| `validate-manifest` | `mcpb validate manifest.json`                                                |
+| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15 |
+| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)       |
+| `coverage-summary`  | PR comment with coverage % (PR only)                                         |
+| `release`           | Tag + GitHub release (main push only, after all above pass)                  |
+
+The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
+
+In both jobs the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
+
+A pull request skips `platform`, and GitHub reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 

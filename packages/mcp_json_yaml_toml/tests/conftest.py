@@ -7,19 +7,22 @@ with comprehensive type hints and proper fixture scoping.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from loguru import logger
 
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import SchemaConfig
+from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from _pytest.logging import LogCaptureFixture
 
@@ -36,6 +39,16 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
         patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
         patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
         patch.setattr(schema_manager, "config", SchemaConfig())
+        yield
+
+
+@pytest.fixture(autouse=True)
+def fakes_must_run(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None]:
+    """Fail a test whose own fakes the code never calls."""
+    name = getattr(request.node, "originalname", request.node.name)
+    with require_fakes_to_run(monkeypatch, name):
         yield
 
 
@@ -355,3 +368,31 @@ def mcp_client_module() -> Generator[MCPClient, None, None]:
     client.start()
     yield client
     client.stop()
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    path = tmp_path / "home"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
+    clients: list[MCPClient] = []
+
+    def start(**env: str) -> MCPClient:
+        client = MCPClient({
+            **os.environ,
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "YQ_BINARY_PATH": str(get_yq_binary_path()),
+            **env,
+        })
+        clients.append(client)
+        client.start()
+        return client
+
+    yield start
+    for client in clients:
+        client.stop()

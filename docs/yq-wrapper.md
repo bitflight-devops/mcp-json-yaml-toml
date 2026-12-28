@@ -6,7 +6,7 @@ The `backends` package provides a Python interface to the yq binary for querying
 
 ## Features
 
-- **Cross-platform support**: Automatic binary selection for Linux (amd64), macOS (amd64, arm64), Windows (amd64)
+- **Cross-platform support**: Automatic binary selection for Linux, macOS, and Windows (amd64, arm64)
 - **Type-safe**: Full type hints checked with ty
 - **Error handling**: Structured exceptions with AI-friendly error messages
 - **Format conversion**: Seamless conversion between JSON, YAML, TOML, XML, CSV, TSV, and properties files
@@ -22,7 +22,7 @@ The yq wrapper includes intelligent binary management:
 - **Auto-download**: Automatically downloads the binary from GitHub CDN on first use
 - **Checksum verification**: All downloads are verified against SHA256 checksums
 - **Storage**: Downloaded binaries are cached at `~/.local/bin/` (with fallback to package directory)
-- **Cross-platform**: Supports Linux (amd64/arm64), macOS (amd64/arm64), and Windows (amd64)
+- **Cross-platform**: Supports Linux, macOS, and Windows (amd64/arm64)
 - **Zero GitHub API calls**: Binary download goes directly to CDN, checksums are bundled
 
 The wrapper will automatically handle binary discovery, downloading, and verification on first use.
@@ -288,8 +288,8 @@ result = execute_yq(
 
 # Note: For multiple results, yq returns newline-separated JSON objects
 for line in result.stdout.strip().split('\n'):
-    import orjson
-    service = orjson.loads(line)
+    import json
+    service = json.loads(line)
     print(f"{service['name']}: {service['replicas']} replicas")
 ```
 
@@ -312,9 +312,11 @@ The wrapper automatically detects your platform and uses the appropriate binary:
 | Platform | Architecture | Binary Name (example)            |
 | -------- | ------------ | -------------------------------- |
 | Linux    | x86_64/amd64 | `yq-linux-amd64-<version>`       |
+| Linux    | arm64        | `yq-linux-arm64-<version>`       |
 | macOS    | x86_64/amd64 | `yq-darwin-amd64-<version>`      |
 | macOS    | arm64        | `yq-darwin-arm64-<version>`      |
 | Windows  | x86_64/amd64 | `yq-windows-amd64-<version>.exe` |
+| Windows  | arm64        | `yq-windows-arm64-<version>.exe` |
 
 ## Binary Management
 
@@ -325,22 +327,25 @@ The wrapper automatically manages yq binaries with these features:
 **Version Selection:**
 
 - Uses a pinned, tested version by default
-- Override with `YQ_VERSION` environment variable (e.g., `YQ_VERSION=v4.50.0`)
+- Override with `YQ_VERSION` environment variable (e.g., `YQ_VERSION=v4.50.1`)
 - Zero GitHub API calls—checksums are bundled, only CDN download needed
 
 **Binary Discovery Priority:**
 
 1. **YQ_BINARY_PATH** - Explicit user override (custom installation path)
-2. **Cached versioned binary** - Check `~/.local/bin/yq-{platform}-{arch}-{version}`
+2. **Cached versioned binary** - Look for `yq-{platform}-{arch}-{version}` in the storage locations below
 3. **System PATH** - Look for `yq` installed via package manager (homebrew, apt, chocolatey)
 4. **Auto-download** - Download from GitHub releases CDN if none found
 5. Verify SHA256 checksums (bundled for default version, fetched for custom versions)
 
 **Important:** The system PATH lookup validates that the found `yq` is the correct
 mikefarah/yq (Go-based), not the Python `yq` wrapper (kislyuk/yq). If Python yq is
-found, it's skipped and auto-download proceeds.
+found, it's skipped and auto-download proceeds. The version must also fit. With `YQ_VERSION`
+set, only that exact version is used. Otherwise, the pinned version or any newer one is.
 
 **Storage Locations (in order of preference):**
+
+A download goes to the first location that can be written. If another server is already downloading that version, this one waits for it as long as the download makes progress. If that server stops, this one continues its download. A cached binary is used without writing to its directory, so several servers can share one home directory.
 
 - `~/.local/bin/yq-<platform>-<arch>-<version>` - User binary directory (preferred)
 - `<package>/binaries/yq-<platform>-<arch>-<version>` - Package directory (fallback)
@@ -350,7 +355,8 @@ found, it's skipped and auto-download proceeds.
 Binary filenames include the version (e.g., `yq-linux-amd64-<version>`), which means:
 
 - Updating the pinned version automatically triggers a new download
-- Old versions are automatically cleaned up after successful download
+- Old versions stay, because another server may still use them. Each takes about 15 MB, and you can delete the ones you no longer need
+- A download in progress is a `.part` file with a `.lock` file next to it. After a failure they stay, so that the next server can continue the download
 - Setting `YQ_VERSION` env var uses a separate cached binary per version
 
 **First-Use Setup:**
@@ -359,7 +365,7 @@ On first execution, the wrapper will:
 
 1. Detect your platform and architecture
 2. Use bundled SHA256 checksum (for pinned version) or fetch from GitHub (for custom version)
-3. Download the binary from GitHub releases CDN (~12MB)
+3. Download the binary from GitHub releases CDN (~15 MB)
 4. Verify the downloaded binary against checksum
 5. Cache the binary for future use
 
@@ -387,9 +393,12 @@ print(f"yq binary: {binary_path}")
 
 ```bash
 # Use a specific yq version
-export YQ_VERSION=v4.50.0
+export YQ_VERSION=v4.50.1
 uvx mcp-json-yaml-toml
 ```
+
+The server then never uses another version, even if a newer yq is on PATH. If it cannot download
+the version, for example offline, unset `YQ_VERSION` or set `YQ_BINARY_PATH`.
 
 **Use a custom binary location:**
 
@@ -420,7 +429,7 @@ avoiding any network requests. Make sure it's the Go-based mikefarah/yq (not Pyt
 ## Performance Notes
 
 - Subprocess overhead: ~10-50ms per execution
-- Binary size: ~10-12 MB per platform
+- Binary size: ~15 MB per platform
 - Timeout: 30 seconds (configurable in code)
 - Memory: Minimal (subprocess-based)
 - Auto-download: One-time cost on first execution (~2-5 seconds depending on network)
@@ -435,7 +444,7 @@ If you get `YQBinaryNotFoundError`:
 
 1. Check network connectivity (GitHub releases must be reachable)
 2. Verify `~/.local/bin/` is writable (or package binaries/ directory)
-3. Check that your platform is supported (Linux amd64/arm64, macOS amd64/arm64, Windows amd64)
+3. Check that your platform is supported (Linux, macOS, or Windows on amd64 or arm64)
 4. If using `YQ_VERSION` override, ensure the version exists on GitHub
 
 **Manual fallback:**
@@ -443,7 +452,7 @@ If you get `YQBinaryNotFoundError`:
 If auto-download fails, you can manually:
 
 1. Download yq from <https://github.com/mikefarah/yq/releases>
-2. Place it in `~/.local/bin/` with appropriate name (`yq-linux-amd64`, `yq-darwin-amd64`, etc.)
+2. Place it in `~/.local/bin/` with the name from [Platform Support](#platform-support), including the version
 3. Make it executable: `chmod +x ~/.local/bin/yq-*`
 
 **Check your setup:**

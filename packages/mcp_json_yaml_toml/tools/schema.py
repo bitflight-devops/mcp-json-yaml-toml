@@ -11,13 +11,11 @@ from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
-    _detect_file_format,
     _parse_content_for_validation,
+    check_input_file,
     resolve_file_path,
-    validate_document_index_for_file,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -43,11 +41,7 @@ def _handle_schema_validate(
         raise ToolError("file_path required for validate action")
     file_path_obj = resolve_file_path(file_path)
 
-    input_format = _detect_file_format(file_path_obj)
-    require_format_enabled(input_format)
-    document_index = validate_document_index_for_file(
-        file_path_obj, input_format, document_index
-    )
+    input_format, document_index = check_input_file(file_path_obj, document_index)
 
     validation_results: dict[str, Any] = {
         "file": str(file_path_obj),
@@ -246,12 +240,16 @@ def _handle_schema_add_catalog(
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
     schema_manager.add_custom_catalog(name, uri)
+    saved_uri = schema_manager.get_config().custom_catalogs[name]
+    loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
         "action": "add_catalog",
         "name": name,
         "uri": uri,
-        "message": "Custom catalog added",
+        "message": "Custom catalog added"
+        if loaded
+        else "Custom catalog added, but it could not be loaded",
     }
 
 
@@ -270,12 +268,14 @@ def _handle_schema_associate(
     name = schema_name
 
     if not url and schema_name:
-        catalog = schema_manager.get_catalog()
-        if catalog:
-            for schema_entry in catalog.schemas:
-                if schema_entry.name == schema_name:
-                    url = schema_entry.url
-                    break
+        url = next(
+            (
+                entry.url
+                for entry in schema_manager.catalog_entries()
+                if entry.name == schema_name
+            ),
+            None,
+        )
         if not url:
             raise ToolError(f"Schema '{schema_name}' not found in catalog")
 

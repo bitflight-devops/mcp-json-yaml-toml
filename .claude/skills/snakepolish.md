@@ -136,10 +136,6 @@ class APIResponse(BaseModel):
 async with httpx.AsyncClient() as client:
     response = await client.get(url)
 
-# orjson for fast JSON
-data = orjson.loads(response.content)
-output = orjson.dumps(result, option=orjson.OPT_INDENT_2)
-
 # tomlkit for TOML with comments preserved
 doc = tomlkit.parse(content)
 doc["section"]["key"] = value

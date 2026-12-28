@@ -4,34 +4,33 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import orjson
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.loading import _match_glob_pattern
 from mcp_json_yaml_toml.schemas.models import (
     ExtensionSchemaMapping,
     IDESchemaIndex,
     SchemaInfo,
 )
-from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns
+from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns, schema_cache_dir
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+# VS Code names the folder <publisher>.<name>-<version>, then -<platform> if any:
+# https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/extensionManagement/common/extensionManagementUtil.ts#L30-L57
+EXTENSION_FOLDER_RE = re.compile(r"(.+)-\d+\.\d+\.\d+(?:-.+)?")
 
-def _get_ide_schema_index_path() -> Path:
+
+def get_ide_schema_index_path() -> Path:
     """Get the path to the IDE schema index cache file."""
-    return (
-        Path.home()
-        / ".cache"
-        / "mcp-json-yaml-toml"
-        / "schemas"
-        / "ide_schema_index.json"
-    )
+    return schema_cache_dir() / "ide_schema_index.json"
 
 
 def _extract_validation_mapping(
@@ -65,7 +64,7 @@ def _extract_validation_mapping(
     return None
 
 
-def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]:
+def parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]:
     """Parse a VS Code extension's package.json for schema mappings.
 
     Extracts `contributes.jsonValidation` and `contributes.yamlValidation`
@@ -78,8 +77,8 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
         return mappings
 
     try:
-        data = orjson.loads(package_json.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        data = load_json(package_json.read_bytes())
+    except (OSError, ValueError):
         return mappings
 
     if not isinstance(data, dict):
@@ -90,12 +89,8 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
     if extension_id and extension_name:
         extension_id = f"{extension_id}.{extension_name}"
     else:
-        # Fallback to directory name (e.g., "davidanson.vscode-markdownlint-0.60.0")
-        extension_id = (
-            extension_dir.name.rsplit("-", 2)[0]
-            if "-" in extension_dir.name
-            else extension_dir.name
-        )
+        folder = EXTENSION_FOLDER_RE.fullmatch(extension_dir.name)
+        extension_id = folder[1] if folder else extension_dir.name
 
     contributes = data.get("contributes", {})
     if not isinstance(contributes, dict):
@@ -159,7 +154,7 @@ def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
     extension_mtimes = _get_extension_mtimes(extension_dirs)
 
     for ext_dir in _find_potential_extension_dirs(extension_dirs):
-        all_mappings.extend(_parse_extension_schemas(ext_dir))
+        all_mappings.extend(parse_extension_schemas(ext_dir))
 
     return IDESchemaIndex(
         mappings=all_mappings,
@@ -224,20 +219,14 @@ class IDESchemaProvider:
 
     def _load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""
-        index_path = _get_ide_schema_index_path()
+        index_path = get_ide_schema_index_path()
         if not index_path.exists():
             return None
 
         try:
-            raw_data = orjson.loads(index_path.read_bytes())
+            raw_data = load_json(index_path.read_bytes())
             index = json_to_object(IDESchemaIndex, raw_data)
-        except (
-            OSError,
-            orjson.JSONDecodeError,
-            JsonKeyError,
-            JsonTypeError,
-            JsonValueError,
-        ):
+        except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError):
             return None
 
         # Rebuild when an extension was added, removed, or updated
@@ -248,10 +237,8 @@ class IDESchemaProvider:
 
     def _save_index(self, index: IDESchemaIndex) -> None:
         """Save IDE schema index to cache file."""
-        index_path = _get_ide_schema_index_path()
+        index_path = get_ide_schema_index_path()
         # Without a writable cache, the index is rebuilt in the next process
         with contextlib.suppress(OSError):
             index_path.parent.mkdir(parents=True, exist_ok=True)
-            index_path.write_bytes(
-                orjson.dumps(object_to_json(index), option=orjson.OPT_INDENT_2)
-            )
+            index_path.write_bytes(dump_json(object_to_json(index), indent=2).encode())

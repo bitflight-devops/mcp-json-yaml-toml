@@ -6,12 +6,12 @@ import fnmatch
 import re
 from pathlib import Path
 
-import orjson
 import tomlkit
-from ruamel.yaml.error import YAMLError
 from tomlkit.exceptions import ParseError, TOMLKitError
 
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 # Matches strings as well as comments, so that "https://..." is not a comment.
 # An unterminated string is matched to the end, so that it is scanned only once.
@@ -28,12 +28,12 @@ def _strip_json_comments(text: str) -> str:
 def _extract_from_json(content: str) -> str | None:
     """Extract $schema from JSON/JSONC content."""
     try:
-        data = orjson.loads(content)
-    except orjson.JSONDecodeError:
+        data = load_json(content)
+    except ValueError:
         try:
             clean_content = _strip_json_comments(content)
-            data = orjson.loads(clean_content)
-        except orjson.JSONDecodeError:
+            data = load_json(clean_content)
+        except ValueError:
             return None
 
     if isinstance(data, dict):
@@ -54,13 +54,14 @@ def _extract_from_yaml(content: str) -> str | None:
     if modeline_match:
         return modeline_match.group(1)
 
+    # A backslash may be part of an escaped spelling of the key
+    if "$schema" not in content and "\\" not in content:
+        return None
     try:
-        documents = load_yaml_documents(content)
-        if documents and isinstance(documents[0], dict):
-            return documents[0].get("$schema")
-    except YAMLError:
-        pass
-    return None
+        url = query_first_document(content, '.["$schema"]')
+    except YQError:
+        return None
+    return url if isinstance(url, str) else None
 
 
 def _extract_from_toml(content: str) -> str | None:

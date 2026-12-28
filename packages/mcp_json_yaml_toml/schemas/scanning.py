@@ -6,16 +6,21 @@ import logging
 import os
 from pathlib import Path
 
-import orjson
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
 
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
 CACHE_EXPIRY_SECONDS = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)
+
+
+def schema_cache_dir() -> Path:
+    """Get the default directory for schemas, the catalog, the IDE index, and settings."""
+    return Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
 
 
 def _load_default_ide_patterns() -> list[str]:
@@ -25,16 +30,10 @@ def _load_default_ide_patterns() -> list[str]:
             Path(__file__).parent.parent / "default_schema_stores.json"
         )
         if default_stores_path.exists():
-            raw_data = orjson.loads(default_stores_path.read_bytes())
+            raw_data = load_json(default_stores_path.read_bytes())
             stores = json_to_object(DefaultSchemaStores, raw_data)
             return stores.ide_patterns
-    except (
-        OSError,
-        orjson.JSONDecodeError,
-        JsonKeyError,
-        JsonTypeError,
-        JsonValueError,
-    ) as e:
+    except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
         logger.debug("Failed to load default IDE patterns: %s", e)
     return []
 
@@ -70,16 +69,12 @@ def _expand_ide_patterns() -> list[Path]:
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
     """Get the existing directories that add_dir (custom_cache_dirs) or a scan (discovered_dirs) saved."""
-    home = Path.home()
-
-    config_path = (
-        home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
-    )
+    config_path = schema_cache_dir() / "schema_config.json"
     if not config_path.exists():
         return []
     try:
-        config = orjson.loads(config_path.read_bytes())
-    except orjson.JSONDecodeError:
+        config = load_json(config_path.read_bytes())
+    except ValueError:
         return []
     return [
         dir_path
@@ -103,7 +98,8 @@ def get_user_schema_dirs() -> list[Path]:
     return locations
 
 
-def _get_ide_schema_locations() -> list[Path]:
+def get_ide_schema_locations() -> list[Path]:
+    """Get every directory to search for schemas, including those that IDEs use."""
     return [
         *get_user_schema_dirs(),
         *get_saved_schema_dirs("discovered_dirs"),

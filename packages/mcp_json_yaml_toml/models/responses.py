@@ -101,29 +101,6 @@ class ServerInfoResponse(ToolResponse):
     start_time_epoch: float = 0.0
 
 
-class ValidationResponse(ToolResponse):
-    """Response for data_schema validate action."""
-
-    format: str | None = None
-    syntax_valid: bool = False
-    schema_validated: bool = False
-    syntax_message: str | None = None
-    schema_message: str | None = None
-    schema_file: str | None = None
-    overall_valid: bool = False
-
-
-class SchemaActionResponse(ToolResponse):
-    """Response for data_schema non-validate actions."""
-
-    action: str = ""
-    message: str | None = None
-    schemas: list[dict[str, Any]] | None = None
-    directories: list[str] | None = None
-    catalogs: list[str] | None = None
-    associations: dict[str, Any] | None = None
-
-
 class ConvertResponse(ToolResponse):
     """Response for data_convert tool."""
 
@@ -209,9 +186,7 @@ __all__ = [
     "DiffResponse",
     "MergeResponse",
     "MutationResponse",
-    "SchemaActionResponse",
     "SchemaResponse",
     "ServerInfoResponse",
     "ToolResponse",
-    "ValidationResponse",
 ]

@@ -36,9 +36,7 @@ dependencies = [
     "json-strong-typing>=0.4.3",
     "jsonschema>=4.26.0",
     "loguru>=0.7.3",
-    "orjson>=3.11.7",
     "portalocker>=3.2.0",
-    "ruamel-yaml>=0.19.1",
     "tomlkit>=0.14.0",
 ]
 
@@ -107,7 +105,7 @@ addopts = [
 ]
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "e2e: tests that call the server through an MCP client; CI also runs these on the oldest supported Python",
+    "e2e: tests that call a running server process; CI also runs these against the installed package on each system",
     "integration: integration tests that test multiple components together",
     "slow: tests that take significant time to run",
 ]

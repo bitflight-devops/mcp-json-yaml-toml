@@ -1,121 +1,543 @@
-"""YAML loading and serialization shared by the tools.
+"""YAML loading and serialization shared by the tools, done by yq.
 
-Load YAML through this module. A plain ruamel.yaml safe loader rejects files with
-application tags, such as ``!Ref`` in CloudFormation or ``!reference`` in GitLab CI.
+yq reads and writes the YAML. Its JSON output would turn dates into strings
+and fail on ``.inf``, so ``load_yaml_documents`` asks yq to mark those values.
 """
 
 from __future__ import annotations
 
 import datetime
-from io import StringIO
-from typing import Any
+import json
+import math
+import re
+import secrets
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-from ruamel.yaml import YAML
-from ruamel.yaml.constructor import BaseConstructor, SafeConstructor
-from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
-from ruamel.yaml.representer import SafeRepresenter
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
 
-_LOCAL_TIME_TAG = "!toml-local-time"
-_TEXT_TAG = "tag:yaml.org,2002:str"
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+LOCAL_TIME_TAG = "!toml-local-time"
+EXPLICIT_FLOAT_TAG = "!!explicit-float"
+
+# In a test, yq reached its 30-second time limit before it wrote this many values
+MAX_ALIASED_VALUES = 1_000_000
+
+TIMESTAMP = (
+    r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})"
+    r"(?:(?:[Tt]|[ \t]+)([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]*))?"
+    r"(?:[ \t]*(?:(Z)|([-+])([0-9]{1,2})(?::([0-9]{2}))?))?)?"
+)
+TIMESTAMP_RE = re.compile(TIMESTAMP)
+DATE_WITH_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+[0-9]")
+# Base 16, 8, or 2. yq reads such a number as text if it does not fit in 64 bits.
+BASED_INTEGER = "[-+]?0(?:x_*[0-9a-fA-F][0-9a-fA-F_]*|o_*[0-7][0-7_]*|b_*[01][01_]*)"
+BASED_INTEGER_RE = re.compile(BASED_INTEGER)
 
 
-class _TagTolerantConstructor(SafeConstructor):
-    """Constructor that reads YAML as the data JSON output would hold.
+def yq_is_text_like(pattern: str) -> str:
+    """Write a yq condition for plain text that matches a whole pattern."""
+    escaped = pattern.replace("\\", "\\\\")
+    return f'(style == "" and tag == "!!str" and (to_string | test("^({escaped})$")))'
 
-    A value with an unknown tag is read as if it had no tag. A key is the text in
-    the file, because Python would treat the YAML keys ``1`` and ``true`` as equal.
+
+# Text that yq reads as a string without quotes, but other YAML readers may not
+AMBIGUOUS_TEXT_RE = re.compile(
+    rf"(=|{TIMESTAMP}|{BASED_INTEGER}"
+    r"|[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?)"
+)
+
+ANCHOR_ERROR_RE = re.compile(
+    r"while scanning an (?:anchor|alias)\) at L([0-9]+)\.C([0-9]+)"
+)
+NON_ASCII_ANCHOR_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\x00-\x7f]")
+ANCHOR_NAME_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\s,\[\]{}:]")
+
+# Characters that JSON allows in a string but YAML does not, or reads as a line break
+YAML_UNSAFE_RE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
+
+
+@dataclass(frozen=True)
+class AnchorUse:
+    """An anchor or an alias in a YAML document."""
+
+    path: tuple[str, ...]
+    name: str
+    is_alias: bool
+    is_key: bool
+    size: int
+    """The number of keys and values here, with an alias counted as one."""
+
+
+# UserString is not a str, so json, tomlkit, and jsonschema would not read it as text
+class LargeInteger(str):  # ruff: ignore[subclass-builtin]
+    """An unquoted integer that yq reads as text, because 64 bits cannot hold it.
+
+    It is the text in the file, and ``dump_yaml`` writes it without quotes again.
     """
 
-    def construct_mapping(self, node: MappingNode, deep: bool = False) -> Any:
-        """Construct a mapping whose scalar keys are text."""
-        self.flatten_mapping(node)
-        node.value = _with_text_keys(node.value)
-        if node.merge is not None:
-            node.merge = _with_text_keys(node.merge)
-        return BaseConstructor.construct_mapping(self, node, deep=deep)
+    __slots__ = ()
 
 
-def _with_text_keys(items: list[tuple[Node, Node]]) -> list[tuple[Node, Node]]:
-    """Return a mapping's items with each scalar key marked as text."""
+def invalid_yaml(problem: str) -> YQExecutionError:
+    return YQExecutionError(f"Invalid YAML: {problem}", stderr=problem, returncode=1)
+
+
+def is_blank(text: str) -> bool:
+    """Check whether YAML text has no document, which yq reads as one null."""
+    lines = text.removeprefix("\ufeff").splitlines()
+    return all(not line.strip() or line.lstrip().startswith("#") for line in lines)
+
+
+def query_json(
+    text: str, expression: str, decoder: json.JSONDecoder | None = None
+) -> list[Any]:
+    result = run_yq(
+        expression,
+        input_data=text,
+        input_file=None,
+        input_format=FormatType.YAML,
+        output_format=FormatType.JSON,
+        options=("-I0",),
+    )
+    return decode_json_values(result.stdout, decoder)
+
+
+def query_first_document(text: str, expression: str) -> Any:
+    """Return the first result of an expression on the first YAML document.
+
+    Raises:
+        YQExecutionError: If the text is not valid YAML or yq fails.
+    """
+    results = query_json(text, f"select(documentIndex == 0) | ({expression})")
+    return results[0] if results else None
+
+
+def count_yaml_documents(text: str) -> int:
+    """Count the documents in YAML text.
+
+    Raises:
+        YQExecutionError: If the text is not valid YAML.
+    """
+    return 0 if is_blank(text) else len(query_json(text, "documentIndex"))
+
+
+def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
+    """List the anchors and aliases of each YAML document, in file order.
+
+    Raises:
+        YQExecutionError: If the text is not valid YAML.
+    """
+    if "&" not in text:
+        return []
+    # yq gives an alias used as a key the path of a key with the anchor's name, and
+    # lists only one node for each path. A random prefix keeps the paths apart.
+    prefix = secrets.token_hex(8)
+    is_alias_key = f'(is_key and (to_string | test("^{prefix}")))'
+    documents = query_json(
+        text,
+        f'(... | select(is_key and kind == "alias")) |= ("{prefix}" + alias)'
+        f' | [... | select(anchor != "" or kind == "alias" or {is_alias_key})'
+        " | [(path | map(to_string)), anchor,"
+        f' kind == "alias" or {is_alias_key}, alias, is_key, [...] | length]]',
+    )
     return [
-        (
-            ScalarNode(_TEXT_TAG, key.value, key.start_mark, key.end_mark)
-            if isinstance(key, ScalarNode)
-            else key,
-            value,
-        )
-        for key, value in items
+        [
+            AnchorUse(
+                path=tuple(part.replace(prefix, "*") for part in path),
+                name=alias.removeprefix(prefix) if is_alias else anchor,
+                is_alias=is_alias,
+                is_key=is_key,
+                size=size,
+            )
+            # yq writes an empty selection as one empty item
+            for path, anchor, is_alias, alias, is_key, size in filter(None, document)
+        ]
+        for document in documents
     ]
 
 
-def _construct_untagged(constructor: SafeConstructor, node: Any) -> Any:
-    """Construct a node's value and ignore its tag, as yq does for JSON output."""
-    if isinstance(node, MappingNode):
-        return constructor.construct_mapping(node, deep=True)
-    if isinstance(node, SequenceNode):
-        return constructor.construct_sequence(node, deep=True)
-    is_plain = node.style is None
-    tag = constructor.resolver.resolve(ScalarNode, node.value, (is_plain, not is_plain))
-    untagged = ScalarNode(
-        tag, node.value, node.start_mark, node.end_mark, style=node.style
+def check_aliases(text: str) -> None:
+    """Check that yq can expand every alias in YAML text.
+
+    yq cuts off a value that contains itself, and runs out of memory on aliases
+    that multiply.
+    """
+    total = 0
+    earlier_names: set[str] = set()
+    for uses in find_anchor_uses(text):
+        total += count_aliased_values(uses, earlier_names)
+        earlier_names |= {use.name for use in uses if not use.is_alias}
+    if total > MAX_ALIASED_VALUES:
+        raise invalid_yaml(f"The aliases expand to too many values ({total})")
+
+
+def count_aliased_values(uses: list[AnchorUse], earlier_names: set[str]) -> int:
+    """Count the keys and values that a document's aliases stand for.
+
+    ``earlier_names`` are the anchors of earlier documents. An alias cannot refer to
+    them, but yq lets it.
+    """
+    expansions: list[int] = []
+    latest: dict[str, int] = {}
+    enclosing: list[int] = []
+    total = 0
+    for position, use in enumerate(uses):
+        expansions.append(0)
+        while enclosing and not path_contains(uses[enclosing[-1]].path, use.path):
+            enclosing.pop()
+        if not use.is_alias:
+            latest[use.name] = position
+            if not use.is_key:
+                enclosing.append(position)
+            continue
+        target = latest.get(use.name)
+        if target is None and use.name in earlier_names:
+            raise invalid_yaml(f"unknown anchor '{use.name}' referenced")
+        if target is None:
+            # yq lists only one of the values that have the same path
+            raise invalid_yaml("duplicate key")
+        if target in enclosing:
+            raise invalid_yaml(
+                f"The alias at '{'.'.join(use.path)}' refers to a value that "
+                "contains it"
+            )
+        added = uses[target].size + expansions[target]
+        total += added
+        for anchor in enclosing:
+            expansions[anchor] += added
+    return total
+
+
+def check_merge_keys(text: str) -> None:
+    """Check that no mapping has two merge keys. yq accepts them."""
+    if text.count("<<") > 1 and any(
+        query_json(
+            text,
+            '[.. | select(kind == "map" and ((to_entries'
+            ' | map(select(.key | tag == "!!merge")) | length) > 1))] | length',
+        )
+    ):
+        raise invalid_yaml("duplicate key '<<'")
+
+
+def with_ascii_anchor_names(text: str) -> str:
+    """Rename anchors that have non-ASCII letters, which yq rejects.
+
+    yq's error gives the position of the first one, so text that only looks like an
+    anchor stays as it is.
+    """
+    # A random part keeps the new names apart from the names in the file
+    prefix = secrets.token_hex(8)
+    while NON_ASCII_ANCHOR_RE.search(text):
+        try:
+            count_yaml_documents(text)
+        except YQExecutionError as e:
+            error = ANCHOR_ERROR_RE.search(e.stderr)
+            if error is None:
+                raise
+            line, column = map(int, error.groups())
+            lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", text)
+            start = sum(map(len, lines[: line - 1])) + column - 1
+            name = ANCHOR_NAME_RE.match(text, start)
+            if name is None or name[0].isascii():
+                raise
+            ascii_name = re.sub(
+                r"[^\x00-\x7f]", lambda match: f"_{prefix}_{ord(match[0]):x}_", name[0]
+            )
+            text = text[:start] + ascii_name + text[name.end() :]
+        else:
+            break
+    return text
+
+
+def path_contains(path: tuple[str, ...], other: tuple[str, ...]) -> bool:
+    return len(path) < len(other) and other[: len(path)] == path
+
+
+def mark_with_tag(marker: str, tag: str) -> str:
+    """Write a yq mapping that marks a value with its tag. ``tag`` is an expression."""
+    return f'{{"{marker}": {tag} + " " + to_string}}'
+
+
+def marking_expression(text: str, marker: str) -> str:
+    typed = [
+        'tag == "!!float"',
+        'tag == "!!timestamp"',
+        # JSON output fails for some notations, such as 0b1, and above 63 bits
+        '(tag == "!!int" and (to_string | test("^(0|-?[1-9][0-9]{0,17})$") | not))',
+    ]
+    if DATE_WITH_TIME_RE.search(text):
+        # yq takes dates with "T" and a time but no zone as text
+        typed.append(yq_is_text_like(TIMESTAMP))
+    if BASED_INTEGER_RE.search(text):
+        typed.append(yq_is_text_like(BASED_INTEGER))
+    steps = ["explode(.)"]
+    if "!" in text:
+        custom = (
+            '.. | select(kind == "scalar" and (tag | '
+            'test("^!!(str|int|float|bool|null|timestamp)$") | not))'
+        )
+        tagged_plain = f'{custom} | select(style == "tagged" and tag != "!!binary")'
+        local_time = f'{custom} | select(tag == "{LOCAL_TIME_TAG}")'
+        # In a list, because "---" or "..." alone would mark a document. The parser
+        # for "!!timestamp" returns text that is not a date as it is.
+        tag_implied_by_text = (
+            '(("- " + (to_string | sub("\\n", " "))) | from_yaml | .[0] | tag'
+            ' | sub("!!(merge|str)", "!!timestamp"))'
+        )
+        string_tag = '"!!str"'
+        explicit_float = '.. | select(tag == "!!float" and style != "")'
+        steps += [
+            f"({local_time}) |= {mark_with_tag(marker, 'tag')}",
+            f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}",
+            f"({custom}) |= {mark_with_tag(marker, string_tag)}",
+            f"({explicit_float}) |= "
+            + mark_with_tag(marker, f'"{EXPLICIT_FLOAT_TAG}"'),
+        ]
+    # The parser for "!!timestamp" also reads the integers that yq takes for text
+    text_as_timestamp = '(tag | sub("!!str", "!!timestamp"))'
+    steps.append(
+        f"(.. | select({' or '.join(typed)}))"
+        f" |= {mark_with_tag(marker, text_as_timestamp)}"
     )
-    return constructor.construct_object(untagged)
+    return " | ".join(steps)
 
 
-_TagTolerantConstructor.add_constructor(None, _construct_untagged)
-_TagTolerantConstructor.add_constructor(
-    "tag:yaml.org,2002:binary", lambda _constructor, node: node.value
-)
-_TagTolerantConstructor.add_constructor(
-    _LOCAL_TIME_TAG, lambda _constructor, node: datetime.time.fromisoformat(node.value)
-)
-
-
-class _TypedRepresenter(SafeRepresenter):
-    """YAML representer that also accepts TOML's local times, as strings."""
-
-    def ignore_aliases(self, data: Any) -> bool:
-        """Write repeated values in full, not as generated anchors."""
-        return True
-
-
-def _represent_datetime(
-    representer: SafeRepresenter, value: datetime.datetime
-) -> ScalarNode:
-    """Write a date and time in RFC 3339 form, which JSON and TOML also use."""
-    text = value.isoformat().replace("+00:00", "Z")
-    return representer.represent_scalar("tag:yaml.org,2002:timestamp", text)
-
-
-def _represent_text(representer: SafeRepresenter, value: str) -> ScalarNode:
-    """Write text with several lines as a block, if a block can hold it exactly."""
-    lines = value.split("\n")
-    fits_block = len(lines) > 1 and all(
-        line.isprintable() and line == line.rstrip() for line in lines
+def parse_plain_text(text: str) -> datetime.date | str:
+    """Read a date, or a date or large integer that yq takes for text."""
+    if BASED_INTEGER_RE.fullmatch(text):
+        return LargeInteger(text)
+    match = TIMESTAMP_RE.fullmatch(text)
+    has_short_date = len(text) < len("2024-01-02")
+    if match is None or has_short_date:
+        return text
+    year, month, day, hour, minute, second, fraction, utc, sign, *offset = (
+        match.groups()
     )
-    starts_with_text = bool(value[:1].strip())
-    style = "|" if fits_block and starts_with_text else None
-    return representer.represent_scalar(_TEXT_TAG, value, style=style)
+    iso_text = f"{year}-{month:0>2}-{day:0>2}"
+    if hour is not None:
+        iso_text += f"T{hour:0>2}:{minute}:{second}.{(fraction or '')[:6]:0<6}"
+    if utc or sign:
+        iso_text += "Z" if utc else f"{sign}{offset[0]:0>2}:{offset[1] or '00'}"
+    date_type = datetime.date if hour is None else datetime.datetime
+    try:
+        return date_type.fromisoformat(iso_text)
+    except ValueError:
+        return text
 
 
-_TypedRepresenter.add_representer(datetime.datetime, _represent_datetime)
-_TypedRepresenter.add_representer(str, _represent_text)
-_TypedRepresenter.add_representer(
-    datetime.time,
-    lambda representer, value: representer.represent_str(value.isoformat()),
-)
+def parse_integer(text: str) -> int:
+    """Read an integer in any YAML notation. ``0123`` is decimal, as yq reads it."""
+    text = text.replace("_", "")
+    is_decimal = text.lstrip("+-").isdigit()
+    return int(text, 10 if is_decimal else 0)
 
 
-class _TaggedTimeRepresenter(_TypedRepresenter):
-    """YAML representer that marks TOML's local times with a tag."""
+def parse_float(text: str) -> float:
+    return float(re.sub(r"\.(?=inf|nan)", "", text.replace("_", "").lower()))
 
 
-_TaggedTimeRepresenter.add_representer(
-    datetime.time,
-    lambda representer, value: representer.represent_scalar(
-        _LOCAL_TIME_TAG, value.isoformat()
-    ),
-)
+def parse_untagged_float(text: str) -> int | float:
+    """Read what yq takes for a float: also ``08``, ``-0``, and large integers."""
+    if re.fullmatch(r"[-+]?(0[0-9]*|[0-9]{19,})", text.replace("_", "")):
+        return parse_integer(text)
+    return parse_float(text)
+
+
+PARSERS: dict[str, Callable[[str], Any]] = {
+    "!!bool": lambda text: text.lower() == "true",
+    "!!float": parse_untagged_float,
+    "!!int": parse_integer,
+    "!!null": lambda _text: None,
+    "!!str": str,
+    "!!timestamp": parse_plain_text,
+    EXPLICIT_FLOAT_TAG: parse_float,
+    LOCAL_TIME_TAG: datetime.time.fromisoformat,
+}
+
+
+def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
+    """Load every document in YAML text as plain Python data.
+
+    A value with an unknown tag is read as if it had no tag. A key is the text in
+    the file, because Python would treat the YAML keys ``1`` and ``true`` as equal.
+
+    Args:
+        text: The YAML text.
+        expression: yq expression whose results to load in place of the documents.
+
+    Raises:
+        YQExecutionError: If the text is not valid YAML, or Python data cannot hold
+            it: a duplicate key, a list or mapping as a key, a value that
+            contains itself, or aliases that stand for far too many values.
+    """
+    return load_with_parsers(text, expression, PARSERS)
+
+
+def load_yaml_documents_as_written(text: str) -> list[Any]:
+    """Load YAML text like ``load_yaml_documents``, but keep each notation apart.
+
+    A value such as ``1.10`` or a date is a ``(tag, text)`` tuple, so ``1.10`` and
+    ``1.1`` differ.
+    """
+    return load_with_parsers(text, ".", None)
+
+
+def load_with_parsers(
+    text: str, expression: str, parsers: dict[str, Callable[[str], Any]] | None
+) -> list[Any]:
+    if expression == "." and is_blank(text):
+        return []
+    text = with_ascii_anchor_names(text)
+    check_aliases(text)
+    check_merge_keys(text)
+    if expression != ".":
+        text = evaluate_as_documents(text, expression)
+        if not text:
+            return []
+    random_key = secrets.token_hex(8)
+    return load_rejecting_unsafe_keys(
+        text, marking_expression(text, random_key), random_key, parsers
+    )
+
+
+def check_and_count_documents(text: str) -> int:
+    """Check that yq's JSON output for YAML text will hold all of its data.
+
+    Returns:
+        The number of documents.
+
+    Raises:
+        YQExecutionError: For the same reasons as ``load_yaml_documents``.
+    """
+    if is_blank(text):
+        return 0
+    check_aliases(text)
+    check_merge_keys(text)
+    return len(load_rejecting_unsafe_keys(text, "explode(.)"))
+
+
+def load_rejecting_unsafe_keys(
+    text: str,
+    expression: str,
+    marker: str | None = None,
+    parsers: dict[str, Callable[[str], Any]] | None = None,
+) -> list[Any]:
+    has_empty_key = False
+
+    def build_mapping(items: list[tuple[str, Any]]) -> Any:
+        nonlocal has_empty_key
+        if len(items) == 1 and items[0][0] == marker:
+            tag, _, value_text = items[0][1].partition(" ")
+            return parsers[tag](value_text) if parsers else (tag, value_text)
+        mapping: dict[str, Any] = {}
+        for key, value in items:
+            if key in mapping:
+                raise ValueError(f"duplicate key '{key}'")
+            mapping[key] = value
+        has_empty_key = has_empty_key or "" in mapping
+        return mapping
+
+    decoder = json.JSONDecoder(object_pairs_hook=build_mapping)
+    try:
+        documents = query_json(text, expression, decoder)
+    except ValueError as e:
+        raise invalid_yaml(str(e)) from e
+    if has_empty_key:
+        reject_collection_keys(text)
+    return documents
+
+
+def evaluate_as_documents(text: str, expression: str) -> str:
+    result = run_yq(
+        f"({expression}) | explode(.)",
+        input_data=text,
+        input_file=None,
+        input_format=FormatType.YAML,
+        output_format=FormatType.YAML,
+        options=("-0", "--unwrapScalar=false"),
+    )
+    separator = "---\n"
+    # yq starts a result from a later document with its own separator
+    results = [item.removeprefix(separator) for item in result.stdout.split("\0")]
+    return "".join(f"{separator}{item}\n" for item in results[:-1])
+
+
+def reject_collection_keys(text: str) -> None:
+    """Check that no key is a list or mapping, which yq writes to JSON as ``""``."""
+    for paths in query_json(
+        text,
+        'explode(.) | [... | select(is_key and (kind == "seq" or kind == "map"))'
+        " | (parent | path | map(to_string))]",
+    ):
+        if paths:
+            raise invalid_yaml(
+                "Cannot use a list or mapping as a key "
+                f"(at '{'.'.join(paths[0]) or '.'}')"
+            )
+
+
+def quote_text(text: str) -> str:
+    if isinstance(text, LargeInteger):
+        return text
+    if AMBIGUOUS_TEXT_RE.fullmatch(text):
+        # ``dump_yaml`` keeps single quotes and lets yq drop the others
+        return f"'{text}'"
+    return YAML_UNSAFE_RE.sub(
+        lambda match: f"\\u{ord(match[0]):04x}", json.dumps(text, ensure_ascii=False)
+    )
+
+
+def write_float(value: float) -> str:
+    if math.isnan(value):
+        return ".nan"
+    if math.isinf(value):
+        return ".inf" if value > 0 else "-.inf"
+    return repr(float(value))
+
+
+def write_date(value: datetime.date) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def write_local_time(value: datetime.time, *, tag_times: bool) -> str:
+    text = value.isoformat()
+    return f"{LOCAL_TIME_TAG} {text}" if tag_times else quote_text(text)
+
+
+def write_scalar(value: Any, *, tag_times: bool) -> str:
+    match value:
+        case None | bool():
+            return json.dumps(value)
+        case str():
+            return quote_text(value)
+        case int():
+            return str(int(value))
+        case float():
+            return write_float(value)
+        case datetime.date():
+            return write_date(value)
+        case datetime.time():
+            return write_local_time(value, tag_times=tag_times)
+        case _:
+            raise TypeError(f"Cannot write {type(value).__name__} as YAML")
+
+
+def write_flow(value: Any, *, tag_times: bool) -> str:
+    if isinstance(value, dict):
+        items = [
+            f"{quote_text(key)}: {write_flow(item, tag_times=tag_times)}"
+            for key, item in value.items()
+        ]
+        return "{" + ", ".join(items) + "}"
+    if isinstance(value, list):
+        items = [write_flow(item, tag_times=tag_times) for item in value]
+        return "[" + ", ".join(items) + "]"
+    return write_scalar(value, tag_times=tag_times)
 
 
 def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
@@ -128,48 +550,29 @@ def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
 
     Returns:
         The YAML text.
-    """
-    yaml = YAML(typ="safe", pure=True)
-    yaml.Representer = _TaggedTimeRepresenter if tag_times else _TypedRepresenter
-    yaml.default_flow_style = False
-    yaml.sort_base_mapping_type_on_output = False
-    stream = StringIO()
-    yaml.dump(data, stream)
-    return stream.getvalue()
-
-
-def load_yaml_documents(text: str) -> list[Any]:
-    """Load every document in YAML text as plain Python data.
 
     Raises:
-        YAMLError: If the text is not valid YAML.
+        TypeError: If the data has a type YAML has no form for.
+        ValueError: If a string has half of a surrogate pair.
+        YQExecutionError: If yq fails.
     """
-    yaml = YAML(typ="safe", pure=True)
-    yaml.Constructor = _TagTolerantConstructor
-    return list(yaml.load_all(text))
+    text = write_flow(data, tag_times=tag_times)
+    return run_yq(
+        '(... | select(style != "single")) style=""',
+        input_data=text,
+        input_file=None,
+        input_format=FormatType.YAML,
+        output_format=FormatType.YAML,
+    ).stdout
 
 
-def reject_recursion(value: Any) -> None:
-    """Check that no value contains itself, which YAML aliases allow.
-
-    Raises:
-        ValueError: If a value contains itself.
-    """
-    finished: set[int] = set()
-
-    def visit(item: Any, ancestors: frozenset[int], path: str) -> None:
-        if not isinstance(item, dict | list) or id(item) in finished:
-            return
-        if id(item) in ancestors:
-            raise ValueError(
-                f"The alias at '{path}' refers to a value that contains it"
-            )
-        children = item.items() if isinstance(item, dict) else enumerate(item)
-        for key, child in children:
-            visit(child, ancestors | {id(item)}, f"{path}.{key}" if path else str(key))
-        finished.add(id(item))
-
-    visit(value, frozenset(), "")
-
-
-__all__ = ["dump_yaml", "load_yaml_documents", "reject_recursion"]
+__all__ = [
+    "AnchorUse",
+    "check_and_count_documents",
+    "count_yaml_documents",
+    "dump_yaml",
+    "find_anchor_uses",
+    "load_yaml_documents",
+    "load_yaml_documents_as_written",
+    "query_first_document",
+]

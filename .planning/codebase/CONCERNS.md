@@ -23,8 +23,3 @@ Edits with `data` keep tags.
 When an edit adds a duplicate to a file that uses anchors, `yaml_optimizer.py` writes
 the file again from plain data. Values stay equal, but anchor names and quoting change.
 Files with comments or tags are never rewritten.
-
-## Some tests call private methods
-
-`test_schemas.py` calls `SchemaManager._fetch_from_ide_cache` directly. Prefer testing
-through the tools, as `test_schema_validation.py` does.

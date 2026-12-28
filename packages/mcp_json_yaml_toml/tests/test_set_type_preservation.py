@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -188,18 +191,15 @@ def read_file_and_parse_value(file_path: Path, key_path: str) -> Any:
 
     if suffix == ".json":
         data = json.loads(content)
-        return data.get(key_path)
+        return data[key_path]
     if suffix in (".yaml", ".yml"):
-        from ruamel.yaml import YAML
-
-        yaml = YAML()
-        data = yaml.load(content)
-        return data.get(key_path) if data else None
+        data = execute_yq(".", input_data=content, input_format=FormatType.YAML).data
+        return data[key_path]
     if suffix == ".toml":
         import tomlkit
 
         data = tomlkit.parse(content)
-        return data.get(key_path)
+        return data[key_path]
     error_msg = f"Unsupported file format: {suffix}"
     raise ValueError(error_msg)
 
@@ -1010,10 +1010,6 @@ class TestAIAgentVersionStrings:
         Tests: AI agent usage pattern for semver and complex version strings
         How: Send version strings that are not valid JSON, expect MCP error response
         Why: Demonstrates that AI agents get an error for some strings but not others
-
-        These version strings are NOT valid JSON numbers, so orjson.loads()
-        fails with a parse error. This is a DIFFERENT failure mode than
-        the type coercion bug - these at least fail loudly.
 
         Note: MCP returns errors with isError=true in the result, not as protocol
         errors. The error message is returned as text content, not JSON.

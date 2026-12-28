@@ -8,6 +8,10 @@
 # - https://hugovk.dev/blog/2025/ready-prek-go/
 # - https://pydevtools.com/blog/prek-pre-commit-but-fast/
 
+default_install_hook_types:
+  - commit-msg
+  - pre-commit
+
 default_stages:
   - commit-msg
   - pre-commit
@@ -18,16 +22,13 @@ repos:
     hooks:
       - id: sync-pre-commit-deps
 
-  # WORKAROUND: prek bug https://github.com/j178/prek/issues/1194
-  # commit-msg hooks don't receive the commit message file on Linux
-  - repo: local
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         name: Conventional Commit
         stages: [commit-msg]
-        language: system
-        always_run: true
-        entry: uv run --with conventional-pre-commit conventional-pre-commit --strict --force-scope .git/COMMIT_EDITMSG
+        args: [--force-scope]
 
   # Standard pre-commit hooks for general file maintenance
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -50,14 +51,21 @@ repos:
       - id: check-shebang-scripts-are-executable
 
   # Python formatting and linting
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.8
+  # These hooks run the ruff that uv.lock pins, so the hooks and CI use one version.
+  - repo: local
     hooks:
       - id: ruff
         name: Lint Python with ruff
-        args: [--fix]
+        entry: uv run -q ruff check --force-exclude --fix
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
       - id: ruff-format
         name: Format Python with ruff
+        entry: uv run -q ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
     rev: v0.25.0
@@ -91,6 +99,15 @@ repos:
     hooks:
       - id: shellcheck
         exclude: ^scripts/apt-fast
+
+  - repo: local
+    hooks:
+      - id: private-names
+        name: Reject new private Python names
+        entry: uv run -q .github/scripts/check_private_names.py
+        language: system
+        types: [python]
+        pass_filenames: false
 
   # Local hooks for type checking
   - repo: local
