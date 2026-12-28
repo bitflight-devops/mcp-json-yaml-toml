@@ -503,13 +503,13 @@ The `data_query` tool uses yq v4 syntax (jq-compatible):
 
 Configure server behavior:
 
-| Variable                     | Default                       | Description                         |
-| ---------------------------- | ----------------------------- | ----------------------------------- |
-| `MCP_CONFIG_FORMATS`         | `json,yaml,toml`              | Enabled formats                     |
-| `MCP_SCHEMA_CACHE_DIRS`      | `~/.cache/mcp-json-yaml-toml` | Schema search paths                 |
-| `YAML_ANCHOR_OPTIMIZATION`   | `true`                        | Auto-generate YAML anchors          |
-| `YAML_ANCHOR_MIN_SIZE`       | `3`                           | Min structure size for anchoring    |
-| `YAML_ANCHOR_MIN_DUPLICATES` | `2`                           | Min duplicates to trigger anchoring |
+| Variable                     | Default          | Description                                                      |
+| ---------------------------- | ---------------- | ---------------------------------------------------------------- |
+| `MCP_CONFIG_FORMATS`         | `json,yaml,toml` | Enabled formats                                                  |
+| `MCP_SCHEMA_CACHE_DIRS`      | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
+| `YAML_ANCHOR_OPTIMIZATION`   | `true`           | Auto-generate YAML anchors                                       |
+| `YAML_ANCHOR_MIN_SIZE`       | `3`              | Min structure size for anchoring                                 |
+| `YAML_ANCHOR_MIN_DUPLICATES` | `2`              | Min duplicates to trigger anchoring                              |
 
 ---
 
