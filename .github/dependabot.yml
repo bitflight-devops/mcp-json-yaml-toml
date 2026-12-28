@@ -1,13 +1,19 @@
 version: 2
+
 updates:
-  # Python dependencies
-  - package-ecosystem: "pip"
+  # Python packages: pyproject.toml and uv.lock
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
-    open-pull-requests-limit: 10
+    # Wait a week after a release, so that a broken or malicious version can be withdrawn first.
+    # Security updates do not wait.
+    cooldown:
+      default-days: 7
+    # People install this package next to others. Change a version range only when it excludes the new version.
+    versioning-strategy: "increase-if-necessary"
     labels:
       - "dependencies"
       - "python"
@@ -15,38 +21,49 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
-      dev-dependencies:
-        patterns:
-          - "pytest*"
-          - "ruff"
-          - "ty"
-          - "pre-commit"
-          - "hatchling"
-          - "hatch-vcs"
-        update-types:
-          - "minor"
-          - "patch"
-      production-dependencies:
-        patterns:
-          - "fastmcp"
-          - "orjson"
-          - "tomlkit"
-          - "httpx"
-        update-types:
-          - "minor"
-          - "patch"
+      security:
+        applies-to: "security-updates"
+        patterns: ["*"]
+      # Major updates are in no group, so each one gets its own pull request.
+      production:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+      development:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
 
-  # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Hook versions in .pre-commit-config.yaml
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      hooks:
+        patterns: ["*"]

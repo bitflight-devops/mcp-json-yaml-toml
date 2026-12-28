@@ -51,14 +51,21 @@ repos:
       - id: check-shebang-scripts-are-executable
 
   # Python formatting and linting
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.8
+  # These hooks run the ruff that uv.lock pins, so the hooks and CI use one version.
+  - repo: local
     hooks:
       - id: ruff
         name: Lint Python with ruff
-        args: [--fix]
+        entry: uv run -q ruff check --force-exclude --fix
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
       - id: ruff-format
         name: Format Python with ruff
+        entry: uv run -q ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
     rev: v0.25.0
