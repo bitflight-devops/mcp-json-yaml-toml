@@ -217,8 +217,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
 
 
 @pytest.fixture
-def offline(mocker: MockerFixture) -> None:
-    """Make every schema unavailable."""
+def schemas_unavailable(mocker: MockerFixture) -> None:
     mocker.patch("httpx.get", side_effect=httpx.ConnectError("offline"))
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
@@ -226,7 +225,7 @@ def offline(mocker: MockerFixture) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("offline")
+@pytest.mark.usefixtures("schemas_unavailable")
 @pytest.mark.parametrize("operation", ["set", "delete"])
 @pytest.mark.parametrize(
     ("name", "content"),
@@ -252,7 +251,7 @@ def test_edit_when_schema_is_unavailable_then_says_it_was_not_validated(
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("offline")
+@pytest.mark.usefixtures("schemas_unavailable")
 def test_validate_when_schema_is_unavailable_then_names_the_schema(
     tmp_path: Path,
 ) -> None:
@@ -266,3 +265,31 @@ def test_validate_when_schema_is_unavailable_then_names_the_schema(
 
     assert result["schema_validated"] is False
     assert "https://unavailable.example/a.json" in result["schema_message"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("body", [b"<html>login</html>", b"", b"\xff\xfe"])
+def test_edit_when_schema_server_answers_without_json_then_edits(
+    tmp_path: Path, mocker: MockerFixture, body: bytes
+) -> None:
+    """A login page in place of the schema and the catalog does not block an edit."""
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, content=body, request=httpx.Request("GET", url)
+        ),
+    )
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+    )
+    with_schema = tmp_path / "app.json"
+    with_schema.write_text('{"$schema": "https://portal.example/a.json", "port": 1}')
+    plain = tmp_path / "plain.json"
+    plain.write_text('{"port": 1}')
+
+    result = data(str(with_schema), "set", key_path="port", value="2")
+    data(str(plain), "set", key_path="port", value="2")
+
+    assert "Not validated" in result["message"]
+    assert json.loads(with_schema.read_text())["port"] == 2
+    assert json.loads(plain.read_text()) == {"port": 2}
