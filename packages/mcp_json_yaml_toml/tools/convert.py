@@ -30,12 +30,20 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
     if output_format == FormatType.TOML:
         return dump_toml(_load_mapping(path, input_format))
     if input_format == FormatType.YAML and output_format == FormatType.JSON:
-        document_count = check_and_count_documents(path.read_text(encoding="utf-8"))
+        content = path.read_text(encoding="utf-8")
+        document_count = check_and_count_documents(content)
         if document_count > 1:
             raise ToolError(
                 f"Conversion failed: {path} has {document_count} YAML documents, but "
                 "a JSON file holds one. Use data_query with document_index to read one."
             )
+        # The file may have changed, so convert the text that was checked
+        return execute_yq(
+            ".",
+            input_data=content,
+            input_format=input_format,
+            output_format=output_format,
+        ).stdout
     return execute_yq(
         ".", input_file=path, input_format=input_format, output_format=output_format
     ).stdout
