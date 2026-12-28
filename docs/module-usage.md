@@ -134,17 +134,21 @@ Replaced manual dictionary validation with strong-typed dataclasses for configur
 
 ### ✅ Removed: `pyyaml` and `ruamel.yaml`
 
-yq does all YAML work, so no YAML library is needed. `ruamel.yaml` parsed in pure Python, which was slow for large files, and rejected some YAML that yq accepts. [Issue #92](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/92) compares the compiled alternatives, tested in December 2026:
+yq does all YAML work, so the server needs no YAML library. `ruamel.yaml` parses in pure Python, so it was slow for large files. It also rejected some YAML that yq accepts. [Issue #92 compares the compiled alternatives](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/92), which were tested in December 2026:
 
-| Package            | Why not                                                                                                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `py-yaml12` 0.2.1  | Leaves merge keys and dates unresolved, rounds large integers, changes keys like `01234`                                                                           |
-| `yaml-rs` 0.1.6    | Leaves merge keys unresolved, treats the keys `1` and `true` as duplicates                                                                                         |
-| `ryaml` 0.6.0      | Rejects custom tags, `=` and impossible dates, changes keys like `01234`                                                                                           |
-| `pyyaml` 6.0.5     | By default, the same as `ryaml`. With its C parser and about 50 lines of our own type rules it reads YAML as yq does, so it is the fallback if yq ever falls short |
-| `rapidyaml` 0.15.2 | Its JSON output leaves aliases and merge keys unresolved, no wheels for Python 3.15                                                                                |
+| Package            | Why not                                                                                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `py-yaml12` 0.2.1  | It leaves merge keys and dates unresolved, rounds large integers, and changes keys like `01234`.                                                                                   |
+| `yaml-rs` 0.1.6    | It leaves merge keys unresolved and treats the keys `1` and `true` as duplicates.                                                                                                  |
+| `ryaml` 0.6.0      | It rejects custom tags, `=`, and impossible dates. It also changes keys like `01234`.                                                                                              |
+| `pyyaml` 6.0.5     | By default, it has the same problems as `ryaml`. With its C parser and about 50 lines of our own type rules, it reads YAML as yq does. Switch to it if yq stops meeting our needs. |
+| `rapidyaml` 0.15.2 | Its JSON output leaves aliases and merge keys unresolved. It has no wheels for Python 3.15.                                                                                        |
 
-`yaml_utils.py` covers for what yq's JSON output would lose or get wrong: the types of dates and floats, lists used as keys, values that contain themselves, and aliases that multiply.
+yq's JSON output loses the types of dates and floats, so `yaml_utils.py` restores them. `yaml_utils.py` also rejects three kinds of YAML:
+
+- Lists and mappings used as keys. yq writes these keys to JSON as empty strings.
+- Values that contain themselves. JSON cannot represent them.
+- Aliases that multiply. yq expands them until it runs out of memory.
 
 ### ✅ Updated: `jsonschema` & `referencing`
 
