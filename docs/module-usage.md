@@ -35,27 +35,6 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ---
 
-### `ruamel.yaml` (>=0.18.0)
-
-**Purpose**: Advanced YAML processing with anchor/alias support
-
-**Usage**:
-
-- **YAML anchor optimization** - Generates YAML with anchors (`&`) and aliases (`*`)
-- Preserves YAML formatting, comments, and structure
-- Provides fine-grained control over YAML output
-- **Note**: This is the ONLY YAML library used in the codebase
-
-**Files**: `yaml_optimizer.py`, `formats/base.py`, `schemas/loading.py`
-
-**Why not PyYAML?**:
-
-- PyYAML cannot programmatically create anchors/aliases
-- ruamel.yaml offers better round-trip preservation
-- ruamel.yaml is a superset of PyYAML functionality
-
----
-
 ### `tomlkit` (>=0.13.0)
 
 **Purpose**: Style-preserving TOML parser and writer
@@ -64,7 +43,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 - Reading and writing TOML files for SET/DELETE operations
 - **Critical Feature**: Preserves comments, formatting, and key order
-- Consistent with our philosophy of maintaining file fidelity (like `ruamel.yaml`)
+- Consistent with our philosophy of maintaining file fidelity
 
 **Files**: `toml_utils.py`, `formats/base.py`, `schemas/loading.py`
 
@@ -128,6 +107,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 - Primary engine for `data_query` and `data_convert`
 - Handles complex path expressions and format translations
+- Reads and writes all YAML, including typed loading (`yaml_utils.py`) and anchor optimization (`yaml_optimizer.py`)
 - JIT asset: Auto-downloaded and managed by `backends/binary_manager.py`.
 
 ---
@@ -138,7 +118,6 @@ This document describes each dependency and its specific usage within the MCP JS
 | -------------------- | ------------------------------ | --------------- |
 | `fastmcp`            | MCP server framework           | Core            |
 | `orjson`             | Fast JSON parsing              | Core            |
-| `ruamel.yaml`        | YAML anchor optimization       | Core            |
 | `tomlkit`            | Style-preserving TOML          | Core            |
 | `json-strong-typing` | Type safety & dataclasses      | Core            |
 | `jsonschema`         | Schema validation              | Core            |
@@ -153,9 +132,23 @@ This document describes each dependency and its specific usage within the MCP JS
 
 Replaced manual dictionary validation with strong-typed dataclasses for configuration and schema metadata.
 
-### ✅ Removed: `pyyaml`
+### ✅ Removed: `pyyaml` and `ruamel.yaml`
 
-Strictly use `ruamel.yaml` for production-grade anchor support.
+yq does all YAML work, so the server needs no YAML library. `ruamel.yaml` parses in pure Python, so it was slow for large files. It also rejected some YAML that yq accepts. [Issue #92 compares the compiled alternatives](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/92), which were tested in December 2026:
+
+| Package            | Why not                                                                                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `py-yaml12` 0.2.1  | It leaves merge keys and dates unresolved, rounds large integers, and changes keys like `01234`.                                                                                   |
+| `yaml-rs` 0.1.6    | It leaves merge keys unresolved and treats the keys `1` and `true` as duplicates.                                                                                                  |
+| `ryaml` 0.6.0      | It rejects custom tags, `=`, and impossible dates. It also changes keys like `01234`.                                                                                              |
+| `pyyaml` 6.0.5     | By default, it has the same problems as `ryaml`. With its C parser and about 50 lines of our own type rules, it reads YAML as yq does. Switch to it if yq stops meeting our needs. |
+| `rapidyaml` 0.15.2 | Its JSON output leaves aliases and merge keys unresolved. It has no wheels for Python 3.15.                                                                                        |
+
+yq's JSON output loses the types of dates and floats, so `yaml_utils.py` restores them. `yaml_utils.py` also rejects three kinds of YAML:
+
+- Lists and mappings used as keys. yq writes these keys to JSON as empty strings.
+- Values that contain themselves. JSON cannot represent them.
+- Aliases that multiply. yq expands them until it runs out of memory.
 
 ### ✅ Updated: `jsonschema` & `referencing`
 

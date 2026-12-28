@@ -46,13 +46,14 @@ foo: bar
     assert detected.url == schema_url
 
 
+@pytest.mark.parametrize("key", ["$schema", r'"$sch\u0065ma"'])
 def test_detect_schema_when_yaml_with_schema_key_then_returns_schema_info(
-    tmp_path: Path, schema_manager: SchemaManager
+    tmp_path: Path, schema_manager: SchemaManager, key: str
 ) -> None:
     """Verify schema detection in YAML files using $schema key."""
     schema_url = "http://example.com/schema.yaml"
     file_path = tmp_path / "test_key.yaml"
-    content = f"""$schema: "{schema_url}"
+    content = f"""{key}: "{schema_url}"
 foo: bar
 """
     file_path.write_text(content)

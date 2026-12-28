@@ -147,7 +147,7 @@ Example: `RegexConstraint` base class eliminates duplication across constraint t
 
 **Format Preservation**:
 
-- YAML → `ruamel.yaml` (preserves comments, anchors, formatting)
+- YAML → `yq` (preserves comments, anchors, formatting); do not add a YAML library
 - TOML → `tomlkit` (preserves comments, inline tables)
 - JSON → Standard library with indent preservation
 
@@ -199,3 +199,19 @@ Use the specified tools and workflows. Alternative approaches bypass project aut
 - Scoped verification during feature work (use `--all-files` only for pre-release audits)
 
 </prohibited_actions>
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in this repo's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
