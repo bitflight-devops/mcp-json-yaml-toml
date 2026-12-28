@@ -49,11 +49,7 @@ def build_data_response(
     Raises:
         ToolError: If the cursor is invalid.
     """
-    text = (
-        dump_json(result, indent=2)
-        if output_format == FormatType.JSON
-        else result
-    )
+    text = dump_json(result, indent=2) if output_format == FormatType.JSON else result
     if len(text) <= PAGE_SIZE_CHARS and cursor is None:
         return DataResponse(
             success=True, result=result, format=output_format, file=str(path)
