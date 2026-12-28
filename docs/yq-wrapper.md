@@ -338,7 +338,8 @@ The wrapper automatically manages yq binaries with these features:
 
 **Important:** The system PATH lookup validates that the found `yq` is the correct
 mikefarah/yq (Go-based), not the Python `yq` wrapper (kislyuk/yq). If Python yq is
-found, it's skipped and auto-download proceeds.
+found, it's skipped and auto-download proceeds. The version must also fit. With `YQ_VERSION`
+set, only that exact version is used. Otherwise, the pinned version or any newer one is.
 
 **Storage Locations (in order of preference):**
 
@@ -392,6 +393,9 @@ print(f"yq binary: {binary_path}")
 export YQ_VERSION=v4.50.0
 uvx mcp-json-yaml-toml
 ```
+
+The server then never uses another version, even if a newer yq is on PATH. If it cannot download
+the version, for example offline, unset `YQ_VERSION` or set `YQ_BINARY_PATH`.
 
 **Use a custom binary location:**
 

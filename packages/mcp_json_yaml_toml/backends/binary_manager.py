@@ -47,22 +47,21 @@ PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
 download_lock = threading.Lock()
 
 
-def get_yq_version() -> str:
-    """Get the yq version to use for downloads.
+def requested_version() -> str | None:
+    """Return the release tag that YQ_VERSION names, or None if it is not set."""
+    version = os.environ.get("YQ_VERSION", "").strip()
+    return f"v{version.removeprefix('v')}" if version else None
 
-    Reads the YQ_VERSION environment variable if set, otherwise returns
-    the pinned DEFAULT_YQ_VERSION. This ensures reproducible builds by
-    defaulting to a tested version rather than always fetching "latest".
+
+def get_yq_version() -> str:
+    """Get the yq version to download.
+
+    Defaults to a tested version rather than the latest, for reproducibility.
 
     Returns:
         Version string (e.g., "v4.52.2")
     """
-    version = os.environ.get("YQ_VERSION", "").strip()
-    if version:
-        if not version.startswith("v"):
-            version = f"v{version}"
-        return version
-    return DEFAULT_YQ_VERSION
+    return requested_version() or DEFAULT_YQ_VERSION
 
 
 def find_downloaded(locations: list[Path]) -> Path | None:
@@ -243,7 +242,7 @@ def _get_yq_version_string(yq_path: Path) -> str | None:
         # mikefarah/yq outputs: "yq (https://github.com/mikefarah/yq/) version v4.x.x"
         if "mikefarah/yq" not in version_output:
             return None
-        match = re.search(r"version\s+(v[\d.]+)", version_output)
+        match = re.search(r"version\s+(v\S+)", version_output)
         if match:
             return match.group(1)
         return None
@@ -290,10 +289,8 @@ def _find_system_yq() -> Path | None:
     Checks if yq is available in the system PATH (e.g., installed via
     homebrew, apt, chocolatey, or go install). Only returns the path if:
     1. It's the mikefarah/yq (Go-based) version, not the Python yq wrapper
-    2. Its version is >= our pinned DEFAULT_YQ_VERSION (minimum required version)
-
-    This ensures the system yq has all required features (like nested TOML output
-    support added in v4.52.2) while allowing newer compatible versions.
+    2. It is the version that YQ_VERSION names or, if that is not set, at least
+       DEFAULT_YQ_VERSION, because older ones lack features that the server needs
 
     Returns:
         Path to system yq binary if found with compatible version, None otherwise
@@ -310,15 +307,22 @@ def _find_system_yq() -> Path | None:
             )
             return None
 
-        pinned_version = get_yq_version()
-        if _version_meets_minimum(system_version, pinned_version):
+        requested = requested_version()
+        if requested:
+            usable = system_version == requested
+            needed = requested
+        else:
+            usable = _version_meets_minimum(system_version, DEFAULT_YQ_VERSION)
+            needed = f">= {DEFAULT_YQ_VERSION}"
+        if usable:
             return path
 
         logger.warning(
-            "Found yq %s at %s but need >= %s. Will download minimum required version.",
+            "Found yq %s at %s but need %s. Will download yq %s instead.",
             system_version,
             yq_path,
-            pinned_version,
+            needed,
+            get_yq_version(),
         )
     return None
 
@@ -471,6 +475,7 @@ __all__ = [
     "find_downloaded",
     "get_yq_binary_path",
     "get_yq_version",
+    "requested_version",
     "save_binary",
     "validate_yq_binary",
 ]

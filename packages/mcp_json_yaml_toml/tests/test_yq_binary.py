@@ -421,16 +421,10 @@ class TestSystemYq:
         assert not github.requested
 
     @pytest.mark.parametrize(
-        ("required", "installed"),
-        [
-            ("v4.52.2", "v4.51.0"),
-            pytest.param("v4.52.2", "v4.9.9", id="older-but-sorts-last"),
-            ("v4.53.1-rc1", "v4.53.0"),
-        ],
+        "installed", ["v4.51.0", pytest.param("v4.9.9", id="older-but-sorts-last")]
     )
-    def test_system_yq_when_too_old_then_downloads_required_version(
+    def test_system_yq_when_too_old_then_downloads_default_version(
         self,
-        required: str,
         installed: str,
         path_directory: Path,
         github: FakeGitHub,
@@ -438,13 +432,56 @@ class TestSystemYq:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        monkeypatch.setenv("YQ_VERSION", required)
+        monkeypatch.delenv("YQ_VERSION")
+        monkeypatch.setitem(
+            binary_manager.DEFAULT_YQ_CHECKSUMS,
+            LINUX_ASSET,
+            hashlib.sha256(RELEASED_YQ).hexdigest(),
+        )
         install_yq(path_directory, version_script(installed))
-        github.publish(required, LINUX_ASSET)
+        github.publish(DEFAULT_YQ_VERSION, LINUX_ASSET)
 
-        assert get_yq_binary_path() == downloads / f"yq-linux-amd64-{required}"
+        assert (
+            get_yq_binary_path() == downloads / f"yq-linux-amd64-{DEFAULT_YQ_VERSION}"
+        )
         assert installed in caplog.text
-        assert f"need >= {required}" in caplog.text
+        assert f"need >= {DEFAULT_YQ_VERSION}" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("pinned", "installed"),
+        [
+            pytest.param("v4.52.2", "v4.60.0", id="newer"),
+            pytest.param("v4.52.2", "v4.51.0", id="older"),
+            pytest.param("v4.52.2", "v4.52.2-rc1", id="its-prerelease"),
+            pytest.param("v4.53.1-rc1", "v4.53.1", id="its-final-release"),
+        ],
+    )
+    def test_system_yq_when_not_the_pinned_version_then_downloads_that(
+        self,
+        pinned: str,
+        installed: str,
+        path_directory: Path,
+        github: FakeGitHub,
+        downloads: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setenv("YQ_VERSION", pinned)
+        install_yq(path_directory, version_script(installed))
+        github.publish(pinned, LINUX_ASSET)
+
+        assert get_yq_binary_path() == downloads / f"yq-linux-amd64-{pinned}"
+        assert f"Found yq {installed} " in caplog.text
+        assert f"need {pinned}" in caplog.text
+
+    def test_system_yq_when_it_is_the_pinned_version_then_used(
+        self, path_directory: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("YQ_VERSION", VERSION.removeprefix("v"))
+        system_yq = install_yq(path_directory, version_script(VERSION))
+
+        assert get_yq_binary_path() == system_yq
+        assert not github.requested
 
     @pytest.mark.parametrize(
         "script",
