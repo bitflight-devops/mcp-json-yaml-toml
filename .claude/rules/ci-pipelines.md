@@ -34,14 +34,14 @@ push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: tags via mathieudutour/github-tag-action
       → creates GitHub release via ncipollo/release-action
-        → triggers .github/workflows/auto-publish.yml
+      → starts .github/workflows/auto-publish.yml on the new tag
           → uv build → uv publish (PyPI)
           → mcpb pack → upload MCPB bundle to release
 ```
 
 **Do not manually create git tags or GitHub releases.** The pipeline handles both automatically from conventional commit prefixes (`feat:`, `fix:`, etc.). `default_bump: false` means no tag is created without a conventional prefix. A `!` after the type or scope (`feat!:`) creates a major release.
 
-The release job uses `secrets.RELEASE_TOKEN` (not `GITHUB_TOKEN`) to create releases — this allows the release event to trigger `auto-publish.yml`.
+The release job uses the built-in `GITHUB_TOKEN`. GitHub starts no workflow for a release created with that token, so the job starts `auto-publish.yml` itself with `gh workflow run`. Publishing stays in `auto-publish.yml` because PyPI does not accept a reusable workflow as a trusted publisher.
 
 ## Quality Gates — `.github/workflows/test.yml`
 
@@ -60,9 +60,9 @@ All jobs run on push to main and pull requests to main.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `release: published` event only.
+Triggers: `workflow_dispatch` only, started by the release job. It publishes only when run on a `v*` tag, so creating a GitHub release by hand does not publish.
 
-1. Checkout at release tag
+1. Checkout at the tag the workflow runs on
 2. `uv build`
 3. `uv publish` to PyPI
 4. `mcpb pack` to create MCPB bundle

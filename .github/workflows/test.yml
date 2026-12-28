@@ -222,6 +222,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
     steps:
       - uses: actions/checkout@v7
@@ -243,4 +244,11 @@ jobs:
           tag: ${{ steps.tag_version.outputs.new_tag }}
           name: Release ${{ steps.tag_version.outputs.new_tag }}
           body: ${{ steps.tag_version.outputs.changelog }}
-          token: ${{ secrets.RELEASE_TOKEN }}
+
+      # GitHub starts no workflow for a release created with GITHUB_TOKEN, so start it here.
+      - name: Start the PyPI publish
+        if: steps.tag_version.outputs.new_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag_version.outputs.new_tag }}
+        run: gh workflow run auto-publish.yml --ref "$TAG"
