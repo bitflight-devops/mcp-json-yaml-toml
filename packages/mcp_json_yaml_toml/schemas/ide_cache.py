@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,10 @@ from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns, schema_cac
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+# VS Code names the folder <publisher>.<name>-<version>, then -<platform> if any:
+# https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/extensionManagement/common/extensionManagementUtil.ts#L30-L57
+EXTENSION_FOLDER_RE = re.compile(r"(.+)-\d+\.\d+\.\d+(?:-.+)?")
 
 
 def get_ide_schema_index_path() -> Path:
@@ -59,7 +64,7 @@ def _extract_validation_mapping(
     return None
 
 
-def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]:
+def parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]:
     """Parse a VS Code extension's package.json for schema mappings.
 
     Extracts `contributes.jsonValidation` and `contributes.yamlValidation`
@@ -84,12 +89,8 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
     if extension_id and extension_name:
         extension_id = f"{extension_id}.{extension_name}"
     else:
-        # Fallback to directory name (e.g., "davidanson.vscode-markdownlint-0.60.0")
-        extension_id = (
-            extension_dir.name.rsplit("-", 2)[0]
-            if "-" in extension_dir.name
-            else extension_dir.name
-        )
+        folder = EXTENSION_FOLDER_RE.fullmatch(extension_dir.name)
+        extension_id = folder[1] if folder else extension_dir.name
 
     contributes = data.get("contributes", {})
     if not isinstance(contributes, dict):
@@ -153,7 +154,7 @@ def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
     extension_mtimes = _get_extension_mtimes(extension_dirs)
 
     for ext_dir in _find_potential_extension_dirs(extension_dirs):
-        all_mappings.extend(_parse_extension_schemas(ext_dir))
+        all_mappings.extend(parse_extension_schemas(ext_dir))
 
     return IDESchemaIndex(
         mappings=all_mappings,

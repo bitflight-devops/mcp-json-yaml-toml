@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
 from mcp_json_yaml_toml.schemas.scanning import (
@@ -489,6 +489,43 @@ class TestLookupIdeSchema:
         result = provider.lookup_schema("unknown.json", tmp_path / "unknown.json")
 
         assert result is None
+
+    @pytest.mark.parametrize(
+        ("folder", "extension_id"),
+        [
+            ("davidanson.vscode-markdownlint-0.60.0", "davidanson.vscode-markdownlint"),
+            ("ms-python.python-2026.1.0", "ms-python.python"),
+            ("ms-python.python-2026.1.0-linux-x64", "ms-python.python"),
+            ("ms-python.python-2026.1.0-win32-arm64", "ms-python.python"),
+            ("redhat.vscode-yaml", "redhat.vscode-yaml"),
+        ],
+    )
+    def test_lookup_schema_when_manifest_has_no_publisher_then_names_folder_extension(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        folder: str,
+        extension_id: str,
+    ) -> None:
+        """The folder's version and platform are not part of the extension's name."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        extension = tmp_path / ".vscode" / "extensions" / folder
+        extension.mkdir(parents=True)
+        (extension / "tool.schema.json").write_text("{}")
+        (extension / "package.json").write_text(
+            json.dumps({
+                "contributes": {
+                    "jsonValidation": [
+                        {"fileMatch": "tool.json", "url": "./tool.schema.json"}
+                    ]
+                }
+            })
+        )
+
+        found = IDESchemaProvider().lookup_schema("tool.json", tmp_path / "tool.json")
+
+        assert found is not None
+        assert found.name == extension_id
 
 
 class TestIdeSchemaIntegration:
