@@ -72,6 +72,16 @@ class AnchorUse:
     """The number of keys and values here, with an alias counted as one."""
 
 
+# UserString is not a str, so orjson, tomlkit, and jsonschema would not read it as text
+class LargeInteger(str):  # ruff: ignore[subclass-builtin]
+    """An unquoted integer that yq reads as text, because 64 bits cannot hold it.
+
+    It is the text in the file, and ``dump_yaml`` writes it without quotes again.
+    """
+
+    __slots__ = ()
+
+
 def invalid_yaml(problem: str) -> YQExecutionError:
     return YQExecutionError(f"Invalid YAML: {problem}", stderr=problem, returncode=1)
 
@@ -297,10 +307,10 @@ def marking_expression(text: str, marker: str) -> str:
     return " | ".join(steps)
 
 
-def parse_plain_text(text: str) -> datetime.date | int | str:
-    """Read a date, or an integer or date that yq takes for text."""
+def parse_plain_text(text: str) -> datetime.date | str:
+    """Read a date, or a date or large integer that yq takes for text."""
     if BASED_INTEGER_RE.fullmatch(text):
-        return parse_integer(text)
+        return LargeInteger(text)
     match = TIMESTAMP_RE.fullmatch(text)
     has_short_date = len(text) < len("2024-01-02")
     if match is None or has_short_date:
@@ -472,6 +482,8 @@ def reject_collection_keys(text: str) -> None:
 
 
 def quote_text(text: str) -> str:
+    if isinstance(text, LargeInteger):
+        return text
     if AMBIGUOUS_TEXT_RE.fullmatch(text):
         # ``dump_yaml`` keeps single quotes and lets yq drop the others
         return f"'{text}'"
