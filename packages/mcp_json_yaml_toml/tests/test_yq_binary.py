@@ -1,8 +1,3 @@
-"""Tests for finding and downloading yq, through the functions that callers use.
-
-Every test has its own home directory and PATH, and never reaches the network.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -31,17 +26,13 @@ RELEASED_YQ = bytes(range(256))
 
 
 class FakeGitHub:
-    """Answers as GitHub does, which redirects release files to another host."""
-
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.failures: dict[str, int | httpx.RequestError] = {}
         self.requested: list[str] = []
 
     def publish(self, version: str, asset: str) -> None:
-        """Add a release with one asset.
-
-        As upstream, the checksums file has one hash per algorithm on each line,
+        """As upstream, the checksums file has one hash per algorithm on each line,
         and SHA-256 is the 18th.
         """
         sha256 = hashlib.sha256(RELEASED_YQ).hexdigest()
@@ -75,26 +66,33 @@ def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
 
 
 @pytest.fixture
-def path_directory(tmp_path: Path) -> Path:
-    """The only directory on PATH."""
+def path_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "path"
     directory.mkdir()
+    monkeypatch.setenv("PATH", str(directory))
     return directory
 
 
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(directory))
+    monkeypatch.setenv("USERPROFILE", str(directory))
+    return directory
+
+
+@pytest.fixture
+def downloads(home: Path) -> Path:
+    return home / ".local" / "bin"
+
+
 @pytest.fixture(autouse=True)
-def downloads(
-    tmp_path: Path, path_directory: Path, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    """Simulate a Linux x86_64 machine without yq, and return where downloads go."""
-    home = tmp_path / "home"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("PATH", str(path_directory))
+def linux_without_yq(
+    home: Path, path_directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("YQ_VERSION", VERSION)
     monkeypatch.delenv("YQ_BINARY_PATH", raising=False)
     simulate_machine(monkeypatch, "Linux", "x86_64")
-    return home / ".local" / "bin"
 
 
 def simulate_machine(
@@ -184,7 +182,6 @@ class TestDownload:
     def test_download_when_pinned_version_then_trusts_only_bundled_checksum(
         self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A checksums file on GitHub that matches a replaced binary has no effect."""
         monkeypatch.delenv("YQ_VERSION")
         github.publish(DEFAULT_YQ_VERSION, LINUX_ASSET)
 
