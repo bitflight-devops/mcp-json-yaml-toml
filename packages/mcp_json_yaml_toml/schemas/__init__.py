@@ -3,7 +3,7 @@
 Modules:
     models: Pure dataclass definitions (SchemaInfo, SchemaEntry, etc.)
     loading: Content extraction functions (_extract_from_json, etc.)
-    scanning: Directory scanning helpers (_get_ide_schema_locations, etc.)
+    scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
     manager: SchemaManager facade class
 """
