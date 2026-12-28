@@ -14,12 +14,14 @@ from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.server import data, data_convert, data_query
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml, optimize_yaml_file
 from mcp_json_yaml_toml.yaml_utils import (
+    check_and_count_documents,
     count_yaml_documents,
     dump_yaml,
     load_yaml_documents,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 pytestmark = pytest.mark.integration
@@ -121,12 +123,42 @@ def test_load_when_expression_repeats_a_value_then_returns_each_result() -> None
     assert load_yaml_documents(text, ".a, .a, .b") == [DATE, DATE, 1.0]
 
 
-def test_load_when_aliases_multiply_then_raises() -> None:
-    lines = ["a0: &a0 [x, x]"]
-    lines += [f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 9)}]" for i in range(1, 10)]
+def _doubling_aliases(anchored: str, times: int) -> str:
+    lines = [f"a0: &a0 {anchored}"]
+    lines += [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, times + 1)]
+    return "\n".join(lines) + "\n"
 
+
+@pytest.mark.parametrize("read", [load_yaml_documents, check_and_count_documents])
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(_doubling_aliases("[x, x]", 25), id="many-aliases"),
+        pytest.param(
+            _doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 8), id="long-list"
+        ),
+        pytest.param(
+            _doubling_aliases(f"{{{', '.join(f'k{i}: x' for i in range(2500))}}}", 8),
+            id="large-mapping",
+        ),
+        pytest.param(
+            "---\n".join([_doubling_aliases(f"[{', '.join(['x'] * 5000)}]", 5)] * 4),
+            id="several-documents",
+        ),
+    ],
+)
+def test_read_when_aliases_multiply_then_raises(
+    read: Callable[[str], object], text: str
+) -> None:
     with pytest.raises(YQExecutionError, match="too many values"):
-        load_yaml_documents("\n".join(lines))
+        read(text)
+
+
+def test_load_when_aliases_repeat_a_long_list_then_loads() -> None:
+    items = list(range(1000))
+    text = f"a: &a {items}\nb: [{', '.join(['*a'] * 20)}]\n"
+
+    assert load_yaml_documents(text) == [{"a": items, "b": [items] * 20}]
 
 
 @pytest.mark.parametrize(

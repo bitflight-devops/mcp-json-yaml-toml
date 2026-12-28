@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
 _LOCAL_TIME_TAG = "!toml-local-time"
 
-_MIN_EXPANSION_LIMIT = 100_000
-_MAX_EXPANSION_RATIO = 10
+# In a test, yq reached its 30-second time limit before it wrote this many values
+_MAX_ALIASED_VALUES = 1_000_000
 
 _TIMESTAMP = (
     r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})"
@@ -48,6 +48,8 @@ class AnchorUse:
     name: str
     is_alias: bool
     is_key: bool
+    size: int
+    """The number of keys and values here, with an alias counted as one."""
 
 
 def _invalid_yaml(problem: str) -> YQExecutionError:
@@ -104,24 +106,34 @@ def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
     documents = _query_json(
         text,
         '[... | select(anchor != "" or kind == "alias")'
-        ' | [(path | map(to_string)), anchor, kind == "alias", alias, is_key]]',
+        ' | [(path | map(to_string)), anchor, kind == "alias", alias, is_key,'
+        " [...] | length]]",
     )
     return [
         [
-            AnchorUse(tuple(path), alias if is_alias else anchor, is_alias, is_key)
+            AnchorUse(
+                tuple(path), alias if is_alias else anchor, is_alias, is_key, size
+            )
             # yq writes an empty selection as one empty item
-            for path, anchor, is_alias, alias, is_key in filter(None, document)
+            for path, anchor, is_alias, alias, is_key, size in filter(None, document)
         ]
         for document in documents
     ]
 
 
-def _check_aliases(uses: list[AnchorUse]) -> None:
-    """Check that yq can expand every alias in a document.
+def _check_aliases(text: str) -> None:
+    """Check that yq can expand every alias in YAML text.
 
     yq cuts off a value that contains itself, and runs out of memory on aliases
     that multiply.
     """
+    total = sum(_count_aliased_values(uses) for uses in find_anchor_uses(text))
+    if total > _MAX_ALIASED_VALUES:
+        raise _invalid_yaml(f"The aliases expand to too many values ({total})")
+
+
+def _count_aliased_values(uses: list[AnchorUse]) -> int:
+    """Count the keys and values that a document's aliases stand for."""
     expansions: list[int] = []
     latest: dict[str, int] = {}
     enclosing: list[int] = []
@@ -144,12 +156,11 @@ def _check_aliases(uses: list[AnchorUse]) -> None:
                 f"The alias at '{'.'.join(use.path)}' refers to a value that "
                 "contains it"
             )
-        added = 1 + expansions[target]
+        added = uses[target].size + expansions[target]
         total += added
         for anchor in enclosing:
             expansions[anchor] += added
-    if total > max(_MIN_EXPANSION_LIMIT, _MAX_EXPANSION_RATIO * len(uses)):
-        raise _invalid_yaml(f"The aliases expand to too many values ({total})")
+    return total
 
 
 def _contains(path: tuple[str, ...], other: tuple[str, ...]) -> bool:
@@ -264,8 +275,7 @@ def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
     """
     if _is_blank(text):
         return []
-    for uses in find_anchor_uses(text):
-        _check_aliases(uses)
+    _check_aliases(text)
     if expression != ".":
         text = _evaluate_as_documents(text, expression)
     random_key = secrets.token_hex(8)
@@ -285,8 +295,7 @@ def check_and_count_documents(text: str) -> int:
     """
     if _is_blank(text):
         return 0
-    for uses in find_anchor_uses(text):
-        _check_aliases(uses)
+    _check_aliases(text)
     return len(_load_rejecting_unsafe_keys(text, "explode(.)"))
 
 
