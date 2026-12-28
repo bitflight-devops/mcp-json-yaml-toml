@@ -23,7 +23,7 @@ def schema_cache_dir() -> Path:
     return Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
 
 
-def _load_default_ide_patterns() -> list[str]:
+def load_default_ide_patterns() -> list[str]:
     """Load default IDE schema patterns from bundled JSON file."""
     try:
         default_stores_path = (
@@ -38,14 +38,14 @@ def _load_default_ide_patterns() -> list[str]:
     return []
 
 
-def _expand_ide_patterns() -> list[Path]:
+def expand_ide_patterns() -> list[Path]:
     """Expand IDE patterns to actual paths.
 
     Returns:
         List of existing schema directories from known IDE locations.
     """
     locations: list[Path] = []
-    patterns = _load_default_ide_patterns()
+    patterns = load_default_ide_patterns()
     home = Path.home()
 
     for pattern in patterns:
@@ -103,5 +103,5 @@ def get_ide_schema_locations() -> list[Path]:
     return [
         *get_user_schema_dirs(),
         *get_saved_schema_dirs("discovered_dirs"),
-        *_expand_ide_patterns(),
+        *expand_ide_patterns(),
     ]

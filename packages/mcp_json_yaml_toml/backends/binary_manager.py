@@ -70,7 +70,7 @@ def find_downloaded(locations: list[Path]) -> Path | None:
     return next((path for path in locations if os.access(path, os.F_OK)), None)
 
 
-def _get_download_headers() -> dict[str, str]:
+def get_download_headers() -> dict[str, str]:
     """Get HTTP headers for GitHub release downloads.
 
     Returns minimal headers needed for downloading release assets from GitHub CDN.
@@ -89,7 +89,7 @@ def _get_download_headers() -> dict[str, str]:
     return headers
 
 
-def _get_checksums(version: str) -> dict[str, str]:
+def get_checksums(version: str) -> dict[str, str]:
     """Get SHA256 checksums for yq binaries.
 
     For the default pinned version, returns bundled checksums (no network request).
@@ -126,7 +126,7 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
         YQError: If checksums file cannot be downloaded or parsed
     """
     url = f"https://github.com/{GITHUB_REPO}/releases/download/{version}/checksums"
-    headers = _get_download_headers()
+    headers = get_download_headers()
 
     try:
         with httpx.Client(timeout=30.0) as client:
@@ -163,7 +163,7 @@ def download_release(asset: str, version: str, locations: list[Path]) -> Path:
         YQError: If download or verification fails, or no location can be written
     """
     logger.info("Downloading yq %s for your platform...", version)
-    checksums = _get_checksums(version)
+    checksums = get_checksums(version)
     if asset not in checksums:
         raise YQError(f"No checksum found for {asset}")
 
@@ -171,7 +171,7 @@ def download_release(asset: str, version: str, locations: list[Path]) -> Path:
     errors = []
     for path in locations:
         try:
-            download(url, path, checksums[asset], _get_download_headers())
+            download(url, path, checksums[asset], get_download_headers())
         except OSError as e:
             errors.append(f"Could not save yq to {path}: {e}")
         else:
@@ -179,7 +179,7 @@ def download_release(asset: str, version: str, locations: list[Path]) -> Path:
     raise YQError("\n".join(errors))
 
 
-def _get_yq_version_string(yq_path: Path) -> str | None:
+def get_yq_version_string(yq_path: Path) -> str | None:
     """Get the version string from a yq binary.
 
     Returns:
@@ -204,7 +204,7 @@ def _get_yq_version_string(yq_path: Path) -> str | None:
         return None
 
 
-def _parse_version(version_str: str) -> tuple[int, ...]:
+def parse_version(version_str: str) -> tuple[int, ...]:
     """Parse a version string like 'v4.52.2' into comparable tuple.
 
     Args:
@@ -223,7 +223,7 @@ def _parse_version(version_str: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def _version_meets_minimum(system_version: str, minimum_version: str) -> bool:
+def version_meets_minimum(system_version: str, minimum_version: str) -> bool:
     """Check if system version meets the minimum required version.
 
     Args:
@@ -231,15 +231,15 @@ def _version_meets_minimum(system_version: str, minimum_version: str) -> bool:
         minimum_version: Minimum required version (e.g., "v4.52.2")
     """
     try:
-        system_parts = _parse_version(system_version)
-        minimum_parts = _parse_version(minimum_version)
+        system_parts = parse_version(system_version)
+        minimum_parts = parse_version(minimum_version)
     except (ValueError, IndexError):
         return False
     else:
         return system_parts >= minimum_parts
 
 
-def _find_system_yq() -> Path | None:
+def find_system_yq() -> Path | None:
     """Find yq binary installed via system package manager with compatible version.
 
     Checks if yq is available in the system PATH (e.g., installed via
@@ -254,7 +254,7 @@ def _find_system_yq() -> Path | None:
     yq_path = shutil.which("yq")
     if yq_path:
         path = Path(yq_path)
-        system_version = _get_yq_version_string(path)
+        system_version = get_yq_version_string(path)
         if system_version is None:
             logger.warning(
                 "Found yq at %s but it's not mikefarah/yq (Go version). "
@@ -268,7 +268,7 @@ def _find_system_yq() -> Path | None:
             usable = system_version == requested
             needed = requested
         else:
-            usable = _version_meets_minimum(system_version, DEFAULT_YQ_VERSION)
+            usable = version_meets_minimum(system_version, DEFAULT_YQ_VERSION)
             needed = f">= {DEFAULT_YQ_VERSION}"
         if usable:
             return path
@@ -283,7 +283,7 @@ def _find_system_yq() -> Path | None:
     return None
 
 
-def _get_platform_binary_info(system: str, arch: str, version: str) -> tuple[str, str]:
+def get_platform_binary_info(system: str, arch: str, version: str) -> tuple[str, str]:
     """Get platform-specific binary naming information.
 
     Args:
@@ -347,7 +347,7 @@ def get_yq_binary_path() -> Path:
 
     version = get_yq_version()
 
-    binary_name, github_name = _get_platform_binary_info(system, arch, version)
+    binary_name, github_name = get_platform_binary_info(system, arch, version)
 
     locations = [
         Path.home() / ".local" / "bin" / binary_name,
@@ -356,7 +356,7 @@ def get_yq_binary_path() -> Path:
     if downloaded := find_downloaded(locations):
         return downloaded
 
-    system_yq = _find_system_yq()
+    system_yq = find_system_yq()
     if system_yq:
         logger.info("Using system-installed yq at: %s", system_yq)
         return system_yq
@@ -418,18 +418,18 @@ __all__ = [
     "DEFAULT_YQ_VERSION",
     "GITHUB_REPO",
     "PACKAGE_BINARIES",
-    "_find_system_yq",
-    "_get_checksums",
-    "_get_download_headers",
-    "_get_platform_binary_info",
-    "_get_yq_version_string",
-    "_parse_version",
-    "_version_meets_minimum",
     "download_release",
     "fetch_checksums_from_github",
     "find_downloaded",
+    "find_system_yq",
+    "get_checksums",
+    "get_download_headers",
+    "get_platform_binary_info",
     "get_yq_binary_path",
     "get_yq_version",
+    "get_yq_version_string",
+    "parse_version",
     "requested_version",
     "validate_yq_binary",
+    "version_meets_minimum",
 ]

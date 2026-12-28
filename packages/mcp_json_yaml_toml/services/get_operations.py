@@ -24,7 +24,7 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
-from mcp_json_yaml_toml.services.pagination import _summarize_structure
+from mcp_json_yaml_toml.services.pagination import summarize_structure
 from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
 from mcp_json_yaml_toml.version import __version__
 
@@ -103,7 +103,7 @@ def get_structure(
             structure_summary="Empty or invalid data",
         )
 
-    summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
+    summary = summarize_structure(result.data, max_depth=1, full_keys_mode=True)
     return build_data_response(summary, FormatType.JSON, path, cursor)
 
 

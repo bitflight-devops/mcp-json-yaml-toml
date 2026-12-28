@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from mcp_json_yaml_toml.schemas import SchemaInfo
 
 
-class _DictAccessMixin:
+class DictAccessMixin:
     """Mixin that gives Pydantic models dict-like read access.
 
     Supports ``model["key"]``, ``"key" in model``, and ``model.get(key, default)``.
@@ -28,7 +28,7 @@ class _DictAccessMixin:
     ``schema_``), the field value is returned instead of an unrelated attribute.
     """
 
-    def _resolve_field_name(self, key: str) -> str:
+    def resolve_field_name(self, key: str) -> str:
         """Resolve an alias to its field name, or return key unchanged."""
         fields: dict[str, Any] = getattr(self, "model_fields", {})
         if key in fields:
@@ -39,7 +39,7 @@ class _DictAccessMixin:
         return key
 
     def __getitem__(self, key: str) -> Any:
-        resolved = self._resolve_field_name(key)
+        resolved = self.resolve_field_name(key)
         try:
             return getattr(self, resolved)
         except AttributeError:
@@ -48,14 +48,14 @@ class _DictAccessMixin:
     def __contains__(self, key: object) -> bool:
         if not isinstance(key, str):
             return False
-        resolved = self._resolve_field_name(key)
+        resolved = self.resolve_field_name(key)
         try:
             return getattr(self, resolved) is not None
         except AttributeError:
             return False
 
     def get(self, key: str, default: Any = None) -> Any:
-        resolved = self._resolve_field_name(key)
+        resolved = self.resolve_field_name(key)
         try:
             val = getattr(self, resolved)
         except AttributeError:
@@ -63,7 +63,7 @@ class _DictAccessMixin:
         return val if val is not None else default
 
 
-class ToolResponse(_DictAccessMixin, BaseModel):
+class ToolResponse(DictAccessMixin, BaseModel):
     """Base response model for all tool returns."""
 
     success: bool
@@ -136,7 +136,7 @@ class DiffResponse(ToolResponse):
     statistics: dict[str, int] | None = None  # Count of changes by type
 
 
-class ConstraintValidateResponse(_DictAccessMixin, BaseModel):
+class ConstraintValidateResponse(DictAccessMixin, BaseModel):
     """Response for constraint_validate tool.
 
     Does NOT inherit ToolResponse -- different shape from the validation API.
@@ -154,14 +154,14 @@ class ConstraintValidateResponse(_DictAccessMixin, BaseModel):
     hint: str | None = None
 
 
-class ConstraintListResponse(_DictAccessMixin, BaseModel):
+class ConstraintListResponse(DictAccessMixin, BaseModel):
     """Response for constraint_list tool."""
 
     constraints: list[dict[str, Any]] = []
     usage: str = ""
 
 
-class SchemaResponse(_DictAccessMixin, BaseModel):
+class SchemaResponse(DictAccessMixin, BaseModel):
     """Response format for schema retrieval.
 
     Moved from server.py -- preserves the alias for 'schema' field

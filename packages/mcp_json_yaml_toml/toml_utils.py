@@ -19,10 +19,10 @@ from mcp_json_yaml_toml.json_utils import load_json
 if TYPE_CHECKING:
     from pathlib import Path
 
-_MIN_INTEGER = -(2**63)
-_MAX_INTEGER = 2**63 - 1
+MIN_INTEGER = -(2**63)
+MAX_INTEGER = 2**63 - 1
 
-_KEY_PATH_TOKEN_RE = re.compile(
+KEY_PATH_TOKEN_RE = re.compile(
     r"""
     \[(?P<index>-?\d+)\]
     | \["(?P<bracket_double>(?:[^"\\]|\\.)*)"\]
@@ -47,7 +47,7 @@ def parse_key_path(key_path: str) -> list[str | int]:
     parts: list[str | int] = []
     position = 0
     while position < len(key_path):
-        match = _KEY_PATH_TOKEN_RE.match(key_path, position)
+        match = KEY_PATH_TOKEN_RE.match(key_path, position)
         if match is None or (position > 0 and match.group()[0] not in ".["):
             raise ValueError(f"Invalid key path '{key_path}' at position {position}")
         text = match[str(match.lastgroup)]
@@ -64,7 +64,7 @@ def parse_key_path(key_path: str) -> list[str | int]:
     return parts
 
 
-def _get_child(container: Any, part: str | int, key_path: str) -> Any:
+def get_child(container: Any, part: str | int, key_path: str) -> Any:
     """Return the child of a table or array.
 
     Raises:
@@ -106,7 +106,7 @@ def to_toml_value(value: Any, path: str = "") -> Any:
         }
     if isinstance(value, list | tuple):
         return [to_toml_value(item, f"{path}[{i}]") for i, item in enumerate(value)]
-    if isinstance(value, int) and not _MIN_INTEGER <= value <= _MAX_INTEGER:
+    if isinstance(value, int) and not MIN_INTEGER <= value <= MAX_INTEGER:
         raise ValueError(f"TOML integers are limited to 64 bits (at '{path or '.'}')")
     return value
 
@@ -118,10 +118,10 @@ def dump_toml(data: Mapping[Any, Any]) -> str:
         TypeError: If a mapping key is a list.
         ValueError: If the data contains a value TOML cannot store.
     """
-    return _serialize(to_toml_value(data))
+    return serialize(to_toml_value(data))
 
 
-def _serialize(data: Mapping[str, Any]) -> str:
+def serialize(data: Mapping[str, Any]) -> str:
     """Write TOML text, and check that a file can hold it before one is opened.
 
     Raises:
@@ -132,7 +132,7 @@ def _serialize(data: Mapping[str, Any]) -> str:
     return content
 
 
-def _replace_item(items: list[Any], index: int, value: Any, key_path: str) -> list[Any]:
+def replace_item(items: list[Any], index: int, value: Any, key_path: str) -> list[Any]:
     """Return a list with one item replaced, or added one past the end.
 
     Raises:
@@ -140,7 +140,7 @@ def _replace_item(items: list[Any], index: int, value: Any, key_path: str) -> li
     """
     if index == len(items):
         return [*items, value]
-    _get_child(items, index, key_path)
+    get_child(items, index, key_path)
     items[index] = value
     return items
 
@@ -176,22 +176,22 @@ def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
         ):
             current[part] = {}
         owner = current
-        current = _get_child(current, part, key_path)
+        current = get_child(current, part, key_path)
 
     if isinstance(last, int):
         if isinstance(current, AoT) and not isinstance(new_value, dict):
             # [[name]] syntax holds only tables, so a mixed array is written inline
             current = current.unwrap()
-            owner[parents[-1]] = _replace_item(current, last, new_value, key_path)
-            return _serialize(data)
+            owner[parents[-1]] = replace_item(current, last, new_value, key_path)
+            return serialize(data)
         if isinstance(current, MutableSequence) and last == len(current):
             current.append(new_value)
-            return _serialize(data)
-        _get_child(current, last, key_path)
+            return serialize(data)
+        get_child(current, last, key_path)
     elif not isinstance(current, MutableMapping):
         raise TypeError(f"Cannot set key '{last}' on a non-table value")
     current[last] = new_value
-    return _serialize(data)
+    return serialize(data)
 
 
 def delete_toml_key(file_path: Path, key_path: str) -> str:
@@ -213,7 +213,7 @@ def delete_toml_key(file_path: Path, key_path: str) -> str:
     *parents, last = parse_key_path(key_path)
     current: Any = data
     for part in parents:
-        current = _get_child(current, part, key_path)
-    _get_child(current, last, key_path)
+        current = get_child(current, part, key_path)
+    get_child(current, last, key_path)
     del current[last]
-    return _serialize(data)
+    return serialize(data)

@@ -262,7 +262,7 @@ class ConstraintRegistry:
     Constraints are registered using the @register decorator.
     """
 
-    _constraints: ClassVar[dict[str, type[Constraint]]] = {}
+    constraints: ClassVar[dict[str, type[Constraint]]] = {}
 
     @classmethod
     def register(cls, name: str) -> Callable[[type[Constraint]], type[Constraint]]:
@@ -278,7 +278,7 @@ class ConstraintRegistry:
         def decorator(constraint_cls: type[Constraint]) -> type[Constraint]:
             """Register the given Constraint subclass under the enclosing registry name and return it."""
             constraint_cls.name = name
-            cls._constraints[name] = constraint_cls
+            cls.constraints[name] = constraint_cls
             return constraint_cls
 
         return decorator
@@ -293,7 +293,7 @@ class ConstraintRegistry:
         Returns:
             type[Constraint] | None: The Constraint subclass for `name`, or `None` if no such constraint is registered.
         """
-        return cls._constraints.get(name)
+        return cls.constraints.get(name)
 
     @classmethod
     def validate(cls, name: str, value: str) -> ValidationResult:
@@ -314,7 +314,7 @@ class ConstraintRegistry:
         Returns:
             list[str]: Registered constraint names.
         """
-        return list(cls._constraints.keys())
+        return list(cls.constraints.keys())
 
     @classmethod
     def get_all_definitions(cls) -> dict[str, dict[str, str | bool | list[str]]]:
@@ -323,7 +323,7 @@ class ConstraintRegistry:
         Returns:
             definitions (dict[str, dict[str, str | bool | list[str]]]): Mapping from constraint name to its exported definition (e.g., name, description, lmql_syntax, pattern, allowed_values, and supports_partial).
         """
-        return {name: c.get_definition() for name, c in cls._constraints.items()}
+        return {name: c.get_definition() for name, c in cls.constraints.items()}
 
 
 @ConstraintRegistry.register("YQ_PATH")

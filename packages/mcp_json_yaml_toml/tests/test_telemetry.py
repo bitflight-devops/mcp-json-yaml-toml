@@ -12,13 +12,13 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.telemetry import _TRACER_NAME
+from mcp_json_yaml_toml.telemetry import TRACER_NAME
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _make_test_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
+def make_test_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     """Create a TracerProvider with an InMemorySpanExporter for testing."""
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -32,7 +32,7 @@ class TestYqExecuteSpan:
     @pytest.fixture
     def otel_capture(self) -> tuple[TracerProvider, InMemorySpanExporter]:
         """Create a test provider and the exporter that captures its spans."""
-        return _make_test_provider()
+        return make_test_provider()
 
     def test_execute_yq_when_json_query_then_emits_span(
         self, otel_capture: tuple[TracerProvider, InMemorySpanExporter], tmp_path: Path
@@ -41,7 +41,7 @@ class TestYqExecuteSpan:
         from mcp_json_yaml_toml.backends.yq import execute_yq
 
         provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(_TRACER_NAME)
+        test_tracer = provider.get_tracer(TRACER_NAME)
 
         test_file = tmp_path / "test.json"
         test_file.write_text(json.dumps({"name": "test", "value": 42}))
@@ -80,7 +80,7 @@ class TestYqExecuteSpan:
         provider, exporter = otel_capture
         with patch(
             "mcp_json_yaml_toml.backends.yq_process.get_tracer",
-            return_value=provider.get_tracer(_TRACER_NAME),
+            return_value=provider.get_tracer(TRACER_NAME),
         ):
             optimized = optimize_yaml_file(
                 "x: &x {q: 1}\ny: *x\nsecret1: [1, 2, 3]\nsecret2: [1, 2, 3]\n"
@@ -99,7 +99,7 @@ class TestYqExecuteSpan:
         from mcp_json_yaml_toml.backends.yq import execute_yq
 
         provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(_TRACER_NAME)
+        test_tracer = provider.get_tracer(TRACER_NAME)
 
         test_file = tmp_path / "test.yaml"
         test_file.write_text("name: hello\ncount: 5\n")
@@ -132,7 +132,7 @@ class TestYqExecuteSpan:
         from mcp_json_yaml_toml.backends.yq import execute_yq
 
         provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(_TRACER_NAME)
+        test_tracer = provider.get_tracer(TRACER_NAME)
 
         test_file = tmp_path / "bad.json"
         test_file.write_text("not valid json {{{")

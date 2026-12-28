@@ -12,42 +12,42 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
-from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
-from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
+from mcp_json_yaml_toml.schemas.ide_cache import build_ide_schema_index
+from mcp_json_yaml_toml.schemas.loading import extract_schema_url_from_content
 from mcp_json_yaml_toml.schemas.models import SchemaConfig
 from mcp_json_yaml_toml.schemas.scanning import (
-    _expand_ide_patterns,
-    _load_default_ide_patterns,
+    expand_ide_patterns,
     get_ide_schema_locations,
+    load_default_ide_patterns,
 )
 
 
 class TestLoadDefaultIdePatterns:
-    """Tests for _load_default_ide_patterns function."""
+    """Tests for load_default_ide_patterns function."""
 
     def test_load_default_ide_patterns_when_called_then_contains_home_expansion(
         self,
     ) -> None:
         """Verify patterns use ~ for home directory."""
-        patterns = _load_default_ide_patterns()
+        patterns = load_default_ide_patterns()
 
         home_patterns = [p for p in patterns if p.startswith("~")]
         assert len(home_patterns) > 0
 
 
 class TestExpandIdePatterns:
-    """Tests for _expand_ide_patterns function."""
+    """Tests for expand_ide_patterns function."""
 
     def test_expand_ide_patterns_when_path_missing_then_returns_empty_list(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Paths that do not exist are left out."""
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
+            "mcp_json_yaml_toml.schemas.scanning.load_default_ide_patterns",
             lambda: [str(tmp_path / "missing")],
         )
 
-        assert _expand_ide_patterns() == []
+        assert expand_ide_patterns() == []
 
     def test_expand_ide_patterns_when_direct_path_then_returns_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -58,11 +58,11 @@ class TestExpandIdePatterns:
 
         test_pattern = str(tmp_path / "schemas")
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
+            "mcp_json_yaml_toml.schemas.scanning.load_default_ide_patterns",
             lambda: [test_pattern],
         )
 
-        locations = _expand_ide_patterns()
+        locations = expand_ide_patterns()
 
         assert schema_dir in locations
 
@@ -75,11 +75,11 @@ class TestExpandIdePatterns:
 
         test_pattern = str(tmp_path / "schema*")
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
+            "mcp_json_yaml_toml.schemas.scanning.load_default_ide_patterns",
             lambda: [test_pattern],
         )
 
-        locations = _expand_ide_patterns()
+        locations = expand_ide_patterns()
 
         assert len(locations) == 3
 
@@ -95,7 +95,7 @@ class TestGetIdeSchemaLocations:
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(schema_dir))
         # Clear IDE patterns to isolate env var behavior
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
+            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
         )
 
         locations = get_ide_schema_locations()
@@ -114,7 +114,7 @@ class TestGetIdeSchemaLocations:
         # os.pathsep is : on Unix, ; on Windows
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", f"{dir1}{os.pathsep}{dir2}")
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
+            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
         )
 
         locations = get_ide_schema_locations()
@@ -130,7 +130,7 @@ class TestGetIdeSchemaLocations:
 
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(nonexistent))
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
+            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
         )
 
         locations = get_ide_schema_locations()
@@ -154,7 +154,7 @@ class TestGetIdeSchemaLocations:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
         monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
+            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
         )
 
         locations = get_ide_schema_locations()
@@ -170,7 +170,7 @@ class TestDefaultCacheLocation:
 
         manager = SchemaManager()
         manager.add_custom_dir(tmp_path)
-        manager.get_ide_provider().get_index()
+        manager.ide_provider.get_index()
 
         saved = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
         assert {path.name for path in saved.iterdir()} == {
@@ -180,12 +180,12 @@ class TestDefaultCacheLocation:
 
 
 class TestParseExtensionSchemas:
-    """Tests for extension schema parsing through _build_ide_schema_index public API."""
+    """Tests for extension schema parsing through build_ide_schema_index public API."""
 
     def test_build_ide_schema_index_when_json_validation_then_parses_correctly(
         self, tmp_path: Path
     ) -> None:
-        """Verify jsonValidation entries are parsed correctly via _build_ide_schema_index."""
+        """Verify jsonValidation entries are parsed correctly via build_ide_schema_index."""
         ext_dir = tmp_path / "my.extension-1.0.0"
         ext_dir.mkdir()
 
@@ -205,7 +205,7 @@ class TestParseExtensionSchemas:
             })
         )
 
-        index = _build_ide_schema_index([tmp_path])
+        index = build_ide_schema_index([tmp_path])
 
         assert len(index.mappings) == 1
         assert index.mappings[0].file_match == [".myconfig.json"]
@@ -215,7 +215,7 @@ class TestParseExtensionSchemas:
     def test_build_ide_schema_index_when_array_file_match_then_preserves_array(
         self, tmp_path: Path
     ) -> None:
-        """Verify fileMatch arrays are preserved via _build_ide_schema_index."""
+        """Verify fileMatch arrays are preserved via build_ide_schema_index."""
         ext_dir = tmp_path / "ext"
         ext_dir.mkdir()
         (ext_dir / "schema.json").write_text("{}")
@@ -234,7 +234,7 @@ class TestParseExtensionSchemas:
             })
         )
 
-        index = _build_ide_schema_index([tmp_path])
+        index = build_ide_schema_index([tmp_path])
 
         assert len(index.mappings) == 1
         assert index.mappings[0].file_match == [".config1.json", ".config2.json"]
@@ -242,7 +242,7 @@ class TestParseExtensionSchemas:
     def test_build_ide_schema_index_when_missing_schema_file_then_skips(
         self, tmp_path: Path
     ) -> None:
-        """Verify mappings to non-existent schema files are skipped via _build_ide_schema_index."""
+        """Verify mappings to non-existent schema files are skipped via build_ide_schema_index."""
         ext_dir = tmp_path / "ext"
         ext_dir.mkdir()
         (ext_dir / "package.json").write_text(
@@ -257,14 +257,14 @@ class TestParseExtensionSchemas:
             })
         )
 
-        index = _build_ide_schema_index([tmp_path])
+        index = build_ide_schema_index([tmp_path])
 
         assert len(index.mappings) == 0
 
     def test_build_ide_schema_index_when_yaml_validation_then_parses_correctly(
         self, tmp_path: Path
     ) -> None:
-        """Verify yamlValidation entries are also parsed via _build_ide_schema_index."""
+        """Verify yamlValidation entries are also parsed via build_ide_schema_index."""
         ext_dir = tmp_path / "ext"
         ext_dir.mkdir()
         (ext_dir / "schema.json").write_text("{}")
@@ -280,7 +280,7 @@ class TestParseExtensionSchemas:
             })
         )
 
-        index = _build_ide_schema_index([tmp_path])
+        index = build_ide_schema_index([tmp_path])
 
         assert len(index.mappings) == 1
         assert index.mappings[0].file_match == [".myconfig.yaml"]
@@ -417,7 +417,7 @@ class TestIdeSchemaIntegration:
 
 
 class TestExtractSchemaUrlFromContent:
-    """Tests for _extract_schema_url_from_content function."""
+    """Tests for extract_schema_url_from_content function."""
 
     @pytest.mark.parametrize("name", ["app.jsonc", ".jsonc", ".lint.JSONC"])
     def test_extract_schema_url_when_jsonc_name_then_returns_url(
@@ -428,7 +428,7 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text('// comment\n{"$schema": "https://example.com/s.json"}')
 
         assert (
-            _extract_schema_url_from_content(file_path) == "https://example.com/s.json"
+            extract_schema_url_from_content(file_path) == "https://example.com/s.json"
         )
 
     def test_extract_schema_url_when_string_is_unterminated_then_returns_quickly(
@@ -439,7 +439,7 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text('{"value": "' + r"\"" * 50_000, encoding="utf-8")
 
         started = time.perf_counter()
-        url = _extract_schema_url_from_content(file_path)
+        url = extract_schema_url_from_content(file_path)
 
         assert url is None
         assert time.perf_counter() - started < 5

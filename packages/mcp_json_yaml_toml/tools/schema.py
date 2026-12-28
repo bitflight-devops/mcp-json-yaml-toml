@@ -13,14 +13,14 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
-    _parse_content_for_validation,
     check_input_file,
+    parse_content_for_validation,
     resolve_file_path,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.schema_validation import (
-    _validate_against_schema_documents,
     unavailable_schema_message,
+    validate_against_schema_documents,
 )
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
 
 
-def _handle_schema_validate(
+def handle_schema_validate(
     file_path: str | None,
     schema_path: str | None,
     schema_paths: list[str] | None,
@@ -64,14 +64,14 @@ def _handle_schema_validate(
 
     validation_results["syntax_valid"] = True
     validation_results["syntax_message"] = "Syntax is valid"
-    parsed_data = _parse_content_for_validation(
+    parsed_data = parse_content_for_validation(
         file_path_obj.read_text(encoding="utf-8"), input_format
     )
-    schema_file, per_document_schema_files = _resolve_schema_targets(
+    schema_file, per_document_schema_files = resolve_schema_targets(
         file_path_obj, schema_path, schema_paths, schema_manager
     )
     validation_results.update(
-        _run_schema_validation(
+        run_schema_validation(
             parsed_data, schema_file, per_document_schema_files, document_index
         )
     )
@@ -89,7 +89,7 @@ def _handle_schema_validate(
     return validation_results
 
 
-def _resolve_schema_targets(
+def resolve_schema_targets(
     file_path_obj: Path,
     schema_path: str | None,
     schema_paths: list[str] | None,
@@ -103,7 +103,7 @@ def _resolve_schema_targets(
     return schema_manager.get_schema_path_for_file(file_path_obj), None
 
 
-def _validate_with_schema_paths(
+def validate_with_schema_paths(
     parsed_data: Any, per_document_schema_files: list[Path], document_index: int | None
 ) -> dict[str, Any]:
     """Validate multi-document YAML with per-document schema files."""
@@ -137,7 +137,7 @@ def _validate_with_schema_paths(
             })
             all_valid = False
             continue
-        is_valid, message, _ = _validate_against_schema_documents(
+        is_valid, message, _ = validate_against_schema_documents(
             parsed_data, per_document_schema_files[idx], idx
         )
         all_valid = all_valid and is_valid
@@ -158,7 +158,7 @@ def _validate_with_schema_paths(
     }
 
 
-def _validate_with_single_schema(
+def validate_with_single_schema(
     parsed_data: Any, schema_file: Path, document_index: int | None
 ) -> dict[str, Any]:
     """Validate parsed content with one schema file."""
@@ -166,7 +166,7 @@ def _validate_with_single_schema(
     message = "Unable to parse content for schema validation"
     document_results: list[dict[str, Any]] | None = None
     if parsed_data is not None:
-        is_valid, message, document_results = _validate_against_schema_documents(
+        is_valid, message, document_results = validate_against_schema_documents(
             parsed_data, schema_file, document_index
         )
 
@@ -180,7 +180,7 @@ def _validate_with_single_schema(
     return response
 
 
-def _run_schema_validation(
+def run_schema_validation(
     parsed_data: Any,
     schema_file: Path | None,
     per_document_schema_files: list[Path] | None,
@@ -188,15 +188,15 @@ def _run_schema_validation(
 ) -> dict[str, Any]:
     """Run schema validation and return response fields."""
     if per_document_schema_files is not None:
-        return _validate_with_schema_paths(
+        return validate_with_schema_paths(
             parsed_data, per_document_schema_files, document_index
         )
     if schema_file is not None:
-        return _validate_with_single_schema(parsed_data, schema_file, document_index)
+        return validate_with_single_schema(parsed_data, schema_file, document_index)
     return {"schema_message": "No schema file found or provided"}
 
 
-def _handle_schema_scan(
+def handle_schema_scan(
     search_paths: list[str] | None, max_depth: int, schema_manager: SchemaManager
 ) -> dict[str, Any]:
     """Handle scan action."""
@@ -212,7 +212,7 @@ def _handle_schema_scan(
     }
 
 
-def _handle_schema_add_dir(
+def handle_schema_add_dir(
     path: str | None, schema_manager: SchemaManager
 ) -> dict[str, Any]:
     """Handle add_dir action."""
@@ -233,14 +233,14 @@ def _handle_schema_add_dir(
     }
 
 
-def _handle_schema_add_catalog(
+def handle_schema_add_catalog(
     name: str | None, uri: str | None, schema_manager: SchemaManager
 ) -> dict[str, Any]:
     """Handle add_catalog action."""
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
     schema_manager.add_custom_catalog(name, uri)
-    saved_uri = schema_manager.get_config().custom_catalogs[name]
+    saved_uri = schema_manager.config.custom_catalogs[name]
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
@@ -253,7 +253,7 @@ def _handle_schema_add_catalog(
     }
 
 
-def _handle_schema_associate(
+def handle_schema_associate(
     file_path: str | None,
     schema_url: str | None,
     schema_name: str | None,
@@ -293,7 +293,7 @@ def _handle_schema_associate(
     }
 
 
-def _handle_schema_disassociate(
+def handle_schema_disassociate(
     file_path: str | None, schema_manager: SchemaManager
 ) -> dict[str, Any]:
     """Handle disassociate action."""
@@ -310,9 +310,9 @@ def _handle_schema_disassociate(
     }
 
 
-def _handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
+def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
-    config = schema_manager.get_config()
+    config = schema_manager.config
     return {"success": True, "action": "list", "config": config}
 
 
@@ -399,16 +399,16 @@ def data_schema(
       - action="list"
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
-        "validate": lambda: _handle_schema_validate(
+        "validate": lambda: handle_schema_validate(
             file_path, schema_path, schema_paths, document_index, schema_manager
         ),
-        "scan": lambda: _handle_schema_scan(search_paths, max_depth, schema_manager),
-        "add_dir": lambda: _handle_schema_add_dir(path, schema_manager),
-        "add_catalog": lambda: _handle_schema_add_catalog(name, uri, schema_manager),
-        "associate": lambda: _handle_schema_associate(
+        "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
+        "add_dir": lambda: handle_schema_add_dir(path, schema_manager),
+        "add_catalog": lambda: handle_schema_add_catalog(name, uri, schema_manager),
+        "associate": lambda: handle_schema_associate(
             file_path, schema_url, schema_name, schema_manager
         ),
-        "disassociate": lambda: _handle_schema_disassociate(file_path, schema_manager),
-        "list": lambda: _handle_schema_list(schema_manager),
+        "disassociate": lambda: handle_schema_disassociate(file_path, schema_manager),
+        "list": lambda: handle_schema_list(schema_manager),
     }
     return handlers[action]()

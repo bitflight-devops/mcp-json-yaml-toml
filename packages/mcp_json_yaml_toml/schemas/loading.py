@@ -15,23 +15,23 @@ from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 # Matches strings as well as comments, so that "https://..." is not a comment.
 # An unterminated string is matched to the end, so that it is scanned only once.
-_STRING_OR_COMMENT_RE = re.compile(
+STRING_OR_COMMENT_RE = re.compile(
     r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
 )
 
 
-def _strip_json_comments(text: str) -> str:
+def strip_json_comments(text: str) -> str:
     """Strip C-style and C++-style comments from JSON text."""
-    return _STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
+    return STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
 
 
-def _extract_from_json(content: str) -> str | None:
+def extract_from_json(content: str) -> str | None:
     """Extract $schema from JSON/JSONC content."""
     try:
         data = load_json(content)
     except ValueError:
         try:
-            clean_content = _strip_json_comments(content)
+            clean_content = strip_json_comments(content)
             data = load_json(clean_content)
         except ValueError:
             return None
@@ -41,7 +41,7 @@ def _extract_from_json(content: str) -> str | None:
     return None
 
 
-def _extract_from_yaml(content: str) -> str | None:
+def extract_from_yaml(content: str) -> str | None:
     """Extract $schema from YAML content.
 
     Supports:
@@ -64,7 +64,7 @@ def _extract_from_yaml(content: str) -> str | None:
     return url if isinstance(url, str) else None
 
 
-def _extract_from_toml(content: str) -> str | None:
+def extract_from_toml(content: str) -> str | None:
     """Extract schema URL from TOML content.
 
     Supports:
@@ -83,7 +83,7 @@ def _extract_from_toml(content: str) -> str | None:
     return None
 
 
-def _extract_schema_url_from_content(file_path: Path) -> str | None:
+def extract_schema_url_from_content(file_path: Path) -> str | None:
     """Attempt to extract $schema URL from file content.
 
     Supports:
@@ -102,17 +102,17 @@ def _extract_schema_url_from_content(file_path: Path) -> str | None:
     # Path.suffix is empty for a dotfile such as ".jsonc"
     match file_path.name.lower().rpartition(".")[2]:
         case "json" | "jsonc":
-            return _extract_from_json(content)
+            return extract_from_json(content)
         case "yaml" | "yml":
             # YAML files might contain JSON, so fall back to JSON extraction
-            return _extract_from_yaml(content) or _extract_from_json(content)
+            return extract_from_yaml(content) or extract_from_json(content)
         case "toml":
-            return _extract_from_toml(content)
+            return extract_from_toml(content)
         case _:
             return None
 
 
-def _match_glob_pattern(file_path: Path, pattern: str) -> bool:
+def match_glob_pattern(file_path: Path, pattern: str) -> bool:
     """Match a file path against a SchemaStore glob pattern.
 
     Supports:

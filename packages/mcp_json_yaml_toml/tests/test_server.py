@@ -290,8 +290,8 @@ class TestData:
             FileAssociation(schema_url=str(schema_path.resolve()), source="user")
         )
 
-        # Mock _fetch_schema to handle our local path "URL"
-        original_fetch = server.schema_manager._fetch_schema
+        # Mock fetch_schema to handle our local path "URL"
+        original_fetch = server.schema_manager.fetch_schema
 
         def mock_fetch(url: str) -> dict[str, Any] | None:
             if url == str(schema_path.resolve()):
@@ -299,7 +299,7 @@ class TestData:
             return original_fetch(url)
 
         with unittest.mock.patch.object(
-            server.schema_manager, "_fetch_schema", side_effect=mock_fetch
+            server.schema_manager, "fetch_schema", side_effect=mock_fetch
         ):
             result = data_fn(str(file_path), operation="get", data_type="schema")
 

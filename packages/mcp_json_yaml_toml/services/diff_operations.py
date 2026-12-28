@@ -12,7 +12,7 @@ from deepdiff import DeepDiff
 
 __all__ = ["build_diff_statistics", "build_diff_summary", "compute_diff"]
 
-_CHANGE_TYPES = (
+CHANGE_TYPES = (
     "values_changed",
     "dictionary_item_added",
     "dictionary_item_removed",
@@ -21,7 +21,7 @@ _CHANGE_TYPES = (
     "type_changes",
 )
 
-_CHANGE_LABELS: dict[str, str] = {
+CHANGE_LABELS: dict[str, str] = {
     "values_changed": "values changed",
     "dictionary_item_added": "items added",
     "dictionary_item_removed": "items removed",
@@ -63,7 +63,7 @@ def build_diff_statistics(diff_dict: dict[str, Any]) -> dict[str, int]:
         are included.
     """
     stats: dict[str, int] = {}
-    for change_type in _CHANGE_TYPES:
+    for change_type in CHANGE_TYPES:
         if change_type in diff_dict:
             value = diff_dict[change_type]
             count = len(value) if isinstance(value, dict) else 1
@@ -86,10 +86,10 @@ def build_diff_summary(stats: dict[str, int], *, has_differences: bool) -> str:
         return "Files are identical"
 
     parts: list[str] = []
-    for change_type in _CHANGE_TYPES:
+    for change_type in CHANGE_TYPES:
         if change_type in stats:
             count = stats[change_type]
-            label = _CHANGE_LABELS.get(change_type, change_type)
+            label = CHANGE_LABELS.get(change_type, change_type)
             parts.append(f"{count} {label}")
 
     return ", ".join(parts) if parts else "Differences detected"

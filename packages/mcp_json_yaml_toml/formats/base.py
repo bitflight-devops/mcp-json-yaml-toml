@@ -27,7 +27,7 @@ class MultiDocumentYaml(UserList[Any]):
     """Marker type for true YAML multi-document parses, not single-doc sequences."""
 
 
-def _detect_file_format(file_path: str | Path) -> FormatType:
+def detect_file_format(file_path: str | Path) -> FormatType:
     """Detect format from file extension.
 
     Raises:
@@ -48,7 +48,7 @@ def _detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
-def _parse_content(content: str, fmt: FormatType) -> Any | None:
+def parse_content(content: str, fmt: FormatType) -> Any | None:
     """Parse content with the parser for its format.
 
     A single YAML document is returned directly; several become a
@@ -68,7 +68,7 @@ def _parse_content(content: str, fmt: FormatType) -> Any | None:
             return None
 
 
-def _parse_content_for_validation(
+def parse_content_for_validation(
     content: str, input_format: FormatType | str
 ) -> Any | None:
     """Parse content string into data structure for schema validation.
@@ -89,12 +89,12 @@ def _parse_content_for_validation(
         return None
 
     try:
-        return _parse_content(content, fmt)
+        return parse_content(content, fmt)
     except Exception as e:
         raise ToolError(f"Failed to parse content for validation: {e}") from e
 
 
-def _parse_typed_json(
+def parse_typed_json(
     value: str, expected_type: type | tuple[type, ...], type_name: str
 ) -> Any:
     """Parse JSON value and validate type.
@@ -118,7 +118,7 @@ def _parse_typed_json(
     return parsed
 
 
-def _parse_set_value(
+def parse_set_value(
     value: str | None,
     value_type: Literal["string", "number", "boolean", "null", "json"] | None,
 ) -> Any:
@@ -136,9 +136,9 @@ def _parse_set_value(
         case "string":
             return value
         case "number":
-            return _parse_typed_json(value, (int, float), "number")
+            return parse_typed_json(value, (int, float), "number")
         case "boolean":
-            return _parse_typed_json(value, bool, "boolean")
+            return parse_typed_json(value, bool, "boolean")
         case _:
             try:
                 parsed = load_json(value)
@@ -185,7 +185,7 @@ def should_fallback_toml_to_json(
     return isinstance(error, TOMLOutputError) and not output_format_explicit
 
 
-def _validate_document_index(document_index: int | None) -> int | None:
+def validate_document_index(document_index: int | None) -> int | None:
     """Validate optional YAML document index."""
     if document_index is None:
         return None
@@ -198,7 +198,7 @@ def validate_document_index_for_file(
     file_path: str | Path, input_format: FormatType, document_index: int | None
 ) -> int | None:
     """Validate document_index against the document count for the target file."""
-    validated_index = _validate_document_index(document_index)
+    validated_index = validate_document_index(document_index)
     if validated_index is None:
         return None
 
@@ -218,7 +218,7 @@ def validate_document_index_for_file(
 
 def wrap_expression_for_document(expression: str, document_index: int | None) -> str:
     """Wrap a yq expression to target a specific document index."""
-    validated_index = _validate_document_index(document_index)
+    validated_index = validate_document_index(document_index)
     if validated_index is None:
         return expression
     return f"select(documentIndex == {validated_index}) | ({expression})"
@@ -228,7 +228,7 @@ def wrap_mutation_expression_for_document(
     expression: str, document_index: int | None
 ) -> str:
     """Wrap a yq mutation expression to edit only one document."""
-    validated_index = _validate_document_index(document_index)
+    validated_index = validate_document_index(document_index)
     if validated_index is None:
         return expression
     return f"with(select(documentIndex == {validated_index}); {expression})"
@@ -242,7 +242,7 @@ def check_input_file(
     Raises:
         ToolError: If the format is unknown or disabled, or the document is missing.
     """
-    input_format = _detect_file_format(path)
+    input_format = detect_file_format(path)
     require_format_enabled(input_format)
     return input_format, validate_document_index_for_file(
         path, input_format, document_index
@@ -256,12 +256,12 @@ def key_path_expression(key_path: str) -> str:
 
 __all__ = [
     "MultiDocumentYaml",
-    "_detect_file_format",
-    "_parse_content_for_validation",
-    "_parse_set_value",
-    "_parse_typed_json",
     "check_input_file",
+    "detect_file_format",
     "key_path_expression",
+    "parse_content_for_validation",
+    "parse_set_value",
+    "parse_typed_json",
     "resolve_file_path",
     "should_fallback_toml_to_json",
     "validate_document_index_for_file",
