@@ -1,0 +1,54 @@
+"""A check that the fakes a test installs take part in it."""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import multiprocessing
+import sys
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
+
+@contextmanager
+def require_fakes_to_run(
+    monkeypatch: pytest.MonkeyPatch, test_name: str
+) -> Generator[None]:
+    """Fail when a function that the test passes to monkeypatch.setattr never runs.
+
+    Such a test passes whatever the code does with the thing it means to fake.
+    Fakes from fixtures are not checked, because not every test needs them.
+    """
+    calls: dict[str, Any] = {}
+    install = cast("Callable[..., None]", monkeypatch.setattr)
+
+    def install_and_watch(*args: Any, **kwargs: Any) -> None:
+        *target, fake = args
+        caller = sys._getframe(1).f_code.co_name
+        if caller != test_name or not inspect.isfunction(fake):
+            install(*args, **kwargs)
+            return
+        name = ".".join(getattr(part, "__name__", str(part)) for part in target)
+        # Shared memory, because a server that the test forks may make the call
+        called = calls[name] = multiprocessing.RawValue("b", 0)
+
+        @functools.wraps(fake)
+        def watched(*fake_args: Any, **fake_kwargs: Any) -> Any:
+            called.value = 1
+            return fake(*fake_args, **fake_kwargs)
+
+        install(*target, watched, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(monkeypatch, "setattr", install_and_watch)
+        yield
+    if not_called := [name for name, called in calls.items() if not called.value]:
+        pytest.fail(
+            f"The code never called the fake for {', '.join(not_called)}, so this test"
+            " passes without it. Patch the name that the code uses, or drop the fake."
+        )

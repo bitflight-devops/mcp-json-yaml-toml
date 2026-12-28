@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import SchemaConfig
+from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 if TYPE_CHECKING:
@@ -38,6 +39,16 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
         patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
         patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
         patch.setattr(schema_manager, "config", SchemaConfig())
+        yield
+
+
+@pytest.fixture(autouse=True)
+def fakes_must_run(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None]:
+    """Fail a test whose own fakes the code never calls."""
+    name = getattr(request.node, "originalname", request.node.name)
+    with require_fakes_to_run(monkeypatch, name):
         yield
 
 
