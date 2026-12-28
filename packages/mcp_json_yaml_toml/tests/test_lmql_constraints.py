@@ -368,33 +368,3 @@ class TestValidationHelpers:
         hint = get_constraint_hint("YQ_PATH", "users")
         assert hint is not None
         assert "." in hint  # Should mention the missing dot
-
-
-class TestLMQLRegexIntegration:
-    """Tests verifying LMQL Regex integration works correctly."""
-
-    def test_regex_when_fullmatch_then_evaluates(self) -> None:
-        """Test that LMQL Regex.fullmatch works as expected."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+")
-        assert r.fullmatch(".test") is True
-        assert r.fullmatch("test") is False
-
-    def test_regex_when_is_prefix_then_checks_partial(self) -> None:
-        """Test that LMQL Regex.is_prefix works for partial validation."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+\.[a-z]+")
-        assert r.is_prefix(".test") is True  # Could complete to .test.more
-        assert r.is_prefix(".test.") is True  # Could complete to .test.x
-        assert r.is_prefix("test") is False  # Can never match
-
-    def test_regex_when_derivative_then_computes(self) -> None:
-        """Test that LMQL Regex.d (derivative) works."""
-        from lmql.ops.regex import Regex
-
-        r = Regex(r"\.[a-z]+\.[a-z]+")
-        d = r.d(".test")
-        assert d is not None
-        assert d.pattern  # Should have remaining pattern

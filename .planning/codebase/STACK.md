@@ -6,7 +6,7 @@
 
 **Primary:**
 
-- Python 3.11-3.12+ - Main MCP server implementation
+- Python 3.11-3.15 - Main MCP server implementation
   - Location: `packages/mcp_json_yaml_toml/`
   - All core logic, CLI entry point, schema management, and validation
 
@@ -20,7 +20,7 @@
 
 **Environment:**
 
-- Python 3.11, 3.12, 3.13, 3.14 (officially supported versions)
+- Python 3.11 to 3.15 (officially supported versions)
 - POSIX/Linux primary target (with Windows/macOS support via platform-specific binaries)
 
 **Package Manager:**
@@ -138,10 +138,6 @@
 
 **Constraint Generation:**
 
-- lmql >=0.7.3 - Language Model Query Language
-  - Why: Regex-based constraint validation for LLM-guided generation
-  - Used in: `packages/mcp_json_yaml_toml/lmql_constraints.py` for partial input validation
-
 **File Locking:**
 
 - portalocker >=3.1.1 - Cross-platform file locking
@@ -181,14 +177,14 @@
 
 **Development:**
 
-- Python 3.11-3.14 with venv or equivalent
+- Python 3.11-3.15 with venv or equivalent
 - git (for version detection via hatch-vcs)
 - uv package manager
 - Node.js (optional, for prettier markdown linting in CI)
 
 **Production:**
 
-- Python 3.11-3.14 runtime
+- Python 3.11-3.15 runtime
 - Network access required for:
   - GitHub releases: Auto-download missing yq binaries
   - SchemaStore.org: Fetch JSON Schema definitions

@@ -68,7 +68,7 @@
 - Location: `packages/mcp_json_yaml_toml/lmql_constraints.py`
 - Contains: Abstract `Constraint` base class, `ConstraintRegistry`, `ValidationResult` model
 - Constraints: YQ_PATH, YQ_EXPRESSION, CONFIG_FORMAT, KEY_PATH, INT, JSON_VALUE, FILE_PATH
-- Depends on: lmql library for Regex pattern matching
+- Depends on: `regex_prefix.py` for matching unfinished input
 - Used by: `constraint_validate()` tool, exported via resources at `lmql://constraints`
 
 **Tool Implementation Layer:**

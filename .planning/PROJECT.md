@@ -73,7 +73,7 @@ The project is mature and production-deployed. Three milestones:
 
 - **Tool API stability**: Existing tool names and parameter interfaces must remain backward-compatible — MCP clients in production depend on them
 - **Local-first**: Must continue operating without required API keys or cloud dependencies
-- **Python 3.11+**: Must support Python 3.11 through 3.14
+- **Python 3.11+**: Must support Python 3.11 through 3.15
 - **Format preservation**: Comments, anchors, and formatting must be preserved during edits — this is a core differentiator
 
 ## Key Decisions

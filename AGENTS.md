@@ -8,7 +8,7 @@ AI agents working in this repository follow these instructions for consistency, 
 
 **Purpose**: MCP server for advanced JSON/YAML/TOML manipulation using `yq`
 
-**Stack**: Python 3.11-3.12+, FastMCP, uv, hatchling
+**Stack**: Python 3.11-3.15, FastMCP, uv, hatchling
 
 **Core Components**:
 
@@ -18,7 +18,8 @@ AI agents working in this repository follow these instructions for consistency, 
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery
 - `formats/` - Format detection and parsing
-- `lmql_constraints.py` - LMQL constraint validation
+- `lmql_constraints.py` - LMQL-style constraint validation
+- `regex_prefix.py` - Patterns that continue unfinished text
 
 **Design Principles**:
 

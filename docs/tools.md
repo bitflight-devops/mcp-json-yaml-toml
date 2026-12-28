@@ -554,9 +554,9 @@ This will show yq command execution details in server logs.
 
 ## `constraint_validate`
 
-Validate input values against LMQL-powered constraints with support for partial matching.
+Validate input values against LMQL-style constraints with support for partial matching.
 
-This tool is designed to help LLMs generate valid inputs for the other tools. It uses LMQL's regex derivative technology to detect not only complete matches but also partial matches that could become valid with more characters.
+This tool is designed to help LLMs generate valid inputs for the other tools. It detects not only complete matches but also partial matches that could become valid with more characters.
 
 ### Parameters
 
@@ -698,7 +698,7 @@ Returns all constraint definitions for the LLM to understand available validatio
 
 ## Deep Dive: LMQL Constraints
 
-The `constraint_validate` tool exposes server-side validation logic powered by [LMQL](https://lmql.ai). While traditional validation is binary (valid/invalid), LMQL constraints support **partial validation**, which is crucial for modern AI agent workflows.
+The `constraint_validate` tool exposes server-side validation in the style of [LMQL](https://lmql.ai). While traditional validation is binary (valid/invalid), LMQL constraints support **partial validation**, which is crucial for modern AI agent workflows.
 
 ### Partial Validation & `remaining_pattern`
 
