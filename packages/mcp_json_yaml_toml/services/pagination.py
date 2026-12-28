@@ -26,10 +26,9 @@ __all__ = [
     "_summarize_structure",
 ]
 
-# Pagination constants
 PAGE_SIZE_CHARS = 10000
-ADVISORY_PAGE_THRESHOLD = 2  # Show advisory when result spans more than this many pages
-MAX_PRIMITIVE_DISPLAY_LENGTH = 100  # Truncate primitive values longer than this
+ADVISORY_PAGE_THRESHOLD = 2
+MAX_PRIMITIVE_DISPLAY_LENGTH = 100
 
 
 def _encode_cursor(offset: int) -> str:
@@ -37,9 +36,6 @@ def _encode_cursor(offset: int) -> str:
 
     Args:
         offset: Character offset into result string
-
-    Returns:
-        Base64-encoded opaque cursor string
     """
     cursor_data = orjson.dumps({"offset": offset})
     return base64.b64encode(cursor_data).decode()
@@ -47,12 +43,6 @@ def _encode_cursor(offset: int) -> str:
 
 def _decode_cursor(cursor: str) -> int:
     """Decode cursor token to extract offset.
-
-    Args:
-        cursor: Opaque cursor string from previous response
-
-    Returns:
-        Character offset
 
     Raises:
         ToolError: If cursor is invalid or malformed
@@ -74,32 +64,23 @@ def _paginate_result(
 ) -> dict[str, Any]:
     """Paginate a result string at PAGE_SIZE_CHARS boundary.
 
-    Args:
-        result_str: Complete result string to paginate
-        cursor: Optional cursor from previous page
-        advisory_hint: Optional specific advisory hint to include
-
     Returns:
         Dictionary with 'data' (page content), 'nextCursor' (if more pages),
         and 'advisory' (if result spans >2 pages)
     """
     offset = 0 if cursor is None else _decode_cursor(cursor)
 
-    # Only raise error if cursor is explicitly provided and exceeds data
     if cursor is not None and offset >= len(result_str):
         raise ToolError(f"Cursor offset {offset} exceeds result size {len(result_str)}")
 
-    # Extract page
     page_end = offset + PAGE_SIZE_CHARS
     page_data = result_str[offset:page_end]
 
     response: dict[str, Any] = {"data": page_data}
 
-    # Add nextCursor if more data exists
     if page_end < len(result_str):
         response["nextCursor"] = _encode_cursor(page_end)
 
-        # Advisory for large results (>2 pages)
         total_pages = (len(result_str) + PAGE_SIZE_CHARS - 1) // PAGE_SIZE_CHARS
         if total_pages > ADVISORY_PAGE_THRESHOLD:
             base_advisory = (
@@ -124,22 +105,17 @@ def _summarize_list_structure(
         depth: Current recursion depth
         max_depth: Maximum depth to traverse
         full_keys_mode: If True, show representative structure
-
-    Returns:
-        Summarized list structure
     """
     if not data:
         return []
 
     if full_keys_mode:
-        # Show representative structure based on first item type
         first_item = data[0]
         if isinstance(first_item, (dict, list)):
             return [
                 _summarize_structure(first_item, depth + 1, max_depth, full_keys_mode)
             ]
         return [type(first_item).__name__]
-    # Original behavior: summary + sample
     summary = f"<list with {len(data)} items>"
     sample = _summarize_structure(data[0], depth + 1, max_depth, full_keys_mode)
     return {"__summary__": summary, "first_item_sample": sample}
@@ -147,9 +123,6 @@ def _summarize_list_structure(
 
 def _summarize_depth_exceeded(data: Any) -> Any:
     """Return summary showing keys for dicts (recursively) when max depth is exceeded.
-
-    Args:
-        data: The data to summarize
 
     Returns:
         Dict with keys mapped to summaries, or type string for primitives
@@ -189,11 +162,7 @@ def _summarize_structure(
         depth: Current recursion depth
         max_depth: Maximum depth to traverse (ignored if full_keys_mode=True)
         full_keys_mode: If True, recursively show all keys and types without depth limits
-
-    Returns:
-        Summarized data structure showing keys and types
     """
-    # In full_keys_mode, ignore max_depth and show complete structure
     if not full_keys_mode and depth > max_depth:
         return _summarize_depth_exceeded(data)
 
@@ -208,14 +177,7 @@ def _summarize_structure(
 
 
 def _get_pagination_hint(data: Any) -> str | None:
-    """Get advisory hint for paginated data.
-
-    Args:
-        data: The result data
-
-    Returns:
-        Hint string or None
-    """
+    """Get advisory hint for paginated data."""
     if isinstance(data, list):
         return "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
     if isinstance(data, dict):

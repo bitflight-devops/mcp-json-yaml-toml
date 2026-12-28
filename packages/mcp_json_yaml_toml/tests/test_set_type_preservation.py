@@ -1,18 +1,13 @@
 """Tests for SET operation type preservation across JSON, YAML, and TOML files.
 
 This module verifies that the `data` tool's SET operation correctly preserves
-value types when writing to files. The discovered bug causes
-strings that look like numbers (e.g., "3.11") to be coerced to floats.
+value types when writing to files. By default the tool parses `value` as JSON, so
+`3.11` is written as a number. `"3.11"` with inner quotes, or `3.11` with
+`value_type="string"`, is written as a string.
 
 Tests: Type preservation in SET operations via actual MCP JSON-RPC protocol
 How: Create fixtures with known types, call MCP tools via subprocess, verify types
-Why: Direct function calls bypass protocol layer where type coercion occurs
-
-Note: These tests are expected to FAIL initially as they document a known bug
-where type coercion occurs during SET operations in the MCP protocol layer.
-
-IMPORTANT: These tests use actual MCP JSON-RPC protocol via subprocess to expose
-bugs that would not be caught by direct function calls.
+Why: Direct function calls bypass the protocol layer that clients use
 """
 
 from __future__ import annotations
@@ -29,10 +24,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 pytestmark = pytest.mark.e2e
-
-# ==============================================================================
-# Test Fixtures
-# ==============================================================================
 
 
 @pytest.fixture
@@ -127,11 +118,6 @@ count = 10
     return file_path
 
 
-# ==============================================================================
-# Helper Functions for Protocol-Based Testing
-# ==============================================================================
-
-
 def get_value_via_protocol(
     mcp_client: MCPClient, file_path: Path, key_path: str
 ) -> Any:
@@ -204,7 +190,6 @@ def read_file_and_parse_value(file_path: Path, key_path: str) -> Any:
         data = json.loads(content)
         return data.get(key_path)
     if suffix in (".yaml", ".yml"):
-        # Use ruamel.yaml for accurate YAML parsing
         from ruamel.yaml import YAML
 
         yaml = YAML()
@@ -217,11 +202,6 @@ def read_file_and_parse_value(file_path: Path, key_path: str) -> Any:
         return data.get(key_path)
     error_msg = f"Unsupported file format: {suffix}"
     raise ValueError(error_msg)
-
-
-# ==============================================================================
-# String Type Preservation Tests
-# ==============================================================================
 
 
 class TestStringTypePreservation:
@@ -244,7 +224,6 @@ class TestStringTypePreservation:
         How: Set a new string value via protocol, verify it remains a string
         Why: Basic string handling must work correctly through the full protocol stack
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -252,10 +231,8 @@ class TestStringTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a new string value via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "string_value", '"world"')
 
-        # Assert - verify actual file content (bypass protocol for verification)
         actual_value = read_file_and_parse_value(file_path, "string_value")
         assert isinstance(actual_value, str), (
             f"Expected str, got {type(actual_value).__name__}: {actual_value!r}"
@@ -279,10 +256,8 @@ class TestStringTypePreservation:
         How: Set string "3.12" via protocol, verify it does NOT become float 3.12
         Why: Version strings like "3.11" must remain strings through the protocol
 
-        Note: This test documents the known bug where "3.12" becomes 3.12
-        when passing through the MCP JSON-RPC protocol layer.
+        Note: The value has inner quotes, so it is parsed as a JSON string.
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -290,10 +265,8 @@ class TestStringTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a string that looks like a float via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "string_numeric", '"3.12"')
 
-        # Assert - verify actual file content (bypass protocol for verification)
         actual_value = read_file_and_parse_value(file_path, "string_numeric")
         assert isinstance(actual_value, str), (
             f"Type coercion bug in {file_format} via MCP protocol: "
@@ -320,7 +293,6 @@ class TestStringTypePreservation:
         How: Set string "99" via protocol, verify it does NOT become integer 99
         Why: Strings like "42" or port numbers as strings must remain strings
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -328,10 +300,8 @@ class TestStringTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a string that looks like an integer via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "string_integer", '"99"')
 
-        # Assert - verify actual file content (bypass protocol for verification)
         actual_value = read_file_and_parse_value(file_path, "string_integer")
         assert isinstance(actual_value, str), (
             f"Type coercion bug in {file_format} via MCP protocol: "
@@ -357,7 +327,6 @@ class TestStringTypePreservation:
         How: Set string "false" via protocol, verify it does NOT become boolean false
         Why: String values that match boolean keywords must remain strings
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -365,10 +334,8 @@ class TestStringTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a string that looks like a boolean via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "string_bool", '"false"')
 
-        # Assert - verify actual file content (bypass protocol for verification)
         actual_value = read_file_and_parse_value(file_path, "string_bool")
         assert isinstance(actual_value, str), (
             f"Type coercion bug in {file_format} via MCP protocol: "
@@ -376,11 +343,6 @@ class TestStringTypePreservation:
             f"String 'false' was incorrectly converted to {type(actual_value).__name__}."
         )
         assert actual_value == "false"
-
-
-# ==============================================================================
-# Numeric Type Preservation Tests
-# ==============================================================================
 
 
 class TestNumericTypePreservation:
@@ -403,7 +365,6 @@ class TestNumericTypePreservation:
         How: Set a new integer value via protocol, verify it remains an integer
         Why: Integer values must not become strings or floats through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -411,10 +372,8 @@ class TestNumericTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set an integer value via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "integer_value", "100")
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "integer_value")
         assert isinstance(actual_value, int), (
             f"Expected int, got {type(actual_value).__name__}: {actual_value!r}"
@@ -438,7 +397,6 @@ class TestNumericTypePreservation:
         How: Set a new float value via protocol, verify it remains a float
         Why: Float values must maintain precision through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -446,10 +404,8 @@ class TestNumericTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a float value via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "float_value", str(math.e))
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "float_value")
         assert isinstance(actual_value, float), (
             f"Expected float, got {type(actual_value).__name__}: {actual_value!r}"
@@ -472,11 +428,7 @@ class TestNumericTypePreservation:
         Tests: Whole number float type preservation through MCP protocol
         How: Set float 5.0 via protocol, verify it remains float (not integer 5)
         Why: Explicit floats like 3.0 should remain floats through the protocol
-
-        Note: JSON/YAML may not distinguish 3 from 3.0 during serialization,
-        but when explicitly set as 3.0, behavior should be consistent.
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -484,20 +436,13 @@ class TestNumericTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a whole number as float via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "float_whole", "5.0")
 
-        # Assert - value is numeric (JSON doesn't distinguish int/float for whole numbers)
         actual_value = read_file_and_parse_value(file_path, "float_whole")
-        assert isinstance(actual_value, (int, float)), (
-            f"Expected numeric, got {type(actual_value).__name__}: {actual_value!r}"
+        assert isinstance(actual_value, float), (
+            f"Expected float, got {type(actual_value).__name__}: {actual_value!r}"
         )
         assert actual_value == pytest.approx(5.0)
-
-
-# ==============================================================================
-# Boolean Type Preservation Tests
-# ==============================================================================
 
 
 class TestBooleanTypePreservation:
@@ -520,7 +465,6 @@ class TestBooleanTypePreservation:
         How: Set true value via protocol, verify it is boolean True, not string "true"
         Why: Boolean values must remain booleans through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -528,10 +472,8 @@ class TestBooleanTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set boolean true via MCP protocol (was false)
         set_value_via_protocol(mcp_client, file_path, "bool_false", "true")
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "bool_false")
         assert isinstance(actual_value, bool), (
             f"Expected bool, got {type(actual_value).__name__}: {actual_value!r}"
@@ -555,7 +497,6 @@ class TestBooleanTypePreservation:
         How: Set false value via protocol, verify it is boolean False, not string "false"
         Why: Boolean values must remain booleans through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -563,20 +504,13 @@ class TestBooleanTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set boolean false via MCP protocol (was true)
         set_value_via_protocol(mcp_client, file_path, "bool_true", "false")
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "bool_true")
         assert isinstance(actual_value, bool), (
             f"Expected bool, got {type(actual_value).__name__}: {actual_value!r}"
         )
         assert actual_value is False
-
-
-# ==============================================================================
-# Null Type Preservation Tests
-# ==============================================================================
 
 
 class TestNullTypePreservation:
@@ -600,23 +534,15 @@ class TestNullTypePreservation:
 
         Note: TOML does not have a native null type, so excluded from this test.
         """
-        # Arrange - select appropriate fixture
         config_map = {"json": json_config_with_types, "yaml": yaml_config_with_types}
         file_path = config_map[file_format]
 
-        # First set to a non-null value, then set back to null via protocol
         set_value_via_protocol(mcp_client, file_path, "string_value", "null")
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "string_value")
         assert actual_value is None, (
             f"Expected None, got {type(actual_value).__name__}: {actual_value!r}"
         )
-
-
-# ==============================================================================
-# Complex Type Preservation Tests
-# ==============================================================================
 
 
 class TestComplexTypePreservation:
@@ -639,7 +565,6 @@ class TestComplexTypePreservation:
         How: Set a new array via protocol, verify elements remain strings
         Why: Array contents must maintain their types through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -647,12 +572,10 @@ class TestComplexTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a new array of strings via MCP protocol
         set_value_via_protocol(
             mcp_client, file_path, "array_strings", '["x", "y", "z"]'
         )
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "array_strings")
         assert isinstance(actual_value, list), (
             f"Expected list, got {type(actual_value).__name__}: {actual_value!r}"
@@ -680,7 +603,6 @@ class TestComplexTypePreservation:
         How: Set a new array via protocol, verify elements remain integers
         Why: Numeric arrays must maintain element types through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -688,10 +610,8 @@ class TestComplexTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Act - set a new array of integers via MCP protocol
         set_value_via_protocol(mcp_client, file_path, "array_integers", "[10, 20, 30]")
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "array_integers")
         assert isinstance(actual_value, list), (
             f"Expected list, got {type(actual_value).__name__}: {actual_value!r}"
@@ -718,18 +638,15 @@ class TestComplexTypePreservation:
         How: Set a new object via protocol, verify it remains a dict with correct types
         Why: Nested objects must maintain their structure and value types through the protocol
 
-        Note: TOML inline tables have limitations, so excluded from this test.
+        Note: TOML is not covered here. test_toml_write.py sets a TOML table.
         """
-        # Arrange - select appropriate fixture
         config_map = {"json": json_config_with_types, "yaml": yaml_config_with_types}
         file_path = config_map[file_format]
 
-        # Act - set a new object via MCP protocol
         set_value_via_protocol(
             mcp_client, file_path, "object_value", '{"key": "val", "num": 42}'
         )
 
-        # Assert - verify actual file content
         actual_value = read_file_and_parse_value(file_path, "object_value")
         assert isinstance(actual_value, dict), (
             f"Expected dict, got {type(actual_value).__name__}: {actual_value!r}"
@@ -738,11 +655,6 @@ class TestComplexTypePreservation:
         assert isinstance(actual_value["key"], str)
         assert actual_value["num"] == 42
         assert isinstance(actual_value["num"], int)
-
-
-# ==============================================================================
-# Edge Case Tests for Numeric-Looking Strings
-# ==============================================================================
 
 
 class TestNumericLookingStringEdgeCases:
@@ -781,7 +693,6 @@ class TestNumericLookingStringEdgeCases:
         How: Set strings that look like numbers via protocol, verify they remain strings
         Why: Version strings, IPs, and other numeric-looking data must stay strings
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -789,24 +700,17 @@ class TestNumericLookingStringEdgeCases:
         }
         file_path = config_map[file_format]
 
-        # Act - set a numeric-looking string via MCP protocol (JSON-encoded)
         json_encoded_value = json.dumps(string_value)
         set_value_via_protocol(
             mcp_client, file_path, "string_value", json_encoded_value
         )
 
-        # Assert - verify actual file content (bypass protocol for verification)
         actual_value = read_file_and_parse_value(file_path, "string_value")
         assert isinstance(actual_value, str), (
             f"Type coercion bug for '{string_value}' in {file_format} via MCP protocol: "
             f"Expected str, got {type(actual_value).__name__}: {actual_value!r}"
         )
         assert actual_value == string_value
-
-
-# ==============================================================================
-# Round-Trip Type Preservation Tests
-# ==============================================================================
 
 
 class TestRoundTripTypePreservation:
@@ -829,7 +733,6 @@ class TestRoundTripTypePreservation:
         How: Set values via protocol, read file directly to verify types preserved
         Why: Configuration management requires type fidelity through the protocol
         """
-        # Arrange - select appropriate fixture
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -837,7 +740,6 @@ class TestRoundTripTypePreservation:
         }
         file_path = config_map[file_format]
 
-        # Define test cases: (key, new_json_value, expected_type, expected_value)
         test_cases: list[tuple[str, str, type, Any]] = [
             ("string_value", '"updated"', str, "updated"),
             ("string_numeric", '"4.0"', str, "4.0"),
@@ -847,12 +749,11 @@ class TestRoundTripTypePreservation:
             ("array_strings", '["p", "q"]', list, ["p", "q"]),
         ]
 
-        # Act & Assert - verify each type survives round-trip
         for key, json_value, expected_type, expected_value in test_cases:
             set_value_via_protocol(mcp_client, file_path, key, json_value)
             actual_value = read_file_and_parse_value(file_path, key)
 
-            # Handle list comparison for TOML (may return special list type)
+            # TOML may return special list type
             if expected_type is list:
                 assert isinstance(actual_value, (list, tuple)), (
                     f"Round-trip type mismatch for '{key}' in {file_format}: "
@@ -871,35 +772,13 @@ class TestRoundTripTypePreservation:
                 )
 
 
-# ==============================================================================
-# AI Agent Usage Pattern Tests - EXPOSE TYPE COERCION BUG
-# ==============================================================================
+class TestAIAgentUsagePatterns:
+    """Tests for setting strings the way AI agents naturally send them.
 
-
-class TestAIAgentUsagePatternsBug:
-    """Tests demonstrating the type coercion bug when AI agents use the MCP tool.
-
-    CONTEXT:
     AI agents naturally send values like `value="3.12"` when they want to set
-    a string value. However, the MCP protocol layer strips the outer quotes
-    during JSON serialization/deserialization, so the server receives `3.12`
-    (a valid JSON number) instead of `"3.12"` (a JSON string).
-
-    ROOT CAUSE:
-    In server.py:436, `parsed_value = orjson.loads(value)` expects `value`
-    to be valid JSON. When an AI agent sends `value="3.12"`, the server
-    receives `3.12` which parses as a float, not a string.
-
-    WORKAROUND (current tests use this):
-    Send `value='"3.12"'` - a JSON-encoded string literal with inner quotes.
-    This is unnatural for AI agents and not discoverable without documentation.
-
-    THE BUG:
-    There is no way for an AI agent to naturally express "set this to the
-    string 3.12" without knowing to double-encode the value.
-
-    These tests are marked xfail because they EXPOSE a known bug.
-    When the bug is fixed, remove the xfail markers.
+    a string value. By default the server parses `value` as JSON, so this sets
+    the number 3.12. With `value_type="string"` the server takes `value`
+    literally, so agents do not have to JSON-encode it as `value='"3.12"'`.
     """
 
     @pytest.mark.protocol
@@ -918,22 +797,20 @@ class TestAIAgentUsagePatternsBug:
         Agent sends: {"value": "3.12", "value_type": "string"}
         Result: File contains `pythonVersion = "3.12"` (a string as intended).
         """
-        # Arrange - Use TOML config (where bug was originally observed)
+        # TOML is where the bug was originally observed
         file_path = toml_config_with_types
 
-        # Act - Send value with value_type="string" to treat it as literal string
         mcp_client.call_tool(
             "data",
             {
                 "file_path": str(file_path),
                 "operation": "set",
                 "key_path": "string_numeric",
-                "value": "3.12",  # The string we want to set
-                "value_type": "string",  # Treat as literal string (no JSON parsing)
+                "value": "3.12",
+                "value_type": "string",
             },
         )
 
-        # Assert - The file should contain the STRING "3.12", not the NUMBER 3.12
         actual_value = read_file_and_parse_value(file_path, "string_numeric")
 
         assert isinstance(actual_value, str), (
@@ -957,22 +834,19 @@ class TestAIAgentUsagePatternsBug:
         Agent sends: {"value": "8080", "value_type": "string"}
         Result: File contains `port: "8080"` (a string as intended).
         """
-        # Arrange
         file_path = yaml_config_with_types
 
-        # Act - AI agent sends value with value_type="string"
         mcp_client.call_tool(
             "data",
             {
                 "file_path": str(file_path),
                 "operation": "set",
                 "key_path": "string_integer",
-                "value": "8080",  # The string we want to set
-                "value_type": "string",  # Treat as literal string
+                "value": "8080",
+                "value_type": "string",
             },
         )
 
-        # Assert - Should be STRING "8080", not INTEGER 8080
         actual_value = read_file_and_parse_value(file_path, "string_integer")
 
         assert isinstance(actual_value, str), (
@@ -996,22 +870,19 @@ class TestAIAgentUsagePatternsBug:
         Agent sends: {"value": "true", "value_type": "string"}
         Result: File contains `enabled: "true"` (string as intended).
         """
-        # Arrange
         file_path = json_config_with_types
 
-        # Act - AI agent sends value with value_type="string"
         mcp_client.call_tool(
             "data",
             {
                 "file_path": str(file_path),
                 "operation": "set",
                 "key_path": "string_bool",
-                "value": "true",  # The string we want to set
-                "value_type": "string",  # Treat as literal string
+                "value": "true",
+                "value_type": "string",
             },
         )
 
-        # Assert - Should be STRING "true", not BOOLEAN True
         actual_value = read_file_and_parse_value(file_path, "string_bool")
 
         assert isinstance(actual_value, str), (
@@ -1040,23 +911,20 @@ class TestAIAgentUsagePatternsBug:
         Agent sends: {"value": "null", "value_type": "string"}
         Result: File contains the string "null" (not None/null).
         """
-        # Arrange
         config_map = {"json": json_config_with_types, "yaml": yaml_config_with_types}
         file_path = config_map[file_format]
 
-        # Act - AI agent sends value with value_type="string"
         mcp_client.call_tool(
             "data",
             {
                 "file_path": str(file_path),
                 "operation": "set",
                 "key_path": "string_value",
-                "value": "null",  # The string we want to set
-                "value_type": "string",  # Treat as literal string
+                "value": "null",
+                "value_type": "string",
             },
         )
 
-        # Assert - Should be STRING "null", not None
         actual_value = read_file_and_parse_value(file_path, "string_value")
 
         assert actual_value is not None, "Expected str 'null', got None"
@@ -1066,28 +934,20 @@ class TestAIAgentUsagePatternsBug:
         assert actual_value == "null"
 
 
-class TestAIAgentVersionStringsBug:
+class TestAIAgentVersionStrings:
     """Tests specifically for version string handling - a common AI agent use case.
 
     Version strings like "3.11", "1.0.0", "2.7" are extremely common in configuration
     files (pyproject.toml, package.json equivalents, CI configs). AI agents frequently
     need to modify these values.
 
-    These tests verify that AI agents CANNOT set version strings without
-    knowing the workaround of double-encoding.
+    These tests verify that `value_type="string"` keeps version strings as they
+    are, and that without it a version that is not valid JSON is an error.
     """
 
     @pytest.mark.protocol
     @pytest.mark.integration
-    @pytest.mark.parametrize(
-        "version_string",
-        [
-            "3.11",  # Python version
-            "3.0",  # Major.minor
-            "2",  # Single digit version
-            "10",  # Two digit version
-        ],
-    )
+    @pytest.mark.parametrize("version_string", ["3.11", "3.0", "2", "10"])
     @pytest.mark.parametrize("file_format", ["json", "yaml", "toml"])
     def test_ai_agent_simple_version_strings(
         self,
@@ -1107,7 +967,6 @@ class TestAIAgentVersionStringsBug:
         These version strings look like valid numbers to JSON parsing, but with
         value_type="string" they are preserved as strings.
         """
-        # Arrange
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -1115,7 +974,6 @@ class TestAIAgentVersionStringsBug:
         }
         file_path = config_map[file_format]
 
-        # Act - AI agent sends version string with value_type="string"
         mcp_client.call_tool(
             "data",
             {
@@ -1123,11 +981,10 @@ class TestAIAgentVersionStringsBug:
                 "operation": "set",
                 "key_path": "string_numeric",
                 "value": version_string,
-                "value_type": "string",  # Treat as literal string
+                "value_type": "string",
             },
         )
 
-        # Assert - Should be STRING
         actual_value = read_file_and_parse_value(file_path, "string_numeric")
 
         assert isinstance(actual_value, str), (
@@ -1137,14 +994,7 @@ class TestAIAgentVersionStringsBug:
 
     @pytest.mark.protocol
     @pytest.mark.integration
-    @pytest.mark.parametrize(
-        "version_string",
-        [
-            "1.0.0",  # Semver - NOT valid JSON, will fail parsing
-            "v1.2.3",  # Prefixed version - NOT valid JSON
-            "2024.01.15",  # Date-based version - NOT valid JSON
-        ],
-    )
+    @pytest.mark.parametrize("version_string", ["1.0.0", "v1.2.3", "2024.01.15"])
     @pytest.mark.parametrize("file_format", ["json", "yaml", "toml"])
     def test_ai_agent_complex_version_strings_fail_with_parse_error(
         self,
@@ -1168,7 +1018,6 @@ class TestAIAgentVersionStringsBug:
         Note: MCP returns errors with isError=true in the result, not as protocol
         errors. The error message is returned as text content, not JSON.
         """
-        # Arrange
         config_map = {
             "json": json_config_with_types,
             "yaml": yaml_config_with_types,
@@ -1176,9 +1025,6 @@ class TestAIAgentVersionStringsBug:
         }
         file_path = config_map[file_format]
 
-        # Act - Call the tool with an invalid JSON value
-        # MCP returns error responses with isError=true in the result
-        # The response.result.content[0].text contains the error message (not JSON)
         response = mcp_client._send_request(
             "tools/call",
             {
@@ -1187,12 +1033,11 @@ class TestAIAgentVersionStringsBug:
                     "file_path": str(file_path),
                     "operation": "set",
                     "key_path": "string_value",
-                    "value": version_string,  # Not valid JSON
+                    "value": version_string,
                 },
             },
         )
 
-        # Assert - MCP should return an error response
         result = response.get("result", {})
         is_error = result.get("isError", False)
         content = result.get("content", [])

@@ -157,7 +157,8 @@ def test_constraint_list_when_called_then_includes_patterns(
     """Clients can read the patterns to steer generation."""
     result = mcp_client_module.call_tool("constraint_list", {})
 
-    assert "YQ_PATH" in json.dumps(result)
+    patterns = {c["name"]: c.get("pattern") for c in result["constraints"]}
+    assert patterns["YQ_PATH"]
 
 
 def test_diff_when_value_changes_type_then_names_both_types(

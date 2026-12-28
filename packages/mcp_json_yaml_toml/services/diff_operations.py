@@ -12,7 +12,6 @@ from deepdiff import DeepDiff
 
 __all__ = ["build_diff_statistics", "build_diff_summary", "compute_diff"]
 
-# DeepDiff change types we track in statistics
 _CHANGE_TYPES = (
     "values_changed",
     "dictionary_item_added",
@@ -22,7 +21,6 @@ _CHANGE_TYPES = (
     "type_changes",
 )
 
-# Human-readable labels for each change type
 _CHANGE_LABELS: dict[str, str] = {
     "values_changed": "values changed",
     "dictionary_item_added": "items added",

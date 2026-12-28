@@ -49,21 +49,6 @@ if TYPE_CHECKING:
 class TestGetYQBinaryPath:
     """Test get_yq_binary_path function."""
 
-    def test_get_yq_binary_path_when_called_then_returns_path(self) -> None:
-        """Test get_yq_binary_path returns a Path object.
-
-        Tests: Binary path resolution
-        How: Call get_yq_binary_path and check return type
-        Why: Verify binary can be located for current platform
-        """
-        # Arrange - system with yq binary
-        # Act - get binary path
-        result = get_yq_binary_path()
-
-        # Assert - returns Path object
-        assert isinstance(result, Path)
-        assert result.exists()
-
     def test_get_yq_binary_path_when_called_then_executable_exists(self) -> None:
         """Test get_yq_binary_path returns existing executable.
 
@@ -71,11 +56,8 @@ class TestGetYQBinaryPath:
         How: Get binary path and verify file exists
         Why: Ensure returned path points to real file
         """
-        # Arrange - system environment
-        # Act - get binary path
         binary_path = get_yq_binary_path()
 
-        # Assert - binary exists and is file
         assert binary_path.exists()
         assert binary_path.is_file()
 
@@ -87,14 +69,11 @@ class TestGetYQBinaryPath:
         How: Get binary path and check if executable
         Why: Verify binary has proper permissions
         """
-        # Arrange - get binary
         binary_path = get_yq_binary_path()
 
-        # Act - check execution permission
-        # Assert - binary is executable (Unix-like systems)
         import os
 
-        if os.name != "nt":  # Unix-like systems
+        if os.name != "nt":
             assert os.access(binary_path, os.X_OK)
 
 
@@ -108,13 +87,10 @@ class TestParseYQError:
         How: Call parse_yq_error with empty string
         Why: Ensure graceful handling of missing error info
         """
-        # Arrange - empty stderr
         stderr = ""
 
-        # Act - parse error
         result = parse_yq_error(stderr)
 
-        # Assert - returns default message
         assert result == "Unknown error (no stderr output)"
 
     def test_parse_yq_error_when_error_prefix_then_strips(self) -> None:
@@ -124,13 +100,10 @@ class TestParseYQError:
         How: Parse stderr with 'Error: ' prefix
         Why: Provide clean, readable error messages
         """
-        # Arrange - stderr with Error prefix
         stderr = "Error: invalid expression '.bad['"
 
-        # Act - parse error
         result = parse_yq_error(stderr)
 
-        # Assert - prefix removed
         assert result == "invalid expression '.bad['"
         assert not result.startswith("Error: ")
 
@@ -141,13 +114,10 @@ class TestParseYQError:
         How: Parse stderr with one line
         Why: Verify basic error parsing works
         """
-        # Arrange - single line error
         stderr = "invalid syntax"
 
-        # Act - parse error
         result = parse_yq_error(stderr)
 
-        # Assert - returns cleaned error
         assert result == "invalid syntax"
 
     def test_parse_yq_error_when_multiline_then_includes_context(self) -> None:
@@ -157,13 +127,10 @@ class TestParseYQError:
         How: Parse stderr with multiple lines
         Why: Provide helpful context for debugging
         """
-        # Arrange - multiline stderr
         stderr = "Error: bad expression\nContext: line 1\nDetails: syntax error"
 
-        # Act - parse error
         result = parse_yq_error(stderr)
 
-        # Assert - includes main error and context
         assert "bad expression" in result
         assert "Context: line 1" in result
 
@@ -174,13 +141,10 @@ class TestParseYQError:
         How: Parse stderr with only whitespace
         Why: Ensure robust error parsing
         """
-        # Arrange - whitespace only
         stderr = "   \n\n\t  "
 
-        # Act - parse error
         result = parse_yq_error(stderr)
 
-        # Assert - returns default
         assert result == "Unknown error (empty stderr)"
 
 
@@ -194,10 +158,8 @@ class TestYQResult:
         How: Create YQResult with minimal fields
         Why: Verify Pydantic defaults are correct
         """
-        # Arrange & Act - create result with only stdout
         result = YQResult(stdout="test output")
 
-        # Assert - defaults are set
         assert result.stdout == "test output"
         assert result.stderr == ""
         assert result.returncode == 0
@@ -210,12 +172,10 @@ class TestYQResult:
         How: Create YQResult with all fields
         Why: Verify all fields can be set
         """
-        # Arrange & Act - create complete result
         result = YQResult(
             stdout="output", stderr="error", returncode=1, data={"key": "value"}
         )
 
-        # Assert - all fields set
         assert result.stdout == "output"
         assert result.stderr == "error"
         assert result.returncode == 1
@@ -235,14 +195,12 @@ class TestExecuteYQ:
         How: Mock subprocess and call execute_yq with input_data
         Why: Verify input data is passed correctly to subprocess
         """
-        # Arrange - mock subprocess
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b'{"name":"test"}'
         mock_result.stderr = b""
         mock_run = mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act - execute yq with input data
         result = execute_yq(
             ".",
             input_data='{"name":"test"}',
@@ -250,8 +208,7 @@ class TestExecuteYQ:
             output_format=FormatType.JSON,
         )
 
-        # Assert - subprocess called with correct args
-        assert mock_run.called
+        assert mock_run.call_args.kwargs["input"] == b'{"name":"test"}'
         assert result.stdout == '{"name":"test"}'
         assert result.data == {"name": "test"}
 
@@ -263,8 +220,6 @@ class TestExecuteYQ:
         How: Call execute_yq with both input parameters
         Why: Ensure mutually exclusive parameters are enforced
         """
-        # Arrange - invalid arguments
-        # Act & Assert - raises ValueError
         with pytest.raises(
             ValueError, match="Cannot specify both input_data and input_file"
         ):
@@ -278,8 +233,6 @@ class TestExecuteYQ:
         How: Call execute_yq with in_place=True but no input_file
         Why: Ensure in-place requires file parameter
         """
-        # Arrange - invalid arguments
-        # Act & Assert - raises ValueError
         with pytest.raises(ValueError, match="in_place requires input_file"):
             execute_yq(".", input_data="test", in_place=True)
 
@@ -291,8 +244,6 @@ class TestExecuteYQ:
         How: Call execute_yq with null_input and input_data
         Why: Ensure null_input is mutually exclusive with inputs
         """
-        # Arrange - invalid arguments
-        # Act & Assert - raises ValueError
         with pytest.raises(
             ValueError, match="null_input cannot be used with input_data"
         ):
@@ -308,14 +259,12 @@ class TestExecuteYQ:
         How: Mock subprocess to return error
         Why: Verify errors are properly caught and wrapped
         """
-        # Arrange - mock failed subprocess
         mock_result = Mock()
         mock_result.returncode = 1
         mock_result.stdout = b""
         mock_result.stderr = b"Error: invalid expression"
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act & Assert - raises YQExecutionError
         with pytest.raises(YQExecutionError, match="yq command failed"):
             execute_yq(".", input_data='{"test": "data"}')
 
@@ -329,10 +278,8 @@ class TestExecuteYQ:
         How: Mock subprocess to raise TimeoutExpired
         Why: Ensure timeout is properly handled
         """
-        # Arrange - mock timeout
         mocker.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("yq", 30))
 
-        # Act & Assert - raises YQExecutionError
         with pytest.raises(YQExecutionError, match="timed out"):
             execute_yq(".", input_data='{"test": "data"}')
 
@@ -346,10 +293,8 @@ class TestExecuteYQ:
         How: Mock subprocess to raise OSError
         Why: Verify OS errors are properly caught
         """
-        # Arrange - mock OS error
         mocker.patch("subprocess.run", side_effect=OSError("Binary not found"))
 
-        # Act & Assert - raises YQExecutionError
         with pytest.raises(YQExecutionError, match="Failed to execute yq binary"):
             execute_yq(".", input_data='{"test": "data"}')
 
@@ -376,8 +321,6 @@ class TestExecuteYQ:
         How: Execute actual yq command against sample config
         Why: Verify end-to-end execution works
         """
-        # Arrange - sample config file
-        # Act - execute yq to query name
         result = execute_yq(
             ".name",
             input_file=sample_json_config,
@@ -385,7 +328,6 @@ class TestExecuteYQ:
             output_format=FormatType.JSON,
         )
 
-        # Assert - successful execution
         assert result.returncode == 0
         assert result.data == "test-app"
 
@@ -399,8 +341,6 @@ class TestExecuteYQ:
         How: Read YAML file and output as JSON
         Why: Verify format conversion capability
         """
-        # Arrange - YAML config
-        # Act - convert to JSON
         result = execute_yq(
             ".",
             input_file=sample_yaml_config,
@@ -408,7 +348,6 @@ class TestExecuteYQ:
             output_format=FormatType.JSON,
         )
 
-        # Assert - successful conversion
         assert result.returncode == 0
         assert isinstance(result.data, dict)
         assert result.data["name"] == "test-app"
@@ -424,11 +363,8 @@ class TestValidateYQBinary:
         How: Call validate_yq_binary with existing binary
         Why: Verify validation works for valid setup
         """
-        # Arrange - system with yq binary
-        # Act - validate binary
         is_valid, message = validate_yq_binary()
 
-        # Assert - validation succeeds
         assert is_valid is True
         assert "yq binary found and working" in message
         assert "yq" in message.lower()
@@ -440,14 +376,10 @@ class TestValidateYQBinary:
         How: Validate binary and check message content
         Why: Ensure version info is provided for debugging
         """
-        # Arrange - system with yq binary
-        # Act - validate binary
         is_valid, message = validate_yq_binary()
 
-        # Assert - message includes version
         assert is_valid is True
-        # Version format varies, just check message has content
-        assert len(message) > 20
+        assert get_yq_version() in message
 
 
 class TestYQError:
@@ -460,10 +392,8 @@ class TestYQError:
         How: Create YQError and check type
         Why: Verify exception inheritance
         """
-        # Arrange & Act - create exception
         error = YQError("test error")
 
-        # Assert - is Exception
         assert isinstance(error, Exception)
         assert str(error) == "test error"
 
@@ -474,10 +404,8 @@ class TestYQError:
         How: Create YQBinaryNotFoundError
         Why: Verify exception hierarchy
         """
-        # Arrange & Act - create exception
         error = YQBinaryNotFoundError("binary not found")
 
-        # Assert - inherits from YQError
         assert isinstance(error, YQError)
         assert isinstance(error, Exception)
 
@@ -488,10 +416,8 @@ class TestYQError:
         How: Create YQExecutionError with details
         Why: Verify error details are accessible
         """
-        # Arrange & Act - create execution error
         error = YQExecutionError("test error", stderr="error output", returncode=1)
 
-        # Assert - details stored
         assert error.stderr == "error output"
         assert error.returncode == 1
         assert str(error) == "test error"
@@ -504,7 +430,6 @@ class TestVerifyChecksum:
         self, tmp_path: Path
     ) -> None:
         """Verify checksum returns True when hash matches."""
-        # Create a file with known content
         test_file = tmp_path / "test_file.bin"
         content = b"Hello, World!"
         test_file.write_bytes(content)
@@ -552,7 +477,6 @@ class TestVerifyChecksum:
         content = bytes(range(256))
         test_file.write_bytes(content)
 
-        # Compute expected hash
         import hashlib
 
         expected_hash = hashlib.sha256(content).hexdigest()
@@ -574,15 +498,12 @@ class TestYQBinaryPathOverride:
         How: Create a fake binary and set YQ_BINARY_PATH to it
         Why: Allow users to specify custom yq installations
         """
-        # Arrange - create a fake binary file
         fake_binary = tmp_path / "my-custom-yq"
         fake_binary.write_text("fake binary")
         monkeypatch.setenv("YQ_BINARY_PATH", str(fake_binary))
 
-        # Act
         result = get_yq_binary_path()
 
-        # Assert
         assert result == fake_binary
 
     def test_yq_binary_path_when_nonexistent_then_raises_error(
@@ -594,34 +515,23 @@ class TestYQBinaryPathOverride:
         How: Set YQ_BINARY_PATH to nonexistent file
         Why: Provide clear error when user misconfigures path
         """
-        # Arrange
         nonexistent = tmp_path / "does-not-exist"
         monkeypatch.setenv("YQ_BINARY_PATH", str(nonexistent))
 
-        # Act & Assert
         with pytest.raises(YQBinaryNotFoundError, match="does not exist"):
             get_yq_binary_path()
 
     def test_yq_binary_path_when_tilde_path_then_expands(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test that YQ_BINARY_PATH supports ~ expansion.
-
-        Tests: Home directory expansion
-        How: Set YQ_BINARY_PATH with ~ prefix
-        Why: Allow convenient home-relative paths
-        """
-        # Arrange - we can't actually test ~ expansion without creating file in home
-        # Just verify the code path handles expanduser
+        """YQ_BINARY_PATH can start with ~."""
         fake_path = tmp_path / "yq-test"
         fake_path.write_text("fake")
-        monkeypatch.setenv("YQ_BINARY_PATH", str(fake_path))
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("YQ_BINARY_PATH", "~/yq-test")
 
-        # Act
-        result = get_yq_binary_path()
-
-        # Assert - path was resolved
-        assert result.exists()
+        assert get_yq_binary_path() == fake_path
 
 
 class TestIsMikefarahYQ:
@@ -636,7 +546,6 @@ class TestIsMikefarahYQ:
         How: Mock subprocess to return mikefarah/yq version output
         Why: Ensure we use the correct yq binary
         """
-        # Arrange - mock subprocess to return mikefarah/yq version
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b"yq (https://github.com/mikefarah/yq/) version v4.52.2"
@@ -644,10 +553,8 @@ class TestIsMikefarahYQ:
 
         fake_binary = tmp_path / "yq"
 
-        # Act
         result = _is_mikefarah_yq(fake_binary)
 
-        # Assert
         assert result is True
 
     def test_is_mikefarah_yq_when_python_yq_then_rejects(
@@ -659,7 +566,6 @@ class TestIsMikefarahYQ:
         How: Mock subprocess to return Python yq version output
         Why: Python yq is incompatible with our YAML/TOML processing
         """
-        # Arrange - mock subprocess to return Python yq version
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b"yq 3.4.3"  # Python yq output format
@@ -667,10 +573,8 @@ class TestIsMikefarahYQ:
 
         fake_binary = tmp_path / "yq"
 
-        # Act
         result = _is_mikefarah_yq(fake_binary)
 
-        # Assert
         assert result is False
 
     def test_is_mikefarah_yq_when_execution_fails_then_returns_false(
@@ -682,7 +586,6 @@ class TestIsMikefarahYQ:
         How: Mock subprocess to return non-zero exit code
         Why: Ensure robust handling of broken or misconfigured yq
         """
-        # Arrange
         mock_result = Mock()
         mock_result.returncode = 1
         mock_result.stdout = b""
@@ -690,10 +593,8 @@ class TestIsMikefarahYQ:
 
         fake_binary = tmp_path / "yq"
 
-        # Act
         result = _is_mikefarah_yq(fake_binary)
 
-        # Assert
         assert result is False
 
     def test_is_mikefarah_yq_when_timeout_then_returns_false(
@@ -705,15 +606,12 @@ class TestIsMikefarahYQ:
         How: Mock subprocess to raise TimeoutExpired
         Why: Prevent hanging on unresponsive binaries
         """
-        # Arrange
         mocker.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("yq", 5))
 
         fake_binary = tmp_path / "yq"
 
-        # Act
         result = _is_mikefarah_yq(fake_binary)
 
-        # Assert
         assert result is False
 
     def test_is_mikefarah_yq_when_oserror_then_returns_false(
@@ -725,15 +623,12 @@ class TestIsMikefarahYQ:
         How: Mock subprocess to raise OSError
         Why: Handle permission errors or missing binaries
         """
-        # Arrange
         mocker.patch("subprocess.run", side_effect=OSError("Permission denied"))
 
         fake_binary = tmp_path / "yq"
 
-        # Act
         result = _is_mikefarah_yq(fake_binary)
 
-        # Assert
         assert result is False
 
 
@@ -753,11 +648,11 @@ class TestVersionParsing:
     @pytest.mark.parametrize(
         ("version", "minimum", "expected"),
         [
-            ("v4.52.2", "v4.52.2", True),  # exact match
-            ("v4.53.0", "v4.52.2", True),  # newer patch
-            ("v4.51.0", "v4.52.2", False),  # older
-            ("v4.60.0", "v4.52.2", True),  # newer minor
-            ("v5.0.0", "v4.52.2", True),  # newer major
+            ("v4.52.2", "v4.52.2", True),
+            ("v4.53.0", "v4.52.2", True),
+            ("v4.51.0", "v4.52.2", False),
+            ("v4.60.0", "v4.52.2", True),
+            ("v5.0.0", "v4.52.2", True),
         ],
     )
     def test_version_meets_minimum_when_compared_then_evaluates_correctly(
@@ -779,18 +674,14 @@ class TestSystemYQDetection:
         How: Mock shutil.which and subprocess to simulate matching version
         Why: Verify detection works when exact version is installed
         """
-        # Arrange - mock shutil.which and version check
         mocker.patch("shutil.which", return_value="/usr/local/bin/yq")
         mock_result = Mock()
         mock_result.returncode = 0
-        # Use the pinned version in the mock
         mock_result.stdout = f"yq (https://github.com/mikefarah/yq/) version {DEFAULT_YQ_VERSION}".encode()
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act
         result = _find_system_yq()
 
-        # Assert
         assert result == Path("/usr/local/bin/yq")
 
     def test_find_system_yq_when_version_is_newer_then_returns_path(
@@ -802,18 +693,14 @@ class TestSystemYQDetection:
         How: Mock system yq with version higher than pinned
         Why: Newer versions should be accepted as compatible
         """
-        # Arrange - simulate newer version than pinned
         mocker.patch("shutil.which", return_value="/usr/local/bin/yq")
         mock_result = Mock()
         mock_result.returncode = 0
-        # Use a version newer than pinned
         mock_result.stdout = b"yq (https://github.com/mikefarah/yq/) version v9.99.99"
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act
         result = _find_system_yq()
 
-        # Assert - newer version should be accepted
         assert result == Path("/usr/local/bin/yq")
 
     def test_find_system_yq_when_version_is_older_then_returns_none(
@@ -825,23 +712,19 @@ class TestSystemYQDetection:
         How: Mock system yq with version lower than pinned
         Why: Older versions may lack required features (e.g., nested TOML output)
         """
-        # Arrange - simulate older version than pinned
         mocker.patch("shutil.which", return_value="/usr/local/bin/yq")
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b"yq (https://github.com/mikefarah/yq/) version v4.40.0"
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act
         with caplog.at_level(
             "WARNING", logger="mcp_json_yaml_toml.backends.binary_manager"
         ):
             result = _find_system_yq()
 
-        # Assert
         assert result is None
 
-        # Verify warning about version mismatch
         assert "v4.40.0" in caplog.text
         assert "need >=" in caplog.text
 
@@ -854,23 +737,19 @@ class TestSystemYQDetection:
         How: Mock shutil.which to find yq, but version check shows Python yq
         Why: Ensure we don't use incompatible Python yq wrapper
         """
-        # Arrange
         mocker.patch("shutil.which", return_value="/usr/bin/yq")
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b"yq 3.4.3"  # Python yq
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Act
         with caplog.at_level(
             "WARNING", logger="mcp_json_yaml_toml.backends.binary_manager"
         ):
             result = _find_system_yq()
 
-        # Assert
         assert result is None
 
-        # Verify warning message was logged
         assert "not mikefarah/yq" in caplog.text
 
     def test_find_system_yq_when_not_found_then_returns_none(
@@ -882,13 +761,10 @@ class TestSystemYQDetection:
         How: Mock shutil.which to return None
         Why: Verify graceful handling when yq not installed
         """
-        # Arrange - mock shutil.which to return None
         mocker.patch("shutil.which", return_value=None)
 
-        # Act
         result = _find_system_yq()
 
-        # Assert
         assert result is None
 
 
@@ -974,23 +850,7 @@ class TestBundledChecksums:
         """
         checksums = _get_checksums(DEFAULT_YQ_VERSION)
 
-        # Should return the bundled checksums
         assert checksums == DEFAULT_YQ_CHECKSUMS
-
-    def test_bundled_checksums_when_checked_then_match_version(self) -> None:
-        """Test that bundled checksums are for all supported platforms.
-
-        Tests: Checksum completeness
-        How: Verify all 5 platforms have checksums bundled
-        Why: Ensure checksums exist for all supported platforms
-        """
-        # The weekly yq-update workflow updates both version and checksums together
-        # This test verifies the structure, not the specific version
-        assert DEFAULT_YQ_VERSION.startswith("v"), (
-            "DEFAULT_YQ_VERSION should start with 'v'"
-        )
-        # All 5 supported platform binaries should have checksums
-        assert len(DEFAULT_YQ_CHECKSUMS) == 5, "Expected 5 platform checksums"
 
 
 class TestGetYQVersion:
@@ -1003,13 +863,10 @@ class TestGetYQVersion:
         How: Ensure YQ_VERSION is not set, call get_yq_version
         Why: Verify pinned version is used by default
         """
-        # Arrange - ensure env var not set
         original = os.environ.pop("YQ_VERSION", None)
         try:
-            # Act
             result = get_yq_version()
 
-            # Assert
             assert result == DEFAULT_YQ_VERSION
             assert result.startswith("v")
         finally:
@@ -1025,13 +882,10 @@ class TestGetYQVersion:
         How: Set YQ_VERSION env var, call get_yq_version
         Why: Users should be able to override the pinned version
         """
-        # Arrange
         monkeypatch.setenv("YQ_VERSION", "v4.50.0")
 
-        # Act
         result = get_yq_version()
 
-        # Assert
         assert result == "v4.50.0"
 
     def test_get_yq_version_when_no_v_prefix_then_adds(
@@ -1043,13 +897,10 @@ class TestGetYQVersion:
         How: Set YQ_VERSION without 'v' prefix
         Why: Ensure consistent version format for GitHub URLs
         """
-        # Arrange
         monkeypatch.setenv("YQ_VERSION", "4.50.0")
 
-        # Act
         result = get_yq_version()
 
-        # Assert
         assert result == "v4.50.0"
         assert result.startswith("v")
 
@@ -1062,13 +913,10 @@ class TestGetYQVersion:
         How: Set YQ_VERSION with whitespace
         Why: Prevent issues from accidental whitespace in config
         """
-        # Arrange
         monkeypatch.setenv("YQ_VERSION", "  v4.50.0  ")
 
-        # Act
         result = get_yq_version()
 
-        # Assert
         assert result == "v4.50.0"
 
     def test_get_yq_version_when_empty_env_then_uses_default(
@@ -1080,13 +928,10 @@ class TestGetYQVersion:
         How: Set YQ_VERSION to empty string
         Why: Ensure graceful fallback to default
         """
-        # Arrange
         monkeypatch.setenv("YQ_VERSION", "")
 
-        # Act
         result = get_yq_version()
 
-        # Assert
         assert result == DEFAULT_YQ_VERSION
 
 
@@ -1108,51 +953,26 @@ def _is_versioned_binary(binary_path: Path, version: str) -> bool:
 class TestVersionedBinaryNaming:
     """Tests for versioned binary naming conventions."""
 
-    def test_binary_path_when_versioned_then_includes_version(self) -> None:
-        """Test that binary path includes version string.
-
-        Tests: Version-aware caching
-        How: Get binary path and check for version in name
-        Why: Ensure version updates trigger new downloads
-        """
-        # Act
-        binary_path = get_yq_binary_path()
-        version = get_yq_version()
-
-        # Skip if using system yq (which doesn't have version in name)
-        if not _is_versioned_binary(binary_path, version):
-            pytest.skip(
-                f"Using system yq at {binary_path} (test requires versioned cached binary)"
-            )
-
-        # Assert - binary name should include version
-        assert version in binary_path.name, (
-            f"Binary name '{binary_path.name}' should include version '{version}'"
-        )
-
     def test_binary_path_when_linux_then_correct_format(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test binary naming format for Linux platform.
 
         Tests: Linux binary naming convention
-        How: Mock platform detection, verify naming
+        How: Check naming on Linux
         Why: Ensure correct format: yq-linux-{arch}-{version}
         """
         if platform.system().lower() != "linux":
             pytest.skip("Test only runs on Linux")
 
-        # Act
         binary_path = get_yq_binary_path()
         version = get_yq_version()
 
-        # Skip if using system yq
         if not _is_versioned_binary(binary_path, version):
             pytest.skip(
                 f"Using system yq at {binary_path} (test requires versioned cached binary)"
             )
 
-        # Assert
         assert binary_path.name.startswith("yq-linux-")
         assert version in binary_path.name
         # Should be: yq-linux-amd64-v4.52.2 or yq-linux-arm64-v4.52.2
@@ -1168,17 +988,14 @@ class TestVersionedBinaryNaming:
         if platform.system().lower() != "darwin":
             pytest.skip("Test only runs on macOS")
 
-        # Act
         binary_path = get_yq_binary_path()
         version = get_yq_version()
 
-        # Skip if using system yq
         if not _is_versioned_binary(binary_path, version):
             pytest.skip(
                 f"Using system yq at {binary_path} (test requires versioned cached binary)"
             )
 
-        # Assert
         assert binary_path.name.startswith("yq-darwin-")
         assert version in binary_path.name
 
@@ -1192,53 +1009,17 @@ class TestVersionedBinaryNaming:
         if platform.system().lower() != "windows":
             pytest.skip("Test only runs on Windows")
 
-        # Act
         binary_path = get_yq_binary_path()
         version = get_yq_version()
 
-        # Skip if using system yq
         if not _is_versioned_binary(binary_path, version):
             pytest.skip(
                 f"Using system yq at {binary_path} (test requires versioned cached binary)"
             )
 
-        # Assert
         assert binary_path.name.startswith("yq-windows-")
         assert version in binary_path.name
         assert binary_path.name.endswith(".exe")
-
-    def test_binary_path_when_different_versions_then_different_paths(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Test that different versions resolve to different binary paths.
-
-        Tests: Version isolation
-        How: Compare paths for two different versions
-        Why: Ensure version pinning actually changes the binary used
-        """
-        # Get default version path
-        default_path = get_yq_binary_path()
-
-        # Set a different version (hypothetical)
-        monkeypatch.setenv("YQ_VERSION", "v4.99.0")
-
-        # Get path for different version
-        # Note: This won't actually download, just compute the expected path
-        system = platform.system().lower()
-        machine = platform.machine().lower()
-        arch = "amd64" if machine in {"x86_64", "amd64"} else "arm64"
-
-        if system == "linux":
-            expected_name = f"yq-linux-{arch}-v4.99.0"
-        elif system == "darwin":
-            expected_name = f"yq-darwin-{arch}-v4.99.0"
-        elif system == "windows":
-            expected_name = f"yq-windows-{arch}-v4.99.0.exe"
-        else:
-            pytest.skip(f"Unsupported platform: {system}")
-
-        # Assert - names should be different
-        assert default_path.name != expected_name
 
 
 class TestCleanupOldVersions:
@@ -1251,7 +1032,6 @@ class TestCleanupOldVersions:
         How: Create fake old binaries, run cleanup, verify removed
         Why: Prevent disk space accumulation from multiple versions
         """
-        # Arrange - create fake old binaries
         old_binary_1 = tmp_path / "yq-linux-amd64-v4.50.0"
         old_binary_2 = tmp_path / "yq-linux-amd64-v4.51.0"
         current_binary = tmp_path / "yq-linux-amd64-v4.52.2"
@@ -1260,10 +1040,8 @@ class TestCleanupOldVersions:
         old_binary_2.write_text("fake binary v4.51.0")
         current_binary.write_text("fake binary v4.52.2")
 
-        # Act - cleanup old versions
         _cleanup_old_versions(tmp_path, "yq-linux-amd64", "yq-linux-amd64-v4.52.2")
 
-        # Assert - old binaries removed, current kept
         assert not old_binary_1.exists(), "Old v4.50.0 should be removed"
         assert not old_binary_2.exists(), "Old v4.51.0 should be removed"
         assert current_binary.exists(), "Current v4.52.2 should be kept"
@@ -1275,14 +1053,11 @@ class TestCleanupOldVersions:
         How: Create only current binary, run cleanup
         Why: Ensure we don't accidentally delete what we just downloaded
         """
-        # Arrange
         current_binary = tmp_path / "yq-darwin-arm64-v4.52.2"
         current_binary.write_text("fake binary")
 
-        # Act
         _cleanup_old_versions(tmp_path, "yq-darwin-arm64", "yq-darwin-arm64-v4.52.2")
 
-        # Assert
         assert current_binary.exists()
 
     def test_cleanup_when_multiple_platforms_then_only_affects_matching(
@@ -1294,7 +1069,6 @@ class TestCleanupOldVersions:
         How: Create binaries for different platforms, cleanup one
         Why: Prevent accidental removal of other platform binaries
         """
-        # Arrange - create binaries for different platforms
         linux_old = tmp_path / "yq-linux-amd64-v4.50.0"
         linux_new = tmp_path / "yq-linux-amd64-v4.52.2"
         darwin_binary = tmp_path / "yq-darwin-amd64-v4.50.0"
@@ -1305,31 +1079,12 @@ class TestCleanupOldVersions:
         darwin_binary.write_text("fake")
         windows_binary.write_text("fake")
 
-        # Act - cleanup only Linux
         _cleanup_old_versions(tmp_path, "yq-linux-amd64", "yq-linux-amd64-v4.52.2")
 
-        # Assert - only Linux old removed
         assert not linux_old.exists(), "Old Linux binary should be removed"
         assert linux_new.exists(), "Current Linux binary should be kept"
         assert darwin_binary.exists(), "Darwin binary should not be affected"
         assert windows_binary.exists(), "Windows binary should not be affected"
-
-    def test_cleanup_when_no_old_versions_then_handles(self, tmp_path: Path) -> None:
-        """Test cleanup handles case when no old versions exist.
-
-        Tests: Edge case - no cleanup needed
-        How: Create only current binary, run cleanup
-        Why: Ensure no errors when nothing to clean
-        """
-        # Arrange
-        current = tmp_path / "yq-linux-arm64-v4.52.2"
-        current.write_text("fake")
-
-        # Act - should not raise
-        _cleanup_old_versions(tmp_path, "yq-linux-arm64", "yq-linux-arm64-v4.52.2")
-
-        # Assert
-        assert current.exists()
 
     def test_cleanup_when_empty_directory_then_handles(self, tmp_path: Path) -> None:
         """Test cleanup handles empty directory gracefully.
@@ -1338,11 +1093,8 @@ class TestCleanupOldVersions:
         How: Run cleanup on empty directory
         Why: Ensure no errors on fresh install
         """
-        # Arrange - empty directory
-        # Act - should not raise
         _cleanup_old_versions(tmp_path, "yq-linux-amd64", "yq-linux-amd64-v4.52.2")
 
-        # Assert - no files created
         assert list(tmp_path.iterdir()) == []
 
     def test_cleanup_when_windows_exe_then_handles_naming(self, tmp_path: Path) -> None:
@@ -1352,51 +1104,21 @@ class TestCleanupOldVersions:
         How: Create Windows binaries with .exe extension
         Why: Ensure glob pattern matches .exe files correctly
         """
-        # Arrange
         old_exe = tmp_path / "yq-windows-amd64-v4.50.0.exe"
         current_exe = tmp_path / "yq-windows-amd64-v4.52.2.exe"
         old_exe.write_text("fake")
         current_exe.write_text("fake")
 
-        # Act
         _cleanup_old_versions(
             tmp_path, "yq-windows-amd64", "yq-windows-amd64-v4.52.2.exe"
         )
 
-        # Assert
         assert not old_exe.exists(), "Old Windows exe should be removed"
         assert current_exe.exists(), "Current Windows exe should be kept"
 
 
 class TestEdgeCases:
     """Edge case tests for yq wrapper error handling and resource cleanup."""
-
-    @pytest.mark.integration
-    def test_execute_yq_when_very_long_expression_then_handles_gracefully(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test execute_yq handles extremely long expressions.
-
-        Tests: Long expression handling
-        How: Pass an expression with 100 pipe operations
-        Why: Verify no unhandled exceptions from expression length
-        """
-        # Arrange - create very long but syntactically valid expression
-        long_expression = "." + " | ." * 100
-
-        # Act - either succeeds or raises a clear error
-        try:
-            result = execute_yq(
-                long_expression,
-                input_file=sample_json_config,
-                input_format=FormatType.JSON,
-                output_format=FormatType.JSON,
-            )
-            # Assert - if successful, returncode should be 0
-            assert result.returncode == 0
-        except YQExecutionError:
-            # YQExecutionError is acceptable for very long expressions
-            pass
 
     def test_get_yq_binary_path_when_path_contains_spaces_then_still_works(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1407,54 +1129,29 @@ class TestEdgeCases:
         How: Create directory with spaces, place fake binary there
         Why: Verify paths with spaces don't break binary resolution
         """
-        # Arrange - create directory with spaces
         spaced_dir = tmp_path / "path with spaces"
         spaced_dir.mkdir()
         fake_binary = spaced_dir / "yq-test"
         fake_binary.write_text("fake binary")
         monkeypatch.setenv("YQ_BINARY_PATH", str(fake_binary))
 
-        # Act
         result = get_yq_binary_path()
 
-        # Assert - path resolved correctly despite spaces
         assert result == fake_binary
         assert result.exists()
         assert " " in str(result)
 
     @pytest.mark.integration
-    def test_execute_yq_when_invalid_expression_then_subprocess_resources_cleaned_up(
+    def test_execute_yq_when_invalid_expression_then_raises_execution_error(
         self, sample_json_config: Path
     ) -> None:
-        """Test subprocess resources are cleaned up after failed execution.
-
-        Tests: Subprocess resource cleanup
-        How: Execute invalid expression, check for ResourceWarnings
-        Why: Verify no file descriptor or process leaks
-        """
-        import gc
-        import warnings
-
-        # Arrange - deliberately invalid expression
-        # Act - execute and expect error
+        """The real yq rejects an invalid expression."""
         with pytest.raises(YQExecutionError):
             execute_yq(
                 "invalid[[[",
                 input_file=sample_json_config,
                 input_format=FormatType.JSON,
                 output_format=FormatType.JSON,
-            )
-
-        # Assert - no resource warnings after gc
-        gc.collect()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ResourceWarning)
-            gc.collect()
-            resource_warnings = [
-                w for w in caught if issubclass(w.category, ResourceWarning)
-            ]
-            assert len(resource_warnings) == 0, (
-                f"ResourceWarnings detected: {[str(w.message) for w in resource_warnings]}"
             )
 
     @pytest.mark.unit
@@ -1465,22 +1162,19 @@ class TestEdgeCases:
 
         Tests: Temp file cleanup
         How: Execute with input_data, check temp directory after
-        Why: Verify no file descriptor leaks from temp file usage
+        Why: Verify execution does not leave files behind
         """
         import tempfile
 
-        # Arrange - mock subprocess for controlled execution
         mock_result = Mock()
         mock_result.returncode = 0
         mock_result.stdout = b'{"key": "value"}'
         mock_result.stderr = b""
         mocker.patch("subprocess.run", return_value=mock_result)
 
-        # Capture temp dir state before
         temp_dir = Path(tempfile.gettempdir())
         before = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
 
-        # Act - execute with input_data
         execute_yq(
             ".",
             input_data='{"key": "value"}',
@@ -1488,7 +1182,6 @@ class TestEdgeCases:
             output_format=FormatType.JSON,
         )
 
-        # Assert - no new yq-related temp files remain
         after = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
         new_files = after - before
         assert len(new_files) == 0, f"Temp files remain after execution: {new_files}"

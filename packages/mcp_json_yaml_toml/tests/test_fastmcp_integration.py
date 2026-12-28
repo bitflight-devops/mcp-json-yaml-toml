@@ -67,18 +67,15 @@ async def test_data_query_when_json_via_mcp_protocol_then_returns_result(
     client: Client[Any], tmp_path: Path
 ) -> None:
     """Test data_query tool with a JSON file."""
-    # Setup
     test_file = tmp_path / "test.json"
     data = {"users": [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]}
     test_file.write_text(json.dumps(data))
 
-    # Execute
     result = await client.call_tool(
         "data_query",
         arguments={"file_path": str(test_file), "expression": ".users[0].name"},
     )
 
-    # Parse response
     response = extract_text_response(result)
 
     assert response["success"] is True
@@ -91,12 +88,10 @@ async def test_data_set_when_json_via_mcp_protocol_then_modifies_file(
     client: Client[Any], tmp_path: Path
 ) -> None:
     """Test data tool (set operation) with a JSON file."""
-    # Setup
     test_file = tmp_path / "config.json"
     data = {"settings": {"theme": "light"}}
     test_file.write_text(json.dumps(data))
 
-    # Execute
     result = await client.call_tool(
         "data",
         arguments={
@@ -107,12 +102,10 @@ async def test_data_set_when_json_via_mcp_protocol_then_modifies_file(
         },
     )
 
-    # Verify response
     response = extract_text_response(result)
     assert response["success"] is True
     assert response["result"] == "File modified successfully"
 
-    # Verify file content
     new_content = json.loads(test_file.read_text())
     assert new_content["settings"]["theme"] == "dark"
 
@@ -122,12 +115,10 @@ async def test_data_delete_when_json_via_mcp_protocol_then_removes_key(
     client: Client[Any], tmp_path: Path
 ) -> None:
     """Test data tool (delete operation) with a JSON file."""
-    # Setup
     test_file = tmp_path / "data.json"
     data = {"temp": "delete_me", "keep": "me"}
     test_file.write_text(json.dumps(data))
 
-    # Execute
     result = await client.call_tool(
         "data",
         arguments={
@@ -137,11 +128,9 @@ async def test_data_delete_when_json_via_mcp_protocol_then_removes_key(
         },
     )
 
-    # Verify
     response = extract_text_response(result)
     assert response["success"] is True
 
-    # Verify file content
     new_content = json.loads(test_file.read_text())
     assert "temp" not in new_content
     assert new_content["keep"] == "me"
@@ -159,7 +148,6 @@ async def test_data_query_when_missing_file_via_mcp_protocol_then_returns_error(
         )
 
     # FastMCP client might raise the tool error directly or wrap it
-    # We check if the error message contains "File not found"
     assert "File not found" in str(excinfo.value)
 
 

@@ -22,25 +22,12 @@ from mcp_json_yaml_toml.schemas.scanning import (
 class TestLoadDefaultIdePatterns:
     """Tests for _load_default_ide_patterns function."""
 
-    def test_load_default_ide_patterns_when_called_then_returns_nonempty_list(
-        self,
-    ) -> None:
-        """Verify patterns are loaded from default_schema_stores.json."""
-        patterns = _load_default_ide_patterns()
-
-        assert isinstance(patterns, list)
-        # The bundled file should have patterns
-        assert len(patterns) > 0
-        # All patterns should be strings
-        assert all(isinstance(p, str) for p in patterns)
-
     def test_load_default_ide_patterns_when_called_then_contains_home_expansion(
         self,
     ) -> None:
         """Verify patterns use ~ for home directory."""
         patterns = _load_default_ide_patterns()
 
-        # At least some patterns should start with ~
         home_patterns = [p for p in patterns if p.startswith("~")]
         assert len(home_patterns) > 0
 
@@ -48,27 +35,24 @@ class TestLoadDefaultIdePatterns:
 class TestExpandIdePatterns:
     """Tests for _expand_ide_patterns function."""
 
-    def test_expand_ide_patterns_when_no_matching_paths_then_returns_list(
-        self, tmp_path: Path
-    ) -> None:
-        """Verify empty list when no IDE paths exist."""
-        # The default patterns won't match in a fresh tmp_path
-        # This tests the function doesn't crash when paths don't exist
-        locations = _expand_ide_patterns()
-
-        assert isinstance(locations, list)
-        # All returned items should be Path objects
-        assert all(isinstance(p, Path) for p in locations)
-
-    def test_expand_ide_patterns_when_glob_pattern_then_expands_correctly(
+    def test_expand_ide_patterns_when_path_missing_then_returns_empty_list(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Verify glob patterns are expanded correctly."""
-        # Create a directory structure matching a glob pattern
+        """Paths that do not exist are left out."""
+        monkeypatch.setattr(
+            "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
+            lambda: [str(tmp_path / "missing")],
+        )
+
+        assert _expand_ide_patterns() == []
+
+    def test_expand_ide_patterns_when_direct_path_then_returns_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Verify a path without a wildcard is returned as it is."""
         schema_dir = tmp_path / "schemas"
         schema_dir.mkdir()
 
-        # Mock _load_default_ide_patterns to return our test pattern
         test_pattern = str(tmp_path / "schemas")
         monkeypatch.setattr(
             "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
@@ -83,11 +67,9 @@ class TestExpandIdePatterns:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify wildcard patterns match multiple directories."""
-        # Create multiple matching directories
         for name in ["schema1", "schema2", "schema3"]:
             (tmp_path / name).mkdir()
 
-        # Pattern with wildcard
         test_pattern = str(tmp_path / "schema*")
         monkeypatch.setattr(
             "mcp_json_yaml_toml.schemas.scanning._load_default_ide_patterns",
@@ -128,7 +110,7 @@ class TestGetIdeSchemaLocations:
         dir1.mkdir()
         dir2.mkdir()
 
-        # Use os.pathsep for cross-platform compatibility (: on Unix, ; on Windows)
+        # os.pathsep is : on Unix, ; on Windows
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", f"{dir1}{os.pathsep}{dir2}")
         monkeypatch.setattr(
             "mcp_json_yaml_toml.schemas.scanning._expand_ide_patterns", list
@@ -158,20 +140,16 @@ class TestGetIdeSchemaLocations:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify paths are loaded from schema_config.json."""
-        # Create cache directory structure
         cache_dir = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
         cache_dir.mkdir(parents=True)
 
-        # Create a custom schema directory
         custom_dir = tmp_path / "my_schemas"
         custom_dir.mkdir()
 
-        # Write config file
         config = {"custom_cache_dirs": [str(custom_dir)], "discovered_dirs": []}
         config_path = cache_dir / "schema_config.json"
         config_path.write_text(json.dumps(config))
 
-        # Mock Path.home() to return tmp_path
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
         monkeypatch.setattr(
@@ -190,7 +168,6 @@ class TestSchemaManagerFetchFromIdeCache:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify schema is found when present in IDE cache."""
-        # Create cache directory with schema
         cache_dir = tmp_path / "ide_cache"
         cache_dir.mkdir()
 
@@ -198,7 +175,6 @@ class TestSchemaManagerFetchFromIdeCache:
         schema_file = cache_dir / "test.schema.json"
         schema_file.write_text(json.dumps(schema_data))
 
-        # Mock _get_ide_schema_locations to return our cache dir
         monkeypatch.setattr(
             "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations",
             lambda: [cache_dir],
@@ -234,7 +210,6 @@ class TestSchemaManagerFetchFromIdeCache:
         cache_dir = tmp_path / "bad_cache"
         cache_dir.mkdir()
 
-        # Write invalid JSON
         bad_schema = cache_dir / "bad.schema.json"
         bad_schema.write_text("{ not valid json")
 
@@ -246,18 +221,15 @@ class TestSchemaManagerFetchFromIdeCache:
         manager = SchemaManager(cache_dir=tmp_path / "manager_cache")
         result = manager._fetch_from_ide_cache("bad.schema.json")
 
-        # Should return None, not raise
         assert result is None
 
     def test_fetch_from_ide_cache_when_multiple_dirs_then_searches_all(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify all cache directories are searched."""
-        # First cache - empty
         cache1 = tmp_path / "cache1"
         cache1.mkdir()
 
-        # Second cache - has schema
         cache2 = tmp_path / "cache2"
         cache2.mkdir()
         schema_data = {"type": "string"}
@@ -278,11 +250,10 @@ class TestSchemaManagerFetchFromIdeCache:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify schema found when $id uses different domain than query URL."""
-        # Create hash-based cache directory (vscode-yaml style)
+        # Hash-based cache directory (vscode-yaml style)
         cache_dir = tmp_path / "ide_cache"
         cache_dir.mkdir()
 
-        # Schema with json.schemastore.org in $id
         schema_data = {
             "$id": "https://json.schemastore.org/github-workflow.json",
             "type": "object",
@@ -298,7 +269,7 @@ class TestSchemaManagerFetchFromIdeCache:
 
         manager = SchemaManager(cache_dir=tmp_path / "manager_cache")
 
-        # Query with www.schemastore.org (catalog URL)
+        # The catalog URL uses www.schemastore.org
         result = manager._fetch_from_ide_cache(
             "github-workflow.json",
             schema_url="https://www.schemastore.org/github-workflow.json",
@@ -315,7 +286,6 @@ class TestSchemaManagerFetchFromIdeCache:
         cache_dir = tmp_path / "ide_cache"
         cache_dir.mkdir()
 
-        # Schema with different base domain
         schema_data = {
             "$id": "https://example.com/schemas/my-schema.json",
             "type": "boolean",
@@ -330,7 +300,6 @@ class TestSchemaManagerFetchFromIdeCache:
 
         manager = SchemaManager(cache_dir=tmp_path / "manager_cache")
 
-        # Query with completely different domain but same filename
         result = manager._fetch_from_ide_cache(
             "my-schema.json", schema_url="https://other-domain.org/my-schema.json"
         )
@@ -349,11 +318,9 @@ class TestParseExtensionSchemas:
         ext_dir = tmp_path / "my.extension-1.0.0"
         ext_dir.mkdir()
 
-        # Create a schema file
         schema_file = ext_dir / "my-schema.json"
         schema_file.write_text('{"type": "object"}')
 
-        # Create package.json with jsonValidation
         package_json = ext_dir / "package.json"
         package_json.write_text(
             json.dumps({
@@ -407,7 +374,6 @@ class TestParseExtensionSchemas:
         """Verify mappings to non-existent schema files are skipped via _build_ide_schema_index."""
         ext_dir = tmp_path / "ext"
         ext_dir.mkdir()
-        # No schema file created
         (ext_dir / "package.json").write_text(
             json.dumps({
                 "name": "ext",
@@ -462,7 +428,6 @@ class TestLookupIdeSchema:
             IDESchemaProvider,
         )
 
-        # Mock the index
         mock_index = IDESchemaIndex(
             mappings=[
                 ExtensionSchemaMapping(
@@ -486,9 +451,18 @@ class TestLookupIdeSchema:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify None is returned when no patterns match."""
-        from mcp_json_yaml_toml.schemas import IDESchemaIndex, IDESchemaProvider
+        from mcp_json_yaml_toml.schemas import (
+            ExtensionSchemaMapping,
+            IDESchemaIndex,
+            IDESchemaProvider,
+        )
 
-        mock_index = IDESchemaIndex(mappings=[])
+        mapping = ExtensionSchemaMapping(
+            file_match=[".myconfig.json"],
+            schema_path="/path/to/schema.json",
+            extension_id="test.extension",
+        )
+        mock_index = IDESchemaIndex(mappings=[mapping])
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
 
         provider = IDESchemaProvider()
@@ -510,11 +484,10 @@ class TestIdeSchemaIntegration:
             IDESchemaProvider,
         )
 
-        # Create a test file without $schema in content
+        # No $schema in content, so the IDE index is used
         test_file = tmp_path / ".myconfig.json"
         test_file.write_text('{"key": "value"}')
 
-        # Mock IDE schema index
         mock_index = IDESchemaIndex(
             mappings=[
                 ExtensionSchemaMapping(

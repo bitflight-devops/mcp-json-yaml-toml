@@ -17,7 +17,6 @@ class SchemaInfo:
     source: str
 
 
-# Dataclasses for known JSON structures - strong_typing handles deserialization
 @dataclass
 class SchemaEntry:
     """A single schema entry from Schema Store catalog."""

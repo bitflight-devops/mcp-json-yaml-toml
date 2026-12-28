@@ -44,16 +44,10 @@ def _validate_against_schema_documents(
 ) -> tuple[bool, str, list[dict[str, Any]] | None]:
     """Validate data against schema, including YAML multi-document content.
 
-    Args:
-        data: Parsed data value or list of parsed YAML documents.
-        schema_path: Path to schema file.
-        document_index: Optional specific document index to validate.
-
     Returns:
         Tuple of (is_valid, message, per_document_results).
     """
     if not isinstance(data, MultiDocumentYaml):
-        # For single-document content, index 0 refers to the only document.
         if document_index is not None and document_index != 0:
             return (
                 False,
@@ -161,10 +155,6 @@ def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """Validate data against JSON schema.
 
     Uses referencing.Registry to handle $ref resolution without deprecated auto-fetch.
-
-    Args:
-        data: Data to validate (parsed from JSON/YAML)
-        schema_path: Path to schema file
 
     Returns:
         Tuple of (is_valid, message). The message lists every error with its path.

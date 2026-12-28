@@ -24,7 +24,6 @@ __all__ = [
     "validate_format",
 ]
 
-# Default enabled formats
 DEFAULT_FORMATS: tuple[FormatType, ...] = (
     FormatType.JSON,
     FormatType.YAML,
@@ -57,17 +56,14 @@ def parse_enabled_formats() -> tuple[FormatType, ...]:
     if not env_value:
         return DEFAULT_FORMATS
 
-    # Parse comma-separated list
     format_names = [name.strip().lower() for name in env_value.split(",")]
 
-    # Validate and convert to FormatType
     valid_format_names = {fmt.value for fmt in FormatType}
 
     enabled_formats: list[FormatType] = [
         FormatType(name) for name in format_names if name in valid_format_names
     ]
 
-    # Fall back to defaults if no valid formats found
     if not enabled_formats:
         return DEFAULT_FORMATS
 

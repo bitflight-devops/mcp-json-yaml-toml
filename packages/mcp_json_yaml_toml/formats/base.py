@@ -29,18 +29,11 @@ class MultiDocumentYaml(UserList[Any]):
 def _detect_file_format(file_path: str | Path) -> FormatType:
     """Detect format from file extension.
 
-    Args:
-        file_path: Path to file
-
-    Returns:
-        Detected format type
-
     Raises:
         ToolError: If format cannot be detected
     """
     path = Path(file_path)
     suffix = path.suffix.lower().lstrip(".")
-    # Handle yml -> yaml alias
     if suffix == "yml":
         suffix = "yaml"
 
@@ -79,17 +72,12 @@ def _parse_content_for_validation(
 ) -> Any | None:
     """Parse content string into data structure for schema validation.
 
-    Args:
-        content: Raw file content string
-        input_format: File format (json, yaml, toml)
-
     Returns:
         Parsed data structure or None if format not recognized
 
     Raises:
         ToolError: If parsing fails
     """
-    # Normalize to FormatType for consistent comparison
     try:
         fmt = (
             FormatType(input_format)
@@ -115,9 +103,6 @@ def _parse_typed_json(
         expected_type: Expected Python type or tuple of types
         type_name: Human-readable type name for error messages
 
-    Returns:
-        Parsed value
-
     Raises:
         ToolError: If parsing fails or type doesn't match
     """
@@ -138,13 +123,6 @@ def _parse_set_value(
 ) -> Any:
     """Parse value for SET operation based on value_type.
 
-    Args:
-        value: Value to parse
-        value_type: How to interpret the value
-
-    Returns:
-        Parsed value ready for setting
-
     Raises:
         ToolError: If value is invalid for the specified type
     """
@@ -161,7 +139,6 @@ def _parse_set_value(
         case "boolean":
             return _parse_typed_json(value, bool, "boolean")
         case _:
-            # value_type is None or "json" - parse as JSON
             try:
                 return orjson.loads(value)
             except orjson.JSONDecodeError as e:

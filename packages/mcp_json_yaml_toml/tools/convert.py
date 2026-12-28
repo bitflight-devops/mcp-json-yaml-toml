@@ -124,11 +124,9 @@ def data_convert(
     """
     path = resolve_file_path(file_path)
 
-    # Detect input format
     input_format = _detect_file_format(path)
     require_format_enabled(input_format)
 
-    # Validate output format
     output_fmt: FormatType = validate_format(output_format)
 
     if input_format == output_fmt:
@@ -139,7 +137,6 @@ def data_convert(
     except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Conversion failed: {e}") from e
 
-    # Write to file if requested
     if output_file:
         out_path = Path(output_file).expanduser().resolve()
         out_path.write_text(content, encoding="utf-8")
@@ -205,14 +202,12 @@ def data_merge(
     path1 = resolve_file_path(file_path1)
     path2 = resolve_file_path(file_path2)
 
-    # Detect formats
     format1 = _detect_file_format(path1)
     format2 = _detect_file_format(path2)
 
     require_format_enabled(format1)
     require_format_enabled(format2)
 
-    # Determine output format
     output_fmt = validate_format(output_format or format1.value)
 
     try:
@@ -223,7 +218,6 @@ def data_merge(
     except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Merge failed: {e}") from e
 
-    # Write to file if requested
     if output_file:
         out_path = Path(output_file).expanduser().resolve()
         out_path.write_text(merged_content, encoding="utf-8")

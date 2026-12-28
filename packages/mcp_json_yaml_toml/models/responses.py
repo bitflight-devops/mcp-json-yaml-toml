@@ -30,11 +30,9 @@ class _DictAccessMixin:
 
     def _resolve_field_name(self, key: str) -> str:
         """Resolve an alias to its field name, or return key unchanged."""
-        # Fast path: key is a direct model field
         fields: dict[str, Any] = getattr(self, "model_fields", {})
         if key in fields:
             return key
-        # Check aliases
         for name, field_info in fields.items():
             if field_info.alias == key:
                 return str(name)

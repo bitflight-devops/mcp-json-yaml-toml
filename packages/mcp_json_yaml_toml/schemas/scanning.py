@@ -13,17 +13,13 @@ from strong_typing.serialization import json_to_object
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
-CACHE_EXPIRY_SECONDS = 24 * 60 * 60  # 24 hours
+CACHE_EXPIRY_SECONDS = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)
 
 
 def _load_default_ide_patterns() -> list[str]:
-    """Load default IDE schema patterns from bundled JSON file.
-
-    Returns:
-        List of glob patterns for known IDE schema locations.
-    """
+    """Load default IDE schema patterns from bundled JSON file."""
     try:
         default_stores_path = (
             Path(__file__).parent.parent / "default_schema_stores.json"
@@ -54,11 +50,9 @@ def _expand_ide_patterns() -> list[Path]:
     home = Path.home()
 
     for pattern in patterns:
-        # Expand ~ to home directory
         expanded_pattern = pattern.replace("~", str(home))
         pattern_path = Path(expanded_pattern)
 
-        # Handle glob patterns
         if "*" in expanded_pattern:
             parent = pattern_path.parent
             glob_pattern = pattern_path.name
@@ -68,7 +62,6 @@ def _expand_ide_patterns() -> list[Path]:
                     for matched_path in parent.glob(glob_pattern)
                     if matched_path.is_dir()
                 )
-        # Direct path
         elif pattern_path.exists() and pattern_path.is_dir():
             locations.append(pattern_path)
 
@@ -80,14 +73,10 @@ def _get_ide_schema_locations() -> list[Path]:
 
     Checks config file first, then MCP_SCHEMA_CACHE_DIRS environment variable,
     then known IDE patterns from default_schema_stores.json.
-
-    Returns:
-        List of potential schema cache directories.
     """
     locations = []
     home = Path.home()
 
-    # 1. Load from config file
     config_path = (
         home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
     )
@@ -103,8 +92,6 @@ def _get_ide_schema_locations() -> list[Path]:
                 if dir_path.is_dir()
             )
 
-    # 2. Check environment variable for custom locations
-    # Use os.pathsep for cross-platform compatibility (: on Unix, ; on Windows)
     env_dirs = os.getenv("MCP_SCHEMA_CACHE_DIRS")
     if env_dirs:
         for dir_str in env_dirs.split(os.pathsep):
@@ -112,7 +99,6 @@ def _get_ide_schema_locations() -> list[Path]:
             if dir_path.exists() and dir_path.is_dir():
                 locations.append(dir_path)
 
-    # 3. Expand known IDE patterns
     locations.extend(_expand_ide_patterns())
 
     return locations

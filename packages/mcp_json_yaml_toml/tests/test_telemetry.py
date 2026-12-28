@@ -31,7 +31,7 @@ class TestYqExecuteSpan:
 
     @pytest.fixture
     def otel_capture(self) -> tuple[TracerProvider, InMemorySpanExporter]:
-        """Create a test provider and monkeypatch get_tracer to use it."""
+        """Create a test provider and the exporter that captures its spans."""
         return _make_test_provider()
 
     def test_execute_yq_when_json_query_then_emits_span(
@@ -43,11 +43,9 @@ class TestYqExecuteSpan:
         provider, exporter = otel_capture
         test_tracer = provider.get_tracer(_TRACER_NAME)
 
-        # Create a simple JSON input file
         test_file = tmp_path / "test.json"
         test_file.write_text(json.dumps({"name": "test", "value": 42}))
 
-        # Monkeypatch get_tracer in the backends.yq module
         with patch(
             "mcp_json_yaml_toml.backends.yq.get_tracer", return_value=test_tracer
         ):
@@ -59,7 +57,6 @@ class TestYqExecuteSpan:
             )
         assert result.returncode == 0
 
-        # Verify span was emitted
         spans = exporter.get_finished_spans()
         yq_spans = [s for s in spans if s.name == "yq.execute"]
         assert len(yq_spans) == 1
@@ -114,7 +111,6 @@ class TestYqExecuteSpan:
         provider, exporter = otel_capture
         test_tracer = provider.get_tracer(_TRACER_NAME)
 
-        # Create an invalid file for the format
         test_file = tmp_path / "bad.json"
         test_file.write_text("not valid json {{{")
 
@@ -131,7 +127,7 @@ class TestYqExecuteSpan:
                 output_format=FormatType.JSON,
             )
 
-        # Span should still be recorded (returncode set before error raise)
+        # returncode is set before the error is raised
         spans = exporter.get_finished_spans()
         yq_spans = [s for s in spans if s.name == "yq.execute"]
         assert len(yq_spans) == 1

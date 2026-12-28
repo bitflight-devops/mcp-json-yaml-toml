@@ -50,7 +50,6 @@ def data_diff(
     path1 = resolve_file_path(file_path1)
     path2 = resolve_file_path(file_path2)
 
-    # Detect formats
     format1 = _detect_file_format(path1)
     format2 = _detect_file_format(path2)
 
@@ -58,7 +57,6 @@ def data_diff(
     require_format_enabled(format2)
 
     try:
-        # Parse both files to Python dicts via yq -> JSON pipeline
         result1 = execute_yq(
             ".", input_file=path1, input_format=format1, output_format=FormatType.JSON
         )
@@ -68,11 +66,9 @@ def data_diff(
     except YQExecutionError as e:
         raise ToolError(f"Diff failed: {e}") from e
 
-    # Compute diff
     diff_dict = compute_diff(result1.data, result2.data, ignore_order=ignore_order)
     has_differences = bool(diff_dict)
 
-    # Build statistics and summary
     stats = build_diff_statistics(diff_dict) if has_differences else {}
     summary = build_diff_summary(stats, has_differences=has_differences)
 

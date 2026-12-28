@@ -31,14 +31,11 @@ class TestFindDuplicates:
 
         duplicates = find_duplicates(data)
 
-        # Should find the duplicate job config
         assert len(duplicates) == 1
 
-        # Should have 2 occurrences
         duplicate_group = next(iter(duplicates.values()))
         assert len(duplicate_group) == 2
 
-        # Paths should be job1 and job2
         paths = {path for path, _ in duplicate_group}
         assert paths == {"job1", "job2"}
 
@@ -53,7 +50,6 @@ class TestFindDuplicates:
 
         duplicates = find_duplicates(data)
 
-        # Should find duplicate service configs
         assert len(duplicates) >= 1
 
     def test_find_duplicates_when_below_threshold_then_ignores(self) -> None:
@@ -65,40 +61,30 @@ class TestFindDuplicates:
 
         duplicates = find_duplicates(data)
 
-        # Should not find duplicates (below size threshold)
         assert len(duplicates) == 0
 
     def test_find_duplicates_when_single_occurrence_then_ignores(self) -> None:
         """Test that single occurrences are not flagged."""
         data = {
-            "job1": {"image": "node:22", "cache": {"paths": ["node_modules/"]}},
-            "job2": {"image": "python:3.11", "cache": {"paths": ["dist/"]}},
+            "job1": {"image": "node:22", "cache": ["node_modules/"], "retry": 1},
+            "job2": {"image": "python:3.11", "cache": ["dist/"], "retry": 2},
         }
 
         duplicates = find_duplicates(data)
 
-        # Should not find duplicates (each structure is unique)
         assert len(duplicates) == 0
 
     def test_find_duplicates_when_list_structures_then_detects(self) -> None:
         """Test finding duplicate list structures."""
         data = {
-            "workflow1": {
-                "steps": ["checkout", "npm install", "npm test"],
-                "timeout": "10m",
-                "retry": 3,
-            },
-            "workflow2": {
-                "steps": ["checkout", "npm install", "npm test"],
-                "timeout": "10m",
-                "retry": 3,
-            },
+            "workflow1": {"steps": ["checkout", "npm install", "npm test"]},
+            "workflow2": {"steps": ["checkout", "npm install", "npm test"]},
         }
 
         duplicates = find_duplicates(data)
 
-        # Should find duplicate steps list
-        assert len(duplicates) >= 1
+        paths = [[path for path, _ in group] for group in duplicates.values()]
+        assert paths == [["workflow1.steps", "workflow2.steps"]]
 
 
 class TestAssignAnchors:
@@ -112,7 +98,6 @@ class TestAssignAnchors:
 
         anchors = assign_anchors(duplicates)
 
-        # Should assign anchor to first occurrence
         assert "job1" in anchors
         assert anchors["job1"] == "job1"
 
@@ -127,10 +112,9 @@ class TestAssignAnchors:
 
         anchors = assign_anchors(duplicates)
 
-        # Should sanitize the name (replace hyphens)
         first_anchor = anchors.get("jobs.build-prod")
         assert first_anchor is not None
-        assert "-" not in first_anchor  # Hyphens should be replaced
+        assert "-" not in first_anchor
 
     def test_assign_anchors_when_collisions_then_deduplicates(self) -> None:
         """Test handling of anchor name collisions."""
@@ -141,9 +125,8 @@ class TestAssignAnchors:
 
         anchors = assign_anchors(duplicates)
 
-        # Should have unique anchor names
         anchor_names = list(anchors.values())
-        assert len(anchor_names) == len(set(anchor_names))  # All unique
+        assert len(anchor_names) == len(set(anchor_names))
 
 
 class TestOptimizeYaml:
@@ -171,12 +154,10 @@ class TestOptimizeYaml:
 
         result = optimize_yaml(data)
 
-        # Should return optimized YAML
         assert result is not None
 
-        # Should contain anchor syntax
-        assert "&" in result  # Anchor marker
-        assert "*" in result  # Alias marker
+        assert "&" in result
+        assert "*" in result
 
     def test_optimize_yaml_when_no_duplicates_then_returns_none(self) -> None:
         """Test that optimization returns None when no duplicates found."""
@@ -187,7 +168,6 @@ class TestOptimizeYaml:
 
         result = optimize_yaml(data)
 
-        # Should return None (no optimization needed)
         assert result is None
 
     def test_optimize_yaml_when_optimized_then_preserves_data(self) -> None:
@@ -214,7 +194,6 @@ class TestOptimizeYaml:
 
         assert result is not None
 
-        # Parse the result back and verify data is preserved
         from ruamel.yaml import YAML
 
         yaml = YAML()
@@ -222,7 +201,6 @@ class TestOptimizeYaml:
 
         parsed = yaml.load(StringIO(result))
 
-        # Should have all three keys
         assert "config" in parsed
         assert "job1" in parsed
         assert "job2" in parsed
@@ -249,13 +227,11 @@ class TestGetOptimizationStats:
 
         stats = get_optimization_stats(data)
 
-        # Should report duplicates found
         assert stats["duplicates_found"] >= 1
         assert stats["total_occurrences"] >= 2
         assert len(stats["anchor_names"]) >= 1
         assert len(stats["duplicate_groups"]) >= 1
 
-        # Check duplicate group structure
         first_group = stats["duplicate_groups"][0]
         assert "anchor" in first_group
         assert "occurrences" in first_group
