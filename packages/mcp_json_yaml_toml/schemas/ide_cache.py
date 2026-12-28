@@ -205,13 +205,13 @@ class IDESchemaProvider:
                 if filename == pattern:
                     return SchemaInfo(
                         name=mapping.extension_id,
-                        url=f"file://{mapping.schema_path}",
+                        url=Path(mapping.schema_path).as_uri(),
                         source="ide",
                     )
                 if _match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=mapping.extension_id,
-                        url=f"file://{mapping.schema_path}",
+                        url=Path(mapping.schema_path).as_uri(),
                         source="ide",
                     )
 

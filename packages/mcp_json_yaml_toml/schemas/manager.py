@@ -22,6 +22,7 @@ from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     _extract_schema_url_from_content,
     _match_glob_pattern,
+    local_schema_path,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -147,11 +148,7 @@ class SchemaManager:
         if not info:
             return None
 
-        url = info.url
-        if url.startswith("file://"):
-            return Path(url[7:])
-
-        return self._fetch_schema_to_cache(url)
+        return local_schema_path(info.url) or self._fetch_schema_to_cache(info.url)
 
     def get_schema_for_file(self, file_path: Path) -> Schema | None:
         """Find and return the schema for a given file.
@@ -166,14 +163,13 @@ class SchemaManager:
         if not info:
             return None
 
-        url = info.url
-        if url.startswith("file://"):
-            schema_path = Path(url[7:])
+        schema_path = local_schema_path(info.url)
+        if schema_path:
             loaded = self._try_load_local_schema(schema_path)
             if loaded is not None:
                 return loaded
 
-        return self._fetch_schema(url)
+        return self._fetch_schema(info.url)
 
     def _lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
         """Look up schema in the Schema Store catalog."""
