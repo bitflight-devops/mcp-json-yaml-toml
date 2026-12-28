@@ -296,7 +296,7 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so.
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute, or when you add the catalog again.
 
 #### `list`
 

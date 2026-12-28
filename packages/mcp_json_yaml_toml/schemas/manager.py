@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
 import logging
 import os
 import tempfile
@@ -50,10 +51,17 @@ _GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 _MAX_CACHE_STEM_CHARS = 50
 
+# A server that does not answer costs 10 seconds, so each lookup must not try again
+CATALOG_RETRY_SECONDS = 60
+
 
 def _schema_filename(url: str) -> str:
     """Get the filename a schema URL points to, always ending in .json."""
-    name = PurePosixPath(urlsplit(url).path).name or "schema"
+    try:
+        path = urlsplit(url).path
+    except ValueError:  # Such as http://[host]/
+        path = url
+    name = PurePosixPath(path).name or "schema"
     return name if name.endswith(".json") else f"{name}.json"
 
 
@@ -61,9 +69,33 @@ def local_path(uri: str) -> Path:
     """Get the path that a file URL or a plain path names."""
     text = uri.removeprefix("file://")
     path = Path(text)
-    if text == uri or path.exists():
+    if text == uri:
         return path
-    return Path(url2pathname(text))
+    try:
+        is_unescaped = path.exists()
+    except OSError:
+        is_unescaped = False
+    return path if is_unescaped else Path(url2pathname(text))
+
+
+def download_catalog(url: str) -> Schema | None:
+    """Download a schema catalog, or return None if the URL does not give one."""
+    try:
+        response = httpx.get(url, timeout=10.0)
+        response.raise_for_status()
+        catalog: Schema = response.json()
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        return None
+    return None if parse_catalog(catalog) is None else catalog
+
+
+def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
+    """Read a schema catalog from JSON data, or return None if it is not one."""
+    try:
+        return json_to_object(SchemaCatalog, raw_catalog)
+    except (JsonKeyError, JsonTypeError, JsonValueError) as e:
+        logger.debug("Failed to parse catalog: %s", e)
+        return None
 
 
 class SchemaManager:
@@ -88,6 +120,7 @@ class SchemaManager:
         self.config = self._load_config()
         self._ide_provider = IDESchemaProvider()
         self._session_cache: tempfile.TemporaryDirectory[str] | None = None
+        self.failed_catalog_requests: dict[str, float] = {}
 
     def _load_config(self) -> SchemaConfig:
         """Load schema configuration from file."""
@@ -119,13 +152,7 @@ class SchemaManager:
             The catalog, or None if it is unavailable and no copy is cached.
         """
         raw_catalog = self._get_raw_catalog(uri)
-        if raw_catalog is None:
-            return None
-        try:
-            return json_to_object(SchemaCatalog, raw_catalog)
-        except (JsonKeyError, JsonTypeError, JsonValueError) as e:
-            logger.debug("Failed to parse catalog %s: %s", uri, e)
-            return None
+        return None if raw_catalog is None else parse_catalog(raw_catalog)
 
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
@@ -144,14 +171,12 @@ class SchemaManager:
 
     def _try_load_local_schema(self, schema_path: Path) -> Schema | None:
         """Attempt to load a local JSON schema file."""
-        if not schema_path.exists():
-            return None
         try:
             bytes_data = schema_path.read_bytes()
             if not bytes_data:
                 return None
             data = orjson.loads(bytes_data)
-        except (OSError, orjson.JSONDecodeError):
+        except (OSError, ValueError):
             return None
 
         if isinstance(data, dict) and all(isinstance(k, str) for k in data):
@@ -297,22 +322,19 @@ class SchemaManager:
             else:
                 return cached
 
-        catalog: Schema | None = None
+        failed_at = self.failed_catalog_requests.get(uri)
+        if failed_at is None or time.monotonic() - failed_at > CATALOG_RETRY_SECONDS:
+            catalog = download_catalog(uri)
+            if catalog is not None:
+                self._write_cache(catalog_path, catalog)
+                return catalog
+            self.failed_catalog_requests[uri] = time.monotonic()
+
         try:
-            response = httpx.get(uri, timeout=10.0)
-            response.raise_for_status()
-            catalog = response.json()
-            self._write_cache(catalog_path, catalog)
-        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
-            if catalog_path.exists():
-                try:
-                    stale: Schema = orjson.loads(catalog_path.read_bytes())
-                except orjson.JSONDecodeError:
-                    pass
-                else:
-                    return stale
+            stale: Schema = orjson.loads(catalog_path.read_bytes())
+        except (OSError, orjson.JSONDecodeError):
             return None
-        return catalog
+        return stale
 
     def _get_cache_path_for_url(self, url: str) -> Path:
         """Get the cache path for a schema URL."""
@@ -326,7 +348,8 @@ class SchemaManager:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(orjson.dumps(content))
+            # orjson does not write integers above 64 bits
+            path.write_text(json.dumps(content), encoding="utf-8")
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
@@ -564,6 +587,7 @@ class SchemaManager:
         if "://" not in uri:
             uri = str(Path(uri).expanduser().resolve())
         self.config.custom_catalogs[name] = uri
+        self.failed_catalog_requests.pop(uri, None)
         self._save_config()
 
     def get_config(self) -> SchemaConfig:
