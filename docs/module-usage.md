@@ -134,15 +134,15 @@ Replaced manual dictionary validation with strong-typed dataclasses for configur
 
 ### ✅ Removed: `pyyaml` and `ruamel.yaml`
 
-yq does all YAML work, so no YAML library is needed. `ruamel.yaml` parsed in pure Python, which was slow for large files, and rejected some YAML that yq accepts. The compiled alternatives were tested in December 2026, and none met every need:
+yq does all YAML work, so no YAML library is needed. `ruamel.yaml` parsed in pure Python, which was slow for large files, and rejected some YAML that yq accepts. [Issue #92](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/92) compares the compiled alternatives, tested in December 2026:
 
-| Package            | Why not                                                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `py-yaml12` 0.2.1  | Leaves merge keys and dates unresolved, rounds large integers, changes keys like `01234` |
-| `yaml-rs` 0.1.6    | Leaves merge keys unresolved, treats the keys `1` and `true` as duplicates               |
-| `ryaml` 0.6.0      | Rejects custom tags, `=` and impossible dates, changes keys like `01234`                 |
-| `pyyaml` 6.0.5     | Same as `ryaml`                                                                          |
-| `rapidyaml` 0.15.2 | Its JSON output leaves aliases and merge keys unresolved, no wheels for Python 3.15      |
+| Package            | Why not                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `py-yaml12` 0.2.1  | Leaves merge keys and dates unresolved, rounds large integers, changes keys like `01234`                                                                           |
+| `yaml-rs` 0.1.6    | Leaves merge keys unresolved, treats the keys `1` and `true` as duplicates                                                                                         |
+| `ryaml` 0.6.0      | Rejects custom tags, `=` and impossible dates, changes keys like `01234`                                                                                           |
+| `pyyaml` 6.0.5     | By default, the same as `ryaml`. With its C parser and about 50 lines of our own type rules it reads YAML as yq does, so it is the fallback if yq ever falls short |
+| `rapidyaml` 0.15.2 | Its JSON output leaves aliases and merge keys unresolved, no wheels for Python 3.15                                                                                |
 
 `yaml_utils.py` covers for what yq's JSON output would lose or get wrong: the types of dates and floats, lists used as keys, values that contain themselves, and aliases that multiply.
 
