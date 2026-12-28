@@ -38,7 +38,12 @@ class FakeGitHub:
         sha256 = hashlib.sha256(RELEASED_YQ).hexdigest()
         hashes = ["0" * 64] * 17 + [sha256, "f" * 64]
         self.files[f"{version}/{asset}"] = RELEASED_YQ
-        self.files[f"{version}/checksums"] = " ".join([asset, *hashes]).encode()
+        lines = [
+            ["yq_first_asset", *["1" * 64] * 19],
+            [asset, *hashes],
+            ["yq_last_asset", *["2" * 64] * 19],
+        ]
+        self.files[f"{version}/checksums"] = "\n".join(map(" ".join, lines)).encode()
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == FILE_HOST:
