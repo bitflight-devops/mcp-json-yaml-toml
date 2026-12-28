@@ -6,7 +6,7 @@ The `backends` package provides a Python interface to the yq binary for querying
 
 ## Features
 
-- **Cross-platform support**: Automatic binary selection for Linux (amd64), macOS (amd64, arm64), Windows (amd64)
+- **Cross-platform support**: Automatic binary selection for Linux, macOS, and Windows (amd64, arm64)
 - **Type-safe**: Full type hints checked with ty
 - **Error handling**: Structured exceptions with AI-friendly error messages
 - **Format conversion**: Seamless conversion between JSON, YAML, TOML, XML, CSV, TSV, and properties files
@@ -22,7 +22,7 @@ The yq wrapper includes intelligent binary management:
 - **Auto-download**: Automatically downloads the binary from GitHub CDN on first use
 - **Checksum verification**: All downloads are verified against SHA256 checksums
 - **Storage**: Downloaded binaries are cached at `~/.local/bin/` (with fallback to package directory)
-- **Cross-platform**: Supports Linux (amd64/arm64), macOS (amd64/arm64), and Windows (amd64)
+- **Cross-platform**: Supports Linux, macOS, and Windows (amd64/arm64)
 - **Zero GitHub API calls**: Binary download goes directly to CDN, checksums are bundled
 
 The wrapper will automatically handle binary discovery, downloading, and verification on first use.
@@ -312,9 +312,11 @@ The wrapper automatically detects your platform and uses the appropriate binary:
 | Platform | Architecture | Binary Name (example)            |
 | -------- | ------------ | -------------------------------- |
 | Linux    | x86_64/amd64 | `yq-linux-amd64-<version>`       |
+| Linux    | arm64        | `yq-linux-arm64-<version>`       |
 | macOS    | x86_64/amd64 | `yq-darwin-amd64-<version>`      |
 | macOS    | arm64        | `yq-darwin-arm64-<version>`      |
 | Windows  | x86_64/amd64 | `yq-windows-amd64-<version>.exe` |
+| Windows  | arm64        | `yq-windows-arm64-<version>.exe` |
 
 ## Binary Management
 
@@ -441,7 +443,7 @@ If you get `YQBinaryNotFoundError`:
 
 1. Check network connectivity (GitHub releases must be reachable)
 2. Verify `~/.local/bin/` is writable (or package binaries/ directory)
-3. Check that your platform is supported (Linux amd64/arm64, macOS amd64/arm64, Windows amd64)
+3. Check that your platform is supported (Linux, macOS, or Windows on amd64 or arm64)
 4. If using `YQ_VERSION` override, ensure the version exists on GitHub
 
 **Manual fallback:**

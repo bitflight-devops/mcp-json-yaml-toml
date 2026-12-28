@@ -146,6 +146,12 @@ class TestDownload:
                 "yq_windows_amd64.exe",
                 "yq-windows-amd64-v4.52.2.exe",
             ),
+            (
+                "Windows",
+                "ARM64",
+                "yq_windows_arm64.exe",
+                "yq-windows-arm64-v4.52.2.exe",
+            ),
         ],
     )
     def test_download_when_platform_supported_then_installs_its_asset(
@@ -305,16 +311,33 @@ class TestDownload:
         assert get_yq_binary_path() == other_copy
         assert list(downloads.iterdir()) == [other_copy]
 
+    @pytest.mark.parametrize(
+        ("system", "processor", "asset"),
+        [
+            ("Linux", "x86_64", "yq_linux_amd64"),
+            ("Linux", "aarch64", "yq_linux_arm64"),
+            ("Darwin", "x86_64", "yq_darwin_amd64"),
+            ("Darwin", "arm64", "yq_darwin_arm64"),
+            ("Windows", "AMD64", "yq_windows_amd64.exe"),
+            ("Windows", "ARM64", "yq_windows_arm64.exe"),
+        ],
+    )
     def test_download_when_pinned_version_then_trusts_only_bundled_checksum(
-        self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+        self,
+        system: str,
+        processor: str,
+        asset: str,
+        github: FakeGitHub,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        simulate_machine(monkeypatch, system, processor)
         monkeypatch.delenv("YQ_VERSION")
-        github.publish(DEFAULT_YQ_VERSION, LINUX_ASSET)
+        github.publish(DEFAULT_YQ_VERSION, asset)
 
         with pytest.raises(YQBinaryNotFoundError, match="Checksum verification failed"):
             get_yq_binary_path()
 
-        assert github.requested == [f"{DEFAULT_YQ_VERSION}/{LINUX_ASSET}"]
+        assert github.requested == [f"{DEFAULT_YQ_VERSION}/{asset}"]
 
     def test_download_when_release_lacks_asset_then_names_it(
         self, github: FakeGitHub

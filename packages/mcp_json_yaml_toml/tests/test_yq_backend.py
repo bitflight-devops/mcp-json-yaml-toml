@@ -463,24 +463,6 @@ class TestYQBinaryPathOverride:
 class TestBundledChecksums:
     """Tests for bundled checksum functionality."""
 
-    def test_bundled_checksums_when_checked_then_exist_for_all_platforms(self) -> None:
-        """Test that bundled checksums include all supported platforms.
-
-        Tests: Completeness of bundled checksums
-        How: Verify all platform binaries have checksums
-        Why: Ensure no platform is missing checksums
-        """
-        required_binaries = [
-            "yq_linux_amd64",
-            "yq_linux_arm64",
-            "yq_darwin_amd64",
-            "yq_darwin_arm64",
-            "yq_windows_amd64.exe",
-        ]
-
-        for binary in required_binaries:
-            assert binary in DEFAULT_YQ_CHECKSUMS, f"Missing checksum for {binary}"
-
     def test_bundled_checksums_when_checked_then_are_valid_sha256(self) -> None:
         """Test that bundled checksums are valid SHA256 format.
 
