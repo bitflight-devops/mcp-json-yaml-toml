@@ -19,7 +19,7 @@ from mcp_json_yaml_toml.backends.base import (
     TOMLOutputError,
     YQExecutionError,
 )
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
 class MultiDocumentYaml(UserList[Any]):
@@ -202,7 +202,10 @@ def validate_document_index_for_file(
     if input_format != FormatType.YAML:
         raise ToolError("document_index is only supported for YAML input files")
     path = Path(file_path)
-    document_count = len(load_yaml_documents(path.read_text(encoding="utf-8")))
+    try:
+        document_count = count_yaml_documents(path.read_text(encoding="utf-8"))
+    except YQExecutionError as e:
+        raise ToolError(f"Cannot count the documents in {path}: {e}") from e
     if validated_index >= document_count:
         raise ToolError(
             f"Document index {validated_index} out of range (found {document_count} documents)"
