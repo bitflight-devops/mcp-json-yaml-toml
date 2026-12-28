@@ -203,13 +203,20 @@ def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     assert schema_for(home, URL) == exact
 
 
-@pytest.mark.parametrize("denied", ["iterdir", "is_file"])
+@pytest.mark.parametrize("denied", ["iterdir", "stat"])
 def test_schema_when_user_folder_is_unreadable_then_downloads_it(
-    home: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, denied: str
+    home: Path, monkeypatch: pytest.MonkeyPatch, denied: str
 ) -> None:
     folder = save(home / "schemas" / "other.json", LOCAL).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
-    mocker.patch.object(Path, denied, side_effect=PermissionError)
+    allowed = getattr(Path, denied)
+
+    def refuse_in_folder(path: Path, **options: Any) -> Any:
+        if folder in (path / "file" if denied == "iterdir" else path).parents:
+            raise PermissionError
+        return allowed(path, **options)
+
+    monkeypatch.setattr(Path, denied, refuse_in_folder)
 
     assert schema_for(home, URL) == DOWNLOADED
 

@@ -158,8 +158,6 @@ class SchemaManager:
 
     def _try_load_local_schema(self, schema_path: Path) -> Schema | None:
         """Attempt to load a local JSON schema file."""
-        if not schema_path.exists():
-            return None
         try:
             bytes_data = schema_path.read_bytes()
             if not bytes_data:
