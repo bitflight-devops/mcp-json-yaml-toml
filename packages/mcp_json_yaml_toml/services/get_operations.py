@@ -1,56 +1,42 @@
-"""GET dispatch and handler logic for data operations.
+"""Get operations of the ``data`` tool.
 
-Handles read-only data flow: file -> yq query -> format -> paginate -> response.
+Values come from ``query_operations``. This module adds the structure summary, the
+schema, and the server information.
 """
 
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING, Any, Literal, TypeGuard
+from typing import TYPE_CHECKING, Literal
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.config import require_format_enabled, validate_format
 from mcp_json_yaml_toml.formats.base import (
-    _detect_file_format,
-    should_fallback_toml_to_json,
-    validate_document_index_for_file,
+    check_input_file,
+    key_path_expression,
     wrap_expression_for_document,
 )
-from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
-from mcp_json_yaml_toml.services.pagination import (
-    PAGE_SIZE_CHARS,
-    _paginate_result,
-    _summarize_structure,
-)
+from mcp_json_yaml_toml.services.pagination import _summarize_structure
+from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from strong_typing.core import JsonType
+    from mcp_json_yaml_toml.schemas import SchemaManager
 
-    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
-
-__all__ = [
-    "_dispatch_get_operation",
-    "_handle_data_get_schema",
-    "_handle_data_get_structure",
-    "_handle_data_get_value",
-    "_handle_meta_get",
-    "is_schema",
-]
+__all__ = ["get_data", "get_schema", "get_server_info", "get_structure"]
 
 
-def _handle_meta_get() -> ServerInfoResponse:
+def get_server_info() -> ServerInfoResponse:
     """Handle GET operation with data_type='meta'.
 
     Returns server metadata: version, uptime, start time.
@@ -68,20 +54,8 @@ def _handle_meta_get() -> ServerInfoResponse:
     )
 
 
-def is_schema(value: Any) -> TypeGuard[JsonType]:
-    """Check if value is a valid Schema (dict)."""
-    return isinstance(value, dict) and all(
-        isinstance(key, str)
-        and isinstance(item_value, (bool, int, float, str, dict, list))
-        for key, item_value in value.items()
-    )
-
-
-def _handle_data_get_schema(
-    path: Path, schema_manager: SchemaManager
-) -> SchemaResponse:
+def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     """Handle GET operation with data_type='schema'."""
-    schema_info = schema_manager.get_schema_info_for_file(path)
     schema_data = schema_manager.get_schema_for_file(path)
 
     if schema_data:
@@ -90,7 +64,7 @@ def _handle_data_get_schema(
             file=str(path),
             schema=schema_data,
             message="Schema found via Schema Store",
-            schema_info=schema_info,
+            schema_info=schema_manager.get_schema_info_for_file(path),
         )
 
     return SchemaResponse(
@@ -98,25 +72,18 @@ def _handle_data_get_schema(
     )
 
 
-def _handle_data_get_structure(
-    path: Path,
-    key_path: str | None,
-    input_format: FormatType,
-    cursor: str | None,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
+def get_structure(
+    path: Path, key_path: str | None, cursor: str | None, document_index: int | None
 ) -> DataResponse:
     """Handle GET operation with return_type='keys'.
 
     Raises:
         ToolError: If query fails
     """
-    expression = (
-        "."
-        if not key_path
-        else (f".{key_path}" if not key_path.startswith(".") else key_path)
+    input_format, document_index = check_input_file(path, document_index)
+    expression = wrap_expression_for_document(
+        key_path_expression(key_path or "."), document_index
     )
-    expression = wrap_expression_for_document(expression, document_index)
     try:
         result = execute_yq(
             expression,
@@ -131,160 +98,45 @@ def _handle_data_get_structure(
         return DataResponse(
             success=True,
             result=None,
-            format="json",
+            format=FormatType.JSON,
             file=str(path),
             structure_summary="Empty or invalid data",
-            schema_info=schema_info,
         )
 
     summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
-    summary_str = dump_json(summary, indent=2)
-
-    if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
-        pagination = _paginate_result(summary_str, cursor)
-        return DataResponse(
-            success=True,
-            result=pagination["data"],
-            format="json",
-            file=str(path),
-            paginated=True,
-            nextCursor=pagination.get("nextCursor"),
-        )
-    return DataResponse(
-        success=True,
-        result=summary,
-        format="json",
-        file=str(path),
-        schema_info=schema_info,
-    )
+    return build_data_response(summary, FormatType.JSON, path, cursor)
 
 
-def _handle_data_get_value(
+def get_data(
     path: Path,
-    key_path: str,
-    input_format: FormatType,
-    output_fmt: FormatType,
-    cursor: str | None,
-    schema_info: SchemaInfo | None,
-    output_format_explicit: bool = True,
-    document_index: int | None = None,
-) -> DataResponse:
-    """Handle GET operation with return_type='all' for data values.
-
-    Raises:
-        ToolError: If query fails
-    """
-    expression = f".{key_path}" if not key_path.startswith(".") else key_path
-    expression = wrap_expression_for_document(expression, document_index)
-
-    try:
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=output_fmt,
-        )
-    except YQExecutionError as e:
-        if should_fallback_toml_to_json(
-            e, output_format_explicit=output_format_explicit
-        ):
-            return _handle_data_get_value(
-                path,
-                key_path,
-                input_format,
-                FormatType.JSON,
-                cursor,
-                schema_info,
-                output_format_explicit=True,
-                document_index=document_index,
-            )
-        raise ToolError(f"Query failed: {e}") from e
-
-    result_str = (
-        result.stdout
-        if output_fmt != FormatType.JSON
-        else dump_json(result.data, indent=2)
-    )
-
-    if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
-        hint = None
-        if isinstance(result.data, list):
-            hint = "Result is a list. Use '.[start:end]' to slice or '. | length' to count."
-        elif isinstance(result.data, dict):
-            hint = (
-                "Result is an object. Use '.key' to select or '. | keys' to list keys."
-            )
-
-        pagination = _paginate_result(result_str, cursor, advisory_hint=hint)
-        return DataResponse(
-            success=True,
-            result=pagination["data"],
-            format=output_fmt,
-            file=str(path),
-            paginated=True,
-            nextCursor=pagination.get("nextCursor"),
-            advisory=pagination.get("advisory"),
-        )
-    return DataResponse(
-        success=True,
-        result=result_str if output_fmt != FormatType.JSON else result.data,
-        format=output_fmt,
-        file=str(path),
-        schema_info=schema_info,
-    )
-
-
-def _dispatch_get_operation(
-    path: Path,
-    data_type: Literal["data", "schema"],
-    return_type: Literal["keys", "all"],
     key_path: str | None,
-    output_format: Literal["json", "yaml", "toml"] | None,
+    *,
+    return_type: Literal["keys", "all"],
+    output_format: str | None,
     cursor: str | None,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-    schema_manager: SchemaManager | None = None,
-) -> DataResponse | SchemaResponse:
-    """Dispatch GET operation to appropriate handler.
+    document_index: int | None,
+    schema_manager: SchemaManager,
+) -> DataResponse:
+    """Get a value or its structure, and name the schema of the file.
 
     Raises:
-        ToolError: If format disabled or validation fails
+        ToolError: If the file cannot be read, or the key path is missing or invalid.
     """
-    if data_type == "schema":
-        if schema_manager is None:
-            raise ToolError("schema_manager is required for schema operations")
-        return _handle_data_get_schema(path, schema_manager)
-
-    input_format = _detect_file_format(path)
-    require_format_enabled(input_format)
-    document_index = validate_document_index_for_file(
-        path, input_format, document_index
-    )
-
-    output_format_explicit = output_format is not None
-
-    if output_format is None:
-        output_fmt: FormatType = input_format
-    else:
-        output_fmt = validate_format(output_format)
-
     if return_type == "keys":
-        return _handle_data_get_structure(
-            path, key_path, input_format, cursor, schema_info, document_index
-        )
-
-    if key_path is None:
+        response = get_structure(path, key_path, cursor, document_index)
+    elif key_path is None:
+        check_input_file(path, document_index)
         raise ToolError(
             "key_path is required when operation='get' and data_type='data'"
         )
-
-    return _handle_data_get_value(
-        path,
-        key_path,
-        input_format,
-        output_fmt,
-        cursor,
-        schema_info,
-        output_format_explicit,
-        document_index,
-    )
+    else:
+        response = query_file(
+            path,
+            key_path_expression(key_path),
+            output_format=output_format,
+            cursor=cursor,
+            document_index=document_index,
+        )
+    if not response.paginated:
+        response.schema_info = schema_manager.get_schema_info_for_file(path)
+    return response
