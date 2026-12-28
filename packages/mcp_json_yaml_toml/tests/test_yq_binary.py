@@ -362,51 +362,22 @@ class TestDownload:
 
         assert message.format(description) in str(error.value)
 
-    @pytest.mark.parametrize(
-        ("system", "processor", "asset", "replaced"),
-        [
-            (
-                "Linux",
-                "x86_64",
-                LINUX_ASSET,
-                {"yq-linux-amd64-v4.50.0", "yq-linux-amd64-v4.51.0"},
-            ),
-            (
-                "Windows",
-                "AMD64",
-                "yq_windows_amd64.exe",
-                {"yq-windows-amd64-v4.50.0.exe"},
-            ),
-        ],
-    )
-    def test_download_when_older_ones_exist_then_removes_those_of_same_platform(
-        self,
-        system: str,
-        processor: str,
-        asset: str,
-        replaced: set[str],
-        github: FakeGitHub,
-        downloads: Path,
-        monkeypatch: pytest.MonkeyPatch,
+    def test_download_when_servers_need_different_versions_then_keeps_each(
+        self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        existing = {
-            "yq",
-            "yq-darwin-amd64-v4.50.0",
-            "yq-linux-amd64-v4.50.0",
-            "yq-linux-amd64-v4.51.0",
-            "yq-linux-arm64-v4.50.0",
-            "yq-windows-amd64-v4.50.0.exe",
-        }
-        downloads.mkdir(parents=True)
-        for name in existing:
-            (downloads / name).touch()
-        simulate_machine(monkeypatch, system, processor)
-        github.publish(VERSION, asset)
+        versions = ["v4.52.2", "v4.50.0", "v4.53.0"]
+        for version in versions:
+            github.publish(version, LINUX_ASSET)
 
-        binary = get_yq_binary_path()
+        def binary_of_server_with(version: str) -> Path:
+            monkeypatch.setenv("YQ_VERSION", version)
+            return get_yq_binary_path()
 
-        remaining = {file.name for file in downloads.iterdir()}
-        assert remaining == existing - replaced | {binary.name}
+        downloaded = [binary_of_server_with(version) for version in versions]
+        github.requested.clear()
+
+        assert [binary_of_server_with(version) for version in versions] == downloaded
+        assert not github.requested
 
 
 def version_script(version: str) -> str:

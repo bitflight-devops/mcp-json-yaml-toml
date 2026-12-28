@@ -352,7 +352,7 @@ A download goes to the first location that can be written. A cached binary is us
 Binary filenames include the version (e.g., `yq-linux-amd64-<version>`), which means:
 
 - Updating the pinned version automatically triggers a new download
-- Old versions are automatically cleaned up after successful download
+- Old versions stay, because another server may still use them. Each takes about 15 MB, and you can delete the ones you no longer need
 - Setting `YQ_VERSION` env var uses a separate cached binary per version
 
 **First-Use Setup:**
@@ -361,7 +361,7 @@ On first execution, the wrapper will:
 
 1. Detect your platform and architecture
 2. Use bundled SHA256 checksum (for pinned version) or fetch from GitHub (for custom version)
-3. Download the binary from GitHub releases CDN (~12MB)
+3. Download the binary from GitHub releases CDN (~15 MB)
 4. Verify the downloaded binary against checksum
 5. Cache the binary for future use
 
@@ -422,7 +422,7 @@ avoiding any network requests. Make sure it's the Go-based mikefarah/yq (not Pyt
 ## Performance Notes
 
 - Subprocess overhead: ~10-50ms per execution
-- Binary size: ~10-12 MB per platform
+- Binary size: ~15 MB per platform
 - Timeout: 30 seconds (configurable in code)
 - Memory: Minimal (subprocess-based)
 - Auto-download: One-time cost on first execution (~2-5 seconds depending on network)

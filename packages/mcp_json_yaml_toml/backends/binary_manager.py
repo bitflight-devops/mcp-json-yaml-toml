@@ -174,31 +174,6 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     return checksums
 
 
-def _cleanup_old_versions(
-    storage_dir: Path, platform_prefix: str, current_binary: str
-) -> None:
-    """Clean up old version binaries after a successful download.
-
-    Removes old versioned binaries for the same platform to prevent disk space
-    accumulation. For example, when downloading yq-linux-amd64-v4.53.0, this
-    will remove yq-linux-amd64-v4.52.2 if it exists.
-
-    Args:
-        storage_dir: Directory containing yq binaries
-        platform_prefix: Platform/arch prefix (e.g., "yq-linux-amd64")
-        current_binary: Current binary filename to keep (e.g., "yq-linux-amd64-v4.53.0")
-    """
-    for old_binary in storage_dir.glob(f"{platform_prefix}-v*"):
-        if old_binary.name != current_binary:
-            try:
-                old_binary.unlink()
-                logger.info("Cleaned up old version: %s", old_binary.name)
-            except OSError as e:
-                logger.warning(
-                    "Note: Could not remove old binary %s: %s", old_binary.name, e
-                )
-
-
 def download_release(asset: str, version: str) -> bytes:
     """Download a yq release asset and verify its checksum.
 
@@ -348,9 +323,7 @@ def _find_system_yq() -> Path | None:
     return None
 
 
-def _get_platform_binary_info(
-    system: str, arch: str, version: str
-) -> tuple[str, str, str]:
+def _get_platform_binary_info(system: str, arch: str, version: str) -> tuple[str, str]:
     """Get platform-specific binary naming information.
 
     Args:
@@ -359,29 +332,21 @@ def _get_platform_binary_info(
         version: yq version string (e.g., v4.52.2)
 
     Returns:
-        Tuple of (platform_prefix, binary_name, github_name)
+        Tuple of (binary_name, github_name)
 
     Raises:
         YQBinaryNotFoundError: If the platform is not supported
     """
-    if system == "linux":
-        platform_prefix = f"yq-linux-{arch}"
-        binary_name = f"{platform_prefix}-{version}"
-        github_name = f"yq_linux_{arch}"
-    elif system == "darwin":
-        platform_prefix = f"yq-darwin-{arch}"
-        binary_name = f"{platform_prefix}-{version}"
-        github_name = f"yq_darwin_{arch}"
-    elif system == "windows":
-        platform_prefix = f"yq-windows-{arch}"
-        binary_name = f"{platform_prefix}-{version}.exe"
-        github_name = f"yq_windows_{arch}.exe"
-    else:
+    if system not in {"linux", "darwin", "windows"}:
         raise YQBinaryNotFoundError(
             f"Unsupported operating system: {system}. "
             f"Supported systems: Linux, Darwin (macOS), Windows"
         )
-    return platform_prefix, binary_name, github_name
+    extension = ".exe" if system == "windows" else ""
+    return (
+        f"yq-{system}-{arch}-{version}{extension}",
+        f"yq_{system}_{arch}{extension}",
+    )
 
 
 def get_yq_binary_path() -> Path:
@@ -422,9 +387,7 @@ def get_yq_binary_path() -> Path:
 
     version = get_yq_version()
 
-    platform_prefix, binary_name, github_name = _get_platform_binary_info(
-        system, arch, version
-    )
+    binary_name, github_name = _get_platform_binary_info(system, arch, version)
 
     locations = [
         Path.home() / ".local" / "bin" / binary_name,
@@ -454,7 +417,6 @@ def get_yq_binary_path() -> Path:
             raise YQBinaryNotFoundError(
                 f"yq binary not found for {system}/{arch} and auto-download failed: {e}"
             ) from e
-    _cleanup_old_versions(binary.parent, platform_prefix, binary_name)
     logger.info("Auto-download successful. Binary stored at: %s", binary)
     return binary
 
@@ -496,7 +458,6 @@ __all__ = [
     "DEFAULT_YQ_VERSION",
     "GITHUB_REPO",
     "PACKAGE_BINARIES",
-    "_cleanup_old_versions",
     "_download_file",
     "_find_system_yq",
     "_get_checksums",
