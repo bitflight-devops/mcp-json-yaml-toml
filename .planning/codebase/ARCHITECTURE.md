@@ -246,7 +246,7 @@
 
 - YAML: ruamel.yaml (typ="safe") preserves comments, anchors, formatting
 - TOML: tomlkit for write operations preserves comments and formatting
-- JSON: orjson for fast parsing and serialization
+- JSON: standard library `json`, through `json_utils.py`
 - Post-optimization: YAML anchors created after write if duplicates detected
 
 ---

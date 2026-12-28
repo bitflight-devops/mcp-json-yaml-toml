@@ -85,7 +85,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import orjson
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.config import parse_enabled_formats
