@@ -19,7 +19,7 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
 )
 from mcp_json_yaml_toml.config import require_format_enabled
-from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.json_utils import load_json, reject_deep_nesting
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -141,9 +141,11 @@ def _parse_set_value(
             return _parse_typed_json(value, bool, "boolean")
         case _:
             try:
-                return load_json(value)
+                parsed = load_json(value)
+                reject_deep_nesting(parsed)
             except ValueError as e:
                 raise ToolError(f"Invalid JSON value: {e}") from e
+            return parsed
 
 
 def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:

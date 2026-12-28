@@ -12,7 +12,8 @@ import re
 from decimal import Decimal
 from typing import Any, NoReturn
 
-# yq needs seconds to write 1,000 levels, and Python cannot recurse much deeper
+# For values to store: yq needs seconds to write 1,000 levels, and Python cannot
+# recurse much deeper. Files that are already deeper stay readable.
 MAX_NESTING = 300
 
 ESCAPED_SURROGATE_RE = re.compile(r"\\u[dD][89a-fA-F]")
@@ -79,7 +80,6 @@ def load_json(source: str | bytes) -> Any:
             reject_unpaired_surrogates(value)
     except RecursionError as e:
         raise ValueError("JSON is nested too deeply") from e
-    reject_deep_nesting(value)
     return value
 
 

@@ -539,6 +539,7 @@ def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
         pytest.param(r'{"\udc80": 1}', id="unpaired-surrogate"),
         pytest.param("[" * 301 + "]" * 301, id="too-deep-list"),
         pytest.param('{"a":' * 301 + "1" + "}" * 301, id="too-deep-mapping"),
+        pytest.param("[[]," * 301 + "1" + "]" * 301, id="too-deep-after-a-sibling"),
         pytest.param("[" * TOO_DEEP + "]" * TOO_DEEP, id="too-deep-to-parse"),
     ],
 )

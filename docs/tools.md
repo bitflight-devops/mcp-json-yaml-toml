@@ -223,7 +223,7 @@ The `data_schema` tool acts as the central hub for schema management. It automat
 1.  **Directives**: Recognizes `# yaml-language-server` and `#:schema`.
 2.  **In-File Keys**: Detects `$schema` entries.
 3.  **Local IDE Cache**: Discovers schemas from VS Code/Cursor.
-4.  **Auto-Detection**: Glob-based matching via SchemaStore.org.
+4.  **Auto-Detection**: Glob-based matching via your own catalogs, then SchemaStore.org.
 
 #### `validate`
 
@@ -272,6 +272,31 @@ Search for schema directories:
   "max_depth": 3
 }
 ```
+
+#### `add_dir`
+
+Add a directory to search for downloaded schemas:
+
+```json
+{
+  "action": "add_dir",
+  "path": "/home/user/schemas"
+}
+```
+
+#### `add_catalog`
+
+Add a catalog in the SchemaStore.org format, from a URL or a local file:
+
+```json
+{
+  "action": "add_catalog",
+  "name": "acme",
+  "uri": "https://acme.example/catalog.json"
+}
+```
+
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute, or when you add the catalog again.
 
 #### `list`
 

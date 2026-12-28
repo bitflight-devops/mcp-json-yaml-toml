@@ -32,15 +32,22 @@ TIMESTAMP = (
     r"(?:[ \t]*(?:(Z)|([-+])([0-9]{1,2})(?::([0-9]{2}))?))?)?"
 )
 TIMESTAMP_RE = re.compile(TIMESTAMP)
-YQ_IS_DATE_TEXT = '(tag == "!!str" and (to_string | test("^{}$")))'.format(
-    TIMESTAMP.replace("\\", "\\\\")
-)
 DATE_WITH_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+[0-9]")
+# Base 16, 8, or 2. yq reads such a number as text if it does not fit in 64 bits.
+BASED_INTEGER = "[-+]?0(?:x_*[0-9a-fA-F][0-9a-fA-F_]*|o_*[0-7][0-7_]*|b_*[01][01_]*)"
+BASED_INTEGER_RE = re.compile(BASED_INTEGER)
+
+
+def yq_is_text_like(pattern: str) -> str:
+    """Write a yq condition for plain text that matches a whole pattern."""
+    escaped = pattern.replace("\\", "\\\\")
+    return f'(style == "" and tag == "!!str" and (to_string | test("^({escaped})$")))'
+
 
 # Text that yq reads as a string without quotes, but other YAML readers may not
 AMBIGUOUS_TEXT_RE = re.compile(
-    rf"(=|{TIMESTAMP}|[-+]?(0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+"
-    r"|([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?))"
+    rf"(=|{TIMESTAMP}|{BASED_INTEGER}"
+    r"|[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?)"
 )
 
 ANCHOR_ERROR_RE = re.compile(
@@ -63,6 +70,16 @@ class AnchorUse:
     is_key: bool
     size: int
     """The number of keys and values here, with an alias counted as one."""
+
+
+# UserString is not a str, so orjson, tomlkit, and jsonschema would not read it as text
+class LargeInteger(str):  # ruff: ignore[subclass-builtin]
+    """An unquoted integer that yq reads as text, because 64 bits cannot hold it.
+
+    It is the text in the file, and ``dump_yaml`` writes it without quotes again.
+    """
+
+    __slots__ = ()
 
 
 def invalid_yaml(problem: str) -> YQExecutionError:
@@ -255,7 +272,9 @@ def marking_expression(text: str, marker: str) -> str:
     ]
     if DATE_WITH_TIME_RE.search(text):
         # yq takes dates with "T" and a time but no zone as text
-        typed.append(f'(style == "" and {YQ_IS_DATE_TEXT})')
+        typed.append(yq_is_text_like(TIMESTAMP))
+    if BASED_INTEGER_RE.search(text):
+        typed.append(yq_is_text_like(BASED_INTEGER))
     steps = ["explode(.)"]
     if "!" in text:
         custom = (
@@ -279,15 +298,19 @@ def marking_expression(text: str, marker: str) -> str:
             f"({explicit_float}) |= "
             + mark_with_tag(marker, f'"{EXPLICIT_FLOAT_TAG}"'),
         ]
-    date_text_as_timestamp = '(tag | sub("!!str", "!!timestamp"))'
+    # The parser for "!!timestamp" also reads the integers that yq takes for text
+    text_as_timestamp = '(tag | sub("!!str", "!!timestamp"))'
     steps.append(
         f"(.. | select({' or '.join(typed)}))"
-        f" |= {mark_with_tag(marker, date_text_as_timestamp)}"
+        f" |= {mark_with_tag(marker, text_as_timestamp)}"
     )
     return " | ".join(steps)
 
 
-def parse_timestamp_or_text(text: str) -> datetime.date | str:
+def parse_plain_text(text: str) -> datetime.date | str:
+    """Read a date, or a date or large integer that yq takes for text."""
+    if BASED_INTEGER_RE.fullmatch(text):
+        return LargeInteger(text)
     match = TIMESTAMP_RE.fullmatch(text)
     has_short_date = len(text) < len("2024-01-02")
     if match is None or has_short_date:
@@ -331,7 +354,7 @@ PARSERS: dict[str, Callable[[str], Any]] = {
     "!!int": parse_integer,
     "!!null": lambda _text: None,
     "!!str": str,
-    "!!timestamp": parse_timestamp_or_text,
+    "!!timestamp": parse_plain_text,
     EXPLICIT_FLOAT_TAG: parse_float,
     LOCAL_TIME_TAG: datetime.time.fromisoformat,
 }
@@ -459,6 +482,8 @@ def reject_collection_keys(text: str) -> None:
 
 
 def quote_text(text: str) -> str:
+    if isinstance(text, LargeInteger):
+        return text
     if AMBIGUOUS_TEXT_RE.fullmatch(text):
         # ``dump_yaml`` keeps single quotes and lets yq drop the others
         return f"'{text}'"
