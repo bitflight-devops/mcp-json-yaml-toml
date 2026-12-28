@@ -6,8 +6,6 @@ version management, and caching. Decoupled from query execution (ARCH-03).
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
 import logging
 import os
 import platform
@@ -15,17 +13,12 @@ import re
 import shutil
 import subprocess
 import threading
-import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import httpx
-import portalocker
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
+from mcp_json_yaml_toml.backends.shared_download import download
 
 GITHUB_REPO = "mikefarah/yq"
 
@@ -49,9 +42,6 @@ logger = logging.getLogger(__name__)
 PACKAGE_BINARIES = Path(__file__).parent.parent / "binaries"
 
 download_lock = threading.Lock()
-
-# Enough for 15 MB at 500 kbit/s
-DOWNLOAD_WAIT_SECONDS = 300
 
 
 def requested_version() -> str | None:
@@ -97,20 +87,6 @@ def _get_download_headers() -> dict[str, str]:
         headers["Authorization"] = f"Bearer {github_token}"
 
     return headers
-
-
-def _download_file(url: str) -> bytes:
-    headers = _get_download_headers()
-
-    try:
-        with httpx.Client(timeout=60.0) as client:
-            response = client.get(url, headers=headers, follow_redirects=True)
-            response.raise_for_status()
-            return response.content
-    except httpx.HTTPStatusError as e:
-        raise YQError(f"Failed to download {url}: HTTP {e.response.status_code}") from e
-    except httpx.RequestError as e:
-        raise YQError(f"Network error downloading {url}: {e}") from e
 
 
 def _get_checksums(version: str) -> dict[str, str]:
@@ -175,79 +151,30 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     return checksums
 
 
-def download_release(asset: str, version: str) -> bytes:
-    """Download a yq release asset and verify its checksum.
+def download_release(asset: str, version: str, locations: list[Path]) -> Path:
+    """Download a yq release asset to the first location that can be written.
 
     Args:
         asset: GitHub release asset name (e.g., "yq_linux_amd64")
         version: Release version tag (e.g., "v4.48.2")
+        locations: Where yq may be saved, best first
 
     Raises:
-        YQError: If download or verification fails
+        YQError: If download or verification fails, or no location can be written
     """
     logger.info("Downloading yq %s for your platform...", version)
     checksums = _get_checksums(version)
     if asset not in checksums:
         raise YQError(f"No checksum found for {asset}")
 
-    content = _download_file(
-        f"https://github.com/{GITHUB_REPO}/releases/download/{version}/{asset}"
-    )
-    if hashlib.sha256(content).hexdigest() != checksums[asset]:
-        raise YQError(f"Checksum verification failed for {asset}")
-    return content
-
-
-@contextlib.contextmanager
-def only_downloader(locations: list[Path]) -> Generator[None]:
-    """Wait until no other server downloads yq, and make others wait meanwhile.
-
-    The wait only saves downloads. If a file system has no locks, or a download takes
-    too long, this server goes on without one, because save_binary is safe anyway.
-    """
-    for path in locations:
-        lock_file = path.with_name(f"{path.name}.lock")
-        lock = portalocker.Lock(lock_file, timeout=DOWNLOAD_WAIT_SECONDS)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            lock.acquire()
-        except (OSError, portalocker.exceptions.BaseLockException) as e:
-            logger.debug("Could not lock %s: %s", lock_file, e)
-            continue
-        try:
-            yield
-        finally:
-            lock.release()
-            # Windows keeps the file while another server waits, and that one deletes it
-            with contextlib.suppress(OSError):
-                lock_file.unlink()
-        return
-    yield
-
-
-def save_binary(content: bytes, locations: list[Path]) -> Path:
-    """Save yq to the first location that can be written.
-
-    Each server writes a file of its own, so if two download at the same time, the
-    last one to finish replaces the other's identical copy.
-
-    Raises:
-        YQError: If no location can be written
-    """
+    url = f"https://github.com/{GITHUB_REPO}/releases/download/{version}/{asset}"
     errors = []
     for path in locations:
-        temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_bytes(content)
-            temporary.chmod(0o755)
-            temporary.replace(path)
+            download(url, path, checksums[asset], _get_download_headers())
         except OSError as e:
             errors.append(f"Could not save yq to {path}: {e}")
-            with contextlib.suppress(OSError):
-                temporary.unlink()
-        # Windows refuses to replace the copy that another server runs, so use that one
-        if find_downloaded([path]):
+        else:
             return path
     raise YQError("\n".join(errors))
 
@@ -441,11 +368,11 @@ def get_yq_binary_path() -> Path:
         "  macOS: brew install yq | Windows: choco install yq | Linux: snap install yq"
     )
 
-    with download_lock, only_downloader(locations):
+    with download_lock:
         if downloaded := find_downloaded(locations):
             return downloaded
         try:
-            binary = save_binary(download_release(github_name, version), locations)
+            binary = download_release(github_name, version, locations)
         except YQError as e:
             raise YQBinaryNotFoundError(
                 f"yq binary not found for {system}/{arch} and auto-download failed: {e}"
@@ -491,7 +418,6 @@ __all__ = [
     "DEFAULT_YQ_VERSION",
     "GITHUB_REPO",
     "PACKAGE_BINARIES",
-    "_download_file",
     "_find_system_yq",
     "_get_checksums",
     "_get_download_headers",
@@ -505,6 +431,5 @@ __all__ = [
     "get_yq_binary_path",
     "get_yq_version",
     "requested_version",
-    "save_binary",
     "validate_yq_binary",
 ]

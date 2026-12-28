@@ -345,7 +345,7 @@ set, only that exact version is used. Otherwise, the pinned version or any newer
 
 **Storage Locations (in order of preference):**
 
-A download goes to the first location that can be written. If another server is already downloading, this one waits up to five minutes for it. A cached binary is used without writing to its directory, so several servers can share one home directory.
+A download goes to the first location that can be written. If another server is already downloading that version, this one waits for it as long as the download makes progress. If that server stops, this one continues its download. A cached binary is used without writing to its directory, so several servers can share one home directory.
 
 - `~/.local/bin/yq-<platform>-<arch>-<version>` - User binary directory (preferred)
 - `<package>/binaries/yq-<platform>-<arch>-<version>` - Package directory (fallback)
@@ -356,7 +356,7 @@ Binary filenames include the version (e.g., `yq-linux-amd64-<version>`), which m
 
 - Updating the pinned version automatically triggers a new download
 - Old versions stay, because another server may still use them. Each takes about 15 MB, and you can delete the ones you no longer need
-- A server that is killed while it saves a download can leave a `.tmp` file, which you can delete
+- A download in progress is a `.part` file with a `.lock` file next to it. After a failure they stay, so that the next server can continue the download
 - Setting `YQ_VERSION` env var uses a separate cached binary per version
 
 **First-Use Setup:**

@@ -15,7 +15,7 @@ import httpx
 import portalocker
 import pytest
 
-from mcp_json_yaml_toml.backends import binary_manager
+from mcp_json_yaml_toml.backends import binary_manager, shared_download
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.backends.binary_manager import (
     DEFAULT_YQ_VERSION,
@@ -39,6 +39,9 @@ class FakeGitHub:
         self.files: dict[str, bytes] = {}
         self.failures: dict[str, int | httpx.RequestError] = {}
         self.requested: list[str] = []
+        self.bytes_until_connection_drops: int | None = None
+        self.can_resume = True
+        self.binary_bytes_sent = 0
 
     def publish(self, version: str, asset: str) -> None:
         """As upstream, the checksums file has one hash per algorithm on each line,
@@ -54,9 +57,29 @@ class FakeGitHub:
         ]
         self.files[f"{version}/checksums"] = "\n".join(map(" ".join, lines)).encode()
 
+    def send_file(self, request: httpx.Request) -> httpx.Response:
+        content = self.files[request.url.path[1:]]
+        start = 0
+        if self.can_resume and "Range" in request.headers:
+            start = int(request.headers["Range"].removeprefix("bytes=").rstrip("-"))
+            if start >= len(content):
+                return httpx.Response(416)
+
+        def body() -> Generator[bytes]:
+            is_binary = not request.url.path.endswith("/checksums")
+            end = self.bytes_until_connection_drops if is_binary else None
+            sent = content[start:end]
+            if is_binary:
+                self.binary_bytes_sent += len(sent)
+            yield sent
+            if end is not None:
+                raise httpx.ReadError("connection reset")
+
+        return httpx.Response(206 if start else 200, content=body())
+
     def respond(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == FILE_HOST:
-            return httpx.Response(200, content=self.files[request.url.path[1:]])
+            return self.send_file(request)
 
         file = str(request.url).removeprefix(RELEASES)
         self.requested.append(file)
@@ -125,6 +148,11 @@ def disk_with_room_for(size: int) -> Generator[None]:
         yield
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+
+def files_in(directory: Path) -> list[Path]:
+    """An empty lock file stays after a failure, because another server may wait on it."""
+    return [file for file in directory.iterdir() if file.suffix != ".lock"]
 
 
 def simulate_machine(
@@ -275,10 +303,65 @@ class TestDownload:
         github.publish(VERSION, LINUX_ASSET)
         downloads.mkdir(parents=True)
         binary = downloads / f"yq-linux-amd64-{VERSION}"
-        monkeypatch.setattr(binary_manager, "DOWNLOAD_WAIT_SECONDS", 0.1)
+        monkeypatch.setattr(shared_download, "STALLED_AFTER_SECONDS", 0.1)
 
         with portalocker.Lock(downloads / f"{binary.name}.lock"):
             assert get_yq_binary_path() == binary
+
+    def test_download_when_another_server_makes_progress_then_waits_for_it(
+        self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        downloads.mkdir(parents=True)
+        binary = downloads / f"yq-linux-amd64-{VERSION}"
+        part = downloads / f"{binary.name}.part"
+        monkeypatch.setattr(shared_download, "STALLED_AFTER_SECONDS", 1)
+
+        with (
+            portalocker.Lock(downloads / f"{binary.name}.lock"),
+            ThreadPoolExecutor() as pool,
+        ):
+            waiting = pool.submit(get_yq_binary_path)
+            for size in range(1, 9):
+                part.write_bytes(RELEASED_YQ[:size])
+                time.sleep(0.25)
+            part.write_bytes(RELEASED_YQ)
+            part.replace(binary)
+
+            assert waiting.result(timeout=10) == binary
+
+        assert f"{VERSION}/{LINUX_ASSET}" not in github.requested
+
+    def test_download_when_connection_drops_then_next_server_continues_it(
+        self, github: FakeGitHub
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        github.bytes_until_connection_drops = 100
+        with pytest.raises(YQBinaryNotFoundError, match="connection reset"):
+            get_yq_binary_path()
+        github.bytes_until_connection_drops = None
+
+        assert get_yq_binary_path().read_bytes() == RELEASED_YQ
+        assert github.binary_bytes_sent == len(RELEASED_YQ)
+
+    @pytest.mark.parametrize("can_resume", [True, False])
+    @pytest.mark.parametrize(
+        "left_behind",
+        [b"other content", RELEASED_YQ, RELEASED_YQ * 2],
+        ids=["wrong", "complete", "too-long"],
+    )
+    def test_download_when_another_server_was_killed_then_installs_correct_yq(
+        self, github: FakeGitHub, downloads: Path, left_behind: bytes, can_resume: bool
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+        github.can_resume = can_resume
+        downloads.mkdir(parents=True)
+        (downloads / f"yq-linux-amd64-{VERSION}.part").write_bytes(left_behind)
+
+        binary = get_yq_binary_path()
+
+        assert binary.read_bytes() == RELEASED_YQ
+        assert list(downloads.iterdir()) == [binary]
 
     def test_download_when_file_system_has_no_locks_then_downloads_at_once(
         self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
@@ -335,7 +418,7 @@ class TestDownload:
         ):
             get_yq_binary_path()
 
-        assert not list(downloads.iterdir())
+        assert not files_in(downloads)
 
     def test_download_when_disk_full_then_says_so_and_leaves_nothing_behind(
         self, github: FakeGitHub, downloads: Path, package_downloads: Path
@@ -350,7 +433,8 @@ class TestDownload:
 
         assert str(downloads) in str(error.value)
         assert str(package_downloads) in str(error.value)
-        assert not [*downloads.iterdir(), *package_downloads.iterdir()]
+        assert not files_in(downloads)
+        assert not files_in(package_downloads)
 
     def test_download_when_another_server_runs_its_new_copy_then_uses_that(
         self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
