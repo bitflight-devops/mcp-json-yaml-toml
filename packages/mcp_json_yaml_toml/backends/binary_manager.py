@@ -321,18 +321,6 @@ def _get_yq_version_string(yq_path: Path) -> str | None:
         return None
 
 
-def _is_mikefarah_yq(yq_path: Path) -> bool:
-    """Check if a yq binary is the mikefarah/yq (Go-based) version.
-
-    There are two common yq tools:
-    - mikefarah/yq: Go-based, outputs "yq (https://github.com/mikefarah/yq/) version v4.x.x"
-    - kislyuk/yq: Python-based wrapper around jq, outputs "yq 3.x.x"
-
-    We need the mikefarah version for YAML/TOML/XML support.
-    """
-    return _get_yq_version_string(yq_path) is not None
-
-
 def _parse_version(version_str: str) -> tuple[int, ...]:
     """Parse a version string like 'v4.52.2' into comparable tuple.
 
@@ -571,7 +559,6 @@ __all__ = [
     "_get_platform_binary_info",
     "_get_storage_location",
     "_get_yq_version_string",
-    "_is_mikefarah_yq",
     "_parse_version",
     "_verify_checksum",
     "_version_meets_minimum",
