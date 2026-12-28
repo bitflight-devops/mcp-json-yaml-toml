@@ -501,3 +501,14 @@ def test_edit_when_line_endings_are_mixed_then_uses_the_most_common(
     data(str(source), "set", key_path="a", value="9")
 
     assert source.read_bytes() == expected
+
+
+@pytest.mark.integration
+def test_set_when_file_is_empty_then_adds_the_value(tmp_path: Path) -> None:
+    """An empty file is valid YAML without any keys."""
+    source = tmp_path / "a.yaml"
+    source.touch()
+
+    data(str(source), "set", key_path="port", value="1")
+
+    assert source.read_bytes() == b"port: 1\n"

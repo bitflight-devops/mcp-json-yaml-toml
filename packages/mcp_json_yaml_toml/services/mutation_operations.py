@@ -174,10 +174,10 @@ def _handle_data_set(
         # Dry run - get modified content
         result = execute_yq(
             expression,
-            input_file=path,
+            # As text with LF, because yq moves comments in CRLF files
+            input_data=path.read_text(encoding="utf-8"),
             input_format=input_format,
             output_format=input_format,
-            in_place=False,
         )
 
         # Before the write, so that a failure leaves the file unchanged
@@ -280,10 +280,10 @@ def _delete_yq_key_handler(
     try:
         result = execute_yq(
             expression,
-            input_file=path,
+            # As text with LF, because yq moves comments in CRLF files
+            input_data=path.read_text(encoding="utf-8"),
             input_format=input_format,
             output_format=input_format,
-            in_place=False,
         )
         _validate_and_write_content(
             path, result.stdout, schema_path, input_format, document_index
