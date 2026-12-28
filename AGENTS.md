@@ -66,11 +66,10 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 ### Environment Setup
 
 ```bash
-uv sync                   # Install dependencies and dev-tools
-uv run prek install       # Check every commit, in all worktrees
+uv sync  # Install dependencies and dev-tools
 ```
 
-Run `prek install` once, at the start of a session, and only in the root worktree. The other worktrees use the same Git hooks and do not need it. Claude Code runs it for you through `.claude/hooks/session-start.sh`.
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
 
 ### Dependency Management
 
