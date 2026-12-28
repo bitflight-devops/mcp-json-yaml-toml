@@ -137,6 +137,37 @@ def test_set_when_file_has_line_endings_then_keeps_them(
 
 
 @pytest.mark.parametrize(
+    ("existing", "newline"),
+    [(None, b"\n"), (b"old: 1\n", b"\n"), (b"old: 1\r\n", b"\r\n")],
+    ids=["new-file", "lf", "crlf"],
+)
+@pytest.mark.parametrize("tool", ["data_convert", "data_merge"])
+def test_output_file_when_written_then_keeps_its_line_endings(
+    mcp_client_module: MCPClient,
+    tmp_path: Path,
+    tool: str,
+    existing: bytes | None,
+    newline: bytes,
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text('{"port": 80, "host": "a"}', encoding="utf-8")
+    output = tmp_path / "output.yaml"
+    if existing is not None:
+        output.write_bytes(existing)
+    inputs = (
+        {"file_path": str(source)}
+        if tool == "data_convert"
+        else {"file_path1": str(source), "file_path2": str(source)}
+    )
+
+    mcp_client_module.call_tool(
+        tool, {**inputs, "output_format": "yaml", "output_file": str(output)}
+    )
+
+    assert output.read_bytes() == b"port: 80\nhost: a\n".replace(b"\n", newline)
+
+
+@pytest.mark.parametrize(
     "value", ["Zürich ✓", pytest.param("ü" * 100_000, id="longer-than-a-command-line")]
 )
 def test_set_when_value_is_hard_to_pass_to_yq_then_writes_it(
