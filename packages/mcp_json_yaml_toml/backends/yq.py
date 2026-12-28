@@ -103,13 +103,13 @@ def _validate_execute_args(
 
 
 def _run_yq_subprocess(
-    cmd: list[str], input_data: str | None
+    cmd: list[str], input_data: bytes | None
 ) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
 
     Args:
         cmd: Command arguments
-        input_data: Input data as string (if any)
+        input_data: Input data (if any)
 
     Returns:
         Completed subprocess result
@@ -120,7 +120,7 @@ def _run_yq_subprocess(
     try:
         return subprocess.run(
             cmd,
-            input=input_data.encode("utf-8") if input_data else None,
+            input=input_data or None,
             capture_output=True,
             check=False,  # We'll handle errors ourselves
             timeout=30,  # 30 second timeout
@@ -220,9 +220,15 @@ def _run_yq(
         if "-n" not in options:
             command.extend(["-p", input_format])
         command.extend(["-o", output_format, *expression_arguments])
+        stdin = input_data.encode("utf-8") if input_data else None
         if input_file is not None:
-            command.append(str(input_file))
-        result = _run_yq_subprocess(command, input_data)
+            content = Path(input_file).read_bytes()
+            if b"\r\n" in content and "-i" not in options:
+                # yq adds blank lines after comments, or moves them, in CRLF input
+                stdin = content.replace(b"\r\n", b"\n")
+            else:
+                command.append(str(input_file))
+        result = _run_yq_subprocess(command, stdin)
 
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")

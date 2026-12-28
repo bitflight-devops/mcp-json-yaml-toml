@@ -19,7 +19,6 @@ from mcp_json_yaml_toml.formats.base import (
     _parse_set_value,
     validate_document_index_for_file,
     wrap_mutation_expression_for_document,
-    write_document,
 )
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -74,13 +73,15 @@ def _validate_and_write_content(
             if not is_valid:
                 raise ToolError(f"Schema validation failed: {msg}")
 
-    write_document(path, content)
+    current = path.read_bytes()
+    crlf_count = current.count(b"\r\n")
+    newline = "\r\n" if crlf_count * 2 > current.count(b"\n") else "\n"
+    path.write_text(content, encoding="utf-8", newline=newline)
 
 
 def _skipped_validation_note(
     schema_info: SchemaInfo | None, schema_path: Path | None
 ) -> str | None:
-    """Say that an edit was not validated because its known schema is unavailable."""
     if schema_info is None or schema_path is not None:
         return None
     return f"Not validated: {unavailable_schema_message(schema_info)}"
