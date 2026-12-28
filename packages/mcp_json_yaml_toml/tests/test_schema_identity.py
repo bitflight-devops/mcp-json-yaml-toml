@@ -64,7 +64,15 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
 
 
 @pytest.mark.parametrize("added_with", ["add_dir", "environment"])
-@pytest.mark.parametrize("schema", [LOCAL, {**LOCAL, "$id": "config.schema.json"}])
+@pytest.mark.parametrize(
+    "schema",
+    [
+        LOCAL,
+        {**LOCAL, "$id": "config.schema.json"},
+        {**LOCAL, "$id": "urn:acme:config"},
+    ],
+    ids=["no-id", "relative-id", "urn-id"],
+)
 def test_schema_when_user_folder_has_it_by_name_then_uses_it(
     home: Path, monkeypatch: pytest.MonkeyPatch, added_with: str, schema: Any
 ) -> None:
@@ -75,6 +83,20 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, URL) == schema
+
+
+@pytest.mark.parametrize(
+    "path", ["../schemas/config.schema.json", "C:\\schemas/config.schema.json"]
+)
+def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
+    home: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A path cannot be downloaded, or compared with the URL in $id."""
+    schema = {**LOCAL, "$id": URL}
+    folder = save(home / "schemas" / "config.schema.json", schema).parent
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, path) == schema
 
 
 @pytest.mark.parametrize(
@@ -115,6 +137,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
         (URL, {"$id": URL}),
         (URL, {"id": URL}),
         (URL, {"id": f"{URL}#"}),
+        (URL, {"$id": URL.replace("https:", "http:")}),
         (
             "https://www.schemastore.org/github-workflow.json",
             {"$id": "https://json.schemastore.org/github-workflow.json"},
@@ -128,6 +151,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
         "id",
         "draft-4-id",
         "empty-fragment",
+        "http",
         "store-host",
         "store-host-without-suffix",
     ],
@@ -138,6 +162,14 @@ def test_schema_when_extension_has_it_by_id_then_uses_it(
     save(home / EXTENSION / "bundled.json", schema)
 
     assert schema_for(home, url) == schema
+
+
+def test_schema_when_scan_finds_it_by_id_then_uses_it(home: Path) -> None:
+    schema = {"$id": URL}
+    save(home / "other" / "any-name.schema.json", schema)
+    SchemaManager().scan_for_schema_dirs([home / "other"])
+
+    assert schema_for(home, URL) == schema
 
 
 @pytest.mark.parametrize(
@@ -171,13 +203,13 @@ def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     assert schema_for(home, URL) == exact
 
 
+@pytest.mark.parametrize("denied", ["iterdir", "is_file"])
 def test_schema_when_user_folder_is_unreadable_then_downloads_it(
-    home: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    home: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, denied: str
 ) -> None:
-    folder = home / "schemas"
-    folder.mkdir()
+    folder = save(home / "schemas" / "other.json", LOCAL).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
-    mocker.patch.object(Path, "iterdir", side_effect=PermissionError)
+    mocker.patch.object(Path, denied, side_effect=PermissionError)
 
     assert schema_for(home, URL) == DOWNLOADED
 

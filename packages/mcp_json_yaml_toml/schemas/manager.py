@@ -67,15 +67,22 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
     )
 
 
+def is_url(reference: str) -> bool:
+    """Tell a URL from a path and from a name such as urn:acme:config."""
+    return "://" in reference
+
+
 def declared_url(schema: Schema) -> str | None:
     """Get the URL that a schema gives itself. A relative one does not say where it is."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
-    return schema_id if isinstance(schema_id, str) and ":" in schema_id else None
+    return schema_id if isinstance(schema_id, str) and is_url(schema_id) else None
 
 
 def normalize_schema_url(url: str) -> str:
-    """Give a Schema Store schema one URL out of the four that serve it."""
+    """Give the URLs that serve the same schema one form."""
     url = url.removesuffix("#")
+    if url.startswith("http://"):
+        url = f"https://{url.removeprefix('http://')}"
     for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
         if url.startswith(host):
             return (
@@ -414,12 +421,10 @@ class SchemaManager:
 
         wanted = normalize_schema_url(schema_url)
         try:
-            cached_files = list(cache_dir.iterdir())
+            cached_files = [path for path in cache_dir.iterdir() if path.is_file()]
         except OSError:
             return None
         for cached_file in cached_files:
-            if not cached_file.is_file():
-                continue
             schema = self._try_load_local_schema(cached_file)
             own_url = declared_url(schema) if schema else None
             if own_url and normalize_schema_url(own_url) == wanted:
@@ -448,7 +453,7 @@ class SchemaManager:
         # Elsewhere, unrelated files share names such as package.json and config.schema.json
         for user_dir in get_user_schema_dirs():
             schema = self._try_load_local_schema(user_dir / filename)
-            if schema is not None and declared_url(schema) is None:
+            if schema is not None and not (is_url(schema_url) and declared_url(schema)):
                 return schema
         return None
 
