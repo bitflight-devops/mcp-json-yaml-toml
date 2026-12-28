@@ -53,6 +53,14 @@ Linting errors indicate deeper issues in architecture, type flow, or logic. Addr
 
 ---
 
+## Code and Writing Rules
+
+- Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore. Older names still have one; rename them in a change of their own.
+- Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
+- In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
+
+---
+
 ## Development Workflow
 
 ### Environment Setup
