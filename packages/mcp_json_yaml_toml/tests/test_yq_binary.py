@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import os
 import platform
@@ -15,6 +17,7 @@ from mcp_json_yaml_toml.backends.binary_manager import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 RELEASES = "https://github.com/mikefarah/yq/releases/download/"
@@ -100,6 +103,17 @@ def linux_without_yq(
     simulate_machine(monkeypatch, "Linux", "x86_64")
 
 
+@contextlib.contextmanager
+def disk_with_room_for(size: int) -> Generator[None]:
+    resource = pytest.importorskip("resource")
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, limits[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+
 def simulate_machine(
     monkeypatch: pytest.MonkeyPatch, system: str, processor: str
 ) -> None:
@@ -183,6 +197,40 @@ class TestDownload:
             get_yq_binary_path()
 
         assert b"tampered" not in [file.read_bytes() for file in downloads.iterdir()]
+
+    def test_download_when_disk_full_then_says_so_and_leaves_nothing_behind(
+        self, github: FakeGitHub, downloads: Path
+    ) -> None:
+        github.publish(VERSION, LINUX_ASSET)
+
+        with (
+            disk_with_room_for(len(RELEASED_YQ) // 2),
+            pytest.raises(YQBinaryNotFoundError, match="File too large"),
+        ):
+            get_yq_binary_path()
+
+        assert not list(downloads.iterdir())
+
+    def test_download_when_another_server_runs_its_new_copy_then_uses_that(
+        self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to replace a program while it runs."""
+        github.publish(VERSION, LINUX_ASSET)
+        other_copy = downloads / f"yq-linux-amd64-{VERSION}"
+
+        def respond_after_other_server(request: httpx.Request) -> httpx.Response:
+            downloads.mkdir(parents=True, exist_ok=True)
+            other_copy.write_bytes(RELEASED_YQ)
+            return FakeGitHub.respond(github, request)
+
+        def refuse(source: Path, target: Path) -> None:
+            raise PermissionError(errno.EACCES, "Access is denied", str(target))
+
+        monkeypatch.setattr(github, "respond", respond_after_other_server)
+        monkeypatch.setattr(os, "replace", refuse)
+
+        assert get_yq_binary_path() == other_copy
+        assert list(downloads.iterdir()) == [other_copy]
 
     def test_download_when_pinned_version_then_trusts_only_bundled_checksum(
         self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
