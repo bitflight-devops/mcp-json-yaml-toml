@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -13,8 +14,6 @@ from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pytest_mock import MockerFixture
 
 
@@ -346,22 +345,30 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         ("appsettings.*.json", "app/old.appsettings.dev.json", False),
         ("evcc*.yaml", "evcc/app.yaml", False),
         (".config/tool-*.yaml", "app/.config/tool-a.yaml", True),
+        (".config/tool-*.yaml", ".config/tool-a.yaml", True),
         (".config/tool-*.yaml", "app/tool-a.yaml", False),
         ("*.tool.yaml", "app/a.tool.yaml", True),
         ("**/tool/*.yaml", "app/tool/a.yaml", True),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
-    tmp_path: Path, pattern: str, file: str, applies: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pattern: str,
+    file: str,
+    applies: bool,
 ) -> None:
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog(
         "acme", str(write_catalog(tmp_path, name="acme", file_match=pattern))
     )
 
-    info = manager.get_schema_info_for_file(tmp_path / file)
+    in_folder = manager.get_schema_info_for_file(tmp_path / file)
+    monkeypatch.chdir(tmp_path)
+    relative = manager.get_schema_info_for_file(Path(file))
 
-    assert (info is not None) is applies
+    assert (in_folder is not None) is applies
+    assert (relative is not None) is applies
 
 
 @pytest.mark.integration

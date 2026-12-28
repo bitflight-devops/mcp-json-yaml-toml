@@ -133,12 +133,8 @@ def _match_glob_pattern(file_path: Path, pattern: str) -> bool:
     pattern = pattern.replace("\\", "/")
     path_str = path_str.replace("\\", "/")
 
-    if "**/" in pattern:
-        suffix = pattern.split("**/", 1)[1]
-        return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(
-            path_str, suffix
-        )
-
     if "/" not in pattern:
         return fnmatch.fnmatch(file_path.name, pattern)
-    return fnmatch.fnmatch(path_str, "*/" + pattern.removeprefix("/"))
+
+    suffix = pattern.split("**/", 1)[-1].removeprefix("/")
+    return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
