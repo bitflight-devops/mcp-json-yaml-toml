@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import queue
+import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -48,6 +49,7 @@ class MCPClient:
     actual protocol behavior including serialization/deserialization.
 
     Attributes:
+        env: Environment of the server, or None to inherit this process's
         process: The subprocess running the MCP server
         _request_id: Counter for generating unique request IDs
         _initialized: Whether the client has completed MCP initialization
@@ -57,6 +59,7 @@ class MCPClient:
         _stdout_thread: Daemon thread reading stdout into _stdout_queue
     """
 
+    env: dict[str, str] | None = None
     process: subprocess.Popen[str] | None = field(default=None, init=False)
     _request_id: int = field(default=0, init=False)
     _initialized: bool = field(default=False, init=False)
@@ -114,11 +117,13 @@ class MCPClient:
         self._stderr_lines = []
 
         self.process = subprocess.Popen(
-            ["uv", "run", "--no-sync", "mcp-json-yaml-toml"],
+            # Absolute, because the PATH in env may not lead to uv
+            [shutil.which("uv") or "uv", "run", "--no-sync", "mcp-json-yaml-toml"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=self.env,
             bufsize=0,  # Unbuffered — line-buffered (bufsize=1) not honoured on Windows for pipes
         )
 
