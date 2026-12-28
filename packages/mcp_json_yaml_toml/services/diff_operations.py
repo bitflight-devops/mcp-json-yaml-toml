@@ -47,8 +47,11 @@ def compute_diff(
         DeepDiff result as a plain dict (via ``to_dict()``).
         Empty dict when data is identical.
     """
-    diff = DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order)
-    return dict(diff.to_dict()) if diff else {}
+    diff = DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
+    for change in diff.get("type_changes", {}).values():
+        change["old_type"] = change["old_type"].__name__
+        change["new_type"] = change["new_type"].__name__
+    return dict(diff)
 
 
 def build_diff_statistics(diff_dict: dict[str, Any]) -> dict[str, int]:

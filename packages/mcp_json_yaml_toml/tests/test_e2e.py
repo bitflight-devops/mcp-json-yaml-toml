@@ -1,8 +1,4 @@
-"""Call every tool on a real server process, as an MCP client does.
-
-CI runs these on each supported Python version, so each test covers the libraries
-that its tool needs. Details of each tool are tested elsewhere.
-"""
+"""Call every tool on a real server process, as an MCP client does."""
 
 from __future__ import annotations
 
@@ -22,7 +18,6 @@ pytestmark = pytest.mark.e2e
 
 @pytest.fixture
 def app_yaml(tmp_path: Path) -> Path:
-    """Create a YAML file with a comment."""
     path = tmp_path / "app.yaml"
     path.write_text("# server\nserver:\n  port: 80\n  host: a\n", encoding="utf-8")
     return path
@@ -30,7 +25,6 @@ def app_yaml(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def app_toml(tmp_path: Path) -> Path:
-    """Create a TOML file that changes one value of the YAML file."""
     path = tmp_path / "app.toml"
     path.write_text("[server]\nport = 81\n", encoding="utf-8")
     return path
@@ -164,3 +158,20 @@ def test_constraint_list_when_called_then_includes_patterns(
     result = mcp_client_module.call_tool("constraint_list", {})
 
     assert "YQ_PATH" in json.dumps(result)
+
+
+def test_diff_when_value_changes_type_then_names_both_types(
+    mcp_client_module: MCPClient, tmp_path: Path
+) -> None:
+    """The type names reach the client as text."""
+    first = tmp_path / "a.json"
+    first.write_text('{"port": 80}', encoding="utf-8")
+    second = tmp_path / "b.json"
+    second.write_text('{"port": "80"}', encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data_diff", {"file_path1": str(first), "file_path2": str(second)}
+    )
+
+    change = result["differences"]["type_changes"]["root['port']"]
+    assert (change["old_type"], change["new_type"]) == ("int", "str")
