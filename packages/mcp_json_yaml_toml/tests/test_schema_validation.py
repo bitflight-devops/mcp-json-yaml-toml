@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+import threading
+import time
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -13,9 +17,24 @@ from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+
+def answer_http(
+    mocker: MockerFixture, respond: Callable[[str], httpx.Response]
+) -> None:
+    """Answer every HTTP request with the response for its URL."""
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request",
+        side_effect=lambda request: respond(str(request.url)),
+    )
+
+
+def refuse_connection(url: str) -> httpx.Response:
+    raise httpx.ConnectError(f"offline: {url}")
 
 
 def _validate(tmp_path: Path, content: Any, schema: Any) -> dict[str, Any]:
@@ -99,12 +118,10 @@ def test_schema_cache_when_urls_share_filename_then_keeps_them_apart(
 ) -> None:
     """Two projects' schema.json files must not replace each other."""
 
-    def respond(url: str, **_: object) -> httpx.Response:
-        return httpx.Response(
-            200, json={"title": url}, request=httpx.Request("GET", url)
-        )
+    def respond(url: str) -> httpx.Response:
+        return httpx.Response(200, json={"title": url})
 
-    mocker.patch("httpx.get", side_effect=respond)
+    answer_http(mocker, respond)
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
@@ -134,12 +151,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     blocker.write_text("", encoding="utf-8")
     config = tmp_path / "config.json"
     config.write_text('{"$schema": "https://one.example/rules.json"}', encoding="utf-8")
-    mocker.patch(
-        "httpx.get",
-        return_value=httpx.Response(
-            200, json={"title": "ok"}, request=httpx.Request("GET", "https://x")
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"title": "ok"}))
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
@@ -163,12 +175,7 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
         json.dumps({"$schema": f"https://one.example/{'a' * 240}.json"}),
         encoding="utf-8",
     )
-    mocker.patch(
-        "httpx.get",
-        return_value=httpx.Response(
-            200, json={"title": "ok"}, request=httpx.Request("GET", "https://x")
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"title": "ok"}))
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
@@ -219,7 +226,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
 
 @pytest.fixture
 def schemas_unavailable(mocker: MockerFixture) -> None:
-    mocker.patch("httpx.get", side_effect=httpx.ConnectError("offline"))
+    answer_http(mocker, refuse_connection)
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
@@ -274,12 +281,7 @@ def test_edit_when_schema_server_answers_without_json_then_edits(
     tmp_path: Path, mocker: MockerFixture, body: bytes
 ) -> None:
     """A login page in place of the schema and the catalog does not block an edit."""
-    mocker.patch(
-        "httpx.get",
-        side_effect=lambda url, **_: httpx.Response(
-            200, content=body, request=httpx.Request("GET", url)
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, content=body))
     mocker.patch(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
@@ -344,15 +346,13 @@ def test_custom_catalog_when_given_as_url_then_is_downloaded_once(
     catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
     requested: list[str] = []
 
-    def respond(url: str, **_: object) -> httpx.Response:
+    def respond(url: str) -> httpx.Response:
         requested.append(url)
         if url != "https://acme.example/catalog.json":
             raise httpx.ConnectError("offline")
-        return httpx.Response(
-            200, content=catalog.read_bytes(), request=httpx.Request("GET", url)
-        )
+        return httpx.Response(200, content=catalog.read_bytes())
 
-    mocker.patch("httpx.get", side_effect=respond)
+    answer_http(mocker, respond)
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("acme", "https://acme.example/catalog.json")
 
@@ -522,12 +522,7 @@ def test_add_catalog_when_the_server_was_corrected_then_loads_the_new_copy(
 ) -> None:
     catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
     bodies = [b'{"unknown": 1}', catalog.read_bytes()]
-    mocker.patch(
-        "httpx.get",
-        side_effect=lambda url, **_: httpx.Response(
-            200, content=bodies.pop(0), request=httpx.Request("GET", url)
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, content=bodies.pop(0)))
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
     uri = "https://acme.example/catalog.json"
@@ -546,13 +541,13 @@ def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_a
 ) -> None:
     requested: list[str] = []
 
-    def respond(url: str, **_: object) -> httpx.Response:
+    def respond(url: str) -> httpx.Response:
         requested.append(url)
         if body is None:
             raise httpx.ConnectError("offline")
-        return httpx.Response(200, content=body, request=httpx.Request("GET", url))
+        return httpx.Response(200, content=body)
 
-    mocker.patch("httpx.get", side_effect=respond)
+    answer_http(mocker, respond)
     uri = "https://acme.example/catalog.json"
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", uri)
@@ -573,12 +568,7 @@ def test_catalog_when_it_holds_a_huge_integer_then_still_applies(
     catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
     content = json.loads(catalog.read_text(encoding="utf-8"))
     content["version"] = 2**70
-    mocker.patch(
-        "httpx.get",
-        side_effect=lambda url, **_: httpx.Response(
-            200, json=content, request=httpx.Request("GET", url)
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, json=content))
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", "https://acme.example/catalog.json")
 
@@ -586,6 +576,163 @@ def test_catalog_when_it_holds_a_huge_integer_then_still_applies(
 
     assert info is not None
     assert info.name == "acme"
+
+
+@pytest.fixture
+def catalog_tools(tmp_path: Path, mocker: MockerFixture) -> None:
+    """Give the tools a schema manager with no catalogs."""
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+    )
+
+
+def edit_host(directory: Path, name: str) -> dict[str, Any]:
+    config = directory / name
+    config.write_text("host: a\n", encoding="utf-8")
+    response: Any = data(
+        str(config), "set", key_path="host", value="b", value_type="string"
+    )
+    return response
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("catalog_tools")
+def test_add_catalog_when_a_wrong_pattern_was_corrected_then_the_new_one_applies(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    bodies = [
+        write_catalog(tmp_path, name="acme", file_match=pattern).read_bytes()
+        for pattern in ("*.yaml", "acme.yaml")
+    ]
+    answer_http(mocker, lambda _url: httpx.Response(200, content=bodies[0]))
+    uri = "https://acme.example/catalog.json"
+    data_schema("add_catalog", name="mine", uri=uri)
+    with pytest.raises(ToolError, match="'port' is a required property"):
+        edit_host(tmp_path, "other.yaml")
+
+    del bodies[0]
+    data_schema("add_catalog", name="mine", uri=uri)
+
+    assert edit_host(tmp_path, "other.yaml")["success"] is True
+    with pytest.raises(ToolError, match="'port' is a required property"):
+        edit_host(tmp_path, "acme.yaml")
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("catalog_tools")
+def test_custom_catalog_when_reply_is_nested_too_deeply_then_other_files_still_work(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    body = b"[" * 200_000 + b"]" * 200_000
+    answer_http(mocker, lambda _url: httpx.Response(200, content=body))
+
+    response = data_schema(
+        "add_catalog", name="mine", uri="https://acme.example/catalog.json"
+    )
+
+    assert "could not be loaded" in response["message"]
+    assert edit_host(tmp_path, "app.yaml")["success"] is True
+
+
+class SlowBody(httpx.SyncByteStream):
+    """Send a body in pieces, with a pause before each."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __iter__(self) -> Iterator[bytes]:
+        size = len(self.body) // 20 + 1
+        for start in range(0, len(self.body), size):
+            time.sleep(0.05)
+            yield self.body[start : start + size]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("catalog_tools")
+def test_custom_catalog_when_server_sends_it_slowly_then_the_download_is_given_up(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager.DOWNLOAD_SECONDS", 0.2, create=True
+    )
+    body = write_catalog(tmp_path, name="acme", file_match="*.yaml").read_bytes()
+    answer_http(mocker, lambda _url: httpx.Response(200, stream=SlowBody(body)))
+
+    response = data_schema(
+        "add_catalog", name="mine", uri="https://acme.example/catalog.json"
+    )
+
+    assert "could not be loaded" in response["message"]
+    assert edit_host(tmp_path, "app.yaml")["success"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("catalog_tools")
+def test_custom_catalogs_when_several_are_requested_then_they_do_not_wait_in_turn(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Six servers that do not answer must not take six times as long as one."""
+    hosts = [f"https://host{number}.example/catalog.json" for number in range(6)]
+    all_requested = threading.Barrier(len(hosts))
+    body = write_catalog(tmp_path, name="acme", file_match="acme.yaml").read_bytes()
+
+    def respond(url: str) -> httpx.Response:
+        if url not in hosts:
+            return refuse_connection(url)
+        try:
+            all_requested.wait(timeout=2)
+        except threading.BrokenBarrierError:
+            return refuse_connection(url)
+        return httpx.Response(200, content=body)
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    for number, uri in enumerate(hosts):
+        manager.add_custom_catalog(f"catalog{number}", uri)
+
+    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+
+    assert info is not None
+    assert info.name == "acme"
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable", "catalog_tools")
+def test_custom_catalog_when_its_schema_file_is_missing_then_the_edit_says_so(
+    tmp_path: Path,
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    (tmp_path / "acme.schema.json").unlink()
+    data_schema("add_catalog", name="mine", uri=str(catalog))
+
+    response = edit_host(tmp_path, "acme.yaml")
+
+    assert response["success"] is True
+    assert "could not be loaded" in response["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable", "catalog_tools")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+def test_custom_catalog_when_path_is_a_pipe_then_does_not_wait_for_it(
+    tmp_path: Path,
+) -> None:
+    pipe = tmp_path / "catalog.json"
+    os.mkfifo(pipe)
+    # An open writer that sends nothing: a reader waits until it closes
+    writer = os.open(pipe, os.O_RDWR)
+    closer = threading.Timer(2, os.close, [writer])
+    closer.start()
+
+    started = time.monotonic()
+    response = data_schema("add_catalog", name="mine", uri=str(pipe))
+
+    assert "could not be loaded" in response["message"]
+    assert time.monotonic() - started < 2
+    closer.join()
 
 
 @pytest.mark.integration
@@ -612,12 +759,7 @@ def test_edit_when_file_is_deeper_than_a_value_may_be_then_applies_its_schema(
 def test_edit_when_downloaded_schema_is_not_json_then_says_it_was_not_validated(
     tmp_path: Path, mocker: MockerFixture, *, cache_is_writable: bool
 ) -> None:
-    mocker.patch(
-        "httpx.get",
-        side_effect=lambda url, **_: httpx.Response(
-            200, content=b'{"maximum": NaN}', request=httpx.Request("GET", url)
-        ),
-    )
+    answer_http(mocker, lambda _url: httpx.Response(200, content=b'{"maximum": NaN}'))
     cache = tmp_path / "cache"
     if not cache_is_writable:
         cache.touch()

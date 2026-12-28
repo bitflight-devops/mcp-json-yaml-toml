@@ -621,7 +621,9 @@ def test_get_schema_when_schema_and_editor_files_are_not_utf8_then_finds_none(
     url = local_schema.as_uri() if reference == "local.json" else reference
     config.write_text(json.dumps({"$schema": url}), encoding="utf-8")
 
-    with patch.object(httpx, "get", side_effect=httpx.ConnectError("offline")):
+    with patch.object(
+        httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError("offline")
+    ):
         schema = SchemaManager(cache_dir=tmp_path / "cache").get_schema_for_file(config)
 
     assert schema is None
@@ -631,13 +633,9 @@ def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -
     config = tmp_path / "app.json"
     config.write_text('{"$schema": "https://example.com/s.json", "v": NaN}', "utf-8")
 
-    served = httpx.Response(
-        200,
-        json={"type": "object"},
-        request=httpx.Request("GET", "https://example.com"),
-    )
+    served = httpx.Response(200, json={"type": "object"})
 
-    with patch.object(httpx, "get", return_value=served):
+    with patch.object(httpx.HTTPTransport, "handle_request", return_value=served):
         schema = SchemaManager(cache_dir=tmp_path).get_schema_for_file(config)
 
     assert schema is None
