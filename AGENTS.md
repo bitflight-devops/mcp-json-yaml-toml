@@ -71,7 +71,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 ## Code and Writing Rules
 
-- Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore. Older names still have one; rename them in a change of their own.
+- Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
@@ -83,7 +83,7 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 
 | Rule                                                 | Enforced by                                                         |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
-| No new private Python names                          | `.github/scripts/check_private_names.py`, in the commit hook and CI |
+| No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
 | Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
