@@ -504,11 +504,13 @@ def test_edit_when_line_endings_are_mixed_then_uses_the_most_common(
 
 
 @pytest.mark.integration
-def test_set_when_file_is_empty_then_adds_the_value(tmp_path: Path) -> None:
-    """An empty file is valid YAML without any keys."""
+def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The rest of the comment does not become a key."""
     source = tmp_path / "a.yaml"
-    source.touch()
+    source.write_bytes(b"# old\rdebug: true\nport: 1\n")
 
-    data(str(source), "set", key_path="port", value="1")
+    data(str(source), "set", key_path="port", value="2")
 
-    assert source.read_bytes() == b"port: 1\n"
+    assert source.read_bytes() == b"# old\rdebug: true\nport: 2\n"

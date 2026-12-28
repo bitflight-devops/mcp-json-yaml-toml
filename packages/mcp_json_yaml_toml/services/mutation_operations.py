@@ -45,6 +45,26 @@ __all__ = [
 ]
 
 
+def _edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
+    """Return the content of a file after an edit, without writing it.
+
+    Raises:
+        OSError: If the file cannot be read.
+        UnicodeDecodeError: If a file with CRLF is not UTF-8.
+        YQExecutionError: If yq fails.
+    """
+    content = path.read_bytes()
+    # yq adds blank lines after comments, or moves them, in CRLF input
+    has_crlf = b"\r\n" in content
+    return execute_yq(
+        expression,
+        input_data=content.replace(b"\r\n", b"\n").decode() if has_crlf else None,
+        input_file=None if has_crlf else path,
+        input_format=input_format,
+        output_format=input_format,
+    ).stdout
+
+
 def _validate_and_write_content(
     path: Path,
     content: str,
@@ -172,26 +192,14 @@ def _handle_data_set(
 
     try:
         # Dry run - get modified content
-        result = execute_yq(
-            expression,
-            # As text with LF, because yq moves comments in CRLF files
-            input_data=path.read_text(encoding="utf-8"),
-            input_format=input_format,
-            output_format=input_format,
-        )
+        modified = _edit_with_yq(path, expression, input_format)
 
         # Before the write, so that a failure leaves the file unchanged
         optimized_yaml = (
-            optimize_yaml_file(result.stdout)
-            if input_format == FormatType.YAML
-            else None
+            optimize_yaml_file(modified) if input_format == FormatType.YAML else None
         )
         _validate_and_write_content(
-            path,
-            optimized_yaml or result.stdout,
-            schema_path,
-            input_format,
-            document_index,
+            path, optimized_yaml or modified, schema_path, input_format, document_index
         )
 
     except YQExecutionError as e:
@@ -278,15 +286,9 @@ def _delete_yq_key_handler(
     expression = wrap_mutation_expression_for_document(expression, document_index)
 
     try:
-        result = execute_yq(
-            expression,
-            # As text with LF, because yq moves comments in CRLF files
-            input_data=path.read_text(encoding="utf-8"),
-            input_format=input_format,
-            output_format=input_format,
-        )
+        modified = _edit_with_yq(path, expression, input_format)
         _validate_and_write_content(
-            path, result.stdout, schema_path, input_format, document_index
+            path, modified, schema_path, input_format, document_index
         )
     except YQExecutionError as e:
         raise ToolError(f"Delete operation failed: {e}") from e

@@ -120,7 +120,7 @@ def _run_yq_subprocess(
     try:
         return subprocess.run(
             cmd,
-            input=None if input_data is None else input_data.encode("utf-8"),
+            input=input_data.encode("utf-8") if input_data else None,
             capture_output=True,
             check=False,  # We'll handle errors ourselves
             timeout=30,  # 30 second timeout
