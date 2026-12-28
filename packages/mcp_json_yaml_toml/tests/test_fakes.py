@@ -33,15 +33,15 @@ def test_fake_when_code_never_calls_it_then_fails_and_names_it(
 def test_fake_when_another_replaces_it_unused_then_fails(
     request: pytest.FixtureRequest,
 ) -> None:
-    with (
-        pytest.MonkeyPatch.context() as patch,
-        pytest.raises(pytest.fail.Exception, match="which"),
-        require_fakes_to_run(patch, request.node.originalname),
-    ):
+    with pytest.MonkeyPatch.context() as patch:
+        check = require_fakes_to_run(patch, request.node.originalname)
+        check.__enter__()
         patch.setattr(shutil, "which", lambda _: "first")
         patch.setattr(shutil, "which", lambda _: "second")
-
         shutil.which("yq")
+
+        with pytest.raises(pytest.fail.Exception, match="which"):
+            check.__exit__(None, None, None)
 
 
 def test_fake_when_code_calls_it_then_passes(request: pytest.FixtureRequest) -> None:
