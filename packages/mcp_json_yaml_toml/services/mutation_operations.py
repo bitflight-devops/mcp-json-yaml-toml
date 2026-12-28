@@ -1,11 +1,8 @@
-"""SET/DELETE dispatch and handler logic for data operations.
-
-Handles the write flow: parse value -> execute mutation -> validate -> write -> optimize.
-"""
+"""Set and delete operations of the ``data`` tool."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import orjson
 from fastmcp.exceptions import ToolError
@@ -16,6 +13,7 @@ from mcp_json_yaml_toml.formats.base import (
     _parse_content_for_validation,
     _parse_set_value,
     check_input_file,
+    key_path_expression,
     wrap_mutation_expression_for_document,
 )
 from mcp_json_yaml_toml.models.responses import MutationResponse
@@ -27,23 +25,15 @@ from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaManager
 
-__all__ = [
-    "_delete_toml_key_handler",
-    "_delete_yq_key_handler",
-    "_dispatch_delete_operation",
-    "_dispatch_set_operation",
-    "_handle_data_delete",
-    "_handle_data_set",
-    "_set_toml_value_handler",
-    "_validate_and_write_content",
-]
+__all__ = ["delete_value", "set_value"]
 
 
-def _edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
+def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
     """Return the content of a file after an edit, without writing it.
 
     Raises:
@@ -63,12 +53,12 @@ def _edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
     ).stdout
 
 
-def _validate_and_write_content(
+def validate_and_write(
     path: Path,
     content: str,
     schema_path: Path | None,
-    input_format: FormatType | str,
-    document_index: int | None = None,
+    input_format: FormatType,
+    document_index: int | None,
 ) -> None:
     """Validate content against schema (if present) and write to file.
 
@@ -90,202 +80,76 @@ def _validate_and_write_content(
     path.write_text(content, encoding="utf-8", newline=newline)
 
 
-def _skipped_validation_note(
-    schema_info: SchemaInfo | None, schema_path: Path | None
-) -> str | None:
-    if schema_info is None or schema_path is not None:
-        return None
-    return f"Not validated: {unavailable_schema_message(schema_info)}"
-
-
-def _set_toml_value_handler(
+def save_edit(
     path: Path,
-    key_path: str,
-    parsed_value: Any,
-    schema_info: SchemaInfo | None,
-    schema_path: Path | None = None,
-) -> MutationResponse:
-    """Handle TOML set operation."""
-    try:
-        modified_toml = set_toml_value(path, key_path, parsed_value)
-        _validate_and_write_content(path, modified_toml, schema_path, FormatType.TOML)
-    except (KeyError, TypeError, ValueError, OSError) as e:
-        raise ToolError(f"TOML set operation failed: {e}") from e
-    else:
-        return MutationResponse(
-            success=True,
-            result="File modified successfully",
-            file=str(path),
-            message=_skipped_validation_note(schema_info, schema_path),
-            schema_info=schema_info,
-        )
-
-
-def _handle_data_set(
-    path: Path,
-    key_path: str,
-    value: str | None,
-    value_type: Literal["string", "number", "boolean", "null", "json"] | None,
+    edit: Callable[[], str],
+    *,
+    operation: Literal["set", "delete"],
     input_format: FormatType,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-    schema_manager: SchemaManager | None = None,
+    document_index: int | None,
+    schema_manager: SchemaManager,
 ) -> MutationResponse:
-    """Handle SET operation.
+    """Write the edited content of a file, unless it breaks the file's schema.
+
+    Args:
+        path: File to change.
+        edit: Returns the new content.
+        operation: Named in errors. Only a set can add repeated YAML values, so only
+            a set replaces them with anchors.
+        input_format: Format of the file.
+        document_index: YAML document to validate. All are validated without it.
+        schema_manager: Finds the schema of the file.
 
     Raises:
-        ToolError: If operation fails
+        ToolError: If the edit, its validation, or the write fails. The file is then
+            unchanged, unless the write itself failed.
     """
-    parsed_value = _parse_set_value(value, value_type)
-
-    schema_path: Path | None = None
-    if schema_info and schema_manager is not None:
-        schema_path = schema_manager.get_schema_path_for_file(path)
-
-    if input_format == FormatType.TOML:
-        return _set_toml_value_handler(
-            path, key_path, parsed_value, schema_info, schema_path
-        )
-
-    yq_value = orjson.dumps(parsed_value).decode()
-    expression = (
-        f".{key_path} = {yq_value}"
-        if not key_path.startswith(".")
-        else f"{key_path} = {yq_value}"
-    )
-    expression = wrap_mutation_expression_for_document(expression, document_index)
-
+    schema_info = schema_manager.get_schema_info_for_file(path)
+    schema_path = schema_manager.get_schema_path_for_file(path) if schema_info else None
+    optimized = None
     try:
-        modified = _edit_with_yq(path, expression, input_format)
-
-        # Before the write, so that a failure leaves the file unchanged
-        optimized_yaml = (
-            optimize_yaml_file(modified) if input_format == FormatType.YAML else None
+        content = edit()
+        if operation == "set" and input_format == FormatType.YAML:
+            optimized = optimize_yaml_file(content)
+        validate_and_write(
+            path, optimized or content, schema_path, input_format, document_index
         )
-        _validate_and_write_content(
-            path, optimized_yaml or modified, schema_path, input_format, document_index
+    except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
+        label = (
+            f"TOML {operation}"
+            if input_format == FormatType.TOML
+            else operation.capitalize()
         )
+        raise ToolError(f"{label} operation failed: {e}") from e
 
-    except YQExecutionError as e:
-        raise ToolError(f"Set operation failed: {e}") from e
-    except (TypeError, ValueError, OSError) as e:
-        raise ToolError(f"Set operation failed: {e}") from e
-    else:
-        optimized = optimized_yaml is not None
-        notes = [
-            "File modified and optimized with YAML anchors" if optimized else None,
-            _skipped_validation_note(schema_info, schema_path),
-        ]
-        return MutationResponse(
-            success=True,
-            result="File modified successfully",
-            file=str(path),
-            optimized=optimized,
-            message=". ".join(note for note in notes if note) or None,
-            schema_info=schema_info,
-        )
-
-
-def _delete_toml_key_handler(
-    path: Path, key_path: str, schema_path: Path | None, schema_info: SchemaInfo | None
-) -> MutationResponse:
-    """Handle TOML delete operation.
-
-    Raises:
-        ToolError: If operation fails
-    """
-    try:
-        modified_toml = delete_toml_key(path, key_path)
-        _validate_and_write_content(path, modified_toml, schema_path, FormatType.TOML)
-    except KeyError as e:
-        raise ToolError(f"TOML delete operation failed: {e}") from e
-    except (TypeError, ValueError, OSError) as e:
-        raise ToolError(f"TOML delete operation failed: {e}") from e
-
+    notes = []
+    if optimized is not None:
+        notes.append("File modified and optimized with YAML anchors")
+    if schema_info and schema_path is None:
+        notes.append(f"Not validated: {unavailable_schema_message(schema_info)}")
     return MutationResponse(
         success=True,
         result="File modified successfully",
         file=str(path),
-        message=_skipped_validation_note(schema_info, schema_path),
+        optimized=optimized is not None,
+        message=". ".join(notes) or None,
         schema_info=schema_info,
     )
 
 
-def _delete_yq_key_handler(
-    path: Path,
-    key_path: str,
-    input_format: FormatType,
-    schema_path: Path | None,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-) -> MutationResponse:
-    """Handle YAML/JSON delete operation using yq.
-
-    Raises:
-        ToolError: If operation fails
-    """
-    expression = (
-        f"del(.{key_path})" if not key_path.startswith(".") else f"del({key_path})"
-    )
-    expression = wrap_mutation_expression_for_document(expression, document_index)
-
-    try:
-        modified = _edit_with_yq(path, expression, input_format)
-        _validate_and_write_content(
-            path, modified, schema_path, input_format, document_index
-        )
-    except YQExecutionError as e:
-        raise ToolError(f"Delete operation failed: {e}") from e
-    except (TypeError, ValueError, OSError) as e:
-        raise ToolError(f"Delete operation failed: {e}") from e
-
-    return MutationResponse(
-        success=True,
-        result="File modified successfully",
-        file=str(path),
-        message=_skipped_validation_note(schema_info, schema_path),
-        schema_info=schema_info,
-    )
-
-
-def _handle_data_delete(
-    path: Path,
-    key_path: str,
-    input_format: FormatType,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-    schema_manager: SchemaManager | None = None,
-) -> MutationResponse:
-    """Handle DELETE operation.
-
-    Raises:
-        ToolError: If operation fails
-    """
-    schema_path: Path | None = None
-    if schema_info and schema_manager is not None:
-        schema_path = schema_manager.get_schema_path_for_file(path)
-
-    if input_format == FormatType.TOML:
-        return _delete_toml_key_handler(path, key_path, schema_path, schema_info)
-
-    return _delete_yq_key_handler(
-        path, key_path, input_format, schema_path, schema_info, document_index
-    )
-
-
-def _dispatch_set_operation(
+def set_value(
     path: Path,
     key_path: str | None,
     value: str | None,
     value_type: Literal["string", "number", "boolean", "null", "json"] | None,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-    schema_manager: SchemaManager | None = None,
+    *,
+    document_index: int | None,
+    schema_manager: SchemaManager,
 ) -> MutationResponse:
-    """Dispatch SET operation to handler.
+    """Set the value at a key path, creating missing parents.
 
     Raises:
-        ToolError: If validation fails or format disabled
+        ToolError: If an argument is missing or invalid, or the edit fails.
     """
     if key_path is None:
         raise ToolError("key_path is required for operation='set'")
@@ -293,38 +157,63 @@ def _dispatch_set_operation(
         raise ToolError(
             "value is required for operation='set' (except when value_type='null')"
         )
-
     input_format, document_index = check_input_file(path, document_index)
+    parsed_value = _parse_set_value(value, value_type)
 
-    return _handle_data_set(
+    def edit() -> str:
+        if input_format == FormatType.TOML:
+            return set_toml_value(path, key_path, parsed_value)
+        expression = (
+            f"{key_path_expression(key_path)} = {orjson.dumps(parsed_value).decode()}"
+        )
+        return edit_with_yq(
+            path,
+            wrap_mutation_expression_for_document(expression, document_index),
+            input_format,
+        )
+
+    return save_edit(
         path,
-        key_path,
-        value,
-        value_type,
-        input_format,
-        schema_info,
-        document_index,
-        schema_manager,
+        edit,
+        operation="set",
+        input_format=input_format,
+        document_index=document_index,
+        schema_manager=schema_manager,
     )
 
 
-def _dispatch_delete_operation(
+def delete_value(
     path: Path,
     key_path: str | None,
-    schema_info: SchemaInfo | None,
-    document_index: int | None = None,
-    schema_manager: SchemaManager | None = None,
+    *,
+    document_index: int | None,
+    schema_manager: SchemaManager,
 ) -> MutationResponse:
-    """Dispatch DELETE operation to handler.
+    """Delete the key or the array element at a key path.
 
     Raises:
-        ToolError: If validation fails or format disabled
+        ToolError: If the key path is missing or invalid, or the edit fails.
     """
     if key_path is None:
         raise ToolError("key_path is required for operation='delete'")
-
     input_format, document_index = check_input_file(path, document_index)
 
-    return _handle_data_delete(
-        path, key_path, input_format, schema_info, document_index, schema_manager
+    def edit() -> str:
+        if input_format == FormatType.TOML:
+            return delete_toml_key(path, key_path)
+        return edit_with_yq(
+            path,
+            wrap_mutation_expression_for_document(
+                f"del({key_path_expression(key_path)})", document_index
+            ),
+            input_format,
+        )
+
+    return save_edit(
+        path,
+        edit,
+        operation="delete",
+        input_format=input_format,
+        document_index=document_index,
+        schema_manager=schema_manager,
     )
