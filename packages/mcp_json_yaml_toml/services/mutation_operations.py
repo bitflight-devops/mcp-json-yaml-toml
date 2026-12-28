@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     _parse_set_value,
     validate_document_index_for_file,
     wrap_mutation_expression_for_document,
+    write_document,
 )
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -73,7 +74,7 @@ def _validate_and_write_content(
             if not is_valid:
                 raise ToolError(f"Schema validation failed: {msg}")
 
-    path.write_text(content, encoding="utf-8")
+    write_document(path, content)
 
 
 def _skipped_validation_note(

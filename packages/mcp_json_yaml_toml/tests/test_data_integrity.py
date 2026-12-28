@@ -424,3 +424,37 @@ def test_data_merge_when_keys_are_equal_only_in_python_then_keeps_both(
     result = data_merge(str(base), str(overlay), output_format="json").result
 
     assert json.loads(str(result)) == {"true": "base", "1": "overlay"}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize(
+    ("name", "content", "after_delete"),
+    [
+        ("a.yaml", "# top\n# more\nport: 1 # x\nhost: a\n", "# top\n# more\nhost: a\n"),
+        (
+            "a.toml",
+            "# top\n# more\nport = 1 # x\nhost = 1\n",
+            "# top\n# more\nhost = 1\n",
+        ),
+        ("a.json", '{\n  "port": 1,\n  "host": 1\n}\n', '{\n  "host": 1\n}\n'),
+    ],
+)
+def test_edit_when_file_has_line_endings_then_keeps_them(
+    tmp_path: Path,
+    name: str,
+    content: str,
+    after_delete: str,
+    operation: Literal["set", "delete"],
+    newline: str,
+) -> None:
+    """An edit gives the same bytes on every system, without extra lines."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8", newline=newline)
+    value = "2" if operation == "set" else None
+    expected = content.replace("1", "2", 1) if operation == "set" else after_delete
+
+    data(str(source), operation, key_path="port", value=value)
+
+    assert source.read_bytes() == expected.replace("\n", newline).encode()

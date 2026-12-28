@@ -168,6 +168,23 @@ def _parse_set_value(
                 raise ToolError(f"Invalid JSON value: {e}") from e
 
 
+def write_document(path: Path, content: str) -> None:
+    """Write a file. An existing file keeps its line endings.
+
+    Args:
+        path: File to write.
+        content: Text of the file. yq leaves CRLF in some comments.
+
+    Raises:
+        OSError: If the file cannot be read or written.
+    """
+    newline = None
+    if path.exists():
+        first_line = path.read_bytes().partition(b"\n")[0]
+        newline = "\r\n" if first_line.endswith(b"\r") else "\n"
+    path.write_text(content.replace("\r\n", "\n"), encoding="utf-8", newline=newline)
+
+
 def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
     """Resolve and validate a file path.
 
@@ -262,4 +279,5 @@ __all__ = [
     "validate_document_index_for_file",
     "wrap_expression_for_document",
     "wrap_mutation_expression_for_document",
+    "write_document",
 ]
