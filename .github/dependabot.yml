@@ -29,7 +29,6 @@ updates:
       production-dependencies:
         patterns:
           - "fastmcp"
-          - "orjson"
           - "tomlkit"
           - "httpx"
         update-types:
