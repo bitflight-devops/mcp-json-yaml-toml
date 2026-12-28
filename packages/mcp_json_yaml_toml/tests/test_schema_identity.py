@@ -114,6 +114,7 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
     [
         (URL, {"$id": URL}),
         (URL, {"id": URL}),
+        (URL, {"id": f"{URL}#"}),
         (
             "https://www.schemastore.org/github-workflow.json",
             {"$id": "https://json.schemastore.org/github-workflow.json"},
@@ -123,7 +124,13 @@ def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
             {"$id": "https://json.schemastore.org/codecov"},
         ),
     ],
-    ids=["id", "draft-4-id", "store-host", "store-host-without-suffix"],
+    ids=[
+        "id",
+        "draft-4-id",
+        "empty-fragment",
+        "store-host",
+        "store-host-without-suffix",
+    ],
 )
 def test_schema_when_extension_has_it_by_id_then_uses_it(
     home: Path, url: str, schema: Any
@@ -162,3 +169,23 @@ def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     save(home / EXTENSION / "bundled.json", exact)
 
     assert schema_for(home, URL) == exact
+
+
+def test_schema_when_user_folder_is_unreadable_then_downloads_it(
+    home: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    folder = home / "schemas"
+    folder.mkdir()
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+    mocker.patch.object(Path, "iterdir", side_effect=PermissionError)
+
+    assert schema_for(home, URL) == DOWNLOADED
+
+
+def test_schema_when_local_copy_accepts_everything_then_uses_it(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = save(home / "schemas" / "config.schema.json", {}).parent
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, URL) == {}

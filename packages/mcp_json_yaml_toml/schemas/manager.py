@@ -75,6 +75,7 @@ def declared_url(schema: Schema) -> str | None:
 
 def normalize_schema_url(url: str) -> str:
     """Give a Schema Store schema one URL out of the four that serve it."""
+    url = url.removesuffix("#")
     for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
         if url.startswith(host):
             return (
@@ -382,7 +383,7 @@ class SchemaManager:
                 return cached
 
         ide_schema = self._fetch_from_ide_cache(url)
-        if ide_schema:
+        if ide_schema is not None:
             self._write_cache(cache_path, ide_schema)
             return ide_schema
 
@@ -412,7 +413,11 @@ class SchemaManager:
                 return schema
 
         wanted = normalize_schema_url(schema_url)
-        for cached_file in cache_dir.iterdir():
+        try:
+            cached_files = list(cache_dir.iterdir())
+        except OSError:
+            return None
+        for cached_file in cached_files:
             if not cached_file.is_file():
                 continue
             schema = self._try_load_local_schema(cached_file)
@@ -443,7 +448,7 @@ class SchemaManager:
         # Elsewhere, unrelated files share names such as package.json and config.schema.json
         for user_dir in get_user_schema_dirs():
             schema = self._try_load_local_schema(user_dir / filename)
-            if schema and declared_url(schema) is None:
+            if schema is not None and declared_url(schema) is None:
                 return schema
         return None
 
