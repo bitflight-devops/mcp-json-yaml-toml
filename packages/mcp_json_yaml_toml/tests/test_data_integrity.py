@@ -553,16 +553,34 @@ def test_data_set_when_value_cannot_be_stored_exactly_then_keeps_the_file(
 
 
 @pytest.mark.integration
+def test_data_set_when_typed_number_is_too_large_then_keeps_the_file(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text('{"v": 1}\n', encoding="utf-8")
+
+    with pytest.raises(ToolError, match="Invalid number value"):
+        data(str(source), "set", key_path="v", value="1e400", value_type="number")
+
+    assert source.read_text(encoding="utf-8") == '{"v": 1}\n'
+
+
+@pytest.mark.integration
 def test_data_set_when_yaml_number_is_small_then_writes_a_decimal_point(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "source.yaml"
     source.write_text("rate: 1\n", encoding="utf-8")
 
-    data(str(source), "set", key_path="rate", value='[0.00005, -1.5e-5, "5e-05"]')
+    data(
+        str(source),
+        "set",
+        key_path="rate",
+        value=r'[0.00005, -1.5e-5, "5e-05", "\" 5e-05"]',
+    )
 
     assert source.read_text(encoding="utf-8") == (
-        'rate:\n  - 0.00005\n  - -0.000015\n  - "5e-05"\n'
+        'rate:\n  - 0.00005\n  - -0.000015\n  - "5e-05"\n  - \'" 5e-05\'\n'
     )
 
 

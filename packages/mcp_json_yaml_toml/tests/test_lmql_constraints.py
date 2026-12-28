@@ -189,7 +189,9 @@ class TestJSONValueConstraint:
         assert result.valid is True
 
     @pytest.mark.parametrize("value", ["NaN", "[1e400]", "1" * 5000, r'"\ud800"'])
-    def test_json_value_when_set_would_refuse_it_then_rejects(self, value: str) -> None:
+    def test_json_value_when_server_cannot_read_it_then_rejects(
+        self, value: str
+    ) -> None:
         result = JSONValueConstraint.validate(value)
         assert result.valid is False
         assert result.is_partial is False

@@ -6,7 +6,9 @@ import json
 import os
 import time
 from pathlib import Path
+from unittest.mock import patch
 
+import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
@@ -545,3 +547,39 @@ def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
     config.write_bytes(b'{"custom_cache_dirs": ["\xff"]}')
 
     assert SchemaManager(cache_dir=tmp_path).config == SchemaConfig()
+
+
+@pytest.mark.parametrize("reference", ["https://example.com/s.json", "local.json"])
+def test_get_schema_when_schema_and_editor_files_are_not_utf8_then_finds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference: str
+) -> None:
+    not_utf8 = b'{"$id": "https://example.com/s.json", "title": "\xff"}'
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    server_cache = tmp_path / ".cache" / "mcp-json-yaml-toml" / "schemas"
+    server_cache.mkdir(parents=True)
+    (server_cache / "schema_config.json").write_bytes(not_utf8)
+    editor_cache = tmp_path / "editor"
+    editor_cache.mkdir()
+    (editor_cache / "0a1b2c").write_bytes(not_utf8)
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(editor_cache))
+    local_schema = tmp_path / "local.json"
+    local_schema.write_bytes(not_utf8)
+    config = tmp_path / "app.json"
+    url = local_schema.as_uri() if reference == "local.json" else reference
+    config.write_text(json.dumps({"$schema": url}), encoding="utf-8")
+
+    with patch.object(httpx, "get", side_effect=httpx.ConnectError("offline")):
+        schema = SchemaManager(cache_dir=tmp_path / "cache").get_schema_for_file(config)
+
+    assert schema is None
+
+
+def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -> None:
+    config = tmp_path / "app.json"
+    config.write_text('{"$schema": "https://example.com/s.json", "v": NaN}', "utf-8")
+
+    with patch.object(httpx, "get", side_effect=httpx.ConnectError("offline")):
+        schema = SchemaManager(cache_dir=tmp_path).get_schema_for_file(config)
+
+    assert schema is None
