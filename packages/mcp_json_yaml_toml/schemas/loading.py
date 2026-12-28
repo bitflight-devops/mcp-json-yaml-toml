@@ -5,7 +5,6 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
-from urllib.request import url2pathname
 
 import orjson
 import tomlkit
@@ -19,14 +18,6 @@ from mcp_json_yaml_toml.yaml_utils import query_first_document
 _STRING_OR_COMMENT_RE = re.compile(
     r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
 )
-
-
-def local_schema_path(url: str) -> Path | None:
-    """Get the path that a file:// URL names, or None for any other URL."""
-    if not url.startswith("file://"):
-        return None
-    path = url.removeprefix("file://").removeprefix("localhost").removesuffix("#")
-    return Path(url2pathname(path))
 
 
 def _strip_json_comments(text: str) -> str:

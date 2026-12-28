@@ -240,12 +240,16 @@ def _handle_schema_add_catalog(
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
     schema_manager.add_custom_catalog(name, uri)
+    saved_uri = schema_manager.get_config().custom_catalogs[name]
+    loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
         "action": "add_catalog",
         "name": name,
         "uri": uri,
-        "message": "Custom catalog added",
+        "message": "Custom catalog added"
+        if loaded
+        else "Custom catalog added, but it could not be loaded",
     }
 
 
@@ -264,12 +268,14 @@ def _handle_schema_associate(
     name = schema_name
 
     if not url and schema_name:
-        catalog = schema_manager.get_catalog()
-        if catalog:
-            for schema_entry in catalog.schemas:
-                if schema_entry.name == schema_name:
-                    url = schema_entry.url
-                    break
+        url = next(
+            (
+                entry.url
+                for entry in schema_manager.catalog_entries()
+                if entry.name == schema_name
+            ),
+            None,
+        )
         if not url:
             raise ToolError(f"Schema '{schema_name}' not found in catalog")
 

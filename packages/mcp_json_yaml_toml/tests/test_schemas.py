@@ -587,18 +587,3 @@ class TestExtractSchemaUrlFromContent:
 
         assert url is None
         assert time.perf_counter() - started < 5
-
-
-@pytest.mark.parametrize("form", ["file://localhost{}", "file://{}#"])
-def test_get_schema_when_file_url_has_a_host_or_empty_fragment_then_loads_it(
-    tmp_path: Path, form: str
-) -> None:
-    schema = tmp_path / "app.schema.json"
-    schema.write_text('{"title": "local"}', encoding="utf-8")
-    config = tmp_path / "app.json"
-    url = form.format(schema.as_uri().removeprefix("file://"))
-    config.write_text(json.dumps({"$schema": url}), encoding="utf-8")
-
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-
-    assert manager.get_schema_for_file(config) == {"title": "local"}
