@@ -29,7 +29,9 @@ Both threads are daemons, so they never prevent process exit.
 from __future__ import annotations
 
 import json
+import os
 import queue
+import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -37,6 +39,17 @@ from typing import Any
 
 # Seconds to wait for a JSON-RPC response before raising an error.
 _RESPONSE_TIMEOUT: float = 30.0
+
+
+def server_command() -> list[str]:
+    # Absolute paths, because the server's own PATH may lead to neither program
+    directory = os.environ.get("MCP_SERVER_DIR")
+    if directory is None:
+        return [shutil.which("uv") or "uv", "run", "--no-sync", "mcp-json-yaml-toml"]
+    server = shutil.which("mcp-json-yaml-toml", path=directory)
+    if server is None:
+        raise FileNotFoundError(f"No server in MCP_SERVER_DIR ({directory!r})")
+    return [server]
 
 
 @dataclass
@@ -48,6 +61,7 @@ class MCPClient:
     actual protocol behavior including serialization/deserialization.
 
     Attributes:
+        env: Environment of the server, or None to inherit this process's
         process: The subprocess running the MCP server
         _request_id: Counter for generating unique request IDs
         _initialized: Whether the client has completed MCP initialization
@@ -57,6 +71,7 @@ class MCPClient:
         _stdout_thread: Daemon thread reading stdout into _stdout_queue
     """
 
+    env: dict[str, str] | None = None
     process: subprocess.Popen[str] | None = field(default=None, init=False)
     _request_id: int = field(default=0, init=False)
     _initialized: bool = field(default=False, init=False)
@@ -103,10 +118,6 @@ class MCPClient:
     def start(self) -> None:
         """Start the MCP server subprocess.
 
-        Spawns ``uv run --no-sync mcp-json-yaml-toml`` and performs MCP initialization
-        handshake. Background daemon threads are started to drain stderr and
-        read stdout so that Windows pipe buffers never fill.
-
         Raises:
             RuntimeError: If server fails to start or initialize
         """
@@ -114,11 +125,12 @@ class MCPClient:
         self._stderr_lines = []
 
         self.process = subprocess.Popen(
-            ["uv", "run", "--no-sync", "mcp-json-yaml-toml"],
+            server_command(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=self.env,
             bufsize=0,  # Unbuffered — line-buffered (bufsize=1) not honoured on Windows for pipes
         )
 
@@ -246,6 +258,10 @@ class MCPClient:
         self.process.stdin.write(notification_json + "\n")
         self.process.stdin.flush()
 
+    def list_tools(self) -> dict[str, dict[str, Any]]:
+        response = self._send_request("tools/list", {})
+        return {tool["name"]: tool for tool in response["result"]["tools"]}
+
     def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Call an MCP tool via JSON-RPC protocol.
 
@@ -280,6 +296,8 @@ class MCPClient:
             first_content = content[0]
             if first_content.get("type") == "text":
                 text = first_content.get("text", "{}")
+                if result.get("isError"):
+                    raise RuntimeError(f"MCP tool call failed: {text}")
                 parsed: dict[str, Any] = json.loads(text)
                 return parsed
 

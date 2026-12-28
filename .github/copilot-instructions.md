@@ -14,7 +14,7 @@
 
 ### Required Tools
 
-- **Python**: 3.11-3.15 (CI runs all tests on 3.15 and end-to-end tests on 3.11)
+- **Python**: 3.11-3.15 (CI runs all tests on 3.11 and end-to-end tests on 3.15)
 - **uv**: 0.13.0 or later, enforced by `uv.toml` (replaces pip/poetry/pipenv)
 - **Node.js**: Required for markdown/prettier linting (npx commands)
 
@@ -168,9 +168,10 @@ The CI runs these jobs in parallel (all must pass):
 3. **typecheck**: `uv run ty check packages/`
 4. **lint-extra**: markdownlint, prettier, shellcheck, shfmt
 5. **validate-manifest**: `npx -y @anthropic-ai/mcpb validate manifest.json`
-6. **test**: All tests on Python 3.15 and end-to-end tests on 3.11, on Linux, macOS and Windows; uploads coverage XML
-7. **coverage-summary**: Comments PR with coverage percentage
-8. **release**: Auto-tags and releases on main branch merges
+6. **test**: On Linux, all tests on Python 3.11, then end-to-end tests against the installed package on 3.15; uploads coverage XML
+7. **platform**: On main only, on macOS and Windows, end-to-end tests against the installed package on Python 3.15
+8. **coverage-summary**: Comments PR with coverage percentage
+9. **release**: Auto-tags and releases on main branch merges
 
 ## Testing Guidelines
 

@@ -32,7 +32,8 @@ from mcp_json_yaml_toml.schemas.models import (
 from mcp_json_yaml_toml.schemas.scanning import (
     CACHE_EXPIRY_SECONDS,
     SCHEMA_STORE_CATALOG_URL,
-    _get_ide_schema_locations,
+    get_ide_schema_locations,
+    schema_cache_dir,
 )
 
 if TYPE_CHECKING:
@@ -63,13 +64,9 @@ class SchemaManager:
         """Initialize schema manager.
 
         Args:
-            cache_dir: Optional custom cache directory. Defaults to ~/.cache/mcp-json-yaml-toml/schemas
+            cache_dir: Optional custom cache directory. Defaults to schema_cache_dir()
         """
-        if cache_dir:
-            self.cache_dir = cache_dir
-        else:
-            self.cache_dir = Path.home() / ".cache" / "mcp-json-yaml-toml" / "schemas"
-
+        self.cache_dir = cache_dir or schema_cache_dir()
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
         self.config = self._load_config()
@@ -433,7 +430,7 @@ class SchemaManager:
         1. Exact filename match (e.g., github-workflow.json)
         2. Schema $id field match for hash-based caches (e.g., vscode-yaml)
         """
-        cache_dirs = _get_ide_schema_locations()
+        cache_dirs = get_ide_schema_locations()
 
         def try_load_schema(cache_dir: Path) -> Schema | None:
             schema_path = cache_dir / schema_filename

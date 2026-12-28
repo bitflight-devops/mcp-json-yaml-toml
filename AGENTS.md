@@ -85,6 +85,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 uv sync  # Install dependencies and dev-tools
 ```
 
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
+
 ### Dependency Management
 
 ```bash
@@ -144,6 +146,8 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 **Coverage**: Minimum 60% required for new features (CI reports the current value). Configuration in `pyproject.toml` applies automatically.
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
+
+**Test Scope**: Unit tests run once, on Linux. Behavior that depends on the operating system needs an end-to-end test (`-m e2e`), because only those run on macOS and Windows.
 
 </quality_gates>
 

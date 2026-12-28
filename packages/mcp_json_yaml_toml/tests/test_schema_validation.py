@@ -105,7 +105,7 @@ def test_schema_cache_when_urls_share_filename_then_keeps_them_apart(
 
     mocker.patch("httpx.get", side_effect=respond)
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     titles = []
@@ -140,7 +140,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
@@ -169,7 +169,7 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
     schema_path = SchemaManager(tmp_path / "cache").get_schema_path_for_file(config)
@@ -188,7 +188,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     module = "mcp_json_yaml_toml.schemas.ide_cache"
     mocker.patch(f"{module}._expand_ide_patterns", return_value=[extensions])
     mocker.patch(
-        f"{module}._get_ide_schema_index_path", return_value=tmp_path / "index.json"
+        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
     )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").get_ide_provider()
@@ -220,7 +220,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
 def schemas_unavailable(mocker: MockerFixture) -> None:
     mocker.patch("httpx.get", side_effect=httpx.ConnectError("offline"))
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
 
@@ -280,7 +280,7 @@ def test_edit_when_schema_server_answers_without_json_then_edits(
         ),
     )
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager._get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
     with_schema = tmp_path / "app.json"
     with_schema.write_text('{"$schema": "https://portal.example/a.json", "port": 1}')
