@@ -225,6 +225,14 @@ The `data_schema` tool acts as the central hub for schema management. It automat
 3.  **Local IDE Cache**: Discovers schemas from VS Code/Cursor.
 4.  **Auto-Detection**: Glob-based matching via SchemaStore.org.
 
+Many schemas share a file name, so a local copy replaces the download only if one of these is true:
+
+- The copy's `$id` (`id` in Draft 4) is the schema's URL.
+- VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL.
+- The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
+
+To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
+
 #### `validate`
 
 Validate file syntax and optionally against schema:

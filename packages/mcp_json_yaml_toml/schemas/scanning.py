@@ -68,37 +68,49 @@ def _expand_ide_patterns() -> list[Path]:
     return locations
 
 
-def _get_ide_schema_locations() -> list[Path]:
-    """Get IDE schema cache locations from config, environment, and patterns.
-
-    Checks config file first, then MCP_SCHEMA_CACHE_DIRS environment variable,
-    then known IDE patterns from default_schema_stores.json.
-    """
-    locations = []
+def get_saved_schema_dirs(config_key: str) -> list[Path]:
+    """Get the directories listed under a key of schema_config.json that exist."""
     home = Path.home()
 
     config_path = (
         home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
     )
-    if config_path.exists():
-        try:
-            config = orjson.loads(config_path.read_bytes())
-        except orjson.JSONDecodeError:
-            config = {}
-        for key in ("custom_cache_dirs", "discovered_dirs"):
-            locations.extend(
-                dir_path
-                for dir_path in map(Path, config.get(key, []))
-                if dir_path.is_dir()
-            )
+    if not config_path.exists():
+        return []
+    try:
+        config = orjson.loads(config_path.read_bytes())
+    except orjson.JSONDecodeError:
+        return []
+    return [
+        dir_path
+        for dir_path in map(Path, config.get(config_key, []))
+        if dir_path.is_dir()
+    ]
 
+
+def get_user_schema_dirs() -> list[Path]:
+    """Get the directories that the user named as schema directories.
+
+    They come from the add_dir action and from MCP_SCHEMA_CACHE_DIRS.
+    """
+    locations = get_saved_schema_dirs("custom_cache_dirs")
     env_dirs = os.getenv("MCP_SCHEMA_CACHE_DIRS")
     if env_dirs:
         for dir_str in env_dirs.split(os.pathsep):
             dir_path = Path(dir_str.strip()).expanduser()
             if dir_path.exists() and dir_path.is_dir():
                 locations.append(dir_path)
-
-    locations.extend(_expand_ide_patterns())
-
     return locations
+
+
+def _get_ide_schema_locations() -> list[Path]:
+    """Get every directory that may hold a copy of a schema.
+
+    The user's own directories come first, then the ones that a scan found, then
+    known IDE patterns from default_schema_stores.json.
+    """
+    return [
+        *get_user_schema_dirs(),
+        *get_saved_schema_dirs("discovered_dirs"),
+        *_expand_ide_patterns(),
+    ]

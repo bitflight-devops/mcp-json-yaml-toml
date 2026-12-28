@@ -1,0 +1,174 @@
+"""Tests that a local file is used as a schema only when it is the schema asked for."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+
+from mcp_json_yaml_toml.schemas import SchemaManager
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
+
+URL = "https://acme.example/config.schema.json"
+DOWNLOADED = {"title": "downloaded"}
+LOCAL = {"title": "local"}
+EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
+
+
+@pytest.fixture
+def home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> Path:
+    """A home directory of its own, with a network that serves every schema."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
+    mocker.patch(
+        "httpx.get",
+        side_effect=lambda url, **_: httpx.Response(
+            200, json=DOWNLOADED, request=httpx.Request("GET", url)
+        ),
+    )
+    return tmp_path
+
+
+def save(path: Path, content: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def schema_for(home: Path, url: str) -> Any:
+    """Get the schema that a file naming this URL is validated against."""
+    config = save(home / "project" / "settings.json", {"$schema": url})
+    return SchemaManager().get_schema_for_file(config)
+
+
+def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
+    home: Path,
+) -> None:
+    """An extension's manifest is not the schema for package.json files."""
+    save(home / EXTENSION / "package.json", {"name": "tool", "publisher": "acme"})
+
+    assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
+
+
+def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
+    home: Path,
+) -> None:
+    """A scan finds the folders of unrelated projects."""
+    save(home / "other" / "app.schema.json", {})
+    save(home / "other" / "package.json", {"name": "other"})
+    SchemaManager().scan_for_schema_dirs([home / "other"])
+
+    assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
+
+
+@pytest.mark.parametrize("added_with", ["add_dir", "environment"])
+@pytest.mark.parametrize("schema", [LOCAL, {**LOCAL, "$id": "config.schema.json"}])
+def test_schema_when_user_folder_has_it_by_name_then_uses_it(
+    home: Path, monkeypatch: pytest.MonkeyPatch, added_with: str, schema: Any
+) -> None:
+    """A schema without a URL of its own is found by name where the user put it."""
+    folder = save(home / "schemas" / "config.schema.json", schema).parent
+    if added_with == "add_dir":
+        SchemaManager().add_custom_dir(folder)
+    else:
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, URL) == schema
+
+
+@pytest.mark.parametrize(
+    ("url", "name", "content"),
+    [
+        (
+            URL,
+            "config.schema.json",
+            {"$id": "https://other.example/config.schema.json"},
+        ),
+        (URL, "config.schema.json", {"id": "https://other.example/config.schema.json"}),
+        (URL, "other-name", {"$id": "https://other.example/config.schema.json"}),
+        (URL, "config.schema.json", ["not a schema"]),
+        (URL, "config.schema.json", "{ not JSON"),
+        ("https://acme.example/schema.json", "schema.json", LOCAL),
+    ],
+    ids=[
+        "other-id",
+        "other-draft-4-id",
+        "other-id-elsewhere",
+        "list",
+        "broken",
+        "generic-name",
+    ],
+)
+def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
+    home: Path, monkeypatch: pytest.MonkeyPatch, url: str, name: str, content: Any
+) -> None:
+    """A shared file name does not outweigh what the file says it is."""
+    folder = save(home / "schemas" / name, content).parent
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, url) == DOWNLOADED
+
+
+@pytest.mark.parametrize(
+    ("url", "schema"),
+    [
+        (URL, {"$id": URL}),
+        (URL, {"id": URL}),
+        (
+            "https://www.schemastore.org/github-workflow.json",
+            {"$id": "https://json.schemastore.org/github-workflow.json"},
+        ),
+        (
+            "https://www.schemastore.org/codecov.json",
+            {"$id": "https://json.schemastore.org/codecov"},
+        ),
+    ],
+    ids=["id", "draft-4-id", "store-host", "store-host-without-suffix"],
+)
+def test_schema_when_extension_has_it_by_id_then_uses_it(
+    home: Path, url: str, schema: Any
+) -> None:
+    """The URL that a schema gives itself identifies it, whatever the file is called."""
+    save(home / EXTENSION / "bundled.json", schema)
+
+    assert schema_for(home, url) == schema
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "7a2b103283d86c710bcff32302bc1364",
+        "4d9d7d88ec372ca34375ff61d138464685c00c5d83a1aa28ce0b546df93c276f.schema.json",
+    ],
+    ids=["vscode-yaml", "vscode"],
+)
+def test_schema_when_editor_cached_it_then_finds_it_by_url_hash(
+    home: Path, name: str
+) -> None:
+    """Editors name a cached schema after its URL, so it needs no matching $id."""
+    schema = {"$id": "https://moved.example/v2.json"}
+    cache = save(home / "cache" / name, schema).parent
+    SchemaManager().add_custom_dir(cache)
+
+    assert schema_for(home, URL) == schema
+
+
+def test_schema_when_user_folder_and_editor_cache_differ_then_url_beats_name(
+    home: Path,
+) -> None:
+    """A name is weaker evidence than a URL, in whichever folder each is found."""
+    exact = {"$id": URL}
+    SchemaManager().add_custom_dir(
+        save(home / "schemas" / "config.schema.json", LOCAL).parent
+    )
+    save(home / EXTENSION / "bundled.json", exact)
+
+    assert schema_for(home, URL) == exact
