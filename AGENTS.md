@@ -129,6 +129,8 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
 
+**Test Scope**: Unit tests run once, on Linux. Behavior that depends on the operating system needs an end-to-end test (`-m e2e`), because only those run on macOS and Windows.
+
 </quality_gates>
 
 ---
