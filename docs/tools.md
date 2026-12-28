@@ -38,7 +38,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**.
+> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be loaded, for example when offline, the change is still made and `message` says that it was not validated.
 
 \*Required for certain operations
 
@@ -236,7 +236,7 @@ Validate file syntax and optionally against schema:
 }
 ```
 
-The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares.
+The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. If the file has a schema that cannot be loaded, `schema_validated` is `false` and the message names the schema.
 
 #### `associate`
 

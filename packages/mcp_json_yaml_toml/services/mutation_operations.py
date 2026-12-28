@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
+    unavailable_schema_message,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
@@ -75,6 +76,15 @@ def _validate_and_write_content(
     path.write_text(content, encoding="utf-8")
 
 
+def _skipped_validation_note(
+    schema_info: SchemaInfo | None, schema_path: Path | None
+) -> str | None:
+    """Say that an edit was not validated because its known schema is unavailable."""
+    if schema_info is None or schema_path is not None:
+        return None
+    return f"Not validated: {unavailable_schema_message(schema_info)}"
+
+
 def _set_toml_value_handler(
     path: Path,
     key_path: str,
@@ -104,6 +114,7 @@ def _set_toml_value_handler(
             success=True,
             result="File modified successfully",
             file=str(path),
+            message=_skipped_validation_note(schema_info, schema_path),
             schema_info=schema_info,
         )
 
@@ -187,14 +198,16 @@ def _handle_data_set(
         raise ToolError(f"Set operation failed: {e}") from e
     else:
         optimized = optimized_yaml is not None
+        notes = [
+            "File modified and optimized with YAML anchors" if optimized else None,
+            _skipped_validation_note(schema_info, schema_path),
+        ]
         return MutationResponse(
             success=True,
             result="File modified successfully",
             file=str(path),
             optimized=optimized,
-            message="File modified and optimized with YAML anchors"
-            if optimized
-            else None,
+            message=". ".join(note for note in notes if note) or None,
             schema_info=schema_info,
         )
 
@@ -228,6 +241,7 @@ def _delete_toml_key_handler(
         success=True,
         result="File modified successfully",
         file=str(path),
+        message=_skipped_validation_note(schema_info, schema_path),
         schema_info=schema_info,
     )
 
@@ -281,6 +295,7 @@ def _delete_yq_key_handler(
         success=True,
         result="File modified successfully",
         file=str(path),
+        message=_skipped_validation_note(schema_info, schema_path),
         schema_info=schema_info,
     )
 
