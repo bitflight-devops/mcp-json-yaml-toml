@@ -10,6 +10,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import (
     data,
     data_convert,
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 LONGER_THAN_ONE_ARGUMENT = "v" * 200_000
+TOO_DEEP = 1_000_000
 
 
 @pytest.mark.integration
@@ -519,3 +521,71 @@ def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
     data(str(source), "set", key_path="port", value="2")
 
     assert source.read_bytes() == b"# old\rdebug: true\nport: 2\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("source.json", '{"keep": 1}\n'), ("source.toml", "keep = 1\n")],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("[NaN]", id="nan"),
+        pytest.param("[-Infinity]", id="infinity"),
+        pytest.param("1e400", id="float-overflow"),
+        pytest.param(str(2**64), id="integer-over-64-bits"),
+        pytest.param("1" * 5000, id="integer-over-python-limit"),
+        pytest.param(r'{"\udc80": 1}', id="unpaired-surrogate"),
+        pytest.param("[" * TOO_DEEP + "]" * TOO_DEEP, id="too-deep"),
+    ],
+)
+def test_data_set_when_value_cannot_be_stored_exactly_then_keeps_the_file(
+    tmp_path: Path, name: str, content: str, value: str
+) -> None:
+    """A value is stored as given or not at all."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ToolError):
+        data(str(source), "set", key_path="v", value=value)
+
+    assert source.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.integration
+def test_data_set_when_yaml_number_is_small_then_writes_a_decimal_point(
+    tmp_path: Path,
+) -> None:
+    """YAML 1.1 readers such as PyYAML take 5e-05 for a string, and 0.00005 for a number."""
+    source = tmp_path / "source.yaml"
+    source.write_text("rate: 1\n", encoding="utf-8")
+
+    data(str(source), "set", key_path="rate", value='[0.00005, -1.5e-5, "5e-05"]')
+
+    assert source.read_text(encoding="utf-8") == (
+        'rate:\n  - 0.00005\n  - -0.000015\n  - "5e-05"\n'
+    )
+
+
+@pytest.mark.integration
+def test_data_query_when_json_is_paged_then_text_is_indented_and_unescaped(
+    tmp_path: Path,
+) -> None:
+    """A page is a slice of readable JSON text, not of escape sequences."""
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps({"city": "Zürich", "pad": "x" * 20_000}), "utf-8")
+
+    page = data_query(str(source), ".").result
+
+    assert page.startswith('{\n  "city": "Zürich",\n  "pad": "xxx')
+
+
+def test_dump_json_when_data_is_too_deep_then_raises_value_error() -> None:
+    """The caller gets an error that names the cause, not a RecursionError."""
+    deep: list[object] = []
+    for _ in range(TOO_DEEP):
+        deep = [deep]
+
+    with pytest.raises(ValueError, match="too deep"):
+        dump_json(deep)

@@ -6,10 +6,10 @@ import logging
 import os
 from pathlib import Path
 
-import orjson
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
 
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
@@ -25,16 +25,10 @@ def _load_default_ide_patterns() -> list[str]:
             Path(__file__).parent.parent / "default_schema_stores.json"
         )
         if default_stores_path.exists():
-            raw_data = orjson.loads(default_stores_path.read_bytes())
+            raw_data = load_json(default_stores_path.read_bytes())
             stores = json_to_object(DefaultSchemaStores, raw_data)
             return stores.ide_patterns
-    except (
-        OSError,
-        orjson.JSONDecodeError,
-        JsonKeyError,
-        JsonTypeError,
-        JsonValueError,
-    ) as e:
+    except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
         logger.debug("Failed to load default IDE patterns: %s", e)
     return []
 
@@ -82,8 +76,8 @@ def _get_ide_schema_locations() -> list[Path]:
     )
     if config_path.exists():
         try:
-            config = orjson.loads(config_path.read_bytes())
-        except orjson.JSONDecodeError:
+            config = load_json(config_path.read_bytes())
+        except ValueError:
             config = {}
         for key in ("custom_cache_dirs", "discovered_dirs"):
             locations.extend(

@@ -7,10 +7,10 @@ import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import orjson
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.loading import _match_glob_pattern
 from mcp_json_yaml_toml.schemas.models import (
     ExtensionSchemaMapping,
@@ -78,8 +78,8 @@ def _parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping
         return mappings
 
     try:
-        data = orjson.loads(package_json.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        data = load_json(package_json.read_bytes())
+    except (OSError, ValueError):
         return mappings
 
     if not isinstance(data, dict):
@@ -229,15 +229,9 @@ class IDESchemaProvider:
             return None
 
         try:
-            raw_data = orjson.loads(index_path.read_bytes())
+            raw_data = load_json(index_path.read_bytes())
             index = json_to_object(IDESchemaIndex, raw_data)
-        except (
-            OSError,
-            orjson.JSONDecodeError,
-            JsonKeyError,
-            JsonTypeError,
-            JsonValueError,
-        ):
+        except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError):
             return None
 
         # Rebuild when an extension was added, removed, or updated
@@ -252,6 +246,4 @@ class IDESchemaProvider:
         # Without a writable cache, the index is rebuilt in the next process
         with contextlib.suppress(OSError):
             index_path.parent.mkdir(parents=True, exist_ok=True)
-            index_path.write_bytes(
-                orjson.dumps(object_to_json(index), option=orjson.OPT_INDENT_2)
-            )
+            index_path.write_bytes(dump_json(object_to_json(index), indent=2).encode())

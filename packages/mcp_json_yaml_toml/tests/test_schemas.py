@@ -12,6 +12,7 @@ import pytest
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import _build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import _extract_schema_url_from_content
+from mcp_json_yaml_toml.schemas.models import SchemaConfig
 from mcp_json_yaml_toml.schemas.scanning import (
     _expand_ide_patterns,
     _get_ide_schema_locations,
@@ -535,3 +536,13 @@ class TestExtractSchemaUrlFromContent:
 
         assert url is None
         assert time.perf_counter() - started < 5
+
+
+def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
+    tmp_path: Path,
+) -> None:
+    """The server creates a manager on import, so a damaged file must not stop it."""
+    config = tmp_path / "schema_config.json"
+    config.write_bytes(b'{"custom_cache_dirs": ["\xff"]}')
+
+    assert SchemaManager(cache_dir=tmp_path).config == SchemaConfig()

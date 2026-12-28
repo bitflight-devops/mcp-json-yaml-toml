@@ -12,10 +12,9 @@ import re
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-import orjson
-
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import run_yq
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.yaml_utils import (
     AnchorUse,
     dump_yaml,
@@ -285,7 +284,7 @@ class AnchorPlanner:
 
 def yq_path(path: tuple[str | int, ...]) -> str:
     """Write a path as yq reads it, for example ``.["a"][0]``."""
-    return "." + "".join(f"[{orjson.dumps(part).decode()}]" for part in path)
+    return "." + "".join(f"[{dump_json(part)}]" for part in path)
 
 
 def share_duplicates(

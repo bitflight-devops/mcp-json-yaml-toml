@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
 
-import orjson
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -20,6 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     validate_document_index_for_file,
     wrap_mutation_expression_for_document,
 )
+from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
     _validate_against_schema_documents,
@@ -149,7 +149,7 @@ def _handle_data_set(
             path, key_path, parsed_value, schema_info, schema_path
         )
 
-    yq_value = orjson.dumps(parsed_value).decode()
+    yq_value = expand_small_floats(dump_json(parsed_value))
     expression = (
         f".{key_path} = {yq_value}"
         if not key_path.startswith(".")

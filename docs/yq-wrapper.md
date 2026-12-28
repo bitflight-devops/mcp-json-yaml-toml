@@ -288,8 +288,8 @@ result = execute_yq(
 
 # Note: For multiple results, yq returns newline-separated JSON objects
 for line in result.stdout.strip().split('\n'):
-    import orjson
-    service = orjson.loads(line)
+    import json
+    service = json.loads(line)
     print(f"{service['name']}: {service['replicas']} replicas")
 ```
 

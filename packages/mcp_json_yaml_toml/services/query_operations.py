@@ -7,9 +7,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import orjson
-
 from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
     PAGE_SIZE_CHARS,
@@ -30,7 +29,7 @@ def _build_query_response(
     result_str = (
         result.stdout
         if output_format != FormatType.JSON
-        else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
+        else dump_json(result.data, indent=2)
     )
 
     if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:

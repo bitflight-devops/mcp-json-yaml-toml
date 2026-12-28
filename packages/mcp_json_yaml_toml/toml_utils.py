@@ -11,9 +11,10 @@ import re
 from collections.abc import Mapping, MutableMapping, MutableSequence
 from typing import TYPE_CHECKING, Any
 
-import orjson
 import tomlkit
 from tomlkit.items import AoT
+
+from mcp_json_yaml_toml.json_utils import load_json
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,7 +55,7 @@ def parse_key_path(key_path: str) -> list[str | int]:
             case "index":
                 parts.append(int(text))
             case "double" | "bracket_double":
-                parts.append(str(orjson.loads(f'"{text}"')))
+                parts.append(str(load_json(f'"{text}"')))
             case _:
                 parts.append(text)
         position = match.end()

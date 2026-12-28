@@ -10,7 +10,6 @@ from collections import UserList
 from pathlib import Path
 from typing import Any, Literal
 
-import orjson
 import tomlkit
 from fastmcp.exceptions import ToolError
 
@@ -19,6 +18,7 @@ from mcp_json_yaml_toml.backends.base import (
     TOMLOutputError,
     YQExecutionError,
 )
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -55,7 +55,7 @@ def _parse_content(content: str, fmt: FormatType) -> Any | None:
     """
     match fmt:
         case FormatType.JSON:
-            return orjson.loads(content)
+            return load_json(content)
         case FormatType.YAML:
             documents = load_yaml_documents(content)
             if len(documents) > 1:
@@ -107,8 +107,8 @@ def _parse_typed_json(
         ToolError: If parsing fails or type doesn't match
     """
     try:
-        parsed = orjson.loads(value)
-    except orjson.JSONDecodeError as e:
+        parsed = load_json(value)
+    except ValueError as e:
         raise ToolError(f"Invalid {type_name} value: {e}") from e
     if not isinstance(parsed, expected_type):
         raise ToolError(
@@ -140,8 +140,8 @@ def _parse_set_value(
             return _parse_typed_json(value, bool, "boolean")
         case _:
             try:
-                return orjson.loads(value)
-            except orjson.JSONDecodeError as e:
+                return load_json(value)
+            except ValueError as e:
                 raise ToolError(f"Invalid JSON value: {e}") from e
 
 

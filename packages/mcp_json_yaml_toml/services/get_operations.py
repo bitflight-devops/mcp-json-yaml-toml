@@ -8,7 +8,6 @@ from __future__ import annotations
 import datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
-import orjson
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -20,6 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     validate_document_index_for_file,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
@@ -138,7 +138,7 @@ def _handle_data_get_structure(
         )
 
     summary = _summarize_structure(result.data, max_depth=1, full_keys_mode=True)
-    summary_str = orjson.dumps(summary, option=orjson.OPT_INDENT_2).decode()
+    summary_str = dump_json(summary, indent=2)
 
     if len(summary_str) > PAGE_SIZE_CHARS or cursor is not None:
         pagination = _paginate_result(summary_str, cursor)
@@ -203,7 +203,7 @@ def _handle_data_get_value(
     result_str = (
         result.stdout
         if output_fmt != FormatType.JSON
-        else orjson.dumps(result.data, option=orjson.OPT_INDENT_2).decode()
+        else dump_json(result.data, indent=2)
     )
 
     if len(result_str) > PAGE_SIZE_CHARS or cursor is not None:
