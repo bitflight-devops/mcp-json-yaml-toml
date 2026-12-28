@@ -594,7 +594,10 @@ def catalog_tools(tmp_path: Path, mocker: MockerFixture) -> None:
 def edit_host(directory: Path, name: str) -> dict[str, Any]:
     config = directory / name
     config.write_text("host: a\n", encoding="utf-8")
-    return data(str(config), "set", key_path="host", value="b", value_type="string")
+    response: Any = data(
+        str(config), "set", key_path="host", value="b", value_type="string"
+    )
+    return response
 
 
 @pytest.mark.integration

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import json
@@ -12,7 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 import httpx
@@ -52,8 +53,19 @@ _GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 _MAX_CACHE_STEM_CHARS = 50
 
-# A server that does not answer costs 10 seconds, so each lookup must not try again
+# The time to wait for a server to connect or send more, and for the whole download
+DOWNLOAD_SECONDS = 10.0
+
+# A server that does not answer costs DOWNLOAD_SECONDS, so each lookup must not try again
 CATALOG_RETRY_SECONDS = 60
+
+DOWNLOAD_ERRORS = (
+    httpx.HTTPError,
+    httpx.InvalidURL,
+    OSError,
+    RecursionError,  # JSON that is nested too deeply
+    ValueError,
+)
 
 
 def _schema_filename(url: str) -> str:
@@ -70,22 +82,46 @@ def local_path(uri: str) -> Path:
     """Get the path that a file URL or a plain path names."""
     text = uri.removeprefix("file://")
     path = Path(text)
-    if text == uri:
+    if text == uri or path_exists(path):
         return path
     try:
-        is_unescaped = path.exists()
-    except OSError:
-        is_unescaped = False
-    return path if is_unescaped else Path(url2pathname(text))
+        return Path(url2pathname(text))
+    except (OSError, ValueError):  # From Python 3.14, for file:////server/share
+        return Path(unquote(text))
+
+
+def path_exists(path: Path) -> bool:
+    """Check whether a path exists. One that cannot be checked does not."""
+    try:
+        return path.exists()
+    except OSError:  # Such as a name that is too long
+        return False
+
+
+def download_json(url: str) -> Schema:
+    """Download JSON data.
+
+    Raises:
+        DOWNLOAD_ERRORS: If the URL does not give JSON data in time.
+    """
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    body = bytearray()
+    with httpx.stream("GET", url, timeout=DOWNLOAD_SECONDS) as response:
+        response.raise_for_status()
+        for chunk in response.iter_bytes():
+            body += chunk
+            # The timeout of httpx starts again with each piece of the body
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{url} took longer than {DOWNLOAD_SECONDS} seconds")
+    data: Schema = json.loads(body)
+    return data
 
 
 def download_catalog(url: str) -> Schema | None:
     """Download a schema catalog, or return None if the URL does not give one."""
     try:
-        response = httpx.get(url, timeout=10.0)
-        response.raise_for_status()
-        catalog: Schema = response.json()
-    except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        catalog = download_json(url)
+    except DOWNLOAD_ERRORS:
         return None
     return None if parse_catalog(catalog) is None else catalog
 
@@ -151,16 +187,26 @@ class SchemaManager:
         raw_catalog = self._get_raw_catalog(uri)
         return None if raw_catalog is None else parse_catalog(raw_catalog)
 
+    def load_custom_catalogs(self) -> list[SchemaCatalog]:
+        """Load the custom catalogs at the same time, without the unavailable ones."""
+        uris = dict.fromkeys(self.config.custom_catalogs.values())
+        if not uris:
+            return []
+        with ThreadPoolExecutor(max_workers=len(uris)) as executor:
+            catalogs = executor.map(self.load_catalog, uris)
+            return [catalog for catalog in catalogs if catalog]
+
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
 
         Yields:
             Each schema of the custom catalogs, then each schema of Schema Store.
         """
-        for uri in (*self.config.custom_catalogs.values(), SCHEMA_STORE_CATALOG_URL):
-            catalog = self.load_catalog(uri)
-            if catalog:
-                yield from catalog.schemas
+        for catalog in self.load_custom_catalogs():
+            yield from catalog.schemas
+        schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)
+        if schema_store:
+            yield from schema_store.schemas
 
     def get_ide_provider(self) -> IDESchemaProvider:
         """Get the IDE schema provider instance."""
@@ -169,6 +215,8 @@ class SchemaManager:
     def _try_load_local_schema(self, schema_path: Path) -> Schema | None:
         """Attempt to load a local JSON schema file."""
         try:
+            if not schema_path.is_file():  # Reading a pipe could wait forever
+                return None
             bytes_data = schema_path.read_bytes()
             if not bytes_data:
                 return None
@@ -190,7 +238,8 @@ class SchemaManager:
             file_path: Path to the file to find a schema for.
 
         Returns:
-            Path to the cached schema file if found, None otherwise.
+            Path to the schema file. None if no schema is found, or if a catalog names
+            one that is unavailable. A missing file that the user named is returned.
         """
         info = self.get_schema_info_for_file(file_path)
         if not info:
@@ -198,7 +247,9 @@ class SchemaManager:
 
         url = info.url
         if url.startswith("file://"):
-            return local_path(url)
+            path = local_path(url)
+            is_unavailable = info.source == "catalog" and not path_exists(path)
+            return None if is_unavailable else path
 
         return self._fetch_schema_to_cache(url)
 
@@ -306,11 +357,7 @@ class SchemaManager:
         if not uri.startswith(("http://", "https://")):
             return self._try_load_local_schema(local_path(uri))
 
-        catalog_path = (
-            self.catalog_path
-            if uri == SCHEMA_STORE_CATALOG_URL
-            else self._get_cache_path_for_url(uri)
-        )
+        catalog_path = self.catalog_cache_path(uri)
         if self._is_cache_valid(catalog_path):
             try:
                 cached: Schema = orjson.loads(catalog_path.read_bytes())
@@ -332,6 +379,12 @@ class SchemaManager:
         except (OSError, orjson.JSONDecodeError):
             return None
         return stale
+
+    def catalog_cache_path(self, url: str) -> Path:
+        """Get the cache path for a catalog URL."""
+        if url == SCHEMA_STORE_CATALOG_URL:
+            return self.catalog_path
+        return self._get_cache_path_for_url(url)
 
     def _get_cache_path_for_url(self, url: str) -> Path:
         """Get the cache path for a schema URL."""
@@ -400,11 +453,9 @@ class SchemaManager:
 
         schema: Schema | None = None
         try:
-            response = httpx.get(url, timeout=10.0)
-            response.raise_for_status()
-            schema = response.json()
+            schema = download_json(url)
             self._write_cache(cache_path, schema)
-        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):
+        except DOWNLOAD_ERRORS:
             if cache_path.exists():
                 try:
                     stale: Schema = orjson.loads(cache_path.read_bytes())
@@ -575,7 +626,7 @@ class SchemaManager:
             self._save_config()
 
     def add_custom_catalog(self, name: str, uri: str) -> None:
-        """Add a custom schema catalog.
+        """Add a custom schema catalog, and forget any copy that was downloaded before.
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
@@ -584,8 +635,10 @@ class SchemaManager:
         if "://" not in uri:
             uri = str(Path(uri).expanduser().resolve())
         self.config.custom_catalogs[name] = uri
-        self.failed_catalog_requests.pop(uri, None)
         self._save_config()
+        self.failed_catalog_requests.pop(uri, None)
+        with contextlib.suppress(OSError):
+            self.catalog_cache_path(uri).unlink(missing_ok=True)
 
     def get_config(self) -> SchemaConfig:
         """Get current schema configuration.
