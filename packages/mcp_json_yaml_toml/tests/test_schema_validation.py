@@ -733,3 +733,42 @@ def test_custom_catalog_when_path_is_a_pipe_then_does_not_wait_for_it(
     assert "could not be loaded" in response["message"]
     assert time.monotonic() - started < 2
     closer.join()
+
+
+@pytest.mark.integration
+def test_edit_when_file_is_deeper_than_a_value_may_be_then_applies_its_schema(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "app.schema.json"
+    schema.write_text('{"properties": {"port": {"type": "integer"}}}', "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(
+        f'{{"$schema": "{schema.as_uri()}", "port": 1, "v": {"[" * 400 + "]" * 400}}}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ToolError, match=r"\$\.port"):
+        data(str(config), "set", key_path="port", value='"text"')
+
+    data(str(config), "set", key_path="port", value="2")
+    assert '"port": 2' in config.read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cache_is_writable", [True, False])
+def test_edit_when_downloaded_schema_is_not_json_then_says_it_was_not_validated(
+    tmp_path: Path, mocker: MockerFixture, *, cache_is_writable: bool
+) -> None:
+    answer_http(mocker, lambda _url: httpx.Response(200, content=b'{"maximum": NaN}'))
+    cache = tmp_path / "cache"
+    if not cache_is_writable:
+        cache.touch()
+    mocker.patch(
+        "mcp_json_yaml_toml.tools.data.schema_manager", SchemaManager(cache_dir=cache)
+    )
+    config = tmp_path / "app.json"
+    config.write_text('{"$schema": "https://a.example/s.json", "a": 1}', "utf-8")
+
+    result = data(str(config), "set", key_path="a", value="4")
+
+    assert "Not validated" in result["message"]

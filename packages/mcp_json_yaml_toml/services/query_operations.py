@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import orjson
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -15,6 +14,7 @@ from mcp_json_yaml_toml.formats.base import (
     should_fallback_toml_to_json,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
     PAGE_SIZE_CHARS,
@@ -49,11 +49,7 @@ def build_data_response(
     Raises:
         ToolError: If the cursor is invalid.
     """
-    text = (
-        orjson.dumps(result, option=orjson.OPT_INDENT_2).decode()
-        if output_format == FormatType.JSON
-        else result
-    )
+    text = dump_json(result, indent=2) if output_format == FormatType.JSON else result
     if len(text) <= PAGE_SIZE_CHARS and cursor is None:
         return DataResponse(
             success=True, result=result, format=output_format, file=str(path)

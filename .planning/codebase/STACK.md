@@ -111,10 +111,6 @@
 
 **Data Handling:**
 
-- orjson >=3.11.6 - Fast JSON serialization/deserialization
-  - Why: High-performance JSON operations, required by strong_typing deserialization
-  - Used in: Schema caching, data parsing, response formatting
-
 - json-strong-typing >=0.4.3 - Type-safe JSON deserialization
   - Why: Validates and deserializes complex JSON structures (schema catalog, IDE index)
   - Used in: `packages/mcp_json_yaml_toml/schemas.py` for catalog/config parsing
