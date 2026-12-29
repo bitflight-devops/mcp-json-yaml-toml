@@ -167,15 +167,77 @@ class TestIntConstraint:
 class TestKeyPathConstraint:
     """Tests for KEY_PATH constraint."""
 
-    @pytest.mark.parametrize("key", ["name", "users.name", "users.0.name", ".name"])
-    def test_key_path_when_valid_then_accepts(self, key: str) -> None:
-        result = KeyPathConstraint.validate(key)
-        assert result.valid is True
+    @pytest.mark.parametrize(
+        "key_path",
+        [
+            "name",
+            ".name",
+            "users.0.name",
+            "users[0].name",
+            ".users.[-1]",
+            ".[0]",
+            "my-key.$ref",
+            "'my key'",
+            'files["a*.txt"]."b\\u00e9\\"c"',
+            'packages[""].version',
+            '"\\ud83d\\ude00"',
+        ],
+    )
+    def test_key_path_when_valid_then_accepts(self, key_path: str) -> None:
+        assert KeyPathConstraint.validate(key_path).to_dict() == {"valid": True}
 
-    def test_key_path_when_empty_then_partial(self) -> None:
-        result = KeyPathConstraint.validate("")
+    @pytest.mark.parametrize(
+        "key_path",
+        [
+            "",
+            ".",
+            "users.",
+            "users[",
+            "users[-",
+            "users[0",
+            'files["a.txt',
+            "'a",
+            '"\\u00',
+        ],
+    )
+    def test_key_path_when_unfinished_then_partial(self, key_path: str) -> None:
+        result = KeyPathConstraint.validate(key_path)
         assert result.valid is False
         assert result.is_partial is True
+
+    @pytest.mark.parametrize(
+        "key_path",
+        [
+            "a..b",
+            "a b",
+            "a | b",
+            ".a[]",
+            "a[*]",
+            "a*",
+            "a[b]",
+            "a[0]b",
+            "a[1:2]",
+            '"a"b',
+            '"\\x"',
+            '"a\nb"',
+            "length(a)",
+            '"\\ud800"',
+        ],
+    )
+    def test_key_path_when_invalid_then_refuses(self, key_path: str) -> None:
+        result = KeyPathConstraint.validate(key_path)
+        assert result.valid is False
+        assert result.is_partial is False
+
+    def test_key_path_when_suggesting_then_suggestions_and_examples_are_valid(
+        self,
+    ) -> None:
+        suggestions = KeyPathConstraint.validate("a | b").suggestions
+        examples = KeyPathConstraint.get_definition()["examples"]
+
+        assert isinstance(examples, list)
+        for key_path in [*suggestions, *examples]:
+            assert KeyPathConstraint.validate(key_path).valid is True
 
 
 class TestJSONValueConstraint:

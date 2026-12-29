@@ -252,16 +252,10 @@ def check_input_file(
     )
 
 
-def key_path_expression(key_path: str) -> str:
-    """Get the yq expression for a key path, whose leading dot is optional."""
-    return key_path if key_path.startswith(".") else f".{key_path}"
-
-
 __all__ = [
     "MultiDocumentYaml",
     "check_input_file",
     "detect_file_format",
-    "key_path_expression",
     "parse_content_for_validation",
     "parse_set_value",
     "parse_typed_json",

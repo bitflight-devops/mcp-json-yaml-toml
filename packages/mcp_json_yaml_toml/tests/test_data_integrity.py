@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import tomllib
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+import tomlkit
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import load_documents
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import (
     data,
@@ -21,6 +24,7 @@ from mcp_json_yaml_toml.server import (
 )
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
 LONGER_THAN_ONE_ARGUMENT = "v" * 200_000
@@ -163,57 +167,535 @@ def test_data_set_when_yaml_rewrite_would_change_style_then_leaves_rest_alone(
     assert source.read_text(encoding="utf-8") == f"{content}extra: 1\n"
 
 
+KEY_PATH_FORMATS = ["json", "yaml", "toml"]
+WRITERS = {"json": json.dumps, "yaml": json.dumps, "toml": tomlkit.dumps}
+
+
+def write_document(folder: Path, suffix: str, document: dict[str, object]) -> Path:
+    """Create a file with the same data in any format."""
+    source = folder / f"source.{suffix}"
+    source.write_text(WRITERS[suffix](document), encoding="utf-8")
+    return source
+
+
+def fails_if(is_error: bool) -> AbstractContextManager[object]:
+    """Expect a tool error, or none."""
+    return pytest.raises(ToolError) if is_error else nullcontext()
+
+
+def read_document(source: Path) -> object:
+    """Read the only document of a file."""
+    (document,) = load_documents(source, FormatType(source.suffix.removeprefix(".")))
+    return document
+
+
 @pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
 @pytest.mark.parametrize(
     ("key_path", "expected"),
     [
-        ("servers[0].port", {"servers": [{"port": 9}], "a.b": {"c": 1}, "n": [1, 2]}),
-        ('"a.b".c', {"servers": [{"port": 1}], "a.b": {"c": 9}, "n": [1, 2]}),
-        ('["a.b"].c', {"servers": [{"port": 1}], "a.b": {"c": 9}, "n": [1, 2]}),
-        (".n[-1]", {"servers": [{"port": 1}], "a.b": {"c": 1}, "n": [1, 9]}),
-        ("n[2]", {"servers": [{"port": 1}], "a.b": {"c": 1}, "n": [1, 2, 9]}),
+        ("port", {"port": 9, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        (".port", {"port": 9, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("'port'", {"port": 9, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("n[1]", {"port": 1, "n": [1, 9], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("n[-1]", {"port": 1, "n": [1, 9], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("n[2]", {"port": 1, "n": [1, 2, 9], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("n.2", {"port": 1, "n": [1, 2, 9], "a.b": {"0": 1}, "s": [{"x": 1}]}),
+        ("s[0].x", {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 9}]}),
+        ("s.0.x", {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 9}]}),
+        (".s.[0].x", {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 9}]}),
+        ("s[-1].x", {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 9}]}),
+        ("s.00.x", {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 9}]}),
+        ('"a.b".0', {"port": 1, "n": [1, 2], "a.b": {"0": 9}, "s": [{"x": 1}]}),
+        ('["a.b"].0', {"port": 1, "n": [1, 2], "a.b": {"0": 9}, "s": [{"x": 1}]}),
+        ("['a.b']['0']", {"port": 1, "n": [1, 2], "a.b": {"0": 9}, "s": [{"x": 1}]}),
+        (
+            "new.x.y",
+            {
+                "port": 1,
+                "n": [1, 2],
+                "a.b": {"0": 1},
+                "s": [{"x": 1}],
+                "new": {"x": {"y": 9}},
+            },
+        ),
+        (
+            "new.0[0].x",
+            {
+                "port": 1,
+                "n": [1, 2],
+                "a.b": {"0": 1},
+                "s": [{"x": 1}],
+                "new": {"0": [{"x": 9}]},
+            },
+        ),
+        (
+            "s[1].x",
+            {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 1}, {"x": 9}]},
+        ),
     ],
 )
-def test_data_set_when_toml_path_uses_yq_syntax_then_edits_that_value(
-    tmp_path: Path, key_path: str, expected: dict[str, object]
+def test_data_set_when_path_is_valid_then_every_format_edits_the_same_value(
+    tmp_path: Path, suffix: str, key_path: str, expected: dict[str, object]
 ) -> None:
-    """TOML accepts the key paths that JSON and YAML do."""
-    source = tmp_path / "source.toml"
-    source.write_text(
-        'n = [1, 2]\n[[servers]]\nport = 1\n["a.b"]\nc = 1\n', encoding="utf-8"
+    """One key path means the same in JSON, YAML, and TOML."""
+    source = write_document(
+        tmp_path, suffix, {"port": 1, "n": [1, 2], "a.b": {"0": 1}, "s": [{"x": 1}]}
     )
 
     data(str(source), "set", key_path=key_path, value="9")
 
-    assert tomllib.loads(source.read_text(encoding="utf-8")) == expected
+    assert read_document(source) == expected
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("operation", ["set", "delete"])
-@pytest.mark.parametrize("key_path", ["n[7]", "n[0", "n..x", "", "n.x"])
-def test_data_edit_when_toml_path_is_invalid_then_file_is_unchanged(
-    tmp_path: Path, operation: Literal["set", "delete"], key_path: str
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("port", {"n": [1, 2, 3], "a.b": {"0": 1, "x": 1}}),
+        ("n[1]", {"port": 1, "n": [1, 3], "a.b": {"0": 1, "x": 1}}),
+        ("n.1", {"port": 1, "n": [1, 3], "a.b": {"0": 1, "x": 1}}),
+        ("n[-1]", {"port": 1, "n": [1, 2], "a.b": {"0": 1, "x": 1}}),
+        ("'a.b'.0", {"port": 1, "n": [1, 2, 3], "a.b": {"x": 1}}),
+        ('["a.b"]', {"port": 1, "n": [1, 2, 3]}),
+    ],
+)
+def test_data_delete_when_path_exists_then_every_format_deletes_the_same_value(
+    tmp_path: Path, suffix: str, key_path: str, expected: dict[str, object]
 ) -> None:
-    """A path that does not resolve is an error, not a new key."""
-    content = "n = [1, 2]\n"
-    source = tmp_path / "source.toml"
-    source.write_text(content, encoding="utf-8")
+    """A delete removes one key or one list item, and nothing else."""
+    source = write_document(
+        tmp_path, suffix, {"port": 1, "n": [1, 2, 3], "a.b": {"0": 1, "x": 1}}
+    )
+
+    data(str(source), "delete", key_path=key_path)
+
+    assert read_document(source) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    ("operations", "key_path"),
+    [
+        pytest.param(["set", "delete"], "", id="empty"),
+        pytest.param(["set", "delete"], ".", id="whole-file"),
+        pytest.param(["set", "delete"], ".a | .b", id="pipe"),
+        pytest.param(["set", "delete"], ".n[]", id="every-item"),
+        pytest.param(["set", "delete"], "a.b, n", id="two-paths"),
+        pytest.param(["set", "delete"], "*", id="bare-wildcard"),
+        pytest.param(["set", "delete"], "n[0", id="open-bracket"),
+        pytest.param(["set", "delete"], "a..b", id="two-dots"),
+        pytest.param(["set", "delete"], "a.", id="dot-at-the-end"),
+        pytest.param(["set", "delete"], "n.x", id="key-on-a-list"),
+        pytest.param(["set", "delete"], "n.-1", id="signed-key-on-a-list"),
+        pytest.param(["set", "delete"], "a[0]", id="index-on-a-mapping"),
+        pytest.param(["set", "delete"], "a.b.c", id="key-on-a-value"),
+        pytest.param(["set", "delete"], "a.b.c.d", id="path-through-a-value"),
+        pytest.param(["set", "delete"], "n[0][0]", id="index-on-a-value"),
+        pytest.param(["set", "delete"], "n[7]", id="past-the-end"),
+        pytest.param(["set", "delete"], "n[3]", id="one-item-gap"),
+        pytest.param(["set", "delete"], "n.3", id="one-item-gap-as-key"),
+        pytest.param(["set", "delete"], "n[-3]", id="before-the-start"),
+        pytest.param(["set", "delete"], "new[1]", id="gap-in-a-new-list"),
+        pytest.param(["set", "delete"], "new.x[-1]", id="end-of-a-new-list"),
+        pytest.param(["delete"], "n[2]", id="delete-next-item"),
+        pytest.param(["delete"], "missing", id="delete-missing"),
+        pytest.param(["delete"], "missing.key", id="delete-in-missing"),
+        pytest.param(["delete"], "a.missing", id="delete-missing-in-mapping"),
+    ],
+)
+def test_data_edit_when_path_leads_nowhere_then_fails_and_keeps_the_file(
+    tmp_path: Path,
+    suffix: str,
+    operations: list[Literal["set", "delete"]],
+    key_path: str,
+) -> None:
+    """No edit reports success unless it changed the value at the path."""
+    source = write_document(tmp_path, suffix, {"a": {"b": 1}, "n": [1, 2]})
+    content = source.read_bytes()
+
+    for operation in operations:
+        with pytest.raises(ToolError):
+            data(str(source), operation, key_path=key_path, value="9")
+
+    assert source.read_bytes() == content
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize("operation", ["get", "set", "delete"])
+def test_data_when_path_is_a_yq_expression_then_error_names_data_query(
+    tmp_path: Path, suffix: str, operation: Literal["get", "set", "delete"]
+) -> None:
+    """The error tells an agent which tool takes the expression."""
+    source = write_document(tmp_path, suffix, {"a": {"b": 1}})
+
+    with pytest.raises(ToolError, match="data_query"):
+        data(str(source), operation, key_path=".a | .b", value="9")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("", {"a": {"b*": 2, "b": 1}, "n": [3, 4]}),
+        (".", {"a": {"b*": 2, "b": 1}, "n": [3, 4]}),
+        ("a.b", 1),
+        ('.a["b"]', 1),
+        ('a["b*"]', 2),
+        ("n[1]", 4),
+        ("n.0", 3),
+        ("missing", None),
+        ("missing.key", None),
+        ("n[7]", None),
+        ('a["c*"]', None),
+    ],
+)
+def test_data_get_when_path_is_valid_then_every_format_returns_the_same_value(
+    tmp_path: Path, suffix: str, key_path: str, expected: object
+) -> None:
+    """Reads follow the rules of edits, but a missing key is not an error."""
+    # In TOML, yq would store the value of "b*" in "b" if "b" came first
+    source = write_document(tmp_path, suffix, {"a": {"b*": 2, "b": 1}, "n": [3, 4]})
+
+    response = data(str(source), "get", key_path=key_path, output_format="json")
+
+    assert response["result"] == expected
+
+
+@pytest.mark.integration
+def test_data_get_keys_when_path_is_a_yq_expression_then_fails(tmp_path: Path) -> None:
+    """The structure summary takes the same key paths as other reads."""
+    source = write_document(tmp_path, "json", {"a": {"b": 1}})
+
+    response = data(str(source), "get", key_path="a", return_type="keys")
+
+    assert response["result"] == {"b": "int"}
+    with pytest.raises(ToolError, match="data_query"):
+        data(str(source), "get", key_path="a | keys", return_type="keys")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    ("operation", "key_path", "expected"),
+    [
+        ("set", 'x["a*"].q', {"x": {"a1": 1, "a*": {"q": 9}, "a?": 3}, "y": {"b1": 4}}),
+        ("set", 'x["a?"]', {"x": {"a1": 1, "a*": {"q": 2}, "a?": 9}, "y": {"b1": 4}}),
+        ("set", "x['a*']", {"x": {"a1": 1, "a*": 9, "a?": 3}, "y": {"b1": 4}}),
+        (
+            "set",
+            'y["b*"]',
+            {"x": {"a1": 1, "a*": {"q": 2}, "a?": 3}, "y": {"b1": 4, "b*": 9}},
+        ),
+        (
+            "set",
+            'y["b?"]["*"][0]',
+            {"x": {"a1": 1, "a*": {"q": 2}, "a?": 3}, "y": {"b1": 4, "b?": {"*": [9]}}},
+        ),
+        ("delete", 'x["a*"]', {"x": {"a1": 1, "a?": 3}, "y": {"b1": 4}}),
+        ("delete", 'x["a*"].q', {"x": {"a1": 1, "a*": {}, "a?": 3}, "y": {"b1": 4}}),
+    ],
+)
+def test_data_edit_when_key_has_a_wildcard_then_other_keys_stay(
+    tmp_path: Path,
+    suffix: str,
+    operation: Literal["set", "delete"],
+    key_path: str,
+    expected: dict[str, object],
+) -> None:
+    """yq reads "*" and "?" in a key as wildcards, but a key path is literal."""
+    source = write_document(
+        tmp_path, suffix, {"x": {"a1": 1, "a*": {"q": 2}, "a?": 3}, "y": {"b1": 4}}
+    )
+
+    data(str(source), operation, key_path=key_path, value="9")
+
+    assert read_document(source) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+def test_data_delete_when_only_a_wildcard_matches_then_fails(
+    tmp_path: Path, suffix: str
+) -> None:
+    """A missing key is missing, even if yq finds others in its place."""
+    source = write_document(tmp_path, suffix, {"a1": 1})
 
     with pytest.raises(ToolError):
-        data(str(source), operation, key_path=key_path, value="9")
+        data(str(source), "delete", key_path='"a*"')
 
-    assert source.read_text(encoding="utf-8") == content
+    assert read_document(source) == {"a1": 1}
 
 
 @pytest.mark.integration
-def test_data_delete_when_toml_array_index_then_removes_element(tmp_path: Path) -> None:
-    """Array elements can be deleted by index."""
-    source = tmp_path / "source.toml"
-    source.write_text("n = [1, 2, 3]\n", encoding="utf-8")
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "a b.c",
+        'say "hi"',
+        "it's",
+        "a\\b",
+        "a\\\\b",
+        "a\\n",
+        "a\\(1 + 1)",
+        "a\\\\(1 + 1)",
+        "a\\\\\\(1 + 1)*",
+        "tab\t line\n return\r",
+        "\x00\x01\x0b\x1f\x7f",
+        "é*",
+        "${HOME}",
+        "[0]",
+        "a | b",
+    ],
+)
+def test_data_edit_when_key_has_special_characters_then_uses_exactly_that_key(
+    tmp_path: Path, suffix: str, name: str
+) -> None:
+    """A quoted key is never unescaped twice, and never evaluated."""
+    source = write_document(tmp_path, suffix, {"a": 1})
+    key_path = json.dumps(name)
 
-    data(str(source), "delete", key_path="n[1]")
+    data(str(source), "set", key_path=f"[{key_path}].x", value="9")
+    created = read_document(source)
+    response = data(str(source), "get", key_path=f"{key_path}.x", output_format="json")
+    data(str(source), "delete", key_path=key_path)
 
-    assert tomllib.loads(source.read_text(encoding="utf-8")) == {"n": [1, 3]}
+    assert created == {"a": 1, name: {"x": 9}}
+    assert response["result"] == 9
+    assert read_document(source) == {"a": 1}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"\\server\share",
+        r"^\\d+$",
+        r"\(1 + 1)",
+        r"\\(1 + 1)",
+        r"\\(strenv(PATH))",
+        "\x00\x1b[0m\x7f",
+        'tab\t "line"\n return\r end\\',
+        "5e-05",
+    ],
+)
+def test_data_set_when_text_has_special_characters_then_stores_exactly_that_text(
+    tmp_path: Path, suffix: str, text: str
+) -> None:
+    """Text in a value or in its keys is never unescaped twice, and never evaluated."""
+    source = write_document(tmp_path, suffix, {"a": 1})
+
+    data(str(source), "set", key_path="a", value=text, value_type="string")
+    data(str(source), "set", key_path="b", value=json.dumps({text: [text, 1.5]}))
+
+    assert read_document(source) == {"a": text, "b": {text: [text, 1.5]}}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("a.b", {"a": {"b": 9}}),
+        ("a.0", {"a": {"0": 9}}),
+        ("a[0].b", {"a": [{"b": 9}]}),
+        ("a[1]", None),
+    ],
+)
+def test_data_set_when_path_goes_through_null_then_creates_a_container(
+    tmp_path: Path, suffix: str, key_path: str, expected: dict[str, object] | None
+) -> None:
+    """Null becomes the mapping or the list that the next part needs."""
+    source = write_document(tmp_path, suffix, {"a": None})
+
+    with fails_if(expected is None):
+        data(str(source), "set", key_path=key_path, value="9")
+
+    assert read_document(source) == (expected or {"a": None})
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "content", "expected"),
+    [
+        ("a.json", "", '{\n  "a": {\n    "b": 9\n  }\n}\n'),
+        ("a.yaml", "", "a:\n  b: 9\n"),
+        ("a.yaml", "# only a comment\n", "# only a comment\na:\n  b: 9\n"),
+        ("a.toml", "", "[a]\nb = 9\n"),
+    ],
+)
+def test_data_set_when_file_is_empty_then_creates_the_path(
+    tmp_path: Path, name: str, content: str, expected: str
+) -> None:
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+
+    data(str(source), "set", key_path="a.b", value="9")
+
+    assert source.read_text(encoding="utf-8") == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("operation", "content", "key_path", "expected"),
+    [
+        pytest.param(
+            "set",
+            "k: &k {a1: 1} # c\nx: *k\n",
+            'x["a*"]',
+            "k: &k {a1: 1, a*: 9} # c\nx: *k\n",
+            id="new-wildcard-key-through-an-alias",
+        ),
+        pytest.param(
+            "set",
+            "k: &k {a: 1} # c\nx: *k\n",
+            "x.a",
+            "k: &k {a: 9} # c\nx: *k\n",
+            id="value-through-an-alias",
+        ),
+        pytest.param(
+            "set", "k: &k 1\nx: *k\n", "x.a", None, id="value-in-an-alias-to-a-value"
+        ),
+        pytest.param(
+            "delete", "k: &k {a: 1}\nx: *k\n", "k", None, id="anchor-that-is-in-use"
+        ),
+        pytest.param(
+            "delete", "- &k {a: 1}\n- *k\n", "[0]", None, id="item-that-is-in-use"
+        ),
+        pytest.param(
+            "set",
+            "o: {k: &k {a: 1}}\nx: *k\n",
+            "o",
+            None,
+            id="mapping-with-an-anchor-that-is-in-use",
+        ),
+        pytest.param(
+            "delete", "k: &k {a: 1}\nx: *k\n", "x", "k: &k {a: 1}\n", id="alias"
+        ),
+        pytest.param(
+            "set",
+            "k: &k {a: 1}\nx:\n  <<: *k\n  b: 2 # c\n",
+            'x["*"]',
+            "k: &k {a: 1}\nx:\n  <<: *k\n  b: 2 # c\n  '*': 9\n",
+            id="new-key-beside-a-merge-key",
+        ),
+        pytest.param(
+            "set",
+            "k: &k {a: 1}\nx:\n  <<: *k\n  a: 2\n",
+            "x.a",
+            "k: &k {a: 1}\nx:\n  <<: *k\n  a: 9\n",
+            id="key-that-replaces-a-merged-one",
+        ),
+        pytest.param(
+            "set", "k: &k {a: 1}\nx:\n  <<: *k\n", 'x["<<"]', None, id="set-merge-key"
+        ),
+        pytest.param(
+            "set", "k: &k {a: 1}\nx:\n  <<: *k\n", "x.<<.a", None, id="in-merge-key"
+        ),
+        pytest.param(
+            "delete",
+            "k: &k {a: 1}\nx:\n  <<: *k\n",
+            'x["<<"]',
+            None,
+            id="delete-merge-key",
+        ),
+        pytest.param("set", '"<<": {a: 1}\n', '"<<".a', None, id="quoted-merge-key"),
+        pytest.param(
+            "set",
+            "# top\na: # why\n  b: .inf # x\n1: {c: .nan}\n",
+            "a.c",
+            "# top\na: # why\n  b: .inf # x\n  c: 9\n1: {c: .nan}\n",
+            id="values-that-json-cannot-hold",
+        ),
+        pytest.param(
+            "set", "1: {c: 1}\n", "1.c", "1: {c: 9}\n", id="key-that-is-a-number"
+        ),
+        pytest.param(
+            "set",
+            "? [x]\n: 2\n",
+            '""',
+            '? [x]\n: 2\n"": 9\n',
+            id="empty-key-beside-a-list-as-key",
+        ),
+        pytest.param(
+            "delete", "? [x]\n: 2\n", '""', None, id="no-empty-key-but-a-list-as-key"
+        ),
+        pytest.param(
+            "set",
+            "- {a: .inf}\n- {a: 1}\n",
+            "[-1].a",
+            "- {a: .inf}\n- {a: 9}\n",
+            id="last-item-after-one-that-json-cannot-hold",
+        ),
+        pytest.param("set", "5\n", "a", None, id="file-is-one-value"),
+        pytest.param("set", "- 1\n", "[1]", "- 1\n- 9\n", id="file-is-a-list"),
+    ],
+)
+def test_data_edit_when_yaml_has_its_own_features_then_changes_only_the_path(
+    tmp_path: Path,
+    operation: Literal["set", "delete"],
+    content: str,
+    key_path: str,
+    expected: str | None,
+) -> None:
+    """Aliases, merge keys, comments, and unusual keys follow the same rules."""
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    with fails_if(expected is None):
+        data(str(source), operation, key_path=key_path, value="9")
+
+    assert source.read_text(encoding="utf-8") == (expected or content)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("operation", "key_path", "document_index", "expected"),
+    [
+        ("set", "c", None, "a: 1\nc: 9\n---\na: {b: 2}\nc: 9\n---\nn: [3]\nc: 9\n"),
+        ("set", "c", 2, "a: 1\n---\na: {b: 2}\n---\nn: [3]\nc: 9\n"),
+        ("set", '"a*"', 0, "a: 1\na*: 9\n---\na: {b: 2}\n---\nn: [3]\n"),
+        ("set", "a.b", 1, "a: 1\n---\na: {b: 9}\n---\nn: [3]\n"),
+        ("set", "a.b", None, None),
+        ("set", "a.b", 0, None),
+        ("set", "n[1]", None, None),
+        ("delete", "a", None, "{}\n---\n{}\n---\nn: [3]\n"),
+        ("delete", "a.b", None, "a: 1\n---\na: {}\n---\nn: [3]\n"),
+        ("delete", "n[-1]", 2, "a: 1\n---\na: {b: 2}\n---\nn: []\n"),
+        ("delete", "a.b", 0, None),
+        ("delete", "n", 1, None),
+        ("delete", "missing", None, None),
+    ],
+)
+def test_data_edit_when_yaml_has_many_documents_then_follows_each_document(
+    tmp_path: Path,
+    operation: Literal["set", "delete"],
+    key_path: str,
+    document_index: int | None,
+    expected: str | None,
+) -> None:
+    """A set must work in every document, and a delete in one of them at least."""
+    content = "a: 1\n---\na: {b: 2}\n---\nn: [3]\n"
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    with fails_if(expected is None):
+        data(
+            str(source),
+            operation,
+            key_path=key_path,
+            value="9",
+            document_index=document_index,
+        )
+
+    assert source.read_text(encoding="utf-8") == (expected or content)
 
 
 @pytest.mark.integration

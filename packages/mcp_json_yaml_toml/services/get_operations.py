@@ -15,9 +15,9 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
-    key_path_expression,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.key_paths import parse_key_path, read_expression
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
@@ -72,6 +72,18 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     )
 
 
+def key_path_query(key_path: str) -> str:
+    """Get the yq expression that reads a key path.
+
+    Raises:
+        ToolError: If the text is not a key path.
+    """
+    try:
+        return read_expression(parse_key_path(key_path))
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+
+
 def get_structure(
     path: Path, key_path: str | None, cursor: str | None, document_index: int | None
 ) -> DataResponse:
@@ -82,7 +94,7 @@ def get_structure(
     """
     input_format, document_index = check_input_file(path, document_index)
     expression = wrap_expression_for_document(
-        key_path_expression(key_path or "."), document_index
+        key_path_query(key_path or "."), document_index
     )
     try:
         result = execute_yq(
@@ -132,7 +144,7 @@ def get_data(
     else:
         response = query_file(
             path,
-            key_path_expression(key_path),
+            key_path_query(key_path),
             output_format=output_format,
             cursor=cursor,
             document_index=document_index,
