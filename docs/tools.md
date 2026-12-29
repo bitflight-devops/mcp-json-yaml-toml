@@ -254,6 +254,8 @@ If `$schema` is a path instead of a URL, the server uses the file of that name i
 
 If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
 
+These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
+
 To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
 
 #### `validate`
