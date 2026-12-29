@@ -126,6 +126,9 @@ def committed_content(path: Path, before: float) -> str | None:
         commit = run_git(
             path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
         ).strip()
+        # Without a commit, Git would read the file that is staged
+        if not commit:
+            return None
         return run_git(path.parent, "cat-file", "blob", f"{commit}:./{path.name}")
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
@@ -201,14 +204,12 @@ def schema_errors(
     if schema_path is None or schema is None:
         return None
     documents = content_errors(path, content, schema_path)
-    if any(documents) and (committed := committed_content(path, started)):
-        # Under another schema, the old content may have been right
-        same_schema = schema.source != "content" or (
-            schema_url_in(committed, path.name) == schema.url
-        )
-        if same_schema:
-            old = content_errors(path, committed, schema_path)
-            documents = new_errors(documents, old)
+    committed = committed_content(path, started) if any(documents) else None
+    # Under another schema, the old content may have been right
+    if committed and (
+        schema_url_in(committed, path.name) == schema_url_in(content, path.name)
+    ):
+        documents = new_errors(documents, content_errors(path, committed, schema_path))
     if not any(documents):
         return None
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from bisect import insort
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
@@ -64,7 +65,8 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
         "To have the file checked, save a working schema in the project, or in a "
         "folder that several projects share. Then call data_schema with "
         'action="associate", this file_path, and the file:// URL of the schema as '
-        "schema_url"
+        "schema_url. This server's MCP resource "
+        "skill://schema-checks/playbooks/unusable-schema.md has the steps for each cause"
     )
 
 
@@ -144,11 +146,10 @@ def validate_against_schema_documents(
 
 def retrieve_linked_schema(uri: str) -> Resource:
     """Get a schema that another schema links to, from the cache if it is there."""
-    # The cache is shared by all projects, and would find any file with the same name
-    if not uri.startswith(("http://", "https://")):
+    if not uri.lower().startswith(("http://", "https://")):
         raise NoSuchResource(ref=uri)
     try:
-        contents = schema_manager.fetch_schema(uri)
+        contents = schema_manager.fetch_schema(uri, linked=True)
     except UnusableSchemaError as e:
         raise NoSuchResource(ref=uri) from e
     return Resource.from_contents(contents, default_specification=DRAFT202012)
@@ -182,7 +183,7 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     """
     validator_class = validator_for(schema, default=Draft202012Validator)
     validator_class.check_schema(schema)
-    registry: Registry = Registry(retrieve=retrieve_linked_schema)
+    registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
     return validator_class(schema, registry=registry)
 
 

@@ -569,8 +569,14 @@ class SchemaManager:
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
-    def fetch_schema(self, url: str) -> Schema:
+    def fetch_schema(self, url: str, *, linked: bool = False) -> Schema:
         """Fetch a schema from a URL, using cache if available.
+
+        Args:
+            url: Address of the schema.
+            linked: Whether another schema links to it. Then the local copies of
+                editors and of the user are not used: they can belong to another
+                project, and nothing would tell the user.
 
         Returns:
             Parsed schema dict.
@@ -579,6 +585,9 @@ class SchemaManager:
             UnusableSchemaError: If the fetch fails and no cache exists.
         """
         cache_path = self.get_cache_path_for_url(url)
+        if linked:
+            # The other file can hold a local copy
+            cache_path = cache_path.with_name(f"linked-{cache_path.name}")
         if is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
@@ -587,7 +596,7 @@ class SchemaManager:
             else:
                 return cached
 
-        ide_schema = fetch_from_ide_cache(url)
+        ide_schema = None if linked else fetch_from_ide_cache(url)
         if ide_schema is not None:
             self.write_cache(cache_path, ide_schema)
             return ide_schema

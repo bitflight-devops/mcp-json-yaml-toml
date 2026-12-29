@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from mcp_json_yaml_toml import runtime
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import SchemaEntry
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
@@ -44,6 +45,10 @@ def config(tmp_path: Path, schema_url: str) -> Path:
 
 def save(path: Path, schema_url: str, **values: Any) -> None:
     path.write_text(json.dumps({"$schema": schema_url, **values}), encoding="utf-8")
+
+
+def now() -> str:
+    return f"@{int(time.time())} +0000"
 
 
 def git(folder: Path, *args: str, date: str = "2026-01-01T00:00:00Z") -> str:
@@ -177,14 +182,7 @@ def test_check_when_a_command_also_commits_the_change_then_reports_it(
     save(config, schema_url, mode="fast", ports=["a"])
     commit(tmp_path)
     save(config, schema_url, mode="turbo", ports=["a"])
-    git(
-        tmp_path,
-        "commit",
-        "-qam",
-        "y",
-        "--no-gpg-sign",
-        date=f"@{int(time.time())} +0000",
-    )
+    git(tmp_path, "commit", "-qam", "y", "--no-gpg-sign", date=now())
 
     result = check_changed_files(
         str(config.parent), command="sed -i s/a/b/ app.json; git commit -am y"
@@ -202,6 +200,31 @@ def test_check_when_the_file_names_another_schema_then_reports_all_errors(
     config.write_text(json.dumps(old), "utf-8")
     commit(config.parent)
     save(config, schema_url, mode="turbo")
+
+    result = check_changed_files(str(config.parent), file_path=str(config))
+
+    assert "turbo" in report(result)
+
+
+def test_check_when_the_first_commit_holds_the_change_then_reports_it(
+    config: Path,
+) -> None:
+    commit(config.parent)
+    git(
+        config.parent, "commit", "-q", "--amend", "-m", "y", "--no-gpg-sign", date=now()
+    )
+
+    result = check_changed_files(str(config.parent), command="git add app.json")
+
+    assert "turbo" in report(result)
+
+
+def test_check_when_the_file_stops_naming_its_schema_then_reports_all_errors(
+    config: Path, schema_url: str
+) -> None:
+    commit(config.parent)
+    config.write_text(json.dumps({"mode": "turbo"}), "utf-8")
+    runtime.schema_manager.add_file_association(config, schema_url)
 
     result = check_changed_files(str(config.parent), file_path=str(config))
 

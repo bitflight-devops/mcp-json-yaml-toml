@@ -235,6 +235,8 @@ If `$schema` is a path instead of a URL, the server uses the file of that name i
 
 If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
 
+These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
+
 To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
 
 #### `validate`
@@ -577,6 +579,11 @@ Configure server behavior:
 - Add schema directory with add_dir action
 - Check SchemaStore.org catalog availability
 
+**"The schema for this file could not be used"**
+
+- The file was not checked. The message gives the reason
+- Follow the steps for that reason in the [Unusable schema playbook](../packages/mcp_json_yaml_toml/skills/schema-checks/playbooks/unusable-schema.md)
+
 ### Debug Mode
 
 Enable debug output by setting environment variable:
@@ -783,3 +790,15 @@ The server also provides MCP resources for constraint discovery:
 
 Both resources return JSON. MCP clients can read them to understand available constraints before making tool calls.
 Clients that support argument completion get constraint name suggestions for `{name}`.
+
+## MCP Skills
+
+The server provides one skill, `schema-checks`. It teaches an agent to have the schema check each JSON, YAML and TOML file that it reads or changes. The entry point says which call checks the file in each case. It leads to playbooks, which an agent opens only when their case comes up.
+
+| Resource URI                                         | Content                                                  |
+| ---------------------------------------------------- | -------------------------------------------------------- |
+| `skill://schema-checks/SKILL.md`                     | The entry point                                          |
+| `skill://schema-checks/playbooks/unusable-schema.md` | Give a file a working schema when its own cannot be used |
+| `skill://schema-checks/_manifest`                    | The skill's files, with the size and hash of each one    |
+
+Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.
