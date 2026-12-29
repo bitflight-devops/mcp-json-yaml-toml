@@ -133,9 +133,9 @@ def expression_arguments(expression: str) -> Generator[list[str]]:
     reads an expression that starts with ``-`` as an option.
 
     A long expression, such as one that sets a large value, is passed in a
-    temporary file.
+    temporary file. So is one with a NUL character, which no argument can hold.
     """
-    if len(expression) <= MAX_ARGUMENT_CHARS:
+    if len(expression) <= MAX_ARGUMENT_CHARS and "\0" not in expression:
         yield ["--expression", expression]
         return
     with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:

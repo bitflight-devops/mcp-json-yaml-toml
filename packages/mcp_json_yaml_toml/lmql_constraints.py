@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, ClassVar
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.json_utils import load_json
-from mcp_json_yaml_toml.key_paths import KEY_PATH_HELP, KEY_PATH_PATTERN
+from mcp_json_yaml_toml.key_paths import KEY_PATH_HELP, KEY_PATH_PATTERN, parse_key_path
 from mcp_json_yaml_toml.regex_prefix import remaining_pattern
 
 if TYPE_CHECKING:
@@ -537,6 +537,17 @@ class KeyPathConstraint(RegexConstraint):
         "servers[0].name",
         'files["a.txt"]',
     ]
+
+    @classmethod
+    def validate(cls, value: str) -> ValidationResult:
+        """Check a key path, including that UTF-8 can store its quoted keys."""
+        result = super().validate(value)
+        if result.valid:
+            try:
+                parse_key_path(value)
+            except ValueError as e:
+                return ValidationResult(valid=False, error=f"Invalid key path. {e}")
+        return result
 
     @classmethod
     def empty_error(cls) -> str:

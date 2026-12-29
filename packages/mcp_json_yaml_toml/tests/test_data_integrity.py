@@ -447,7 +447,7 @@ def test_data_delete_when_only_a_wildcard_matches_then_fails(
         "a\\\\(1 + 1)",
         "a\\\\\\(1 + 1)*",
         "tab\t line\n return\r",
-        "\x01\x0b\x1f\x7f",
+        "\x00\x01\x0b\x1f\x7f",
         "é*",
         "${HOME}",
         "[0]",
@@ -579,6 +579,7 @@ def test_data_set_when_file_is_empty_then_creates_the_path(
             None,
             id="delete-merge-key",
         ),
+        pytest.param("set", '"<<": {a: 1}\n', '"<<".a', None, id="quoted-merge-key"),
         pytest.param(
             "set",
             "# top\na: # why\n  b: .inf # x\n1: {c: .nan}\n",
