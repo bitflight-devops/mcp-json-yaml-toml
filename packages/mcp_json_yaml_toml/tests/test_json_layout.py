@@ -90,6 +90,7 @@ def test_edit_when_json_has_comments_then_changes_only_that_text(
         ('{"a": 1}\n{"b": 1}\n', '{"a": 2}\n{"b": 1, "a": 2}\n'),
         ('{\n  "b": 1\n  , "c": 2\n}', '{\n  "b": 1\n  , "c": 2,\n  "a": 2\n}'),
         ('{\n  "b": 1 /* b\n  b */\n}', '{\n  "b": 1, /* b\n  b */\n  "a": 2\n}'),
+        ('// one\r{"a": 1}\r', None),
         ("{\n  // Nothing yet\n}\n", '{\n  // Nothing yet\n  "a": 2\n}\n'),
     ],
 )
@@ -101,7 +102,8 @@ def test_edit_when_json_has_any_layout_then_keeps_it(
 
     data(str(path), "set", key_path="a", value="2")
 
-    assert path.read_text("utf-8") == (after or before.replace('"a": 1', '"a": 2'))
+    text = path.read_bytes().decode()
+    assert text == (after or before.replace('"a": 1', '"a": 2'))
 
 
 @pytest.mark.integration
@@ -150,6 +152,13 @@ def test_query_when_json_is_broken_then_says_so(tmp_path: Path) -> None:
         ('{\n  "a": 1, // a\n\n  // b\n  "b": 1\n}', '{\n  // b\n  "b": 1\n}'),
         ('{\n  "a": 1\n}', "{}"),
         ('{"b": 1}\n{"a": 1, "c": 2}', '{"b": 1}\n{"c": 2}'),
+        (
+            '{\n  "b": 1\n  // a\n  , "a": 2\n  // c\n  , "c": 3\n}',
+            '{\n  "b": 1\n  // a\n  // c\n  , "c": 3\n}',
+        ),
+        ('{\n  "a": 1\n  // b\n  , "b": 2\n}', '{\n  // b\n  "b": 2\n}'),
+        ('{\n  "b": 1,\n  "a": 2\n  // end\n  ,\n}', '{\n  "b": 1,\n  // end\n  \n}'),
+        ('{\n  "b": 1, "a": 2,\n  "c": 3\n}', '{\n  "b": 1,\n  "c": 3\n}'),
     ],
 )
 def test_delete_when_json_has_any_layout_then_keeps_the_rest(
@@ -174,14 +183,29 @@ def test_set_when_parent_key_is_repeated_then_changes_the_last(tmp_path: Path) -
 
 
 @pytest.mark.integration
-def test_set_when_text_is_not_json_then_keeps_the_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("text", ['{"a": 1,,}', "{,}", '/* a\n{\n  "a": 1\n}\n'])
+def test_set_when_text_is_not_json_then_keeps_the_file(
+    tmp_path: Path, text: str
+) -> None:
     path = tmp_path / "a.json"
-    path.write_text('{"a": 1,,}', encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
 
     with pytest.raises(ToolError, match="Set operation failed"):
         data(str(path), "set", key_path="a", value="2")
 
-    assert path.read_text("utf-8") == '{"a": 1,,}'
+    assert path.read_text("utf-8") == text
+
+
+@pytest.mark.integration
+def test_set_when_a_comment_is_before_the_first_key_then_does_not_indent_by_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.json"
+    path.write_text('{\n  /* a */ "a": 1,\n  "b": {}\n}', encoding="utf-8")
+
+    data(str(path), "set", key_path="b.c", value="1")
+
+    assert '"b": {\n    "c": 1\n  }' in path.read_text("utf-8")
 
 
 LINE_COMMENTS = [" // k, ]", "\n// }", " /* a\n b */", " /* z */ // {"]

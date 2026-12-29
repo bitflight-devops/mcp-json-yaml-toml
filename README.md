@@ -50,7 +50,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. Edits to JSON files keep them, and change only the text that has to change.
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. `set` and `delete` keep them in JSON files, and change only the text that has to change.
 
 ---
 

@@ -18,12 +18,18 @@ __all__ = ["delete_json_value", "set_json_value", "without_comments"]
 
 # An unterminated string or comment is matched to the end, so it is scanned only once
 STRING = r'"(?:\\.|[^"\\])*+"?'
-BLOCK_COMMENT = r"/\*.*?(?:\*/|\Z)"
-COMMENT = re.compile(rf"({STRING})|//[^\n]*|{BLOCK_COMMENT}", re.DOTALL)
-TRAILING_COMMA = re.compile(rf"({STRING})|,(?=[ \t\r\n]*[}}\]])", re.DOTALL)
+LINE_COMMENT = r"//[^\r\n]*"
+BLOCK_COMMENT = r"/\*.*?(?:\*/|(?P<unterminated>\Z))"
+COMMENT = re.compile(rf"({STRING})|{LINE_COMMENT}|{BLOCK_COMMENT}", re.DOTALL)
+# A comma needs an item before it, so the one in "[,]" is left for the parser to refuse
+TRAILING_COMMA = re.compile(
+    rf"({STRING}|[{{\[][ \t\r\n]*,)|,(?=[ \t\r\n]*[}}\]])", re.DOTALL
+)
 NOT_LINE_BREAK = re.compile(r"[^\n]")
 SPACE = re.compile(r"[ \t\r\n]*")
-REST_OF_LINE = re.compile(rf"(?:[ \t]|,|//[^\n]*|{BLOCK_COMMENT})*+(?=\n)", re.DOTALL)
+REST_OF_LINE = re.compile(
+    rf"(?:[ \t]|,|{LINE_COMMENT}|{BLOCK_COMMENT})*+(?=\n)", re.DOTALL
+)
 INDENT = re.compile(r"\n([ \t]+)\S")
 DECODER = json.JSONDecoder(
     parse_constant=reject_constant, parse_float=parse_finite_float
@@ -34,9 +40,17 @@ SAMPLE_CHARS = 5000
 
 
 def blank(pattern: re.Pattern[str], text: str) -> str:
-    """Replace what a pattern finds outside strings with as many spaces."""
+    """Replace what a pattern finds outside strings with as many spaces.
+
+    A comment that never ends is left, so that the text is not JSON.
+    """
     return pattern.sub(
-        lambda match: match[1] or NOT_LINE_BREAK.sub(" ", match[0]), text
+        lambda match: (
+            match[0]
+            if match[1] or match.lastgroup == "unterminated"
+            else NOT_LINE_BREAK.sub(" ", match[0])
+        ),
+        text,
     )
 
 
@@ -79,7 +93,11 @@ class Document:
     @property
     def indent(self) -> str | None:
         """Indentation of one level, or None if the text has only one line."""
-        found = INDENT.search(self.plain) or INDENT.search(self.text)
+        for found in INDENT.finditer(self.plain):
+            # A comment before the first item of a line is no indentation
+            if self.text.startswith(found[1], found.start(1)):
+                return found[1]
+        found = INDENT.search(self.text)
         return found[1] if found else None
 
     @property
@@ -197,31 +215,62 @@ class Document:
     def without_member(self, start: int, key: str | int) -> str:
         """Get the text without the last member of an object or list that has a key.
 
-        Comments above the member stay, because they can be about others too.
+        Comments on the member's own line go with it. Those above it, and those between
+        it and a comma on a later line, stay, because they can be about others.
         """
         members, close = self.members(start)
         index = max(i for i, member in enumerate(members) if member.key == key)
         member = members[index]
         end = self.end_of_line(member.end)
         comma = self.commented.find(",", member.end, close)
-        if index + 1 < len(members):
+        comma_is_below = comma > end and self.text[end] == "\n"
+        if comma_is_below:
+            rest = self.text[end:comma] + self.text[comma + 1 :].lstrip(" \t")
+        else:
             rest = self.text[max(end, comma + 1) :]
-            return self.text[: member.start] + rest.lstrip()
+        if index + 1 == len(members):
+            after = rest[: len(rest) - (len(self.text) - close)]
+            return self.without_last_member(start, members, close, after, comma)
 
+        if index == 0:
+            return self.text[: member.start] + rest.lstrip()
+        if comma_is_below:
+            # The comma before the member goes, and the one below it stays
+            before = self.without_comma_after(members[index - 1])[: member.start - 1]
+            return before.rstrip() + self.text[end:]
+        shares_line = "\n" not in self.text[members[index - 1].end : member.start]
+        if shares_line and self.text[end] == "\n":
+            return self.text[: member.start].rstrip() + self.text[end:]
+        return self.text[: member.start] + rest.lstrip()
+
+    def without_last_member(
+        self, start: int, members: list[Member], close: int, after: str, comma: int
+    ) -> str:
+        """Get the text without the last member of an object or list.
+
+        Args:
+            start: Where the object or list starts.
+            members: Its members.
+            close: Where it closes.
+            after: What stays between the member and the end.
+            comma: Position of the comma after the member, or -1.
+        """
+        member = members[-1]
         before = self.text[start + 1 : member.start].rstrip()
-        if comma >= 0:
-            end = max(end, comma + 1)
-        elif index > 0:
-            # The comma before the member has to go
-            comma = self.commented.index(",", members[index - 1].end) - start - 1
-            before = (before[:comma] + before[comma + 1 :]).rstrip()
-        after = self.text[end:close]
+        if comma < 0 and len(members) > 1:
+            text = self.without_comma_after(members[-2])
+            before = text[start + 1 : member.start - 1].rstrip()
         if not before and not after.strip():
             return self.replace(start + 1, close, "")
         on_own_line = "\n" in self.text[start + 1 + len(before) : member.start]
         if on_own_line and not after.lstrip(" \t").startswith("\n"):
             after = self.new_line(start) + after.lstrip(" \t")
         return self.replace(start + 1, close, before + after)
+
+    def without_comma_after(self, member: Member) -> str:
+        """Get the text without the comma that follows a member."""
+        comma = self.commented.index(",", member.end)
+        return self.replace(comma, comma + 1, "")
 
 
 def skip_space(text: str, position: int) -> int:
@@ -266,7 +315,7 @@ def read_values(plain: str) -> list[tuple[Any, int]]:
 
 
 def check_edit(text: str, expected: Any) -> str:
-    """Return edited text if it holds the expected data.
+    """Return edited text if it holds the expected data. Comments are not compared.
 
     Raises:
         ValueError: If it does not.
@@ -334,10 +383,10 @@ def set_json_value(text: str, key_path: KeyPath, value: Any) -> str:
     """
     documents = read_documents(text)
     if not documents:
-        comments = text.rstrip()
+        comments = f"{text.rstrip()}\n" if text.strip() else ""
         new = in_new_containers(locate(None, key_path).missing, value)
         written = expand_small_floats(json.dumps(new, ensure_ascii=False, indent=2))
-        return f"{comments}\n{written}\n" if comments else f"{written}\n"
+        return check_edit(f"{comments}{written}\n", new)
     return "".join(set_in_document(each, key_path, value) for each in documents)
 
 
