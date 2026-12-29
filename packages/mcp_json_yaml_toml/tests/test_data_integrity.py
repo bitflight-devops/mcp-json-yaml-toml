@@ -40,11 +40,14 @@ def test_data_query_when_json_expression_has_many_objects_then_returns_all(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("name", "content", "unrelated"),
+    ("name", "content", "expression", "unrelated"),
     [
-        ("source.json", '{"env": "ok"}', '{"token": "unrelated"}'),
-        ("source.yaml", "env: ok\n", "token: unrelated\n"),
-        ("source.toml", 'env = "ok"\n', 'token = "unrelated"\n'),
+        ("source.json", '{"env": "ok"}', ".env", '{"token": "unrelated"}'),
+        ("source.yaml", "env: ok\n", ".env", "token: unrelated\n"),
+        ("source.yaml", "env: ok\n", "[.env] | .[0]", "token: unrelated\n"),
+        ("source.toml", 'env = "ok"\n', ".env", 'token = "unrelated"\n'),
+        # yq cannot read a TOML date, so the server passes this file through stdin
+        ("source.toml", 'env = "ok"\nd = 2020-01-02\n', ".env", "token: unrelated\n"),
     ],
 )
 def test_data_query_when_a_file_has_the_name_of_the_expression_then_ignores_it(
@@ -52,6 +55,7 @@ def test_data_query_when_a_file_has_the_name_of_the_expression_then_ignores_it(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     content: str,
+    expression: str,
     unrelated: str,
 ) -> None:
     """A query reads only the file that the caller names."""
@@ -59,12 +63,22 @@ def test_data_query_when_a_file_has_the_name_of_the_expression_then_ignores_it(
     source.write_text(content, encoding="utf-8")
     working_directory = tmp_path / "working"
     working_directory.mkdir()
-    (working_directory / ".env").write_text(unrelated, encoding="utf-8")
+    (working_directory / expression).write_text(unrelated, encoding="utf-8")
     monkeypatch.chdir(working_directory)
 
-    result = data_query(str(source), ".env", output_format=FormatType.JSON).result
+    result = data_query(str(source), expression, output_format=FormatType.JSON).result
 
     assert result == "ok"
+
+
+@pytest.mark.integration
+def test_data_query_when_path_is_a_folder_then_fails(tmp_path: Path) -> None:
+    """A query on a folder fails, even if the query is empty."""
+    folder = tmp_path / "folder.yaml"
+    folder.mkdir()
+
+    with pytest.raises(ToolError, match=r"folder\.yaml"):
+        data_query(str(folder), "")
 
 
 @pytest.mark.integration

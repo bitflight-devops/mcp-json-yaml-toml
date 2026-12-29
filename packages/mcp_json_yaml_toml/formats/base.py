@@ -153,17 +153,20 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
 
     Args:
         file_path: Raw file path string from tool input.
-        must_exist: If True (default), raise ToolError when file does not exist.
+        must_exist: If True (default), raise ToolError unless the path is
+            an existing file.
 
     Returns:
         Resolved absolute Path.
 
     Raises:
-        ToolError: If must_exist is True and file does not exist.
+        ToolError: If must_exist is True and the path does not exist or is a folder.
     """
     path = Path(file_path).expanduser().resolve()
     if must_exist and not path.exists():
         raise ToolError(f"File not found: {file_path}")
+    if must_exist and path.is_dir():
+        raise ToolError(f"Not a file but a folder: {file_path}")
     return path
 
 
