@@ -1,17 +1,12 @@
----
-name: fix-unusable-schema
-description: Give a file a working schema when data or data_schema says "The schema for this file could not be used".
----
+# Unusable schema
 
-# Fix a schema that cannot be used
-
-The edit was made, but nothing checked it. The message names the schema's URL and the reason.
+Any edit was made, but nothing checked the file. The message names the schema's URL and the reason.
 
 ## 1. Fix the cause
 
 | Reason in the message                                        | Fix                                                                                                                          |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `the server answered HTTP 301`, `302`, `303`, `307` or `308` | The schema moved. Find the final URL and go to step 3 with it. No copy is needed.                                            |
+| `the server answered HTTP 301`, `302`, `303`, `307` or `308` | The schema moved. Find the final URL and go to step 3 with it.                                                               |
 | `the server answered HTTP 404`                               | Find the schema's current address in the tool's own documentation. Go to step 3 with it.                                     |
 | `the server took too long`, or a connection error            | The machine may be offline. Validate the file again once it is online. If the host is blocked, get a copy another way.       |
 | `is not a 'regex'` or `bad regex`                            | Python cannot read the pattern. In a copy, change each named group `(?<name>` to `(?P<name>`. Leave `(?<=` and `(?<!` alone. |
@@ -26,12 +21,10 @@ If no fix fits, tell the user that the file is not checked, and why.
 
 ## 2. Save the copy
 
-Skip this step if you have a URL that works.
+Only for a fix that needs a copy. Change only what stops the schema from working, so that it still checks everything else.
 
 - **One project:** save it in the project, such as `.schemas/global.json`. Ask before you add it to version control.
 - **Several projects:** save it in a folder that they share, such as `~/.schemas/global.json`.
-
-Change only what stops the schema from working, so that it still checks everything else.
 
 ## 3. Use it for the file
 
@@ -49,9 +42,6 @@ The association is saved for this user on this machine, for this one file. Repea
 
 ## 4. Check the file
 
-Call `data_schema` with the action `validate`. You are done when `schema_message` is one of these:
+`validate` the file. You are done when the schema passes the file or lists errors in it: the schema works now. Fix errors from your edit, and show the user the ones that were there before.
 
-- `Schema validation passed`.
-- `Schema validation failed`, with errors in the file. The schema works now. Fix the errors, or show them to the user if they were there before your edit.
-
-If it still says that the schema could not be used, go back to step 1 with the new reason.
+If the message still says that the schema could not be used, go back to step 1 with the new reason.

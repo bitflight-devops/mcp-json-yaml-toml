@@ -222,10 +222,16 @@ def test_session_when_agent_corrects_an_edit_then_file_holds_it(
     assert port["result"].strip() == "9003"
 
 
-def test_edit_when_schema_cannot_be_used_then_names_a_skill_that_the_server_has(
+def read_skill_file(client: MCPClient, uri: str) -> str:
+    response = client.send_request("resources/read", {"uri": uri})
+    assert "result" in response, f"{uri}: {response}"
+    return response["result"]["contents"][0]["text"]
+
+
+def test_edit_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
     mcp_client_module: MCPClient, tmp_path: Path
 ) -> None:
-    """The skill's file must reach users in the installed package."""
+    """The playbook's file must reach users in the installed package."""
     config = tmp_path / "app.json"
     schema = (tmp_path / "missing.json").as_uri()
     config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
@@ -242,5 +248,19 @@ def test_edit_when_schema_cannot_be_used_then_names_a_skill_that_the_server_has(
 
     uri = re.search(r"skill://\S+", result["message"])
     assert uri is not None
-    skill = mcp_client_module.send_request("resources/read", {"uri": uri[0]})
-    assert "fix-unusable-schema" in skill["result"]["contents"][0]["text"]
+    assert read_skill_file(mcp_client_module, uri[0]).startswith("# Unusable schema")
+
+
+def test_skill_when_read_then_server_has_every_file_it_links_to(
+    mcp_client_module: MCPClient,
+) -> None:
+    """An agent opens each playbook at its path beside the entry point."""
+    skill = "skill://schema-checks"
+
+    links = re.findall(
+        r"\]\(([^)]+)\)", read_skill_file(mcp_client_module, f"{skill}/SKILL.md")
+    )
+
+    assert links
+    for link in links:
+        assert read_skill_file(mcp_client_module, f"{skill}/{link}")

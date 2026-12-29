@@ -580,7 +580,7 @@ Configure server behavior:
 **"The schema for this file could not be used"**
 
 - The file was not checked. The message gives the reason
-- Follow the steps for that reason in the [`fix-unusable-schema` skill](../packages/mcp_json_yaml_toml/skills/fix-unusable-schema/SKILL.md)
+- Follow the steps for that reason in the [Unusable schema playbook](../packages/mcp_json_yaml_toml/skills/schema-checks/playbooks/unusable-schema.md)
 
 ### Debug Mode
 
@@ -791,8 +791,12 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server also provides skills, which are playbooks for an agent. Each one is a resource. Clients that support the MCP Skills extension can list them too.
+The server provides one skill, `schema-checks`. It teaches an agent to have the schema check each JSON, YAML and TOML file that it reads or changes. The entry point says which call checks the file in each case. It leads to playbooks, which an agent opens only when their case comes up.
 
-| Skill                 | Resource URI                           | Use                                                      |
-| --------------------- | -------------------------------------- | -------------------------------------------------------- |
-| `fix-unusable-schema` | `skill://fix-unusable-schema/SKILL.md` | Give a file a working schema when its own cannot be used |
+| Resource URI                                         | Content                                                  |
+| ---------------------------------------------------- | -------------------------------------------------------- |
+| `skill://schema-checks/SKILL.md`                     | The entry point                                          |
+| `skill://schema-checks/playbooks/unusable-schema.md` | Give a file a working schema when its own cannot be used |
+| `skill://schema-checks/_manifest`                    | The skill's files, with the size and hash of each one    |
+
+Any client can list and read these resources. Clients that support the MCP Skills extension can also find the skill with `skills/list`.

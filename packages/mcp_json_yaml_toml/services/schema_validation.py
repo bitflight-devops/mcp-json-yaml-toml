@@ -64,8 +64,8 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
         "To have the file checked, save a working schema in the project, or in a "
         "folder that several projects share. Then call data_schema with "
         'action="associate", this file_path, and the file:// URL of the schema as '
-        "schema_url. This server's MCP resource skill://fix-unusable-schema/SKILL.md "
-        "has the steps for each cause"
+        "schema_url. This server's MCP resource "
+        "skill://schema-checks/playbooks/unusable-schema.md has the steps for each cause"
     )
 
 
