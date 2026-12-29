@@ -67,6 +67,11 @@ class Found:
     path: str
     secret: bool
 
+    @property
+    def has_children(self) -> bool:
+        """Whether there are values inside this one."""
+        return isinstance(self.value, dict | list) and len(self.value) > 0
+
     def child(self, key: str | int, value: Any) -> Found:
         """Get a value inside this one."""
         secret = self.secret or (
@@ -125,8 +130,8 @@ def is_collection(fields: dict[str, list[Found]]) -> bool:
 
     The keys of a collection are names, such as the projects in a settings file. Its
     entries are described together. They are alike if most of the keys in them are keys
-    that at least half of them have. Plain
-    values have no keys. A few odd entries do not matter.
+    that at least half of them have. Plain values have no keys. A few odd entries do
+    not matter.
     """
     if len(fields) <= MAX_SECTIONS or len(fields) > MAX_KEYS:
         return len(fields) > MAX_KEYS
@@ -253,12 +258,11 @@ def outline(
         folded = is_collection(entry.fields)
         below = entry.items(folded=folded)
         size = sum(len(item.line) + 1 for item in below)
-        if size > room:
-            parts = [
-                f for f in entry.found if isinstance(f.value, dict | list) and f.value
-            ]
+        if below and size > room:
+            parts = [f for f in entry.found if f.has_children]
             if entry is root:
                 parts = [child for f in parts for child in f.children()]
+                parts.sort(key=lambda child: not child.has_children)
                 # Its other keys can be found nowhere else
                 sizes = accumulate(
                     len(dump_json(name[:MAX_NAME_CHARS])) + 3 for name in root.fields
