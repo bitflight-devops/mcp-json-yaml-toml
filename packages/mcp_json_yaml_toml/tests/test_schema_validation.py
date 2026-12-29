@@ -1172,3 +1172,24 @@ def test_edit_when_the_schema_has_moved_then_its_new_address_is_used(
 
     with pytest.raises(ToolError, match="is not of type 'integer'"):
         data(str(config), "set", key_path="port", value='"a"')
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("link", ["common.json", "file:///missing/common.json"])
+def test_edit_when_another_project_has_a_file_with_the_linked_name_then_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    other = tmp_path / "other" / ".schemas"
+    other.mkdir(parents=True)
+    (other / "common.json").write_text('{"type": "integer"}', encoding="utf-8")
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other))
+    schema = tmp_path / "app.schema.json"
+    schema.write_text(json.dumps({"properties": {"port": {"$ref": link}}}), "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"$schema": schema.as_uri(), "port": "x"}), encoding="utf-8"
+    )
+
+    edited = data(str(config), "set", key_path="port", value='"y"')
+
+    assert "Not validated" in edited["message"]

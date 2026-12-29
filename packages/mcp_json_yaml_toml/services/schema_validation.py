@@ -144,6 +144,9 @@ def validate_against_schema_documents(
 
 def retrieve_linked_schema(uri: str) -> Resource:
     """Get a schema that another schema links to, from the cache if it is there."""
+    # The cache is shared by all projects, and would find any file with the same name
+    if not uri.startswith(("http://", "https://")):
+        raise NoSuchResource(ref=uri)
     try:
         contents = schema_manager.fetch_schema(uri)
     except UnusableSchemaError as e:
