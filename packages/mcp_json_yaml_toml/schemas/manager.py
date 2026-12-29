@@ -103,9 +103,10 @@ def declared_id(schema: Schema) -> str:
 
 def local_path(uri: str) -> Path:
     """Get the path that a file URL or a plain path names."""
-    text = uri.removeprefix("file://")
-    if text == uri:
-        return Path(text)
+    if not uri.startswith("file://"):
+        return Path(uri)
+    # An empty part means the whole schema. Python before 3.14 takes it as the name's end
+    text = uri.removeprefix("file://").removesuffix("#")
     try:
         path = Path(url2pathname(text))
     except (OSError, ValueError):  # From Python 3.14, for file:////server/share
@@ -146,10 +147,11 @@ def resolve_reference(reference: str, file_path: Path) -> str:
 
 
 def names_part(url: str) -> bool:
-    """Check whether a URL names a part of a schema, such as "s.json#/$defs/port"."""
-    if url.startswith("file://") and file_exists(Path(url.removeprefix("file://"))):
+    """Check whether a URL or path names a part of a schema, such as "s.json#/$defs/port"."""
+    text = url.removesuffix("#")
+    if url.startswith("file://") and file_exists(Path(text.removeprefix("file://"))):
         return False  # The file's name has a "#" that is not escaped
-    return is_url(url) and bool(url.partition("#")[2])
+    return "#" in text
 
 
 def download_json(url: str) -> Schema:

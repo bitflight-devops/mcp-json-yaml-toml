@@ -195,11 +195,22 @@ def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
     assert manager.get_schema_for_file(config) is None
 
 
+def test_schema_when_a_part_is_named_of_one_in_an_added_folder_then_it_is_not_used(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = save(home / "shared" / "tool.json", LOCAL)
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(shared.parent))
+
+    assert schema_for(home, "./tool.json") == LOCAL
+    assert schema_for(home, "./tool.json#/$defs/port") is None
+
+
+@pytest.mark.parametrize("end", ["", "#"])
 def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
-    home: Path,
+    home: Path, end: str
 ) -> None:
     schema = save(home / "c#.json", LOCAL)
-    config = save(home / "a.json", {"$schema": f"file://{schema}"})
+    config = save(home / "a.json", {"$schema": f"file://{schema}{end}"})
     manager = SchemaManager()
     [found] = manager.find_schemas(config)
 
