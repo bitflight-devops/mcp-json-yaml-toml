@@ -1,4 +1,4 @@
-"""Format detection, content parsing for validation, and value parsing for SET operations.
+"""Format detection, and content parsing for validation.
 
 Pure utility functions that operate on format types and raw data.
 Extracted from server.py to complete ARCH-02.
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import UserList
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import tomlkit
 from fastmcp.exceptions import ToolError
@@ -20,7 +20,7 @@ from mcp_json_yaml_toml.backends.base import (
 )
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import without_comments
-from mcp_json_yaml_toml.json_utils import load_json, reject_deep_nesting
+from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -98,60 +98,6 @@ def parse_content_for_validation(
         return parse_content(content, fmt)
     except Exception as e:
         raise ToolError(f"Failed to parse content for validation: {e}") from e
-
-
-def parse_typed_json(
-    value: str, expected_type: type | tuple[type, ...], type_name: str
-) -> Any:
-    """Parse JSON value and validate type.
-
-    Args:
-        value: JSON string to parse
-        expected_type: Expected Python type or tuple of types
-        type_name: Human-readable type name for error messages
-
-    Raises:
-        ToolError: If parsing fails or type doesn't match
-    """
-    try:
-        parsed = load_json(value)
-    except ValueError as e:
-        raise ToolError(f"Invalid {type_name} value: {e}") from e
-    if not isinstance(parsed, expected_type):
-        raise ToolError(
-            f"value_type='{type_name}' but value parses to {type(parsed).__name__}: {value}"
-        )
-    return parsed
-
-
-def parse_set_value(
-    value: str | None,
-    value_type: Literal["string", "number", "boolean", "null", "json"] | None,
-) -> Any:
-    """Parse value for SET operation based on value_type.
-
-    Raises:
-        ToolError: If value is invalid for the specified type
-    """
-    if value_type == "null":
-        return None
-    if value is None:
-        raise ToolError(f"value is required when value_type='{value_type or 'json'}'")
-
-    match value_type:
-        case "string":
-            return value
-        case "number":
-            return parse_typed_json(value, (int, float), "number")
-        case "boolean":
-            return parse_typed_json(value, bool, "boolean")
-        case _:
-            try:
-                parsed = load_json(value)
-                reject_deep_nesting(parsed)
-            except ValueError as e:
-                raise ToolError(f"Invalid JSON value: {e}") from e
-            return parsed
 
 
 def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
@@ -233,16 +179,6 @@ def wrap_expression_for_document(expression: str, document_index: int | None) ->
     return f"select(documentIndex == {validated_index}) | ({expression})"
 
 
-def wrap_mutation_expression_for_document(
-    expression: str, document_index: int | None
-) -> str:
-    """Wrap a yq mutation expression to edit only one document."""
-    validated_index = validate_document_index(document_index)
-    if validated_index is None:
-        return expression
-    return f"with(select(documentIndex == {validated_index}); {expression})"
-
-
 def check_input_file(
     path: Path, document_index: int | None = None
 ) -> tuple[FormatType, int | None]:
@@ -263,11 +199,8 @@ __all__ = [
     "check_input_file",
     "detect_file_format",
     "parse_content_for_validation",
-    "parse_set_value",
-    "parse_typed_json",
     "resolve_file_path",
     "should_fallback_toml_to_json",
     "validate_document_index_for_file",
     "wrap_expression_for_document",
-    "wrap_mutation_expression_for_document",
 ]

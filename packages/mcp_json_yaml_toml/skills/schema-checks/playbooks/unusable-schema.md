@@ -1,6 +1,6 @@
 # Unusable schema
 
-Any edit was made, but nothing checked the file. The message names the schema's URL and the reason.
+Nothing checked the file. The message names the schema's URL and the reason.
 
 ## 1. Fix the cause
 

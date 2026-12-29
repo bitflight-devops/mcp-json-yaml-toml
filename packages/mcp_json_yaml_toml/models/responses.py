@@ -84,22 +84,6 @@ class DataResponse(ToolResponse):
     structure_summary: str | None = None
 
 
-class MutationResponse(ToolResponse):
-    """Response for data SET/DELETE/EDIT operations.
-
-    ``changed`` counts the changes of an edit or a dry run, and ``changes`` describes
-    the first ones. ``result_file`` is where a dry run wrote the result.
-    """
-
-    result: str = ""
-    optimized: bool = False
-    message: str | None = None
-    schema_info: SchemaInfo | None = None
-    changed: int | None = None
-    changes: list[str] | None = None
-    result_file: str | None = None
-
-
 class ServerInfoResponse(ToolResponse):
     """Response for data_type='meta' server info requests."""
 
@@ -192,7 +176,6 @@ __all__ = [
     "DataResponse",
     "DiffResponse",
     "MergeResponse",
-    "MutationResponse",
     "SchemaResponse",
     "ServerInfoResponse",
     "ToolResponse",

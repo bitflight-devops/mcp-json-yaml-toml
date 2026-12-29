@@ -72,8 +72,8 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
 
 
 CHOOSE_SCHEMA = (
-    "To choose the schema, pass its URL as schema_url in the next set, delete, or edit "
-    'of data, or in data_schema with action="validate". To save the choice for this file, call '
+    "To choose the schema, pass its URL as schema_url to "
+    'data_schema with action="validate". To save the choice for this file, call '
     'data_schema with action="associate", this file_path, and the URL as schema_url. '
     'Without these tools, name the schema in the file: with "$schema" in JSON, with a '
     'first line "# yaml-language-server: $schema=URL" in YAML, or "#:schema URL" in TOML'

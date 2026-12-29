@@ -101,56 +101,6 @@ def hook_report(path: str) -> str:
     return result["hookSpecificOutput"]["additionalContext"] if result else ""
 
 
-@pytest.mark.parametrize(
-    ("name", "before", "error"),
-    [
-        ("one.json", '{"v": "a"}', "$.v: 5 is not of type 'string'"),
-        ("one.json", '{"v": 1}', "$.v: 5 is not of type 'string'"),
-        (
-            "one.yaml",
-            "v: a\n---\nv: b\n",
-            "document 1: Schema validation failed: $.v: 5 is not of type 'string'",
-        ),
-    ],
-    ids=["fitted-before", "never-fitted", "several-documents"],
-)
-def test_edit_when_it_breaks_a_guessed_schema_then_is_made_and_lists_the_errors(
-    tmp_path: Path, store: Path, name: str, before: str, error: str
-) -> None:
-    path = write(tmp_path / name, before)
-
-    edited = data(path, "set", key_path="v", value="5")
-
-    assert "5" in (tmp_path / name).read_text("utf-8")
-    assert (store / "text.schema.json").as_uri() in edited["message"]
-    assert "only a guess" in edited["message"]
-    assert error in edited["message"]
-    assert edited["schema_info"].guessed
-
-
-def test_delete_when_a_guessed_schema_cannot_read_the_file_then_is_made(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "one.yaml", "? [a, b]\n: 1\nv: a\nw: b\n")
-
-    edited = data(path, "delete", key_path="v")
-
-    assert (tmp_path / "one.yaml").read_text("utf-8") == "? [a, b]\n: 1\nw: b\n"
-    assert "Not validated" in edited["message"]
-
-
-def test_edit_when_it_fits_a_guessed_schema_then_the_schema_is_marked_as_a_guess(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "one.json", '{"v": "a"}')
-
-    edited = data(path, "set", key_path="v", value='"b"')
-
-    assert edited["message"] is None
-    assert edited["schema_info"].name == "text"
-    assert edited["schema_info"].guessed
-
-
 def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
     tmp_path: Path,
 ) -> None:
@@ -165,7 +115,7 @@ def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
 
 
 def in_the_file(tmp_path: Path, schema: str) -> None:
-    write(tmp_path / "one.json", json.dumps({"$schema": schema, "v": 1}))
+    write(tmp_path / "one.json", json.dumps({"$schema": schema, "v": "a"}))
 
 
 def associated(tmp_path: Path, schema: str) -> None:
@@ -180,40 +130,34 @@ def in_an_added_catalog(tmp_path: Path, _schema: str) -> None:
 
 
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
-def test_edit_when_it_breaks_a_chosen_schema_then_is_refused(
+def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
     tmp_path: Path, extensions: Path, store: Path, choose: Callable[[Path, str], None]
 ) -> None:
     """The guesses for the same name, which want other types, do not count."""
     install_extension(extensions, "1.0.0", "one.json")
-    path = write(tmp_path / "one.json", '{"v": 1}')
+    path = write(tmp_path / "one.json", '{"v": "a"}')
     choose(tmp_path, (store / "number.schema.json").as_uri())
-    before = (tmp_path / "one.json").read_text("utf-8")
 
-    with pytest.raises(ToolError, match="'a' is not of type 'integer'"):
-        data(path, "set", key_path="v", value='"a"')
-    assert (tmp_path / "one.json").read_text("utf-8") == before
+    validated = data_schema("validate", path)
 
-    assert data(path, "set", key_path="v", value="2")["message"] is None
-    assert data_schema("validate", path)["schema_validated"]
+    assert "'a' is not of type 'integer'" in validated["schema_message"]
+    assert "only a guess" not in validated["schema_message"]
+    assert not validated["schema_info"].guessed
 
 
 def test_schema_url_when_given_then_decides_for_that_call_only(
     tmp_path: Path, store: Path
 ) -> None:
-    path = write(tmp_path / "shared.json", '{"v": 1, "w": 1}')
+    path = write(tmp_path / "shared.json", '{"v": 1}')
     text, number = (
         (store / f"{name}.schema.json").as_uri() for name in ("text", "number")
     )
 
-    with pytest.raises(ToolError, match="'a' is not of type 'integer'"):
-        data(path, "set", key_path="v", value='"a"', schema_url=number)
-    with pytest.raises(ToolError, match="1 is not of type 'string'"):
-        data(path, "delete", key_path="w", schema_url=text)
     assert data_schema("validate", path, schema_url=number)["schema_validated"]
     wrong = data_schema("validate", path, schema_url=text)
     assert wrong["schema_message"].endswith("1 is not of type 'string'")
 
-    assert "Not validated" in data(path, "set", key_path="v", value='"a"')["message"]
+    assert "schema_info" not in data_schema("validate", path)
 
 
 def test_validate_when_given_a_schema_url_and_a_path_then_refuses_to_choose(
@@ -233,20 +177,12 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
 ) -> None:
     path = write(tmp_path / "shared.json", '{"v": 1}')
 
-    edited = data(path, "set", key_path="v", value="[]")
     validated = data_schema("validate", path)
-    schema = data(path, "get", data_type="schema")
+    schema = data(path, data_type="schema")
 
-    assert json.loads((tmp_path / "shared.json").read_text("utf-8")) == {"v": []}
-    assert edited["schema_info"] is None
     assert not validated["schema_validated"]
     assert not schema["success"]
-    for text in (
-        edited["message"],
-        validated["schema_message"],
-        schema["message"],
-        hook_report(path),
-    ):
+    for text in (validated["schema_message"], schema["message"], hook_report(path)):
         for name in ("text", "number"):
             assert f"{name} ({(store / f'{name}.schema.json').as_uri()})" in text
         assert "schema_url" in text
@@ -285,8 +221,8 @@ def test_file_when_an_extension_has_one_schema_for_several_names_then_each_gets_
     install_extension(extensions, "1.1.0", "a.json", "c.json")
 
     for name in ("a.json", "b.json", "c.json"):
-        path = write(tmp_path / name, '{"v": []}')
-        message = data(path, "set", key_path="v", value="1").model_dump()["message"]
+        path = write(tmp_path / name, '{"v": 1}')
+        message = data_schema("validate", path)["schema_message"]
         assert "1 is not of type 'array'" in message
 
 
@@ -301,9 +237,9 @@ def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them
     data_schema("add_catalog", name="mine", uri=str(catalog))
     path = write(tmp_path / "one.json", '{"v": 1}')
 
-    message = data(path, "set", key_path="v", value='"a"')["message"]
+    message = data_schema("validate", path)["schema_message"]
 
-    assert message.startswith("Not validated: 2 schemas fit")
+    assert message.startswith("2 schemas fit")
     assert "new (" in message
     assert "old (" in message
 

@@ -38,8 +38,7 @@ Claude Desktop uses `uvx` to automatically manage the MCP server.
       "command": "uvx",
       "args": ["mcp-json-yaml-toml"],
       "env": {
-        "MCP_CONFIG_FORMATS": "json,yaml",
-        "YAML_ANCHOR_OPTIMIZATION": "false"
+        "MCP_CONFIG_FORMATS": "json,yaml"
       }
     }
   }
@@ -294,12 +293,11 @@ This uses your local development version instead of the published package.
 
 All clients support passing environment variables to customize behavior:
 
-| Variable                   | Purpose                       | Example                   |
-| -------------------------- | ----------------------------- | ------------------------- |
-| `MCP_CONFIG_FORMATS`       | Enable specific formats       | `"json,yaml"`             |
-| `MCP_SCHEMA_CACHE_DIRS`    | Additional schema directories | `"/schemas:/app/schemas"` |
-| `YAML_ANCHOR_OPTIMIZATION` | Enable/disable YAML anchors   | `"false"`                 |
-| `YQ_DEBUG`                 | Enable debug output           | `"true"`                  |
+| Variable                | Purpose                       | Example                   |
+| ----------------------- | ----------------------------- | ------------------------- |
+| `MCP_CONFIG_FORMATS`    | Enable specific formats       | `"json,yaml"`             |
+| `MCP_SCHEMA_CACHE_DIRS` | Additional schema directories | `"/schemas:/app/schemas"` |
+| `YQ_DEBUG`              | Enable debug output           | `"true"`                  |
 
 ### Example with Multiple Variables
 
@@ -311,9 +309,7 @@ All clients support passing environment variables to customize behavior:
       "args": ["mcp-json-yaml-toml"],
       "env": {
         "MCP_CONFIG_FORMATS": "yaml,toml",
-        "YAML_ANCHOR_OPTIMIZATION": "true",
-        "YAML_ANCHOR_MIN_SIZE": "5",
-        "YAML_ANCHOR_MIN_DUPLICATES": "3"
+        "MCP_SCHEMA_CACHE_DIRS": "/schemas"
       }
     }
   }

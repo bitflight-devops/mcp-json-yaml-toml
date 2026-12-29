@@ -195,7 +195,7 @@ class TestDataQuery:
 
 
 class TestData:
-    """Test unified data tool (get, set, delete)."""
+    """Test unified data tool ."""
 
     @pytest.mark.integration
     def test_data_get_when_simple_key_then_returns_value(
@@ -207,7 +207,7 @@ class TestData:
         How: Get 'name' key from config
         Why: Verify basic get operation
         """
-        result = data_fn(str(sample_json_config), operation="get", key_path="name")
+        result = data_fn(str(sample_json_config), key_path="name")
 
         assert result["success"] is True
         assert result["result"] == "test-app"
@@ -222,9 +222,7 @@ class TestData:
         How: Get 'database.port' from config
         Why: Verify dot-notation path traversal
         """
-        result = data_fn(
-            str(sample_json_config), operation="get", key_path="database.port"
-        )
+        result = data_fn(str(sample_json_config), key_path="database.port")
 
         assert result["success"] is True
         assert result["result"] == 5432
@@ -239,9 +237,7 @@ class TestData:
         How: Get 'servers[1]' from config
         Why: Verify array access in get
         """
-        result = data_fn(
-            str(sample_json_config), operation="get", key_path="servers[1]"
-        )
+        result = data_fn(str(sample_json_config), key_path="servers[1]")
 
         assert result["success"] is True
         assert result["result"] == "server2.example.com"
@@ -280,92 +276,10 @@ class TestData:
         with unittest.mock.patch.object(
             server.schema_manager, "fetch_schema", side_effect=mock_fetch
         ):
-            result = data_fn(str(file_path), operation="get", data_type="schema")
+            result = data_fn(str(file_path), data_type="schema")
 
         assert result["success"] is True
         assert result["schema"]["type"] == "object"
-
-    @pytest.mark.integration
-    def test_data_set_when_simple_value_then_updates_file(
-        self, sample_json_config: Path, tmp_path: Path
-    ) -> None:
-        """Test data set modifies value.
-
-        Tests: Set operation
-        How: Set value on temp copy
-        Why: Verify set operation writes to file
-        """
-        temp_config = tmp_path / "test_config.json"
-        temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
-
-        result = data_fn(
-            str(temp_config), operation="set", key_path="name", value='"new-name"'
-        )
-
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-
-        modified_data = json.loads(temp_config.read_text())
-        assert modified_data["name"] == "new-name"
-
-    @pytest.mark.integration
-    def test_data_set_when_nested_value_then_updates_file(
-        self, sample_json_config: Path, tmp_path: Path
-    ) -> None:
-        """Test data set modifies nested value.
-
-        Tests: Nested value modification
-        How: Set database.port to new value
-        Why: Verify nested modification works
-        """
-        temp_config = tmp_path / "test_config.json"
-        temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
-
-        result = data_fn(
-            str(temp_config), operation="set", key_path="database.port", value="3306"
-        )
-
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-
-        modified_data = json.loads(temp_config.read_text())
-        assert modified_data["database"]["port"] == 3306
-
-    @pytest.mark.integration
-    def test_data_set_when_multi_document_yaml_then_updates_target_document(
-        self, sample_multi_document_yaml_config: Path
-    ) -> None:
-        """Test data set updates only the selected YAML document."""
-        result = data_fn(
-            str(sample_multi_document_yaml_config),
-            operation="set",
-            key_path="name",
-            value='"updated-doc-two"',
-            document_index=1,
-        )
-
-        assert result["success"] is True
-
-        all_names = data_query_fn(
-            str(sample_multi_document_yaml_config),
-            ".name",
-            output_format=FormatType.JSON,
-        )
-        assert all_names["result"] == ["app-one", "updated-doc-two"]
-
-    @pytest.mark.integration
-    def test_data_set_when_document_index_out_of_range_then_raises_tool_error(
-        self, sample_multi_document_yaml_config: Path
-    ) -> None:
-        """Test data set rejects out-of-range YAML document indexes."""
-        with pytest.raises(ToolError, match=r"Document index 2 out of range"):
-            data_fn(
-                str(sample_multi_document_yaml_config),
-                operation="set",
-                key_path="name",
-                value='"updated-doc-three"',
-                document_index=2,
-            )
 
     @pytest.mark.integration
     def test_data_get_when_json_document_index_set_then_raises_tool_error(
@@ -375,34 +289,7 @@ class TestData:
         with pytest.raises(
             ToolError, match="document_index is only supported for YAML input files"
         ):
-            data_fn(
-                str(sample_json_config),
-                operation="get",
-                key_path="name",
-                document_index=0,
-            )
-
-    @pytest.mark.integration
-    def test_data_delete_when_simple_key_then_removes_key(
-        self, sample_json_config: Path, tmp_path: Path
-    ) -> None:
-        """Test data delete removes simple key.
-
-        Tests: Simple key deletion
-        How: Delete 'version' key
-        Why: Verify basic delete operation
-        """
-        temp_config = tmp_path / "test_config.json"
-        temp_config.write_text(sample_json_config.read_text(encoding="utf-8"))
-
-        result = data_fn(str(temp_config), operation="delete", key_path="version")
-
-        assert result["success"] is True
-        assert result["result"] == "File modified successfully"
-
-        modified_data = json.loads(temp_config.read_text())
-        assert "version" not in modified_data
-        assert "name" in modified_data
+            data_fn(str(sample_json_config), key_path="name", document_index=0)
 
     # yq v4.52.2+ supports nested TOML output (earlier versions had scalar-only limitation)
 
@@ -416,7 +303,7 @@ class TestData:
         How: Get nested object from TOML without specifying output_format
         Why: Verify yq's improved TOML output support works correctly
         """
-        result = data_fn(str(sample_toml_config), operation="get", key_path="database")
+        result = data_fn(str(sample_toml_config), key_path="database")
 
         assert result["success"] is True
         assert result["format"] == FormatType.TOML
@@ -435,10 +322,7 @@ class TestData:
         Why: Verify explicit TOML requests work for nested data
         """
         result = data_fn(
-            str(sample_toml_config),
-            operation="get",
-            key_path="database",
-            output_format="toml",
+            str(sample_toml_config), key_path="database", output_format="toml"
         )
 
         assert result["success"] is True
@@ -495,7 +379,7 @@ class TestData:
         How: Get scalar value from TOML without specifying output_format
         Why: Verify the JSON fallback for lists does not apply to scalars
         """
-        result = data_fn(str(sample_toml_config), operation="get", key_path="name")
+        result = data_fn(str(sample_toml_config), key_path="name")
 
         assert result["success"] is True
         # For scalar strings, TOML output includes newline, strip for comparison
@@ -1189,7 +1073,7 @@ class TestDataMeta:
         Why: Verify server introspection through unified data tool
         """
         # No file needed for meta
-        result = data_fn(file_path="-", operation="get", data_type="meta")
+        result = data_fn(file_path="-", data_type="meta")
 
         assert result.success is True
         assert result.file == "-"
@@ -1210,7 +1094,7 @@ class TestDataMeta:
             "mcp_json_yaml_toml.tools.data.resolve_file_path",
             side_effect=AssertionError("should not be called"),
         ):
-            result = data_fn(file_path="-", operation="get", data_type="meta")
+            result = data_fn(file_path="-", data_type="meta")
 
         assert result.success is True
         assert isinstance(result, ServerInfoResponse)
@@ -1223,10 +1107,10 @@ class TestDataMeta:
         How: Call meta twice with a small sleep, compare uptime values
         Why: Verify uptime is computed dynamically, not cached
         """
-        result1 = data_fn(file_path="-", operation="get", data_type="meta")
+        result1 = data_fn(file_path="-", data_type="meta")
 
         time.sleep(0.05)
-        result2 = data_fn(file_path="-", operation="get", data_type="meta")
+        result2 = data_fn(file_path="-", data_type="meta")
 
         assert isinstance(result1, ServerInfoResponse)
         assert isinstance(result2, ServerInfoResponse)

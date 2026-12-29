@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 def outline(path: Path, content: Any, key_path: str | None = None) -> list[str]:
     text = content if isinstance(content, str) else json.dumps(content)
     path.write_text(text, encoding="utf-8")
-    response = data(str(path), "get", key_path=key_path, return_type="keys")
+    response = data(str(path), key_path=key_path, return_type="keys")
     assert isinstance(response, DataResponse)
     return response.result.splitlines()
 
@@ -203,7 +203,7 @@ def test_outline_when_yaml_has_several_documents_then_describes_them_as_one(
         '. | select(kind == "map") | .kind  string, 2x, 14 chars',
         '. | select(kind == "map") | .port  number, 1x, 1 chars, values: 1',
     ]
-    only = data(str(path), "get", return_type="keys", document_index=1)
+    only = data(str(path), return_type="keys", document_index=1)
     assert isinstance(only, DataResponse)
     assert ".port  number, 1x, 1 chars, values: 1" in only.result
 
@@ -261,7 +261,7 @@ def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
     lines = outline(path, content)
 
     assert len("\n".join(lines)) < 10_000
-    response = data(str(path), "get", return_type="keys")
+    response = data(str(path), return_type="keys")
     assert isinstance(response, DataResponse)
     assert response.nextCursor is None
 
@@ -295,7 +295,7 @@ def test_outline_when_parts_are_left_out_then_they_can_be_reached(
     content = {"parts of all": [PARTS]}
     lines = outline(path, content)
 
-    response = data(str(path), "get", return_type="keys")
+    response = data(str(path), return_type="keys")
 
     assert isinstance(response, DataResponse)
     key_path = str(response.advisory).split("such as ")[1]
@@ -310,7 +310,7 @@ def test_outline_when_all_is_shown_then_says_nothing_about_more(tmp_path: Path) 
     path = tmp_path / "a.json"
     path.write_text("[1]", "utf-8")
 
-    response = data(str(path), "get", return_type="keys")
+    response = data(str(path), return_type="keys")
 
     assert isinstance(response, DataResponse)
     assert response.advisory is None
@@ -323,7 +323,7 @@ def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_o
     settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(290)}
     path.write_text(json.dumps({"plain": 1, "empty": {}} | settings), "utf-8")
 
-    response = data(str(path), "get", return_type="keys")
+    response = data(str(path), return_type="keys")
 
     assert isinstance(response, DataResponse)
     assert str(response.advisory).endswith("such as .setting_0")

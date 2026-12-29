@@ -30,10 +30,7 @@ from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
 
 def validate_execute_args(
-    input_data: str | None,
-    input_file: Path | str | None,
-    in_place: bool,
-    null_input: bool,
+    input_data: str | None, input_file: Path | str | None, null_input: bool
 ) -> None:
     """Validate arguments for execute_yq.
 
@@ -42,9 +39,6 @@ def validate_execute_args(
     """
     if input_data is not None and input_file is not None:
         raise ValueError("Cannot specify both input_data and input_file")
-
-    if in_place and input_file is None:
-        raise ValueError("in_place requires input_file to be specified")
 
     if null_input and (input_data is not None or input_file is not None):
         raise ValueError("null_input cannot be used with input_data or input_file")
@@ -209,7 +203,6 @@ def execute_yq(
     input_file: Path | str | None = None,
     input_format: FormatType = FormatType.YAML,
     output_format: FormatType = FormatType.JSON,
-    in_place: bool = False,
     null_input: bool = False,
 ) -> YQResult:
     """Execute yq command with the given expression and input.
@@ -220,7 +213,6 @@ def execute_yq(
         input_file: Path to input file (mutually exclusive with input_data)
         input_format: Format of input data (default: yaml)
         output_format: Format for output (default: json)
-        in_place: Modify file in place (only valid with input_file)
         null_input: Don't read input, useful for creating new content
 
     Returns:
@@ -232,9 +224,9 @@ def execute_yq(
         TOMLOutputError: If TOML output is requested for data TOML cannot store
         ValueError: If arguments are invalid (e.g., both input_data and input_file)
     """
-    validate_execute_args(input_data, input_file, in_place, null_input)
+    validate_execute_args(input_data, input_file, null_input)
 
-    options = (*(("-i",) if in_place else ()), *(("-n",) if null_input else ()))
+    options = ("-n",) if null_input else ()
     try:
         if output_format == FormatType.TOML and not options:
             return query_as_toml(
@@ -252,7 +244,7 @@ def execute_yq(
             options=options,
         )
     except YQExecutionError as e:
-        if in_place or not is_unsupported_toml_date(e, input_format):
+        if not is_unsupported_toml_date(e, input_format):
             raise
         return execute_yq(
             expression,

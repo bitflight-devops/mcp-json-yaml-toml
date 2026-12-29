@@ -173,7 +173,7 @@ def test_data_get_when_toml_value_is_list_then_returns_json(tmp_path: Path) -> N
     source = tmp_path / "source.toml"
     source.write_text("[[servers]]\nport = 80\n[[servers]]\nport = 81\n", "utf-8")
 
-    result = data(str(source), "get", key_path="servers")
+    result = data(str(source), key_path="servers")
 
     assert result["format"] == "json"
     assert result["result"] == [{"port": 80}, {"port": 81}]
@@ -186,7 +186,7 @@ def test_data_get_when_toml_requested_for_list_then_raises(tmp_path: Path) -> No
     source.write_text("ports = [80, 81]\n", encoding="utf-8")
 
     with pytest.raises(ToolError, match="table at the top level"):
-        data(str(source), "get", key_path="ports", output_format="toml")
+        data(str(source), key_path="ports", output_format="toml")
 
 
 @pytest.mark.integration

@@ -1,4 +1,4 @@
-"""The read path behind ``data_query`` and ``data`` with ``operation="get"``."""
+"""The read path behind ``data_query`` and ``data``."""
 
 from __future__ import annotations
 

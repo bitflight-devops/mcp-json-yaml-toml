@@ -86,7 +86,6 @@ Execute yq command with the given expression and input.
 - `input_file` (Path | str | None): Path to input file (mutually exclusive with input_data)
 - `input_format` (FormatType): Format of input data (default: "yaml")
 - `output_format` (FormatType): Format for output (default: "json")
-- `in_place` (bool): Modify file in place (only valid with input_file)
 - `null_input` (bool): Don't read input, useful for creating new content
 
 **Returns:**
@@ -196,27 +195,7 @@ result = execute_yq(
 print(result.stdout)
 ```
 
-### Example 3: Modify YAML File In-Place
-
-```python
-from pathlib import Path
-from mcp_json_yaml_toml.backends.yq import execute_yq
-
-config_file = Path("config.yaml")
-
-# Update version field in YAML file
-execute_yq(
-    '.version = "2.0.0"',
-    input_file=config_file,
-    input_format="yaml",
-    output_format="yaml",
-    in_place=True
-)
-
-print(f"Updated {config_file}")
-```
-
-### Example 4: Create New YAML from Scratch
+### Example 3: Create New YAML from Scratch
 
 ```python
 from mcp_json_yaml_toml.backends.yq import execute_yq
@@ -241,7 +220,7 @@ print(result.stdout)
 #   - dep2
 ```
 
-### Example 5: Error Handling
+### Example 4: Error Handling
 
 ```python
 from mcp_json_yaml_toml.backends.base import YQExecutionError
@@ -260,7 +239,7 @@ except YQExecutionError as e:
     print(f"Details: {e.stderr}")
 ```
 
-### Example 6: Complex Filtering
+### Example 5: Complex Filtering
 
 ```python
 from mcp_json_yaml_toml.backends.yq import execute_yq

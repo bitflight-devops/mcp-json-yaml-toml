@@ -147,50 +147,6 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     assert "$.port" in result["schema_message"]
 
 
-@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
-def test_set_when_file_has_line_endings_then_keeps_them(
-    mcp_client_module: MCPClient, tmp_path: Path, newline: bytes
-) -> None:
-    config = tmp_path / "app.yaml"
-    config.write_bytes(b"# server\nport: 80\nhost: a\n".replace(b"\n", newline))
-
-    mcp_client_module.call_tool(
-        "data",
-        {
-            "file_path": str(config),
-            "operation": "set",
-            "key_path": "port",
-            "value": "90",
-        },
-    )
-
-    assert config.read_bytes() == b"# server\nport: 90\nhost: a\n".replace(
-        b"\n", newline
-    )
-
-
-@pytest.mark.parametrize(
-    "value", ["Zürich ✓", pytest.param("ü" * 100_000, id="longer-than-a-command-line")]
-)
-def test_set_when_value_is_hard_to_pass_to_yq_then_writes_it(
-    mcp_client_module: MCPClient, tmp_path: Path, value: str
-) -> None:
-    config = tmp_path / "app.json"
-    config.write_text('{"city": ""}', encoding="utf-8")
-
-    mcp_client_module.call_tool(
-        "data",
-        {
-            "file_path": str(config),
-            "operation": "set",
-            "key_path": "city",
-            "value": json.dumps(value),
-        },
-    )
-
-    assert json.loads(config.read_bytes()) == {"city": value}
-
-
 def test_query_when_path_starts_with_tilde_then_reads_from_home(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
@@ -206,7 +162,7 @@ def test_query_when_path_starts_with_tilde_then_reads_from_home(
 @pytest.mark.parametrize(
     "uri", ["file:////server.invalid/share/catalog.json", "file:////[server/a.json"]
 )
-def test_set_when_a_catalog_url_names_an_unknown_server_then_still_edits(
+def test_validate_when_a_catalog_url_names_an_unknown_server_then_still_answers(
     home: Path, start_server: Callable[..., MCPClient], uri: str
 ) -> None:
     config = home / "app.yaml"
@@ -216,18 +172,12 @@ def test_set_when_a_catalog_url_names_an_unknown_server_then_still_edits(
     added = server.call_tool(
         "data_schema", {"action": "add_catalog", "name": "mine", "uri": uri}
     )
-    server.call_tool(
-        "data",
-        {
-            "file_path": str(config),
-            "operation": "set",
-            "key_path": "port",
-            "value": "81",
-        },
+    result = server.call_tool(
+        "data_schema", {"action": "validate", "file_path": str(config)}
     )
 
     assert "could not be loaded" in added["message"]
-    assert config.read_text(encoding="utf-8") == "port: 81\n"
+    assert result["overall_valid"] is True
 
 
 def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
