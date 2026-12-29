@@ -8,43 +8,35 @@ For client setup instructions, see [clients.md](clients.md). For configuration o
 
 The server provides 7 focused tools optimized for LLM interaction with JSON, YAML, and TOML files:
 
-| Tool                                          | Purpose                          | Key Features                                         |
-| --------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| [`data`](#data)                               | Get, set, delete, edit data      | **Enforced validation on write**, preserves comments |
-| [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries                |
-| [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management       |
-| [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                              |
-| [`data_merge`](#data_merge)                   | Configuration merging            | Deep merge with environment overrides                |
-| [`constraint_validate`](#constraint_validate) | Input constraint validation      | Partial match for guided generation                  |
-| [`constraint_list`](#constraint_list)         | List available constraints       | Discover and document requirements                   |
+| Tool                                          | Purpose                          | Key Features                                   |
+| --------------------------------------------- | -------------------------------- | ---------------------------------------------- |
+| [`data`](#data)                               | Get a value or an outline        | Outline of a large file on one page            |
+| [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries          |
+| [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management |
+| [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                        |
+| [`data_merge`](#data_merge)                   | Configuration merging            | Deep merge with environment overrides          |
+| [`constraint_validate`](#constraint_validate) | Input constraint validation      | Partial match for guided generation            |
+| [`constraint_list`](#constraint_list)         | List available constraints       | Discover and document requirements             |
 
 ---
 
 ## `data`
 
-Get, set, or delete data at specific paths in JSON, YAML, or TOML files, or change many values with one yq expression.
+Get a value, an outline, or the schema of a JSON, YAML, or TOML file. There is no tool for edits: change a file with your own tools, then check it with [`data_schema`](#data_schema).
 
 ### Parameters
 
-| Parameter        | Type    | Required | Description                                                                                                                 |
-| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `file_path`      | string  | Yes      | Path to JSON, YAML, or TOML file                                                                                            |
-| `operation`      | enum    | Yes      | One of: `get`, `set`, `delete`, `edit`                                                                                      |
-| `key_path`       | string  | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)                                                       |
-| `value`          | string  | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                          |
-| `value_type`     | enum    | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`)           |
-| `return_type`    | enum    | No       | For `get`: `keys` (outline) or `all` (full data)                                                                            |
-| `data_type`      | enum    | No       | For `get`: `data` or `schema` (default: `data`)                                                                             |
-| `output_format`  | enum    | No       | Output format: `json`, `yaml`, `toml`                                                                                       |
-| `cursor`         | string  | No       | Pagination cursor for large results                                                                                         |
-| `schema_url`     | string  | No       | For `set`, `delete` and `edit`: the schema to check against, for this call only                                             |
-| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0                                                      |
-| `expression`     | string  | No\*     | For `edit`: a yq expression that returns the whole document with the changes. See [Change many values](#change-many-values) |
-| `dry_run`        | boolean | No       | For `set`, `delete` and `edit`: leave the file as it is. See [Dry run](#dry-run)                                            |
+| Parameter        | Type    | Required | Description                                                            |
+| ---------------- | ------- | -------- | ---------------------------------------------------------------------- |
+| `file_path`      | string  | Yes      | Path to JSON, YAML, or TOML file                                       |
+| `key_path`       | string  | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)  |
+| `return_type`    | enum    | No       | `keys` (outline) or `all` (full data)                                  |
+| `data_type`      | enum    | No       | `data`, `schema`, or `meta` for server info (default: `data`)          |
+| `output_format`  | enum    | No       | Output format: `json`, `yaml`, `toml`                                  |
+| `cursor`         | string  | No       | Pagination cursor for large results                                    |
+| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0 |
 
-> **Note:** The `set`, `delete` and `edit` operations modify the file directly (in-place). An edit that breaks a schema that somebody chose is refused, and the file stays as it was. A schema that the server only guessed never stops an edit. See [How a schema is chosen](#how-a-schema-is-chosen). If the schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
-
-\*Required for certain operations
+\*Required unless `return_type` is `keys` or `data_type` is not `data`
 
 ### Key paths
 
@@ -56,14 +48,10 @@ The same rules apply to JSON, YAML, and TOML.
 | `servers[0].name`     | A position in a list. `[-1]` is the last one.                |
 | `servers.0.name`      | The same position, or the key `0` if `servers` is a mapping. |
 | `files["a.txt"].size` | The key `a.txt`. Single quotes also work.                    |
-| `.` or empty text     | The whole file. Only `get` accepts it.                       |
+| `.` or empty text     | The whole file.                                              |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- `set` creates missing keys and lists. It can add one item at the end of a list, but it does not leave gaps.
-- `set` fails if the path goes through a value that is not a list or a mapping. An empty value (`null`) becomes the list or the mapping that the path needs.
-- `delete` fails if the key does not exist. In a YAML file with several documents, one of them must have it.
-- `set` and `delete` cannot use a path that names a YAML merge key (`<<`).
-- A key path is not a yq expression. Use [`data_query`](#data_query) to read with one, and the operation `edit` to change values with one.
+- A key path is not a yq expression. Use [`data_query`](#data_query) to read with one.
 
 ### Examples
 
@@ -72,119 +60,11 @@ The same rules apply to JSON, YAML, and TOML.
 ```json
 {
   "file_path": "pyproject.toml",
-  "operation": "get",
   "key_path": "project.name"
 }
 ```
 
 Returns: `"mcp-json-yaml-toml"`
-
-#### Set a value (with JSON parsing)
-
-```json
-{
-  "file_path": "config.json",
-  "operation": "set",
-  "key_path": "database.host",
-  "value": "\"localhost\""
-}
-```
-
-#### Set a string value (literal text, no JSON parsing)
-
-```json
-{
-  "file_path": "config.yaml",
-  "operation": "set",
-  "key_path": "description",
-  "value": "This is a literal string",
-  "value_type": "string"
-}
-```
-
-#### Set a numeric value
-
-```json
-{
-  "file_path": "config.json",
-  "operation": "set",
-  "key_path": "timeout_seconds",
-  "value": "30",
-  "value_type": "number"
-}
-```
-
-#### Set a boolean value
-
-```json
-{
-  "file_path": "settings.toml",
-  "operation": "set",
-  "key_path": "features.experimental",
-  "value": "true",
-  "value_type": "boolean"
-}
-```
-
-#### Set to null
-
-```json
-{
-  "file_path": "config.yaml",
-  "operation": "set",
-  "key_path": "legacy_field",
-  "value_type": "null"
-}
-```
-
-#### Delete a key
-
-```json
-{
-  "file_path": "settings.yaml",
-  "operation": "delete",
-  "key_path": "deprecated.feature"
-}
-```
-
-#### Change many values
-
-`edit` changes everything that one yq expression selects. You do not have to read the file first.
-
-```json
-{
-  "file_path": "settings.json",
-  "operation": "edit",
-  "expression": "(.servers[] | select(.type == \"stdio\") | .timeout) = 30"
-}
-```
-
-The reply counts the changes and lists the first 50. Each line starts with a path that works as `key_path`:
-
-```json
-{
-  "result": "File modified successfully",
-  "changed": 2,
-  "changes": [
-    ".servers.docs.timeout: 10 -> 30",
-    ".servers[\"my db\"].timeout: added 30"
-  ],
-  "message": "Not validated: no schema was found for this file"
-}
-```
-
-- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off.
-- The expression has to return the whole document, such as `.a = 1` or `del(.a)`. To change a part with a function, write `.list |= sort`. An expression that returns only a part, several results or a single value is refused, and the file stays as it was.
-- If nothing changes, the file is not written.
-- In JSON and TOML files, only the text of the changed values changes. The order of keys stays, so `sort_keys` has no effect there. In YAML files, yq writes the file, as it does for `set`.
-- Every document in a file is changed on its own. `document_index` limits the edit to one YAML document.
-- yq adds empty entries where an expression only looks. For example, `(.servers[] | .env | select(.A == "1") | .B) = "2"` gives every server without `env` an `env: null`. `edit` leaves those entries out, and the `message` says how many. It also leaves out an entry whose assigned value does not exist, and one that is written only where a value is missing if the server cannot see that in the expression. To add an empty value, write `null` or `[]`. If the server cannot tell whether an entry is a side effect, for example because the expression writes a `null` or `[]`, it keeps the entry, and the `message` asks you to check the `changes`.
-- Integers of any size stay exact, also when an expression copies them. If an expression calculates with one that needs more than 64 bits, yq rounds the result.
-- If one expression removes some items of a list and changes others, the comments and the listed changes can belong to a neighbor of the item. Use two calls to avoid that.
-
-#### Dry run
-
-With `"dry_run": true`, `set`, `delete` and `edit` leave the file as it is. They check the result against the schema, write it to a new file in the system's temporary folder, and return the path of that file as `result_file`, together with `changed` and `changes`. Only your user can read the new file. It holds the whole result, secrets included, so delete it when you no longer need it. If the schema refuses the result, there is an error and no file.
 
 #### Get an outline
 
@@ -193,7 +73,6 @@ Shows every path once with its type, how often it occurs, its size, and its valu
 ```json
 {
   "file_path": "complex.json",
-  "operation": "get",
   "return_type": "keys"
 }
 ```
@@ -302,19 +181,19 @@ The `data_schema` tool acts as the central hub for schema management.
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                     | Kind   | An edit that breaks it                  |
-| ------------------------------------------------------------------------------- | ------ | --------------------------------------- |
-| 1. `schema_url` in the call                                                     | Chosen | Is refused                              |
-| 2. An association saved with `associate`                                        | Chosen | Is refused                              |
-| 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen | Is refused                              |
-| 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen | Is refused                              |
-| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  | Is made, and `message` lists the errors |
+| Where the schema comes from                                                     | Kind   |
+| ------------------------------------------------------------------------------- | ------ |
+| 1. `schema_url` in the call                                                     | Chosen |
+| 2. An association saved with `associate`                                        | Chosen |
+| 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen |
+| 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
+| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
 
-Different products use the same file names, so a guess can be wrong. The message for a broken guess names the schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
+Different products use the same file names, so a guess can be wrong. When a file breaks a guessed schema, the message names the schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
-If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used. The edit is made without a check, and the message lists the name and URL of each one. To choose one:
+If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
-- Pass its URL as `schema_url` in the next call of `data`, or of `data_schema` with the action `validate`. It counts for that call only.
+- Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.
 - Save it for the file with the action `associate`.
 
 #### Local copies of schemas
@@ -408,7 +287,7 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, edits to the matching files are made without validation, and `message` says so.
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
 
 #### `list`
 
@@ -544,14 +423,14 @@ For large results (>10KB), use the cursor for pagination:
 // First request
 {
   "file_path": "large-file.json",
-  "operation": "get"
+  "key_path": "."
 }
-// Returns: {"result": "...", "cursor": "abc123"}
+// Returns: {"result": "...", "nextCursor": "abc123"}
 
 // Next page
 {
   "file_path": "large-file.json",
-  "operation": "get",
+  "key_path": ".",
   "cursor": "abc123"
 }
 ```
@@ -632,13 +511,10 @@ The `data_query` tool uses yq v4 syntax (jq-compatible):
 
 Configure server behavior:
 
-| Variable                     | Default          | Description                                                      |
-| ---------------------------- | ---------------- | ---------------------------------------------------------------- |
-| `MCP_CONFIG_FORMATS`         | `json,yaml,toml` | Enabled formats                                                  |
-| `MCP_SCHEMA_CACHE_DIRS`      | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
-| `YAML_ANCHOR_OPTIMIZATION`   | `true`           | Auto-generate YAML anchors                                       |
-| `YAML_ANCHOR_MIN_SIZE`       | `3`              | Min structure size for anchoring                                 |
-| `YAML_ANCHOR_MIN_DUPLICATES` | `2`              | Min duplicates to trigger anchoring                              |
+| Variable                | Default          | Description                                                      |
+| ----------------------- | ---------------- | ---------------------------------------------------------------- |
+| `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | Enabled formats                                                  |
+| `MCP_SCHEMA_CACHE_DIRS` | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
 
 ---
 
@@ -646,7 +522,7 @@ Configure server behavior:
 
 - Maximum file size: 100MB
 - Pagination kicks in at 10KB per response
-- TOML write operations use tomlkit (not yq)
+- TOML output is written with tomlkit, not yq
 - Binary formats not supported
 
 ---

@@ -3,8 +3,8 @@
   "name": "mcp-json-yaml-toml",
   "display_name": "Structured Data Tools (JSON/YAML/TOML)",
   "version": "0.0.0",
-  "description": "Query, transform, and manipulate JSON, YAML, and TOML files using jq-style expressions with schema validation",
-  "long_description": "Provides AI agents with powerful tools to work with structured data files. Use jq/yq expressions to extract and transform data, perform CRUD operations on specific paths, validate files against JSON schemas from SchemaStore.org, convert between formats, and deep merge files. Preserves comments and formatting in YAML and TOML files. All processing happens locally; see PRIVACY.md for details.",
+  "description": "Check JSON, YAML, and TOML files against their schemas, and query and convert them with jq-style expressions",
+  "long_description": "Provides AI agents with powerful tools to work with structured data files. Use jq/yq expressions to extract and transform data, validate files against JSON schemas from SchemaStore.org, convert between formats, and deep merge files. All processing happens locally; see PRIVACY.md for details.",
   "author": {
     "name": "Jamie Nelson",
     "email": "jamie@bitflight.io",
@@ -39,7 +39,7 @@
     },
     {
       "name": "data",
-      "description": "Get, set, or delete values at specific paths in structured data files, or change many with one yq expression"
+      "description": "Get one value, an outline of a large file, or the schema of a file"
     },
     {
       "name": "data_schema",

@@ -27,9 +27,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Reading and writing TOML files for SET/DELETE operations
-- **Critical Feature**: Preserves comments, formatting, and key order
-- Consistent with our philosophy of maintaining file fidelity
+- Writing TOML for `data_query`, `data_convert` and `data_merge`
 
 **Files**: `toml_utils.py`, `formats/base.py`, `schemas/loading.py`
 
@@ -37,7 +35,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 - `tomli` is read-only
 - `tomli-w` does not preserve comments or formatting
-- `tomlkit` provides full round-trip preservation, making the MCP "smart" about existing code styles
+- `tomlkit` keeps comments when a whole TOML file is read as TOML
 
 ---
 
@@ -75,8 +73,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Validating files during `data_schema` actions
-- **Enforced validation on write** in `data` tool
+- Validating files for `data_schema` and for the check after each edit
 - Integrated with `referencing` to manage schema registries and avoid legacy auto-fetches.
 
 **Files**: `services/schema_validation.py`
@@ -93,7 +90,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 - Primary engine for `data_query` and `data_convert`
 - Handles complex path expressions and format translations
-- Reads and writes all YAML, including typed loading (`yaml_utils.py`) and anchor optimization (`yaml_optimizer.py`)
+- Reads and writes all YAML, including typed loading (`yaml_utils.py`)
 - JIT asset: Auto-downloaded and managed by `backends/binary_manager.py`.
 
 ---

@@ -10,9 +10,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data, data_convert, data_merge, data_query
-from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml, optimize_yaml_file
+from mcp_json_yaml_toml.server import data_convert, data_merge, data_query, data_schema
 from mcp_json_yaml_toml.yaml_utils import (
     check_and_count_documents,
     count_yaml_documents,
@@ -290,81 +288,6 @@ def test_convert_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
         data_query(str(source), ".a", document_index=0)
 
 
-def test_data_set_when_value_repeats_then_only_that_value_changes(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    text = "base: &base {x: 1, y: 'two', z: 3}\nweb: *base\n01: [a,   b]\n"
-    source.write_text(text, encoding="utf-8")
-
-    result = data(
-        str(source), "set", key_path="api", value='{"x": 1, "y": "two", "z": 3}'
-    )
-
-    assert result["optimized"] is True
-    assert source.read_text(encoding="utf-8") == (
-        "base: &base {x: 1, y: 'two', z: 3}\nweb: *base\n01: [a, b]\napi: *base\n"
-    )
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (
-            "a: &a [1, 2, 3]\nb: &b [1, 2, 3]\nc: *b\n",
-            "a: &a [1, 2, 3]\nb: *a\nc: *a\n",
-        ),
-        (
-            (
-                "a: {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\n"
-                "d: {p: 1, q: 2, r: 3}\n"
-            ),
-            "a: &a {p: 1, q: 2, r: 3}\nb: {p: &p 1, q: 2, r: 3}\nc: *p\nd: *a\n",
-        ),
-        ('b: &b 1\nc: *b\n"*": [1, 2, 3]\nd: [1, 2, 3]\n', None),
-        ("a: &a [1, 2, 3]\nb: &a [1, 2, 3]\nc: *a\n", None),
-        (
-            "k: &k web\n*k : 1\nb: [1, 2, 3]\nc: [1, 2, 3]\n",
-            "k: &k web\n*k : 1\nb: &b [1, 2, 3]\nc: *b\n",
-        ),
-        ("a: &a {x: 1, y: 2, z: 3}\nb: {z: 3, y: 2, x: 1}\n", None),
-        ("a: &a {x: 1, y: 2, z: 3}\nb: !!map {z: 3, y: 2, x: 1}\n", None),
-        ("a: &a [1, 2, 3]\nb: !T [1, 2, 3]\n", None),
-        ("a: &a [1, 2, 3]\nb: [1, 2, 3] # why\n", None),
-        ("a: &a [1, 2, 3]\n---\nb: [1, 2, 3]\n", None),
-    ],
-    ids=[
-        "own-anchor",
-        "inner-anchor",
-        "asterisk-key",
-        "reused-name",
-        "alias-key",
-        "key-order",
-        "tagged-key-order",
-        "tag",
-        "comment",
-        "documents",
-    ],
-)
-def test_optimize_file_when_anchors_exist_then_no_alias_is_broken(
-    text: str, expected: str | None
-) -> None:
-    assert optimize_yaml_file(text) == expected
-
-
-def test_optimize_when_key_is_not_ascii_then_anchor_name_is_valid() -> None:
-    """yq rejects non-ASCII letters in anchor names."""
-    value = {"é": [1, 2, 3], "x": [1, 2, 3]}
-
-    result = optimize_yaml(value)
-
-    assert result is not None
-    assert "*" in result
-    assert (
-        execute_yq(".", input_data=result, input_format=FormatType.YAML).data == value
-    )
-
-
 @pytest.mark.parametrize("read", [load_yaml_documents, check_and_count_documents])
 @pytest.mark.parametrize(
     ("text", "message"),
@@ -441,29 +364,6 @@ def test_dump_when_string_looks_like_another_type_then_quotes_it(text: str) -> N
     assert load_yaml_documents(dumped) == [{"a": text, "b": ["plain", 1]}]
 
 
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        ("2024-01-02T03:04:05.123456789Z", "2024-01-02T03:04:05.123456111Z"),
-        ("2024-01-02T03:04:05.123456111Z", "2024-01-02T03:04:05.123456222Z"),
-        ("1.10", "1.1"),
-    ],
-)
-def test_set_when_scalars_are_written_differently_then_keeps_both(
-    tmp_path: Path, first: str, second: str
-) -> None:
-    text = (
-        "k: &k {q: 1}\nr: *k\n"
-        f"a:\n  m: {first}\n  n: 1\n  o: 2\nb:\n  m: {second}\n  n: 1\n  o: 2\n"
-    )
-    path = tmp_path / "in.yaml"
-    path.write_text(text, encoding="utf-8")
-
-    data(str(path), "set", key_path="new", value="1")
-
-    assert path.read_text(encoding="utf-8") == text + "new: 1\n"
-
-
 def test_query_when_block_string_is_last_then_toml_keeps_its_newline(
     tmp_path: Path,
 ) -> None:
@@ -521,19 +421,17 @@ def test_merge_when_integer_is_large_then_text_and_quotes_are_kept(
 
 
 @pytest.mark.integration
-def test_set_when_string_looks_like_a_large_integer_then_schema_accepts_it(
+def test_validate_when_string_looks_like_a_large_integer_then_schema_accepts_it(
     tmp_path: Path,
 ) -> None:
     schema = tmp_path / "schema.json"
     schema.write_text('{"properties": {"addr": {"type": "string"}}}', encoding="utf-8")
     config = tmp_path / "config.yaml"
     config.write_text(
-        f"# yaml-language-server: $schema={schema.as_uri()}\naddr: x\n",
+        f"# yaml-language-server: $schema={schema.as_uri()}\naddr: '{ADDRESS}'\nport: 1\n",
         encoding="utf-8",
     )
 
-    data(str(config), "set", key_path="addr", value=ADDRESS, value_type="string")
-    data(str(config), "set", key_path="port", value="1", value_type="number")
-
+    assert data_schema("validate", str(config))["schema_validated"]
     converted = data_convert(str(config), "toml").result or ""
     assert tomllib.loads(converted) == {"addr": ADDRESS, "port": 1}

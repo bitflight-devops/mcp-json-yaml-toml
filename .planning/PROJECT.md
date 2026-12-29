@@ -2,28 +2,26 @@
 
 ## What This Is
 
-An MCP (Model Context Protocol) server that gives AI assistants the ability to query and modify JSON, YAML, and TOML configuration files. It uses yq as the underlying transformation engine, runs 100% locally with no API keys, and preserves file formatting (comments, anchors, structure) during edits. Published on PyPI and deployed in production.
+An MCP (Model Context Protocol) server that gives AI assistants the ability to check, query, and convert JSON, YAML, and TOML configuration files. It uses yq as the underlying engine and needs no API keys. Agents edit files with their own tools. Published on PyPI and deployed in production.
 
 ## Core Value
 
-AI assistants can safely read and modify structured configuration files without destroying formatting, comments, or file structure.
+AI assistants learn what breaks the schema of a configuration file right after they change it.
 
 ## Requirements
 
 ### Validated
 
-- ✓ Unified data tool for CRUD operations on JSON/YAML/TOML files — v1.0
+- ✓ Unified data tool for reading JSON/YAML/TOML files — v1.0
 - ✓ data_query tool for read-only yq expression evaluation — v1.0
 - ✓ data_schema tool for JSON Schema discovery and validation — v1.0
 - ✓ data_convert tool for format conversion between JSON/YAML/TOML — v1.0
 - ✓ data_merge tool for deep merging files — v1.0
 - ✓ data_diff tool for structured cross-format config comparison — v1.0
-- ✓ Format-preserving edits via ruamel.yaml and tomlkit — v1.0
 - ✓ Cursor-based pagination for large results (10KB chunks) — v1.0
 - ✓ LMQL constraint validation for AI-safe structured output — v1.0
 - ✓ Schema catalog integration with SchemaStore.org and IDE schema discovery — v1.0
 - ✓ Cross-platform yq binary management with version-aware caching — v1.0
-- ✓ YAML anchor optimization detecting and creating anchors for duplicate structures — v1.0
 - ✓ MCP resources exposing constraint definitions — v1.0
 - ✓ MCP prompts for config analysis and improvement suggestions — v1.0
 - ✓ Environment-based format enablement via MCP_CONFIG_FORMATS — v1.0
@@ -50,7 +48,6 @@ AI assistants can safely read and modify structured configuration files without 
 
 - [ ] Replace stdlib logging with loguru across the entire codebase
 - [ ] Schema validation returns JSON path, validator keyword, and all errors (not first-only)
-- [ ] Pre-write syntax and schema validation for CRUD operations (GH#1)
 
 ### Out of Scope
 
@@ -74,24 +71,24 @@ The project is mature and production-deployed. Three milestones:
 - **Tool API stability**: Existing tool names and parameter interfaces must remain backward-compatible — MCP clients in production depend on them
 - **Local-first**: Must continue operating without required API keys or cloud dependencies
 - **Python 3.11+**: Must support Python 3.11 through 3.15
-- **Format preservation**: Comments, anchors, and formatting must be preserved during edits — this is a core differentiator
 
 ## Key Decisions
 
-| Decision                        | Rationale                                                                                         | Outcome    |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- | ---------- |
-| Research before building        | Domain is evolving (FastMCP 3, dasel ecosystem) — need current information before committing      | ✓ Good     |
-| Keep existing tool names        | Production clients depend on current API surface                                                  | ✓ Good     |
-| Stay on yq                      | dasel destroys comments and anchors, eliminating it as backend alternative                        | ✓ Good     |
-| Layered architecture            | Extract backends, formats, models, services, tools from monolithic server.py                      | ✓ Good     |
-| FastMCP 3.x migration           | Upgrade after architecture refactoring to minimize migration surface                              | ✓ Good     |
-| Skip research for v1.1          | Internal quality work — code review reports already document all patterns and locations           | ✓ Good     |
-| Selective DRY extraction        | Directory paths and output paths kept inline; only input file paths use resolve_file_path()       | ✓ Good     |
-| Facade pattern for splits       | data_operations.py and schemas/ use re-export facades. Removed: internal code kept importing them | ✗ Reversed |
-| stdlib logging over loguru      | Matches existing architecture for binary_manager.py, no new dependency                            | ⚠️ Revisit |
-| Handler dependency injection    | Tool handlers accept schema_manager as parameter for testability                                  | ✓ Good     |
-| Callable cast for FastMCP tests | Tools are plain functions, so call them directly. The cast hid type errors                        | ✗ Reversed |
-| Public API tests                | Route through public API (e.g., \_build_ide_schema_index) instead of testing private methods      | ✓ Good     |
+| Decision                        | Rationale                                                                                                         | Outcome    |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------- |
+| Remove editing                  | In a trial, a check after the agent's own edit did as well as edits through the server. Breaking change to `data` | ✓ Good     |
+| Research before building        | Domain is evolving (FastMCP 3, dasel ecosystem) — need current information before committing                      | ✓ Good     |
+| Keep existing tool names        | Production clients depend on current API surface                                                                  | ✓ Good     |
+| Stay on yq                      | dasel destroys comments and anchors, eliminating it as backend alternative                                        | ✓ Good     |
+| Layered architecture            | Extract backends, formats, models, services, tools from monolithic server.py                                      | ✓ Good     |
+| FastMCP 3.x migration           | Upgrade after architecture refactoring to minimize migration surface                                              | ✓ Good     |
+| Skip research for v1.1          | Internal quality work — code review reports already document all patterns and locations                           | ✓ Good     |
+| Selective DRY extraction        | Directory paths and output paths kept inline; only input file paths use resolve_file_path()                       | ✓ Good     |
+| Facade pattern for splits       | data_operations.py and schemas/ use re-export facades. Removed: internal code kept importing them                 | ✗ Reversed |
+| stdlib logging over loguru      | Matches existing architecture for binary_manager.py, no new dependency                                            | ⚠️ Revisit |
+| Handler dependency injection    | Tool handlers accept schema_manager as parameter for testability                                                  | ✓ Good     |
+| Callable cast for FastMCP tests | Tools are plain functions, so call them directly. The cast hid type errors                                        | ✗ Reversed |
+| Public API tests                | Route through public API (e.g., \_build_ide_schema_index) instead of testing private methods                      | ✓ Good     |
 
 ---
 

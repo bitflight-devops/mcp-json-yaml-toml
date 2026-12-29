@@ -215,17 +215,6 @@ class TestExecuteYQ:
             execute_yq(".", input_data="test", input_file=Path("test.json"))
 
     @pytest.mark.unit
-    def test_execute_yq_when_in_place_without_file_then_raises_valueerror(self) -> None:
-        """Test execute_yq rejects in_place without input_file.
-
-        Tests: In-place edit validation
-        How: Call execute_yq with in_place=True but no input_file
-        Why: Ensure in-place requires file parameter
-        """
-        with pytest.raises(ValueError, match="in_place requires input_file"):
-            execute_yq(".", input_data="test", in_place=True)
-
-    @pytest.mark.unit
     def test_execute_yq_when_null_input_with_data_then_raises_valueerror(self) -> None:
         """Test execute_yq rejects null_input with input data.
 

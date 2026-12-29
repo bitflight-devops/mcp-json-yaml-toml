@@ -154,7 +154,7 @@ def get_data(
     elif key_path is None:
         check_input_file(path, document_index)
         raise ToolError(
-            "key_path is required when operation='get' and data_type='data'"
+            "key_path is required, unless return_type is 'keys' or data_type is 'schema'"
         )
     else:
         response = query_file(

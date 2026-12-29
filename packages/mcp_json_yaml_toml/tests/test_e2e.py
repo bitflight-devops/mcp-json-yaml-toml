@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import stat
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -43,57 +41,6 @@ def test_query_when_expression_filters_then_returns_value(
     )
 
     assert result["result"].strip() == "80"
-
-
-def test_set_when_yaml_has_comment_then_keeps_it(
-    mcp_client_module: MCPClient, app_yaml: Path
-) -> None:
-    """An edit changes one value and nothing else."""
-    mcp_client_module.call_tool(
-        "data",
-        {
-            "file_path": str(app_yaml),
-            "operation": "set",
-            "key_path": "server.port",
-            "value": "90",
-        },
-    )
-
-    assert (
-        app_yaml.read_text(encoding="utf-8")
-        == "# server\nserver:\n  port: 90\n  host: a\n"
-    )
-
-
-def test_edit_when_expression_selects_then_dry_run_shows_what_the_edit_does(
-    mcp_client_module: MCPClient, app_yaml: Path
-) -> None:
-    """A dry run writes the result elsewhere, and the edit writes the same result."""
-    text = app_yaml.read_text(encoding="utf-8").replace("\n", "\r\n").encode()
-    app_yaml.write_bytes(text)
-    arguments = {
-        "file_path": str(app_yaml),
-        "operation": "edit",
-        "expression": '(.server | select(.host == "a") | .port) = 90',
-    }
-
-    planned = mcp_client_module.call_tool("data", arguments | {"dry_run": True})
-
-    assert app_yaml.read_bytes() == text
-    result_file = Path(planned["result_file"])
-    result = result_file.read_bytes()
-    mode = result_file.stat().st_mode
-    result_file.unlink()
-    assert result == text.replace(b"80", b"90")
-    # Windows has no such modes
-    assert os.name == "nt" or stat.S_IMODE(mode) == 0o600
-    assert planned["changes"] == [".server.port: 80 -> 90"]
-
-    done = mcp_client_module.call_tool("data", arguments)
-
-    assert app_yaml.read_bytes() == result
-    assert done["changes"] == planned["changes"]
-    assert done["result_file"] is None
 
 
 def test_convert_when_yaml_to_toml_then_writes_file(
@@ -213,7 +160,7 @@ def test_diff_when_value_changes_type_then_names_both_types(
     assert (change["old_type"], change["new_type"]) == ("int", "str")
 
 
-def test_session_when_agent_corrects_an_edit_then_file_holds_it(
+def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     (home / "services.schema.json").write_text(
@@ -243,15 +190,17 @@ def test_session_when_agent_corrects_an_edit_then_file_holds_it(
     assert len(pages) > 1
     assert "".join(page["result"] for page in pages) == original
 
-    edit = {**file, "operation": "set", "key_path": "services[3].port"}
-    with pytest.raises(RuntimeError, match=r"\$\.services\[3\]\.port.*'integer'"):
-        server.call_tool("data", {**edit, "value": '"9003"'})
-    assert services.read_text(encoding="utf-8") == original
-    server.call_tool("data", {**edit, "value": "9003"})
+    validate = {**file, "action": "validate"}
+    services.write_text(original.replace("8003", '"9003"'), encoding="utf-8")
+    wrong = server.call_tool("data_schema", validate)
+    assert (
+        "$.services[3].port: '9003' is not of type 'integer'"
+        in (wrong["schema_message"])
+    )
 
-    check = server.call_tool("data_schema", {**file, "action": "validate"})
-    assert check["schema_validated"] is True
-    port = server.call_tool("data_query", {**file, "expression": ".services[3].port"})
+    services.write_text(original.replace("8003", "9003"), encoding="utf-8")
+    assert server.call_tool("data_schema", validate)["schema_validated"] is True
+    port = server.call_tool("data", {**file, "key_path": "services[3].port"})
     assert port["result"].strip() == "9003"
 
 
@@ -261,7 +210,7 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
     return response["result"]["contents"][0]["text"]
 
 
-def test_edit_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
+def test_validate_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
     mcp_client_module: MCPClient, tmp_path: Path
 ) -> None:
     """The playbook's file must reach users in the installed package."""
@@ -270,16 +219,10 @@ def test_edit_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_h
     config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
 
     result = mcp_client_module.call_tool(
-        "data",
-        {
-            "file_path": str(config),
-            "operation": "set",
-            "key_path": "port",
-            "value": "2",
-        },
+        "data_schema", {"action": "validate", "file_path": str(config)}
     )
 
-    uri = re.search(r"skill://\S+", result["message"])
+    uri = re.search(r"skill://\S+", result["schema_message"])
     assert uri is not None
     assert read_skill_file(mcp_client_module, uri[0]).startswith("# Unusable schema")
 

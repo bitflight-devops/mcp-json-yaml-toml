@@ -375,21 +375,6 @@ def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
             it: a duplicate key, a list or mapping as a key, a value that
             contains itself, or aliases that stand for far too many values.
     """
-    return load_with_parsers(text, expression, PARSERS)
-
-
-def load_yaml_documents_as_written(text: str) -> list[Any]:
-    """Load YAML text like ``load_yaml_documents``, but keep each notation apart.
-
-    A value such as ``1.10`` or a date is a ``(tag, text)`` tuple, so ``1.10`` and
-    ``1.1`` differ.
-    """
-    return load_with_parsers(text, ".", None)
-
-
-def load_with_parsers(
-    text: str, expression: str, parsers: dict[str, Callable[[str], Any]] | None
-) -> list[Any]:
     if expression == "." and is_blank(text):
         return []
     text = with_ascii_anchor_names(text)
@@ -401,7 +386,7 @@ def load_with_parsers(
             return []
     random_key = secrets.token_hex(8)
     return load_rejecting_unsafe_keys(
-        text, marking_expression(text, random_key), random_key, parsers
+        text, marking_expression(text, random_key), random_key
     )
 
 
@@ -422,10 +407,7 @@ def check_and_count_documents(text: str) -> int:
 
 
 def load_rejecting_unsafe_keys(
-    text: str,
-    expression: str,
-    marker: str | None = None,
-    parsers: dict[str, Callable[[str], Any]] | None = None,
+    text: str, expression: str, marker: str | None = None
 ) -> list[Any]:
     has_empty_key = False
 
@@ -433,7 +415,7 @@ def load_rejecting_unsafe_keys(
         nonlocal has_empty_key
         if len(items) == 1 and items[0][0] == marker:
             tag, _, value_text = items[0][1].partition(" ")
-            return parsers[tag](value_text) if parsers else (tag, value_text)
+            return PARSERS[tag](value_text)
         mapping: dict[str, Any] = {}
         for key, value in items:
             if key in mapping:
@@ -573,6 +555,5 @@ __all__ = [
     "dump_yaml",
     "find_anchor_uses",
     "load_yaml_documents",
-    "load_yaml_documents_as_written",
     "query_first_document",
 ]

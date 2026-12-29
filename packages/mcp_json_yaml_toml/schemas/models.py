@@ -24,8 +24,8 @@ class SchemaInfo:
 
     Attributes:
         guessed: Whether only the file's name links it to the schema, through Schema
-            Store or an editor extension. A guess can be wrong, so it never stops an
-            edit. Any other schema was chosen by somebody.
+            Store or an editor extension. A guess can be wrong. Any other schema
+            was chosen by somebody.
     """
 
     name: str

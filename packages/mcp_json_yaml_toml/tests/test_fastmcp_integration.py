@@ -82,59 +82,6 @@ async def test_data_query_when_json_via_mcp_protocol_then_returns_result(
 
 
 @pytest.mark.asyncio
-async def test_data_set_when_json_via_mcp_protocol_then_modifies_file(
-    client: Client[Any], tmp_path: Path
-) -> None:
-    """Test data tool (set operation) with a JSON file."""
-    test_file = tmp_path / "config.json"
-    data = {"settings": {"theme": "light"}}
-    test_file.write_text(json.dumps(data))
-
-    result = await client.call_tool(
-        "data",
-        arguments={
-            "file_path": str(test_file),
-            "operation": "set",
-            "key_path": "settings.theme",
-            "value": '"dark"',
-        },
-    )
-
-    response = extract_text_response(result)
-    assert response["success"] is True
-    assert response["result"] == "File modified successfully"
-
-    new_content = json.loads(test_file.read_text())
-    assert new_content["settings"]["theme"] == "dark"
-
-
-@pytest.mark.asyncio
-async def test_data_delete_when_json_via_mcp_protocol_then_removes_key(
-    client: Client[Any], tmp_path: Path
-) -> None:
-    """Test data tool (delete operation) with a JSON file."""
-    test_file = tmp_path / "data.json"
-    data = {"temp": "delete_me", "keep": "me"}
-    test_file.write_text(json.dumps(data))
-
-    result = await client.call_tool(
-        "data",
-        arguments={
-            "file_path": str(test_file),
-            "operation": "delete",
-            "key_path": "temp",
-        },
-    )
-
-    response = extract_text_response(result)
-    assert response["success"] is True
-
-    new_content = json.loads(test_file.read_text())
-    assert "temp" not in new_content
-    assert new_content["keep"] == "me"
-
-
-@pytest.mark.asyncio
 async def test_data_query_when_missing_file_via_mcp_protocol_then_returns_error(
     client: Client[Any],
 ) -> None:
@@ -158,12 +105,7 @@ async def test_data_schema_get_via_mcp_protocol_then_uses_schema_key(
     test_file.write_text("{}")
 
     result = await client.call_tool(
-        "data",
-        arguments={
-            "file_path": str(test_file),
-            "operation": "get",
-            "data_type": "schema",
-        },
+        "data", arguments={"file_path": str(test_file), "data_type": "schema"}
     )
 
     assert "schema" in extract_text_response(result)

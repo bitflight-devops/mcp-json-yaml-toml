@@ -5,7 +5,7 @@
 <h1 align="center">mcp-json-yaml-toml</h1>
 
 <p align="center">
-  <em>A token-efficient, schema-aware MCP server for safely reading and modifying JSON, YAML, and TOML files</em>
+  <em>A token-efficient, schema-aware MCP server for reading and checking JSON, YAML, and TOML files</em>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 ---
 
-Stop AI coding tools from breaking your data files. No more grep guesswork, hallucinated fields, or non-schema-compliant data added to files. This MCP server gives AI assistants a strict, round-trip safe interface for working with structured data.
+Stop AI coding tools from breaking your data files. No more grep guesswork, hallucinated fields, or non-schema-compliant data added to files. This MCP server gives AI assistants a strict interface for reading and checking structured data.
 
 ## The Problem
 
@@ -33,16 +33,16 @@ AI coding tools often destroy structured data files:
 - They **hallucinate** fields that never existed.
 - They use **sed and regex** that leave files in invalid states.
 - They break **YAML indentation** and **TOML syntax**.
-- They can't **validate** changes before writing.
+- They don't **validate** what they wrote.
 
 ## The Solution
 
 **mcp-json-yaml-toml** provides AI assistants with proper tools for structured data:
 
 - **Token-efficient**: Extract exactly what you need without loading entire files.
-- **Schema validation**: Enforce the schemas that you choose, and get warnings from schemas in SchemaStore.org that fit the file's name.
-- **Safe modifications**: **Enforced validation on write**; preserve comments and formatting.
-- **Bulk edits**: Change many values in a large file with one yq expression, and see the changes in a dry run first.
+- **Schema validation**: Check files against the schemas that you choose, or against schemas in SchemaStore.org that fit the file's name.
+- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them what breaks the schema.
+- **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
 - **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
@@ -51,7 +51,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. `set`, `delete` and `edit` keep them in JSON files, and change only the text that has to change.
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas.
 
 ---
 
@@ -108,7 +108,7 @@ The server automatically identifies the correct JSON schema for your files using
 4.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
 5.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
 
-An edit that breaks a schema from 1 to 4 is refused. A guess never stops an edit: the reply names the schema, says that it is a guess, and lists the errors. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
+Schemas from 1 to 4 were chosen by somebody. A schema from 5 is a guess, and a reply that lists its errors says so. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
 
 ---
 
@@ -129,7 +129,7 @@ This server provides constraints in the style of **LMQL (Language Model Query La
 
 | Tool                  | Description                                    |
 | --------------------- | ---------------------------------------------- |
-| `data`                | Get, set, or delete one value, or edit many    |
+| `data`                | Get one value, or an outline of a large file   |
 | `data_query`          | Advanced yq/jq expressions for transformations |
 | `data_schema`         | Manage schemas and validate files              |
 | `data_convert`        | Convert between JSON, YAML, and TOML           |
@@ -192,7 +192,7 @@ graph TD
         Packages --> Tools[tools/<br/>Tools, Resources & Prompts]
         Packages --> Services[services/<br/>Operations]
         Packages --> YQ[backends/<br/>yq Binary & Execution]
-        Packages --> YAML[yaml_optimizer.py<br/>YAML Anchors]
+        Packages --> YAML[yaml_utils.py<br/>YAML Utils]
         Packages --> TOML[toml_utils.py<br/>TOML Utils]
         Packages --> Conf[config.py<br/>Config Manager]
     end

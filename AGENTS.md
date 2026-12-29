@@ -6,7 +6,7 @@ AI agents working in this repository follow these instructions for consistency, 
 
 ## Project Context
 
-**Purpose**: MCP server for advanced JSON/YAML/TOML manipulation using `yq`
+**Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
 
 **Stack**: Python 3.11-3.15, FastMCP, uv, hatchling
 
@@ -25,7 +25,7 @@ AI agents working in this repository follow these instructions for consistency, 
 **Design Principles**:
 
 - 100% local processing (no API keys required)
-- High-fidelity format preservation (comments, anchors, whitespace)
+- No tool for edits: agents edit files with their own tools, and this server checks the result
 - Unified tools with parameters (avoid tool proliferation)
 - Cursor-based pagination (10KB chunks for large files)
 
@@ -180,11 +180,11 @@ Example: `RegexConstraint` base class eliminates duplication across constraint t
 
 **Unified Tool Design**: Use parameterized tools (`data`, `data_schema`) with operation parameters instead of creating separate tools per operation.
 
-**Format Preservation**:
+**Format Libraries**:
 
-- YAML → `yq` (preserves comments, anchors, formatting); do not add a YAML library
-- TOML → `tomlkit` (preserves comments, inline tables)
-- JSON → Standard library with indent preservation
+- YAML → `yq`; do not add a YAML library
+- TOML → `tomlkit` for writing
+- JSON → Standard library
 
 **Pagination**: Cursor-based pagination with 10KB chunks for large file operations.
 

@@ -1,13 +1,10 @@
 """Benchmark comparing token usage between raw file operations and MCP tools.
 
 This script measures and compares the token efficiency of different approaches
-for reading and editing JSON configuration files, including:
+for reading JSON configuration files, including:
 - Raw file reads (full file)
 - Smart raw reads (grep + context)
 - MCP tool reads (specific queries)
-- Raw edits (full file rewrite)
-- Smart raw edits (sed)
-- MCP tool edits (specific updates)
 """
 
 from __future__ import annotations
@@ -101,47 +98,6 @@ def benchmark_smart_raw_read() -> tuple[int, float]:
     return grep_tokens + read_tokens, duration
 
 
-def benchmark_raw_edit() -> tuple[int, float]:
-    """Benchmark editing a file by reading, modifying, and rewriting entirely."""
-    tokens_read, _ = benchmark_raw_read()
-
-    with Path(TEST_FILE).open(encoding="utf-8") as f:
-        data = json.load(f)
-    data["settings"]["maintenance"] = True
-
-    start = time.time()
-    new_content = json.dumps(data, indent=2)
-    Path(TEST_FILE).write_text(new_content, encoding="utf-8")
-    duration = time.time() - start
-
-    tokens_write = count_tokens(new_content)
-    return tokens_read + tokens_write, duration
-
-
-def benchmark_smart_raw_edit_sed() -> tuple[int, float]:
-    """Simulate 'sed -i ...' to replace a value.
-
-    Risk: High (regex fragility). Cost: Low.
-    """
-    start = time.time()
-
-    sed_cmd = [
-        "sed",
-        "-i",
-        's/"maintenance": false/"maintenance": true/',
-        str(TEST_FILE),
-    ]
-
-    subprocess.run(sed_cmd, check=True)
-    duration = time.time() - start
-
-    input_str = f'run_command(command="sed -i \'s/"maintenance": false/"maintenance": true/\' {TEST_FILE}")'
-    tokens = count_tokens(input_str)
-    tokens += count_tokens("Exit code: 0")
-
-    return tokens, duration
-
-
 def benchmark_mcp_read_specific() -> tuple[int, float]:
     """Benchmark reading a specific value using MCP data_query tool."""
     start = time.time()
@@ -160,33 +116,6 @@ def benchmark_mcp_read_specific() -> tuple[int, float]:
         "success": True,
         "result": result.data,
         "format": FormatType.JSON,
-        "file": str(TEST_FILE),
-    }
-    output_str = json.dumps(output_data)
-    output_tokens = count_tokens(output_str)
-
-    return input_tokens + output_tokens, duration
-
-
-def benchmark_mcp_edit_specific() -> tuple[int, float]:
-    """Benchmark editing a specific value using MCP data tool."""
-    start = time.time()
-    execute_yq(
-        ".settings.maintenance = true",
-        input_file=TEST_FILE,
-        input_format=FormatType.JSON,
-        output_format=FormatType.JSON,
-        in_place=True,
-    )
-    duration = time.time() - start
-
-    input_str = f'data(file_path="{TEST_FILE}", operation="set", key_path="settings.maintenance", value="true", in_place=True)'
-    input_tokens = count_tokens(input_str)
-
-    output_data = {
-        "success": True,
-        "modified_in_place": True,
-        "result": "File modified successfully",
         "file": str(TEST_FILE),
     }
     output_str = json.dumps(output_data)
@@ -224,27 +153,6 @@ def main() -> None:
     ratio_read = raw_read_tokens / mcp_read_tokens if mcp_read_tokens > 0 else 0
     print(
         f"{'MCP Read (Specific)':<35} | {mcp_read_tokens:<10} | {f'{ratio_read:.1f}x cheaper':<15} | {'Safe, Structured'}"
-    )
-
-    print("-" * 80)
-
-    raw_edit_tokens, _ = benchmark_raw_edit()
-    print(
-        f"{'Raw Edit (Full Rewrite)':<35} | {raw_edit_tokens:<10} | {'1.0x':<15} | {'High Token Cost'}"
-    )
-
-    smart_edit_tokens, _ = benchmark_smart_raw_edit_sed()
-    ratio_smart_edit = (
-        raw_edit_tokens / smart_edit_tokens if smart_edit_tokens > 0 else 0
-    )
-    print(
-        f"{'Smart Raw Edit (Sed)':<35} | {smart_edit_tokens:<10} | {f'{ratio_smart_edit:.1f}x cheaper':<15} | {'High Risk (Regex)'}"
-    )
-
-    mcp_edit_tokens, _ = benchmark_mcp_edit_specific()
-    ratio_edit = raw_edit_tokens / mcp_edit_tokens if mcp_edit_tokens > 0 else 0
-    print(
-        f"{'MCP Edit (Specific)':<35} | {mcp_edit_tokens:<10} | {f'{ratio_edit:.1f}x cheaper':<15} | {'Safe, Structured'}"
     )
 
     print("-" * 80)
