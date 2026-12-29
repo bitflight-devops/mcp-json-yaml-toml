@@ -18,6 +18,7 @@ AI agents working in this repository follow these instructions for consistency, 
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery
 - `formats/` - Format detection and parsing
+- `key_paths.py` - Key path rules for JSON, YAML, and TOML
 - `lmql_constraints.py` - LMQL-style constraint validation
 - `regex_prefix.py` - Patterns that continue unfinished text
 

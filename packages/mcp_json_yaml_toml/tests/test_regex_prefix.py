@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.regex_prefix import remaining_pattern
         ("YQ_PATH", ".data.items[*].id"),
         ("YQ_EXPRESSION", ".users[] | select(.active) | length"),
         ("KEY_PATH", "database.host_1"),
+        ("KEY_PATH", """.files["a\\\\.\\u00e9"][-10].'b c'.d"""),
     ],
 )
 def test_remaining_pattern_when_text_is_cut_anywhere_then_matches_the_rest(
