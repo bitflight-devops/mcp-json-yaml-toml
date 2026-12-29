@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
 # that a schema links to, so a mistake in one can raise nearly anything.
@@ -67,6 +68,35 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
         'action="associate", this file_path, and the file:// URL of the schema as '
         "schema_url. This server's MCP resource "
         "skill://schema-checks/playbooks/unusable-schema.md has the steps for each cause"
+    )
+
+
+CHOOSE_SCHEMA = (
+    "To choose the schema, pass its URL as schema_url in the next set or delete of "
+    'data, or in data_schema with action="validate". To save the choice for this file, call '
+    'data_schema with action="associate", this file_path, and the URL as schema_url'
+)
+
+
+def several_schemas_message(schemas: list[SchemaInfo]) -> str:
+    """List the schemas that fit a file equally, and say how to choose one."""
+    shown = [f"{schema.name} ({schema.url})" for schema in schemas[:MAX_SCHEMAS]]
+    if len(schemas) > MAX_SCHEMAS:
+        shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
+    listed = "; ".join(shown)
+    return (
+        f"{len(schemas)} schemas fit this file equally, so none was used: "
+        f"{listed}. {CHOOSE_SCHEMA}"
+    )
+
+
+def guess_note(schema: SchemaInfo) -> str:
+    """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
+    if not schema.guessed:
+        return ""
+    return (
+        f" This schema, {schema.name}, is only a guess from the file's path, so it can "
+        f"be the wrong one. {CHOOSE_SCHEMA}."
     )
 
 
@@ -258,7 +288,9 @@ def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
 __all__ = [
     "find_errors",
     "format_errors",
+    "guess_note",
     "parse_content_for_validation",
+    "several_schemas_message",
     "unchecked_schema_message",
     "validate_against_schema",
     "validate_against_schema_documents",

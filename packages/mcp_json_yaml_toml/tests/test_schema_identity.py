@@ -183,8 +183,11 @@ def test_schema_when_a_path_is_associated_then_uses_the_file(home: Path) -> None
 def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:
     config = save(home / "a.json", {"$schema": "./tool.json"})
 
+    manager = SchemaManager()
+    [schema] = manager.find_schemas(config)
+
     with pytest.raises(UnusableSchemaError, match="there is no such file"):
-        SchemaManager().get_schema_path_for_file(config)
+        manager.get_schema_path(schema)
 
 
 @pytest.mark.parametrize(

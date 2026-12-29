@@ -28,6 +28,8 @@ from mcp_json_yaml_toml.key_paths import (
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
+    guess_note,
+    several_schemas_message,
     unchecked_schema_message,
     validate_against_schema_documents,
 )
@@ -40,7 +42,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from mcp_json_yaml_toml.key_paths import KeyPath
-    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["delete_value", "set_value"]
 
@@ -166,31 +168,57 @@ def check_against_schema(
     content: str,
     input_format: FormatType,
     document_index: int | None,
+    schemas: list[SchemaInfo],
     schema_manager: SchemaManager,
-) -> UnusableSchemaError | None:
-    """Check edited content against the file's schema, if it has one.
+) -> str | None:
+    """Check edited content against the schema of its file.
+
+    Args:
+        path: The file.
+        content: Its new content.
+        input_format: Format of the file.
+        document_index: YAML document to check. All are checked without it.
+        schemas: The schemas that the file could have.
+        schema_manager: Gets the schema.
 
     Returns:
-        Why the schema could not check the content. None if it did, or if there is none.
+        What the caller of the tool must know about the check. None if the content fits
+        its schema, or if there is none.
 
     Raises:
-        ToolError: If the content breaks the schema.
+        ToolError: If the content breaks a schema that is not a guess.
     """
+    if len(schemas) != 1:
+        return f"Not validated: {several_schemas_message(schemas)}" if schemas else None
+    [schema] = schemas
     try:
-        schema_path = schema_manager.get_schema_path_for_file(path)
-        if schema_path is None:
-            return None
+        schema_path = schema_manager.get_schema_path(schema)
         validation_data = parse_content_for_validation(content, input_format)
         if validation_data is None:
             return None
-        is_valid, msg, _ = validate_against_schema_documents(
+        is_valid, msg, documents = validate_against_schema_documents(
             validation_data, schema_path, document_index
         )
     except UnusableSchemaError as e:
-        return e
-    if not is_valid:
+        return f"Not validated: {unchecked_schema_message(schema, e)}"
+    except ToolError as e:
+        if schema.guessed:
+            return f"Not validated: {e}"
+        raise
+    if is_valid:
+        return None
+    if not schema.guessed:
         raise ToolError(f"Schema validation failed: {msg}")
-    return None
+    if documents:
+        msg = "; ".join(
+            f"document {document['document_index']}: {document['message']}"
+            for document in documents
+            if not document["valid"]
+        )
+    return (
+        f"The edit was made, but {path.name} breaks the schema {schema.url}."
+        f"{guess_note(schema)} {msg}"
+    )
 
 
 def write_content(path: Path, content: str) -> None:
@@ -209,11 +237,12 @@ def save_edit(
     input_format: FormatType,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None,
 ) -> MutationResponse:
     """Write the edited content of a file, unless it breaks the file's schema.
 
-    A schema that cannot be used does not stop the edit. The response says why the
-    content was not checked.
+    A schema that is only a guess, or that cannot be used, does not stop the edit. The
+    response then says what the check found, or why there was none.
 
     Args:
         path: File to change.
@@ -223,19 +252,25 @@ def save_edit(
         input_format: Format of the file.
         document_index: YAML document to validate. All are validated without it.
         schema_manager: Finds the schema of the file.
+        schema_url: Schema to use in place of the one that is found.
 
     Raises:
         ToolError: If the edit, its validation, or the write fails. The file is then
             unchanged, unless the write itself failed.
     """
-    schema_info = schema_manager.get_schema_info_for_file(path)
+    schemas = schema_manager.find_schemas(path, schema_url)
     optimized = None
     try:
         content = edit()
         if operation == "set" and input_format == FormatType.YAML:
             optimized = optimize_yaml_file(content)
-        problem = check_against_schema(
-            path, optimized or content, input_format, document_index, schema_manager
+        check_note = check_against_schema(
+            path,
+            optimized or content,
+            input_format,
+            document_index,
+            schemas,
+            schema_manager,
         )
         write_content(path, optimized or content)
     except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
@@ -249,15 +284,15 @@ def save_edit(
     notes = []
     if optimized is not None:
         notes.append("File modified and optimized with YAML anchors")
-    if schema_info and problem:
-        notes.append(f"Not validated: {unchecked_schema_message(schema_info, problem)}")
+    if check_note:
+        notes.append(check_note)
     return MutationResponse(
         success=True,
         result="File modified successfully",
         file=str(path),
         optimized=optimized is not None,
         message=". ".join(notes) or None,
-        schema_info=schema_info,
+        schema_info=schemas[0] if len(schemas) == 1 else None,
     )
 
 
@@ -269,6 +304,7 @@ def set_value(
     *,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None = None,
 ) -> MutationResponse:
     """Set the value at a key path, creating missing parents.
 
@@ -306,6 +342,7 @@ def set_value(
         input_format=input_format,
         document_index=document_index,
         schema_manager=schema_manager,
+        schema_url=schema_url,
     )
 
 
@@ -315,6 +352,7 @@ def delete_value(
     *,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None = None,
 ) -> MutationResponse:
     """Delete the key or the array element at a key path.
 
@@ -346,4 +384,5 @@ def delete_value(
         input_format=input_format,
         document_index=document_index,
         schema_manager=schema_manager,
+        schema_url=schema_url,
     )
