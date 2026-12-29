@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Literal
@@ -1208,14 +1209,244 @@ def test_data_delete_when_yaml_key_is_a_number_then_deletes_it(
     assert file.read_text(encoding="utf-8") == after
 
 
-def test_data_delete_when_parent_key_is_an_alias_then_adds_no_key(
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize(
+    ("before", "key_path", "named_key"),
+    [
+        pytest.param(
+            "x: &k foo\nm:\n  *k :\n    bar: 1\n    z: 2\n",
+            "m.foo.bar",
+            "foo",
+            id="child-of-alias-key",
+        ),
+        pytest.param(
+            "x: &k foo\nm:\n  *k : a\n", "m.foo", "foo", id="alias-key-itself"
+        ),
+        pytest.param(
+            "x: &k foo\n*k :\n  bar: 1\n", "foo.bar", "foo", id="root-alias-key"
+        ),
+        pytest.param(
+            "- &k foo\n- *k :\n    bar: 1\n",
+            "[1].foo.bar",
+            "foo",
+            id="alias-key-in-list",
+        ),
+        pytest.param(
+            "x: &k foo\nm: {*k: {bar: 1}}\n",
+            "m.foo.bar",
+            "foo",
+            id="flow-mapping-alias-key",
+        ),
+        pytest.param(
+            "n: &n foo\nbase: &base\n  *n :\n    bar: 1\nm: *base\n",
+            "m.foo.bar",
+            "foo",
+            id="alias-key-through-alias-value",
+        ),
+        pytest.param(
+            "n: &n foo\nbase: &base\n  *n :\n    bar: 1\nm:\n  <<: *base\n",
+            "m.foo.bar",
+            "foo",
+            id="alias-key-through-merge-key",
+        ),
+        pytest.param(
+            "x: &foo foo\nm:\n  *foo :\n    bar: 1\n",
+            "m.foo.bar",
+            "foo",
+            id="anchor-name-matches-value",
+        ),
+        pytest.param(
+            "x: &k 404\nm:\n  *k :\n    bar: 1\n",
+            "m.404.bar",
+            "404",
+            id="numeric-alias-key",
+        ),
+        pytest.param(
+            'x: &k "a*"\nm:\n  *k :\n    bar: 1\n',
+            'm["a*"].bar',
+            "a*",
+            id="wildcard-alias-key",
+        ),
+        pytest.param(
+            'x: &k ""\nm:\n  *k :\n    bar: 1\n', 'm[""].bar', "", id="empty-alias-key"
+        ),
+        pytest.param(
+            "x: &k foo\nm:\n  k: 2\n  *k : 1\n",
+            "m.k",
+            "k",
+            id="sibling-named-like-anchor",
+        ),
+    ],
+)
+def test_data_edit_when_path_hits_yaml_alias_key_then_refuses_and_keeps_file(
     tmp_path: Path,
+    operation: Literal["set", "delete"],
+    before: str,
+    key_path: str,
+    named_key: str,
 ) -> None:
-    """A delete that cannot find its mapping does not create another one."""
+    """Edits through or on a YAML alias key fail naming the key instead of corrupting the file."""
     file = tmp_path / "config.yaml"
-    before = "x: &k foo\nm:\n  *k :\n    bar: 1\n    z: 2\n"
     file.write_text(before, encoding="utf-8")
 
-    data(str(file), "delete", key_path="m.foo.bar")
+    with pytest.raises(ToolError, match=f"'{re.escape(named_key)}'.*alias"):
+        data(str(file), operation, key_path=key_path, value="5")
 
     assert file.read_text(encoding="utf-8") == before
+
+
+def test_data_set_when_new_key_matches_alias_anchor_name_then_refuses(
+    tmp_path: Path,
+) -> None:
+    """Setting a key named after an alias key's anchor would overwrite that alias in yq."""
+    file = tmp_path / "config.yaml"
+    before = "x: &k foo\na: &a [1, 2]\nm:\n  *k :\n    bar: 1\n  *a : 2\n"
+    file.write_text(before, encoding="utf-8")
+
+    for key_path, anchor in [("m.k", "k"), ("m.a", "a")]:
+        with pytest.raises(ToolError, match=f"'{anchor}'.*alias"):
+            data(str(file), "set", key_path=key_path, value="9")
+
+    assert file.read_text(encoding="utf-8") == before
+
+
+def test_data_edit_when_collection_alias_key_is_sibling_then_empty_key_is_unaffected(
+    tmp_path: Path,
+) -> None:
+    """A list alias key is not mistaken for an empty string key."""
+    file = tmp_path / "config.yaml"
+    before = "a: &a [1, 2]\nm:\n  *a : 1\n"
+    file.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ToolError, match="not found"):
+        data(str(file), "delete", key_path='m[""]')
+
+    data(str(file), "set", key_path='m[""]', value="9")
+
+    assert file.read_text(encoding="utf-8") == 'a: &a [1, 2]\nm:\n  *a : 1\n  "": 9\n'
+
+
+@pytest.mark.parametrize("operation", ["set", "delete"])
+def test_data_dry_run_when_path_hits_yaml_alias_key_then_refuses(
+    tmp_path: Path, operation: Literal["set", "delete"]
+) -> None:
+    """Dry runs refuse alias-key edits just like real edits."""
+    file = tmp_path / "config.yaml"
+    before = "x: &k foo\nm:\n  *k :\n    bar: 1\n"
+    file.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ToolError, match=r"'foo'.*alias"):
+        data(str(file), operation, key_path="m.foo.bar", value="5", dry_run=True)
+
+    assert file.read_text(encoding="utf-8") == before
+
+
+def test_data_delete_when_key_only_matches_alias_anchor_name_then_reports_not_found(
+    tmp_path: Path,
+) -> None:
+    """Deleting an anchor's name fails as missing when the mapping has no such key."""
+    file = tmp_path / "config.yaml"
+    before = "x: &k foo\nm:\n  *k :\n    bar: 1\n"
+    file.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ToolError, match="not found"):
+        data(str(file), "delete", key_path="m.k")
+
+    assert file.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("operation", "before", "key_path", "after"),
+    [
+        pytest.param(
+            "set",
+            "x: &k foo\nm:\n  *k : 1\n  other: 2\n",
+            "m.other",
+            "x: &k foo\nm:\n  *k : 1\n  other: 9\n",
+            id="set-sibling-of-alias-key",
+        ),
+        pytest.param(
+            "delete",
+            "x: &k foo\nm:\n  *k : 1\n  other: 2\n",
+            "m.other",
+            "x: &k foo\nm:\n  *k : 1\n",
+            id="delete-sibling-of-alias-key",
+        ),
+        pytest.param(
+            "set",
+            "m:\n  &k foo:\n    bar: 1\nother: *k\n",
+            "m.foo.bar",
+            "m:\n  &k foo:\n    bar: 9\nother: *k\n",
+            id="anchored-key-not-alias",
+        ),
+        pytest.param(
+            "set",
+            "x: &k foo\nm:\n  *k : &sub\n    bar: 1\nother: *sub\n",
+            "other.bar",
+            "x: &k foo\nm:\n  *k : &sub\n    bar: 9\nother: *sub\n",
+            id="anchored-value-under-alias-key-via-other-path",
+        ),
+        pytest.param(
+            "set",
+            "n: &n foo\nbase: &base\n  *n :\n    bar: 1\nm:\n  <<: *base\n  foo:\n    bar: 2\n",
+            "m.foo.bar",
+            "n: &n foo\nbase: &base\n  *n :\n    bar: 1\nm:\n  <<: *base\n  foo:\n    bar: 9\n",
+            id="literal-key-overriding-merged-alias-key",
+        ),
+    ],
+)
+def test_data_edit_when_yaml_has_alias_key_off_path_then_edits_target(
+    tmp_path: Path,
+    operation: Literal["set", "delete"],
+    before: str,
+    key_path: str,
+    after: str,
+) -> None:
+    """An alias key elsewhere in the file does not block edits to normal keys."""
+    file = tmp_path / "config.yaml"
+    file.write_text(before, encoding="utf-8")
+
+    data(str(file), operation, key_path=key_path, value="9")
+
+    assert file.read_text(encoding="utf-8") == after
+
+
+@pytest.mark.parametrize("operation", ["set", "delete"])
+@pytest.mark.parametrize(
+    ("document_index", "expected"),
+    [
+        pytest.param(
+            0,
+            {
+                "set": "m:\n  foo:\n    bar: 9\n---\nx: &k foo\nm:\n  *k :\n    bar: 1\n",
+                "delete": "m:\n  foo: {}\n---\nx: &k foo\nm:\n  *k :\n    bar: 1\n",
+            },
+            id="doc-without-alias-key",
+        ),
+        pytest.param(1, None, id="doc-with-alias-key"),
+        pytest.param(None, None, id="all-docs"),
+    ],
+)
+def test_data_edit_when_later_yaml_document_has_alias_key_then_respects_document_index(
+    tmp_path: Path,
+    operation: Literal["set", "delete"],
+    document_index: int | None,
+    expected: dict[str, str] | None,
+) -> None:
+    """Multi-document edits fail if any selected document goes through an alias key."""
+    file = tmp_path / "config.yaml"
+    before = "m:\n  foo:\n    bar: 1\n---\nx: &k foo\nm:\n  *k :\n    bar: 1\n"
+    file.write_text(before, encoding="utf-8")
+
+    with fails_if(expected is None):
+        data(
+            str(file),
+            operation,
+            key_path="m.foo.bar",
+            value="9",
+            document_index=document_index,
+        )
+
+    assert file.read_text(encoding="utf-8") == (
+        before if expected is None else expected[operation]
+    )

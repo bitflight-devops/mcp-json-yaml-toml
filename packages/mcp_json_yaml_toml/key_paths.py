@@ -92,8 +92,58 @@ def parse_key_path(text: str) -> KeyPath:
     return KeyPath(text, tuple(parts))
 
 
+def parse_alias_key(key: str, marker: str) -> tuple[str, str, str] | None:
+    """Get ``(kind, anchor, resolved)`` from a key tagged by ``skeleton_expression``."""
+    if not key.startswith(marker):
+        return None
+    body = key[len(marker) :]
+    anchor, _, resolved = body[1:].partition(marker)
+    return body[:1], anchor, resolved
+
+
+def check_alias_key(
+    container: Mapping[str, Any],
+    part: str,
+    key_path: KeyPath,
+    alias_marker: str,
+    *,
+    creating: bool,
+) -> None:
+    """Reject a key that hits a YAML alias key or its anchor name in yq.
+
+    Raises:
+        ValueError: If ``part`` names an alias key in ``container`` or collides with
+            the anchor name of one that yq would edit instead.
+    """
+    exists = part in container
+    aliases = [
+        parsed
+        for key in container
+        if isinstance(key, str) and (parsed := parse_alias_key(key, alias_marker))
+    ]
+    if not exists:
+        for kind, anchor, resolved in aliases:
+            if kind == "s" and resolved == part:
+                raise ValueError(
+                    f"Key '{part}' of '{key_path.text}' is a YAML alias (*{anchor}) "
+                    "and cannot be edited"
+                )
+    if exists or creating:
+        for _, anchor, _ in aliases:
+            if anchor == part:
+                raise ValueError(
+                    f"Key '{part}' of '{key_path.text}' shares its name with YAML "
+                    f"alias key *{anchor} and cannot be edited"
+                )
+
+
 def resolve_part(
-    container: Any, part: str | int, key_path: KeyPath
+    container: Any,
+    part: str | int,
+    key_path: KeyPath,
+    alias_marker: str | None = None,
+    *,
+    creating: bool = True,
 ) -> tuple[str | int, bool, Any]:
     """Get the key or list position that a part names, whether it exists, and its value.
 
@@ -102,6 +152,7 @@ def resolve_part(
     Raises:
         KeyError: If a list position is more than one past the end.
         TypeError: If the container is a value, or has no children of this kind.
+        ValueError: If the part hits a YAML alias key or its anchor name.
     """
     if container is None:
         container = [] if isinstance(part, int) else {}
@@ -124,16 +175,24 @@ def resolve_part(
         )
     if isinstance(part, int):
         raise TypeError(f"Cannot use index [{part}] of '{key_path.text}' on a mapping")
+    if alias_marker is not None:
+        check_alias_key(container, part, key_path, alias_marker, creating=creating)
     return part, part in container, container.get(part)
 
 
-def locate(data: Any, key_path: KeyPath) -> Location:
+def locate(
+    data: Any,
+    key_path: KeyPath,
+    alias_marker: str | None = None,
+    *,
+    creating: bool = True,
+) -> Location:
     """Find which parts of a key path exist in a document, and which to create.
 
     Raises:
         KeyError: If a list position is more than one past the end.
         TypeError: If the path goes through a value, or uses the wrong kind of part.
-        ValueError: If the path names the whole document.
+        ValueError: If the path names the whole document, or hits a YAML alias key.
     """
     if not key_path.parts:
         raise ValueError(f"'{key_path.text}' names the whole file. Name a key in it")
@@ -141,20 +200,24 @@ def locate(data: Any, key_path: KeyPath) -> Location:
     missing: list[str | int] = []
     current = data
     for part in key_path.parts:
-        key, exists, current = resolve_part(current, part, key_path)
+        key, exists, current = resolve_part(
+            current, part, key_path, alias_marker, creating=creating
+        )
         (found if exists else missing).append(key)
     return Location(tuple(found), tuple(missing))
 
 
-def locate_existing(data: Any, key_path: KeyPath) -> tuple[str | int, ...]:
+def locate_existing(
+    data: Any, key_path: KeyPath, alias_marker: str | None = None
+) -> tuple[str | int, ...]:
     """Get the parts that lead to an existing value, as ``locate`` finds them.
 
     Raises:
         KeyError: If the value does not exist.
         TypeError: If the path goes through a value, or uses the wrong kind of part.
-        ValueError: If the path names the whole document.
+        ValueError: If the path names the whole document, or hits a YAML alias key.
     """
-    location = locate(data, key_path)
+    location = locate(data, key_path, alias_marker, creating=False)
     if location.missing:
         raise KeyError(f"Key path '{key_path.text}' not found")
     return location.found
@@ -254,13 +317,25 @@ def yq_child_test(part: str | int) -> str:
     return yq_key_test(exact_pattern(name))
 
 
-def skeleton_expression(key_path: KeyPath) -> str:
+def alias_key_marker_step(marker: str) -> str:
+    """Write the yq step that tags each YAML alias key with its anchor and key text."""
+    return (
+        '(... | select(is_key and kind == "alias")) |= '
+        f'(alias as $a | explode(.) | if kind == "scalar" then '
+        f'"{marker}s" + $a + "{marker}" + to_string '
+        f'else "{marker}c" + $a + "{marker}" end)'
+    )
+
+
+def skeleton_expression(key_path: KeyPath, alias_marker: str | None) -> str:
     """Write the yq expression for what ``locate`` needs to know of each document.
 
-    It resolves aliases, and puts 0 in place of every value and of every container off
-    the path. The result fits in JSON, which cannot hold values such as ``.inf``.
+    It tags alias keys when ``alias_marker`` is set, resolves aliases, and puts 0 in
+    place of every value and of every container off the path. The result fits in JSON,
+    which cannot hold values such as ``.inf``.
     """
-    steps = ["explode(.)", f"select{YQ_IS_VALUE} = 0"]
+    steps = [alias_key_marker_step(alias_marker)] if alias_marker is not None else []
+    steps.extend(["explode(.)", f"select{YQ_IS_VALUE} = 0"])
     children = "."
     for depth, part in enumerate(key_path.parts, start=1):
         # yq turns null into a list when asked for its children

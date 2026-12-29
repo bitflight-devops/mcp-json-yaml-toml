@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -58,32 +59,41 @@ def read_text(path: Path) -> str:
 
 
 def set_in_documents(
-    documents: dict[int, Any], key_path: KeyPath, json_value: str
+    documents: dict[int, Any],
+    key_path: KeyPath,
+    json_value: str,
+    alias_marker: str | None,
 ) -> dict[int, str]:
     """Get the yq expression that sets a value in each document.
 
     Raises:
         KeyError: If a document has no such list position, not even as the next one.
         TypeError: If the path goes through a value in a document.
+        ValueError: If the path hits a YAML alias key or its anchor name.
     """
     return {
-        index: set_expression(locate(document, key_path), json_value)
+        index: set_expression(locate(document, key_path, alias_marker), json_value)
         for index, document in documents.items()
     }
 
 
-def delete_in_documents(documents: dict[int, Any], key_path: KeyPath) -> dict[int, str]:
+def delete_in_documents(
+    documents: dict[int, Any], key_path: KeyPath, alias_marker: str | None
+) -> dict[int, str]:
     """Get the yq expression that deletes a value in each document that has it.
 
     Raises:
         KeyError: If no document has the value.
         TypeError: If the path goes through a value, and no document has the value.
+        ValueError: If the path hits a YAML alias key or its anchor name.
     """
     expressions = {}
     errors = []
     for index, document in documents.items():
         try:
-            expressions[index] = delete_expression(locate_existing(document, key_path))
+            expressions[index] = delete_expression(
+                locate_existing(document, key_path, alias_marker)
+            )
         except (KeyError, TypeError) as e:
             errors.append(e)
     if not expressions:
@@ -109,7 +119,7 @@ def check_anchors_exist(edited: str) -> None:
 def edit_with_yq(
     path: Path,
     key_path: KeyPath,
-    get_expressions: Callable[[dict[int, Any]], dict[int, str]],
+    get_expressions: Callable[[dict[int, Any], str | None], dict[int, str]],
     input_format: FormatType,
     document_index: int | None,
 ) -> str:
@@ -119,7 +129,7 @@ def edit_with_yq(
         path: File to read.
         key_path: What the edit changes.
         get_expressions: Gets the edit of each document from what ``locate`` needs to
-            know of the documents.
+            know of the documents, with the marker used for YAML alias keys.
         input_format: Format of the file.
         document_index: YAML document to edit. All are edited without it.
 
@@ -127,20 +137,26 @@ def edit_with_yq(
         KeyError: If the key path does not lead to a place in the file.
         OSError: If the file cannot be read.
         TypeError: If the key path goes through a value.
-        ValueError: If the key path names the whole file or a YAML merge key, or if a
-            file with CRLF is not UTF-8, or if YAML aliases would lose their anchor.
+        ValueError: If the key path names the whole file, a YAML merge key, or a YAML
+            alias key, or if a file with CRLF is not UTF-8, or if YAML aliases would
+            lose their anchor.
         YQExecutionError: If yq fails.
     """
     if input_format == FormatType.YAML and "<<" in key_path.parts:
         # yq also drops a quoted "<<" when it resolves aliases, so locate cannot see it
         raise ValueError(f"'{key_path.text}' has the YAML merge key '<<' in it")
     content = path.read_bytes()
+    alias_marker = (
+        secrets.token_hex(8)
+        if input_format == FormatType.YAML and b"*" in content
+        else None
+    )
     # yq adds blank lines after comments, or moves them, in CRLF input
     has_crlf = b"\r\n" in content
     input_data = content.replace(b"\r\n", b"\n").decode() if has_crlf else None
     input_file = None if has_crlf else path
     skeletons = run_yq(
-        skeleton_expression(key_path),
+        skeleton_expression(key_path, alias_marker),
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
@@ -156,7 +172,7 @@ def edit_with_yq(
             wrap_mutation_expression_for_document(
                 expression, None if is_only_document else index
             )
-            for index, expression in get_expressions(documents).items()
+            for index, expression in get_expressions(documents, alias_marker).items()
         ),
         input_data=input_data,
         input_file=input_file,
@@ -412,7 +428,9 @@ def set_value(
             edit_with_yq(
                 path,
                 target,
-                lambda documents: set_in_documents(documents, target, json_value),
+                lambda documents, alias_marker: set_in_documents(
+                    documents, target, json_value, alias_marker
+                ),
                 input_format,
                 document_index,
             )
@@ -458,7 +476,9 @@ def delete_value(
             edit_with_yq(
                 path,
                 target,
-                lambda documents: delete_in_documents(documents, target),
+                lambda documents, alias_marker: delete_in_documents(
+                    documents, target, alias_marker
+                ),
                 input_format,
                 document_index,
             )
