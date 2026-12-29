@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
@@ -12,6 +13,11 @@ from tomlkit.exceptions import ParseError, TOMLKitError
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
 # Matches strings as well as comments, so that "https://..." is not a comment.
 # An unterminated string is matched to the end, so that it is scanned only once.
@@ -137,3 +143,32 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
 
     suffix = pattern.split("**/", 1)[-1].removeprefix("/")
     return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
+
+
+def names_folder(pattern: str) -> bool:
+    """Tell whether a file pattern spells out a folder, or only the file's name."""
+    folders = pattern.replace("\\", "/").split("/")[:-1]
+    return any(folder.strip("*?") for folder in folders)
+
+
+def best_matches(
+    file_path: Path, schemas: Iterable[tuple[SchemaInfo, list[str]]]
+) -> list[SchemaInfo]:
+    """Find the schemas whose patterns fit a file.
+
+    Args:
+        file_path: File to find schemas for.
+        schemas: Each schema with its file patterns.
+
+    Returns:
+        Each schema once. If the pattern of one also names the folder, those that fit
+        only the file's name are left out.
+    """
+    by_folder: dict[str, SchemaInfo] = {}
+    by_name: dict[str, SchemaInfo] = {}
+    for schema, patterns in schemas:
+        for pattern in patterns:
+            if file_path.name == pattern or match_glob_pattern(file_path, pattern):
+                found = by_folder if names_folder(pattern) else by_name
+                found.setdefault(schema.url, schema)
+    return list((by_folder or by_name).values())

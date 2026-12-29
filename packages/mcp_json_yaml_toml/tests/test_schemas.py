@@ -287,59 +287,7 @@ class TestParseExtensionSchemas:
 
 
 class TestLookupIdeSchema:
-    """Tests for IDESchemaProvider.lookup_schema method."""
-
-    def test_lookup_schema_when_exact_filename_then_returns_match(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Verify exact filename matching works."""
-        from mcp_json_yaml_toml.schemas import (
-            ExtensionSchemaMapping,
-            IDESchemaIndex,
-            IDESchemaProvider,
-        )
-
-        mock_index = IDESchemaIndex(
-            mappings=[
-                ExtensionSchemaMapping(
-                    file_match=[".myconfig.json"],
-                    schema_path="/path/to/schema.json",
-                    extension_id="test.extension",
-                )
-            ]
-        )
-        monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
-
-        provider = IDESchemaProvider()
-        result = provider.lookup_schema(".myconfig.json", tmp_path / ".myconfig.json")
-
-        assert result is not None
-        assert result.name == "test.extension"
-        assert result.url == "file:///path/to/schema.json"
-        assert result.source == "ide"
-
-    def test_lookup_schema_when_no_match_then_returns_none(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Verify None is returned when no patterns match."""
-        from mcp_json_yaml_toml.schemas import (
-            ExtensionSchemaMapping,
-            IDESchemaIndex,
-            IDESchemaProvider,
-        )
-
-        mapping = ExtensionSchemaMapping(
-            file_match=[".myconfig.json"],
-            schema_path="/path/to/schema.json",
-            extension_id="test.extension",
-        )
-        mock_index = IDESchemaIndex(mappings=[mapping])
-        monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
-
-        provider = IDESchemaProvider()
-        result = provider.lookup_schema("unknown.json", tmp_path / "unknown.json")
-
-        assert result is None
+    """Tests for IDESchemaProvider.schemas method."""
 
     @pytest.mark.parametrize(
         ("folder", "extension_id"),
@@ -351,7 +299,7 @@ class TestLookupIdeSchema:
             ("redhat.vscode-yaml", "redhat.vscode-yaml"),
         ],
     )
-    def test_lookup_schema_when_manifest_has_no_publisher_then_names_folder_extension(
+    def test_schemas_when_manifest_has_no_publisher_then_names_folder_extension(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -373,9 +321,8 @@ class TestLookupIdeSchema:
             })
         )
 
-        found = IDESchemaProvider().lookup_schema("tool.json", tmp_path / "tool.json")
+        [(found, _)] = IDESchemaProvider().schemas()
 
-        assert found is not None
         assert found.name == extension_id
 
 
@@ -406,6 +353,7 @@ class TestIdeSchemaIntegration:
             ]
         )
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
+        monkeypatch.setattr(SchemaManager, "load_catalog", lambda *_: None)
 
         manager = SchemaManager(cache_dir=tmp_path / "cache")
         result = manager.get_schema_info_for_file(test_file)
@@ -413,6 +361,7 @@ class TestIdeSchemaIntegration:
         assert result is not None
         assert result.source == "ide"
         assert result.name == "test.ext"
+        assert result.url == "file:///path/to/schema.json"
         assert "file://" in result.url
 
 

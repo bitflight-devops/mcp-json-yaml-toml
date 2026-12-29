@@ -23,7 +23,12 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.schema_validation import find_errors, format_errors
+from mcp_json_yaml_toml.services.schema_validation import (
+    find_errors,
+    format_errors,
+    guess_note,
+    several_schemas_message,
+)
 
 if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
@@ -212,16 +217,22 @@ def schema_errors(
 
     Returns:
         None if the file is fine, cannot be checked, or already had the same errors
-        in the last commit before the change.
+        in the last commit before the change. If several schemas fit equally, the text
+        lists them.
     """
     try:
         content = path.read_text(encoding="utf-8")
-        schema_path = schema_manager.get_schema_path_for_file(path)
+        schemas = schema_manager.find_schemas(path)
+        schema_path = (
+            schema_manager.get_schema_path(schemas[0]) if len(schemas) == 1 else None
+        )
     except (OSError, UnicodeDecodeError, UnusableSchemaError):
         return None
-    schema = schema_manager.get_schema_info_for_file(path)
-    if schema_path is None or schema is None:
+    if len(schemas) > 1:
+        return f"{path} was not checked. {several_schemas_message(schemas)}"
+    if schema_path is None:
         return None
+    [schema] = schemas
     documents = content_errors(path, content, schema_path)
     committed = committed_content(path, started) if any(documents) else None
     # Under another schema, the old content may have been right
@@ -237,9 +248,4 @@ def schema_errors(
         for index, errors in enumerate(documents)
         if errors
     )
-    guessed = (
-        " The schema was chosen by the file's name, so it can be the wrong one."
-        if schema.source in {"catalog", "ide"}
-        else ""
-    )
-    return f"{path} breaks its schema ({schema.url}).{guessed} {described}"
+    return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {described}"

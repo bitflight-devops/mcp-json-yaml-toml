@@ -20,6 +20,8 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
+    guess_note,
+    several_schemas_message,
     unchecked_schema_message,
     validate_against_schema_documents,
 )
@@ -28,18 +30,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
 
 def handle_schema_validate(
     file_path: str | None,
     schema_path: str | None,
     schema_paths: list[str] | None,
+    schema_url: str | None,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
     """Handle validate action."""
     if not file_path:
         raise ToolError("file_path required for validate action")
+    if schema_url and (schema_path or schema_paths):
+        raise ToolError("Use schema_url or a schema path, not both")
     file_path_obj = resolve_file_path(file_path)
 
     input_format, document_index = check_input_file(file_path_obj, document_index)
@@ -68,10 +74,13 @@ def handle_schema_validate(
     parsed_data = parse_content_for_validation(
         file_path_obj.read_text(encoding="utf-8"), input_format
     )
+    named = schema_path or schema_paths
+    schemas = [] if named else schema_manager.find_schemas(file_path_obj, schema_url)
+    schema = schemas[0] if len(schemas) == 1 else None
     schema_file = per_document_schema_files = None
     try:
         schema_file, per_document_schema_files = resolve_schema_targets(
-            file_path_obj, schema_path, schema_paths, schema_manager
+            schema, schema_path, schema_paths, schema_manager
         )
         validation_results.update(
             run_schema_validation(
@@ -79,18 +88,20 @@ def handle_schema_validate(
             )
         )
     except UnusableSchemaError as e:
-        schema_info = (
-            None
-            if schema_path
-            else schema_manager.get_schema_info_for_file(file_path_obj)
-        )
         validation_results["schema_message"] = (
-            unchecked_schema_message(schema_info, e) if schema_info else str(e)
+            unchecked_schema_message(schema, e) if schema else str(e)
         )
         if schema_file:
             validation_results["schema_file"] = str(schema_file)
         if e.document_results:
             validation_results["document_results"] = e.document_results
+    else:
+        if schema and schema.guessed and not validation_results["schema_validated"]:
+            validation_results["schema_message"] += f".{guess_note(schema)}"
+    if schema:
+        validation_results["schema_info"] = schema
+    elif schemas:
+        validation_results["schema_message"] = several_schemas_message(schemas)
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (
         validation_results["schema_validated"] or not schema_was_checked
@@ -100,7 +111,7 @@ def handle_schema_validate(
 
 
 def resolve_schema_targets(
-    file_path_obj: Path,
+    schema: SchemaInfo | None,
     schema_path: str | None,
     schema_paths: list[str] | None,
     schema_manager: SchemaManager,
@@ -110,7 +121,7 @@ def resolve_schema_targets(
         return None, [resolve_file_path(path) for path in schema_paths]
     if schema_path:
         return resolve_file_path(schema_path), None
-    return schema_manager.get_schema_path_for_file(file_path_obj), None
+    return schema_manager.get_schema_path(schema) if schema else None, None
 
 
 def validate_with_schema_paths(
@@ -373,7 +384,10 @@ def data_schema(
         ),
     ] = None,
     schema_url: Annotated[
-        str | None, Field(description="Schema URL (for associate action)")
+        str | None,
+        Field(
+            description="Schema URL (for associate action, and for validate to use it once)"
+        ),
     ] = None,
     schema_name: Annotated[
         str | None, Field(description="Schema name from catalog (for associate action)")
@@ -413,7 +427,12 @@ def data_schema(
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "validate": lambda: handle_schema_validate(
-            file_path, schema_path, schema_paths, document_index, schema_manager
+            file_path,
+            schema_path,
+            schema_paths,
+            schema_url,
+            document_index,
+            schema_manager,
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),

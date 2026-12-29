@@ -12,7 +12,6 @@ from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
-from mcp_json_yaml_toml.schemas.loading import match_glob_pattern
 from mcp_json_yaml_toml.schemas.models import (
     ExtensionSchemaMapping,
     IDESchemaIndex,
@@ -26,6 +25,15 @@ if TYPE_CHECKING:
 # VS Code names the folder <publisher>.<name>-<version>, then -<platform> if any:
 # https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/extensionManagement/common/extensionManagementUtil.ts#L30-L57
 EXTENSION_FOLDER_RE = re.compile(r"(.+)-\d+\.\d+\.\d+(?:-.+)?")
+
+
+def path_in_extension(schema_path: str) -> tuple[str, ...]:
+    """Get the part of a schema's path that is the same in each copy of an extension."""
+    parts = Path(schema_path).parts
+    for index, part in enumerate(parts):
+        if EXTENSION_FOLDER_RE.fullmatch(part):
+            return parts[index + 1 :]
+    return parts
 
 
 def get_ide_schema_index_path() -> Path:
@@ -188,34 +196,26 @@ class IDESchemaProvider:
 
         return index
 
-    def lookup_schema(self, filename: str, file_path: Path) -> SchemaInfo | None:
-        """Look up schema info from IDE extension index.
+    def schemas(self) -> Iterator[tuple[SchemaInfo, list[str]]]:
+        """List the schemas of the installed extensions, each with its file patterns.
 
-        Args:
-            filename: Base filename to match against patterns.
-            file_path: Full path for glob pattern matching.
-
-        Returns:
-            SchemaInfo with name, url (file://), and source if found.
+        Yields:
+            Each schema once, even if several versions of its extension are installed,
+            or several editors have it.
         """
-        index = self.get_index()
-
-        for mapping in index.mappings:
-            for pattern in mapping.file_match:
-                if filename == pattern:
-                    return SchemaInfo(
-                        name=mapping.extension_id,
-                        url=f"file://{mapping.schema_path}",
-                        source="ide",
-                    )
-                if match_glob_pattern(file_path, pattern):
-                    return SchemaInfo(
-                        name=mapping.extension_id,
-                        url=f"file://{mapping.schema_path}",
-                        source="ide",
-                    )
-
-        return None
+        seen = set()
+        for mapping in self.get_index().mappings:
+            place = (mapping.extension_id, path_in_extension(mapping.schema_path))
+            if place in seen:
+                continue
+            seen.add(place)
+            schema = SchemaInfo(
+                name=mapping.extension_id,
+                url=f"file://{mapping.schema_path}",
+                source="ide",
+                guessed=True,
+            )
+            yield schema, mapping.file_match
 
     def load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""

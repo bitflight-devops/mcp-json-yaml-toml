@@ -52,7 +52,7 @@ def check_changed_files(
         return "{}"
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
-        found.append(f"{len(unread)} more files break their schema: {names}")
+        found.append(f"{len(unread)} more files need a look: {names}")
     return dump_json({
         "hookSpecificOutput": {
             "hookEventName": event,

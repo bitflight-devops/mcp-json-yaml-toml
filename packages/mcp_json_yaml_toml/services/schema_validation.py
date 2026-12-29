@@ -70,6 +70,32 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
     )
 
 
+CHOOSE_SCHEMA = (
+    "To choose the schema, pass its URL as schema_url in the next call of data, or of "
+    'data_schema with action="validate". To save the choice for this file, call '
+    'data_schema with action="associate", this file_path, and the URL as schema_url'
+)
+
+
+def several_schemas_message(schemas: list[SchemaInfo]) -> str:
+    """List the schemas that fit a file equally, and say how to choose one."""
+    listed = "; ".join(f"{schema.name} ({schema.url})" for schema in schemas)
+    return (
+        f"{len(schemas)} schemas fit this file equally, so none was used: "
+        f"{listed}. {CHOOSE_SCHEMA}"
+    )
+
+
+def guess_note(schema: SchemaInfo) -> str:
+    """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
+    if not schema.guessed:
+        return ""
+    return (
+        f" This schema, {schema.name}, is only a guess from the file's path, so it can "
+        f"be the wrong one. {CHOOSE_SCHEMA}."
+    )
+
+
 def validate_against_schema_documents(
     data: Any, schema_path: Path, document_index: int | None = None
 ) -> tuple[bool, str, list[dict[str, Any]] | None]:
@@ -258,7 +284,9 @@ def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
 __all__ = [
     "find_errors",
     "format_errors",
+    "guess_note",
     "parse_content_for_validation",
+    "several_schemas_message",
     "unchecked_schema_message",
     "validate_against_schema",
     "validate_against_schema_documents",

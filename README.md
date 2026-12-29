@@ -40,7 +40,7 @@ AI coding tools often destroy structured data files:
 **mcp-json-yaml-toml** provides AI assistants with proper tools for structured data:
 
 - **Token-efficient**: Extract exactly what you need without loading entire files.
-- **Schema validation**: Enforce correctness using SchemaStore.org or custom schemas.
+- **Schema validation**: Enforce the schemas that you choose, and get warnings from schemas in SchemaStore.org that fit the file's name.
 - **Safe modifications**: **Enforced validation on write**; preserve comments and formatting.
 - **Multi-format**: JSON, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
@@ -101,11 +101,13 @@ Add this to your client's MCP configuration:
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
 
-1.  **Directives**: Recognizes `# yaml-language-server: $schema=...` and `#:schema ...` directives.
-2.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
-3.  **Local IDE Config**: Discovers schemas from VS Code/Cursor extension settings and caches.
-4.  **SchemaStore.org**: Performs glob-based auto-detection against thousands of known formats.
-5.  **Manual Association**: Use the `data_schema` tool to bind a file to a specific schema URL or name.
+1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
+2.  **Directives**: Recognizes `# yaml-language-server: $schema=...` and `#:schema ...` directives.
+3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
+4.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
+5.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
+
+An edit that breaks a schema from 1 to 4 is refused. A guess never stops an edit: the reply names the schema, says that it is a guess, and lists the errors. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
 
 ---
 

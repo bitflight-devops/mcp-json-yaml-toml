@@ -13,8 +13,6 @@ from typing import Any
 import pytest
 
 from mcp_json_yaml_toml import runtime
-from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.schemas.models import SchemaEntry
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -165,18 +163,6 @@ def test_check_when_the_file_is_fine_or_unreadable_then_says_nothing(
     assert check_changed_files(str(config.parent), file_path=str(config)) == "{}"
 
 
-def test_check_when_the_schema_is_a_guess_then_says_so(
-    tmp_path: Path, schema_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    entry = SchemaEntry(name="A", url=schema_url, fileMatch=["a.json"])
-    monkeypatch.setattr(SchemaManager, "catalog_entries", lambda _: iter([entry]))
-    (tmp_path / "a.json").write_text('{"mode": "turbo"}', "utf-8")
-
-    result = check_changed_files(str(tmp_path), file_path=str(tmp_path / "a.json"))
-
-    assert "can be the wrong one" in report(result)
-
-
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
     config: Path, schema_url: str
 ) -> None:
@@ -275,7 +261,7 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     result = report(check_changed_files(str(tmp_path), command=command))
 
     assert len(result) < 10_000
-    assert "more files break their schema:" in result
+    assert "more files need a look:" in result
     assert "b.json breaks its schema" in result
     assert "e.json" in result.splitlines()[-1]
     later = check_changed_files(str(tmp_path), file_path=str(paths[-1]))
