@@ -585,7 +585,6 @@ Configure server behavior:
 - Pagination kicks in at 10KB per response
 - TOML write operations use tomlkit (not yq)
 - Binary formats not supported
-- Comments preserved in YAML/TOML only
 
 ---
 

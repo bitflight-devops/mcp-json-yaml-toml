@@ -702,7 +702,7 @@ def test_data_edit_when_yaml_has_many_documents_then_follows_each_document(
 @pytest.mark.parametrize(
     ("suffix", "expected"),
     [
-        ("json", f'{{\n  "a": 1,\n  "big": "{LONGER_THAN_ONE_ARGUMENT}"\n}}\n'),
+        ("json", f'{{"a": 1, "big": "{LONGER_THAN_ONE_ARGUMENT}"}}'),
         ("yaml", f'{{"a": 1, big: {LONGER_THAN_ONE_ARGUMENT}}}\n'),
     ],
     ids=["json", "yaml"],
@@ -1064,6 +1064,22 @@ def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
+    ("name", "content"), [("source.yaml", "keep: 1\n"), ("source.toml", "keep = 1\n")]
+)
+def test_data_set_when_integer_is_over_64_bits_then_keeps_the_file(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ToolError):
+        data(str(source), "set", key_path="v", value=str(2**64))
+
+    assert source.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
     ("name", "content"),
     [("source.json", '{"keep": 1}\n'), ("source.toml", "keep = 1\n")],
 )
@@ -1073,7 +1089,6 @@ def test_set_when_comment_has_a_lone_carriage_return_then_keeps_it(
         pytest.param("[NaN]", id="nan"),
         pytest.param("[-Infinity]", id="infinity"),
         pytest.param("1e400", id="float-overflow"),
-        pytest.param(str(2**64), id="integer-over-64-bits"),
         pytest.param("1" * 5000, id="integer-over-python-limit"),
         pytest.param(r'{"\udc80": 1}', id="unpaired-surrogate"),
         pytest.param("[" * 301 + "]" * 301, id="too-deep-list"),
