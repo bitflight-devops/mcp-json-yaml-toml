@@ -386,36 +386,25 @@ def test_edit_when_yaml_loses_an_anchor_that_is_used_then_is_refused(
     assert path.read_text("utf-8") == text
 
 
-def test_changes_when_keys_name_credentials_then_hide_the_values(
-    tmp_path: Path,
-) -> None:
-    before: Any = {"s": [{"token": "hunter1"}], "url": "http://a", "x": {}}
+def test_changes_when_values_have_any_key_then_shows_them(tmp_path: Path) -> None:
+    before: Any = {"s": [{"key": "a"}, {"env": {"A": "b"}}], "x": {}}
     path = write(tmp_path, "a.json", json.dumps(before))
 
-    response = edit(
-        path,
-        '.s[].token = "hunter2" | .x.sub = {"env": {"A": "hunter3"}, "n": 1}'
-        ' | .url = "http://b"',
-    )
+    response = edit(path, '.s[0].key = "c" | .s[1].env.B = null | .x.n = {"token": 1}')
 
-    assert "hunter" not in response.model_dump_json()
     assert response.changes == [
-        ".s[0].token: (hidden) -> (hidden)",
-        '.url: "http://a" -> "http://b"',
-        '.x.sub: added {"env":"(hidden)","n":1}',
+        '.s[0].key: "a" -> "c"',
+        ".s[1].env.B: added null",
+        '.x.n: added {"token":1}',
     ]
 
 
-def test_changes_when_a_value_that_would_be_hidden_is_empty_then_shows_it(
-    tmp_path: Path,
-) -> None:
-    before = {"s": [{"n": 1}, {"env": {"A": "hunter1"}}]}
-    path = write(tmp_path, "a.json", json.dumps(before))
+def test_changes_when_new_value_holds_infinity_then_shows_it(tmp_path: Path) -> None:
+    path = write(tmp_path, "a.yaml", "a:\n  max: .inf\n")
 
-    response = edit(path, '(.s[].env | select(.A == "hunter1") | .B) = null')
+    response = edit(path, ".b = .a")
 
-    assert response.changes == [".s[0].env: added null", ".s[1].env.B: added null"]
-    assert "could be such side effects" in (response.message or "")
+    assert response.changes == ['.b: added {"max":"inf"}']
 
 
 def test_changes_when_there_are_many_then_counts_the_rest(tmp_path: Path) -> None:

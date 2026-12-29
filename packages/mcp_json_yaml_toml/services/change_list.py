@@ -1,7 +1,8 @@
-"""Short descriptions of what an edit changes, with the values of secrets hidden."""
+"""Short descriptions of what an edit changes."""
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.data_edits import Edits, find_edits, is_same_kind
@@ -15,33 +16,22 @@ __all__ = ["describe_changes"]
 
 MAX_CHANGES = 50
 MAX_VALUE_CHARS = 60
-HIDDEN = "(hidden)"
 
 
-def masked(found: Found) -> Any:
-    """Get a value with text in place of each secret in it, and of each date.
-
-    An empty value is no secret, and the caller has to see that it is empty.
-    """
-    if found.secret and found.value not in (None, [], {}):
-        return HIDDEN
-    if isinstance(found.value, dict):
-        return {
-            key: masked(child)
-            for key, child in zip(found.value, found.children(), strict=True)
-        }
-    if isinstance(found.value, list):
-        return [masked(child) for child in found.children()]
-    is_json = isinstance(found.value, str | int | float | None)
-    return found.value if is_json else str(found.value)
+def as_json(value: Any) -> Any:
+    """Get a value with text in place of what JSON cannot write, such as a date."""
+    if isinstance(value, dict):
+        return {key: as_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [as_json(item) for item in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    return value if isinstance(value, str | int | None) else str(value)
 
 
-def shown(found: Found) -> str:
+def shown(value: Any) -> str:
     """Write a value as JSON, cut off if it is long."""
-    value = masked(found)
-    text = str(value) if isinstance(value, float) else dump_json(value)
-    if value == HIDDEN:
-        return HIDDEN
+    text = str(value) if isinstance(value, float) else dump_json(as_json(value))
     if len(text) <= MAX_VALUE_CHARS:
         return text
     return f"{text[:MAX_VALUE_CHARS]}... ({len(text)} chars)"
@@ -60,11 +50,11 @@ def changes_inside(old: Found, new: Found, edits: Edits) -> Iterator[str]:
         if isinstance(key, int):
             for value in added[key]:
                 child = new.child(key + shift, value)
-                yield f"{child.path}: added {shown(child)}"
+                yield f"{child.path}: added {shown(child.value)}"
                 shift += 1
         before = old.child(key, old.value[key])
         if key in edits.removed:
-            yield f"{before.path}: removed {shown(before)}"
+            yield f"{before.path}: removed {shown(before.value)}"
             shift -= 1
             continue
         if key not in edits.inside and key not in edits.replaced:
@@ -74,11 +64,11 @@ def changes_inside(old: Found, new: Found, edits: Edits) -> Iterator[str]:
         if key in edits.inside:
             yield from changes_inside(before, after, edits.inside[key])
         else:
-            yield f"{after.path}: {shown(before)} -> {shown(after)}"
+            yield f"{after.path}: {shown(before.value)} -> {shown(after.value)}"
     for key, value in edits.added:
         if isinstance(old.value, dict) or key == len(old.value):
             child = new.child(key if isinstance(key, str) else key + shift, value)
-            yield f"{child.path}: added {shown(child)}"
+            yield f"{child.path}: added {shown(child.value)}"
             shift += 1
 
 
@@ -88,12 +78,12 @@ def document_changes(old: Any, new: Any) -> Iterator[str]:
     Yields:
         A line for each change.
     """
-    before = Found(old, "", secret=False)
-    after = Found(new, "", secret=False)
+    before = Found(old, "")
+    after = Found(new, "")
     if is_same_kind(old, new):
         yield from changes_inside(before, after, find_edits(old, new))
     elif old != new:
-        yield f".: {shown(before)} -> {shown(after)}"
+        yield f".: {shown(before.value)} -> {shown(after.value)}"
 
 
 def describe_changes(old: list[Any], new: list[Any]) -> tuple[int, list[str]]:

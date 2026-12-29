@@ -17,19 +17,7 @@ MAX_CHARS = 9500
 
 PLAIN_KEY = re.compile(r"[A-Za-z_][\w-]*")
 
-# Keys that can lead to a credential. The values below them stay out of the outline.
-SECRET = re.compile(
-    r"env|token|secret|pass|pwd|auth(?!ors?\b)|key|cred|header|cookie|session"
-    r"|private|psk|pw|bearer|jwt|signature|connection|webhook|cert|mnemonic"
-    r"|\b(?:pin|otp|dsn|sas)\b",
-    re.IGNORECASE,
-)
-
-# Text of any other form could be a credential, also under a harmless key
-WORD = re.compile(
-    r"(?!(?:[a-z]{4} ){3})(?:[A-Z]?[a-z]+|[A-Z]+)(?:[ _-](?:[A-Z]?[a-z]+|[A-Z]+))*"
-)
-MAX_WORD_CHARS = 24
+MAX_TEXT_CHARS = 24
 
 MAX_NAMES = 10
 MAX_NAME_CHARS = 60
@@ -60,12 +48,10 @@ class Found:
     Attributes:
         value: The value.
         path: The path that leads only to it.
-        secret: Whether a key in the path names a credential.
     """
 
     value: Any
     path: str
-    secret: bool
 
     @property
     def has_children(self) -> bool:
@@ -74,10 +60,7 @@ class Found:
 
     def child(self, key: str | int, value: Any) -> Found:
         """Get a value inside this one."""
-        secret = self.secret or (
-            isinstance(key, str) and SECRET.search(key) is not None
-        )
-        return Found(value, step(self.path, key), secret)
+        return Found(value, step(self.path, key))
 
     def children(self) -> list[Found]:
         """Get all values inside this one."""
@@ -99,24 +82,19 @@ def each(path: str) -> str:
 
 
 def describe_values(found: list[Found]) -> str:
-    """List the distinct values at a path if there are only a few harmless ones."""
-    scalars = [f for f in found if not isinstance(f.value, (dict, list))]
-    shown = [f.value for f in scalars if not f.secret]
-    if any(
-        isinstance(v, str) and not (WORD.fullmatch(v) and len(v) <= MAX_WORD_CHARS)
-        for v in shown
-    ):
+    """List the distinct values at a path if there are only a few short ones."""
+    scalars = [f.value for f in found if not isinstance(f.value, (dict, list))]
+    if any(isinstance(v, str) and len(v) > MAX_TEXT_CHARS for v in scalars):
         return ""
-    counts = Counter(dump_json(v) for v in shown)
-    repeats = len(found) == 1 or len(counts) < len(shown)
+    counts = Counter(dump_json(v) for v in scalars)
+    repeats = len(found) == 1 or len(counts) < len(scalars)
     if not repeats or not 0 < len(counts) <= MAX_VALUES:
         return ""
     texts = [
         text if len(found) == 1 else f"{text} ({count}x)"
         for text, count in counts.most_common()
     ]
-    hidden = len(scalars) - len(shown)
-    return f", values: {', '.join(texts)}" + (f", hidden ({hidden}x)" if hidden else "")
+    return f", values: {', '.join(texts)}"
 
 
 def inner_keys(value: Any) -> set[str]:
@@ -170,6 +148,7 @@ class Entry:
         folded: Whether the keys are named in the line, and get no lines of their own.
         max_names: How many keys the line names if it is folded.
         below: What the outline shows below this path.
+        values: The part of the line that lists the values, which can be left out.
     """
 
     path: str
@@ -180,6 +159,7 @@ class Entry:
     max_names: int = field(default=MAX_NAMES, init=False)
     below: list[Entry] = field(default_factory=list, init=False)
     line_start: str = field(init=False)
+    values: str = field(init=False)
 
     def __post_init__(self) -> None:
         """Describe the values."""
@@ -193,14 +173,15 @@ class Entry:
         chars = sum(len(dump_json(f.value)) for f in self.found)
         self.line_start = (
             f"{self.path or '.'}  {' or '.join(self.types)}, {len(self.found)}x, "
-            f"{chars} chars{describe_values(self.found)}"
+            f"{chars} chars"
         )
+        self.values = describe_values(self.found)
 
     @property
     def line(self) -> str:
         """The line that describes the values."""
         names = describe_names(list(self.fields), self.max_names) if self.folded else ""
-        return self.line_start + names
+        return self.line_start + self.values + names
 
     def items(self, *, folded: bool) -> list[Entry]:
         """Get what is one level below this path."""
@@ -245,7 +226,7 @@ def outline(
     Returns:
         The outline, and the path of a value to go on from if anything was left out.
     """
-    values = [Found(document, "", secret=False) for document in documents]
+    values = [Found(document, "") for document in documents]
     for key in key_path:
         values = [value.child(key, value.value) for value in values]
     root = Entry(values[0].path, values)
@@ -258,6 +239,11 @@ def outline(
         folded = is_collection(entry.fields)
         below = entry.items(folded=folded)
         size = sum(len(item.line) + 1 for item in below)
+        if size > room:
+            # A path is worth more than the values at it
+            for item in below:
+                item.values = ""
+            size = sum(len(item.line) + 1 for item in below)
         if below and size > room:
             parts = [f for f in entry.found if f.has_children]
             if entry is root:

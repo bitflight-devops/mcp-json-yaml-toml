@@ -173,7 +173,7 @@ The reply counts the changes and lists the first 50. Each line starts with a pat
 }
 ```
 
-- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off, and values below a key that can hold a credential, such as `env` or `token`, are hidden, except `null`, `[]` and `{}`.
+- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off.
 - The expression has to return the whole document, such as `.a = 1` or `del(.a)`. To change a part with a function, write `.list |= sort`. An expression that returns only a part, several results or a single value is refused, and the file stays as it was.
 - If nothing changes, the file is not written.
 - In JSON and TOML files, only the text of the changed values changes. The order of keys stays, so `sort_keys` has no effect there. In YAML files, yq writes the file, as it does for `set`.
@@ -210,7 +210,7 @@ The result is text with one line for each path:
 
 The outline always fits on one page. Where it would get longer, it leaves out the deepest parts, and the `advisory` says so. A line then names the first keys, and the `advisory` gives the `key_path` of one such value to go on from. If the object itself is too wide for a page, you get as many of its keys as fit.
 
-Text is only shown if it is one or a few plain words, and never below a key that can hold a credential, such as `env` or `token`.
+Values are only shown if there are a few different ones and none is long.
 
 ---
 
