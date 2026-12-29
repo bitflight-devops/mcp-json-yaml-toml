@@ -428,8 +428,9 @@ for (let i = 0; i < sessions; i++) {
   agents.push(handlers);
 }
 const texts = [];
-for (const [i, { toolName, input, run }] of calls.entries()) {
+for (const [i, { toolName, input, run, endFirst }] of calls.entries()) {
   const handlers = agents[i % sessions];
+  if (endFirst) await agents.shift().session_shutdown();
   const event = { toolCallId: "1", toolName, input, content: [{ text: "old" }] };
   handlers.tool_call(event);
   if (run) execSync(run, { cwd });
@@ -528,13 +529,16 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
     config: Path, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
     played = run_extension(
-        WORKS, *[shell("echo hi"), shell("touch app.json")], sessions=2
+        WORKS,
+        shell("echo hi"),
+        shell("touch app.json") | {"endFirst": True},
+        sessions=2,
     )
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # The first command names no config file
-    assert played["waits"] == 1
+    # For the start and for the check. The first command names no config file
+    assert played["waits"] == 2
 
 
 @needs_node
@@ -561,3 +565,58 @@ def test_extension_when_the_user_cancels_then_stops_waiting(
     run_extension("exec sleep 50", shell("touch app.json"), cancelMs=200)
 
     assert time.monotonic() - started < 15
+
+
+# Answers that it is ready, but not the check
+HANGS = """echo $$ >> pids; read line
+echo '{"jsonrpc": "2.0", "id": 1, "result": {}}'
+"""
+
+
+@needs_node
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("then", "options", "starts"),
+    [
+        ("exec sleep 50", {"waitMs": 1000}, 1),
+        ("exec sleep 50", {"cancelMs": 1000}, 2),
+        ("read line; read line", {}, 2),
+    ],
+    ids=["too-late", "cancelled", "server-ends"],
+)
+def test_extension_when_a_check_gets_no_answer_then_goes_on(
+    config: Path,
+    run_extension: Callable[..., dict[str, Any]],
+    then: str,
+    options: dict[str, Any],
+    starts: int,
+) -> None:
+    """Only a server that is too slow is not started again."""
+    calls = [shell("touch app.json"), shell("touch app.json")]
+    started = time.monotonic()
+
+    played = run_extension(HANGS + then, *calls, **options)
+
+    assert played["texts"] == ["", ""]
+    assert time.monotonic() - started < 10
+    pids = config.with_name("pids").read_text("utf-8").split()
+    assert len(pids) == starts
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid), 0)
+
+
+@needs_node
+@pytest.mark.e2e
+def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
+    run_extension: Callable[..., dict[str, Any]],
+) -> None:
+    played = run_extension(
+        f"sleep 2; {WORKS}",
+        shell("touch app.json"),
+        shell("sleep 8; touch app.json"),
+        waitMs=1500,
+    )
+
+    assert played["texts"][0] == ""
+    assert "turbo" in played["texts"][1]

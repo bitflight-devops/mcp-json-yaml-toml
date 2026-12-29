@@ -95,7 +95,7 @@ Pi:
 pi install git:github.com/bitflight-devops/mcp-json-yaml-toml
 ```
 
-For Codex and OMP, the plugin also adds the server's tools. For Pi, it only adds the check. OMP and Pi run a second server process for it. If that server cannot start, for example without a network, the agent waits for it once and then works without the check.
+For Codex and OMP, the plugin also adds the server's tools. For Pi, it only adds the check. OMP and Pi run a second server process for it. If that server cannot start, for example without a network, the agent waits for it once, for at most 8 seconds, and then works without the check. In Codex, a check can take up to 15 seconds.
 
 ---
 

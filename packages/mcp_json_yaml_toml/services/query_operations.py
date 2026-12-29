@@ -32,7 +32,7 @@ __all__ = ["build_data_response", "query_file"]
 
 def build_data_response(
     result: Any,
-    output_format: FormatType,
+    output_format: FormatType | None,
     path: Path,
     cursor: str | None,
     hint: str | None = None,
@@ -41,7 +41,7 @@ def build_data_response(
 
     Args:
         result: Text in the output format, or the data itself for JSON.
-        output_format: Format of the result.
+        output_format: Format of the result, or None for plain text.
         path: File the result came from.
         cursor: Position of the page, from the previous response.
         hint: Advice on how to ask for less, added when there are many pages.
@@ -50,16 +50,17 @@ def build_data_response(
         ToolError: If the cursor is invalid.
     """
     text = dump_json(result, indent=2) if output_format == FormatType.JSON else result
+    format_name = output_format or "text"
     if len(text) <= PAGE_SIZE_CHARS and cursor is None:
         return DataResponse(
-            success=True, result=result, format=output_format, file=str(path)
+            success=True, result=result, format=format_name, file=str(path)
         )
 
     page = paginate_result(text, cursor, advisory_hint=hint)
     return DataResponse(
         success=True,
         result=page["data"],
-        format=output_format,
+        format=format_name,
         file=str(path),
         paginated=True,
         nextCursor=page.get("nextCursor"),

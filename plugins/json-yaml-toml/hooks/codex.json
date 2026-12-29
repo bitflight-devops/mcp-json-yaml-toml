@@ -12,7 +12,7 @@
               "cwd": "${cwd}",
               "command": "${tool_input.command}"
             },
-            "timeout": 30
+            "timeout": 15
           }
         ]
       }

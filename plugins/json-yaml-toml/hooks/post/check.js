@@ -7,14 +7,30 @@ import { createInterface } from "node:readline";
 
 const COMMAND = "uvx";
 const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
-const ANSWER_MS = 30_000;
-const CONFIG_FILE = /\.(json|ya?ml|toml)\b/;
+// OMP does not say when the user cancels, so these limits are also the longest wait
+const START_MS = 8_000;
+// The server can take 10 seconds to download a schema
+const CHECK_MS = 12_000;
+const CONFIG_FILE = /\.(jsonc?|ya?ml|toml)\b/;
+const STOPPED = Symbol("stopped");
 
 // OMP loads this file again for each subagent. All of them use one server.
 const shared = (globalThis[Symbol.for("json-yaml-toml-hook")] ??= {
   sessions: 0,
   server: undefined,
 });
+
+// Gives STOPPED if the answer is late or the user cancels
+function waitFor(answer, limitMs, cancelled) {
+  const signals = [AbortSignal.timeout(limitMs)];
+  if (cancelled) signals.push(cancelled);
+  const signal = AbortSignal.any(signals);
+  const stopped = new Promise((stop) => {
+    if (signal.aborted) stop(STOPPED);
+    signal.addEventListener("abort", () => stop(STOPPED), { once: true });
+  });
+  return Promise.race([answer, stopped]);
+}
 
 function startServer() {
   const child = spawn(COMMAND, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
@@ -23,7 +39,10 @@ function startServer() {
     running: true,
     answered: false,
     late: false,
-    stop: () => child.kill(),
+    stop: () => {
+      child.kill();
+      end();
+    },
   };
   let lastId = 0;
 
@@ -63,26 +82,27 @@ function startServer() {
   }).then(() => {
     if (!server.running) return;
     server.answered = true;
+    server.late = false;
     send({ method: "notifications/initialized" });
   });
 
-  server.check = async (change, began, signal) => {
-    const stopped = new Promise((stop) => {
-      if (signal.aborted) stop();
-      signal.addEventListener("abort", stop, { once: true });
-    });
-    await Promise.race([ready, stopped]);
-    let result;
-    if (!signal.aborted) {
-      const call = ask("tools/call", {
-        name: "check_changed_files",
-        arguments: { ...change, duration_ms: Date.now() - began },
-      });
-      result = await Promise.race([call, stopped]);
-      // The server does not repeat a report, so it must forget the one that is lost
-      if (signal.aborted) server.stop();
+  server.check = async (change, began, cancelled) => {
+    if ((await waitFor(ready, START_MS, cancelled)) === STOPPED) {
+      server.late = !cancelled?.aborted;
+      return undefined;
     }
-    if (signal.reason?.name === "TimeoutError") server.late = true;
+    if (!server.running) return undefined;
+    const call = ask("tools/call", {
+      name: "check_changed_files",
+      arguments: { ...change, duration_ms: Date.now() - began },
+    });
+    const result = await waitFor(call, CHECK_MS, cancelled);
+    if (result === STOPPED) {
+      server.late = !cancelled?.aborted;
+      // The server does not repeat a report, so it must forget the one that is lost
+      server.stop();
+      return undefined;
+    }
     if (!result || result.isError) return undefined;
     return JSON.parse(result.content[0].text).hookSpecificOutput
       ?.additionalContext;
@@ -130,12 +150,10 @@ export default function (agent) {
 
     const server = getServer();
     if (!server) return undefined;
-    const signals = [AbortSignal.timeout(ANSWER_MS)];
-    if (context.signal) signals.push(context.signal);
     const report = await server.check(
       { cwd: context.cwd, file_path: path, command },
       start,
-      AbortSignal.any(signals),
+      context.signal,
     );
     if (!report) return undefined;
     return { content: [...event.content, { type: "text", text: report }] };
