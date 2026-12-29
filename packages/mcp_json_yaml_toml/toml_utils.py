@@ -7,81 +7,21 @@ TOML correctly, and keeps comments and formatting when editing a file.
 
 from __future__ import annotations
 
-import re
-from collections.abc import Mapping, MutableMapping, MutableSequence
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import tomlkit
 from tomlkit.items import AoT
 
-from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.key_paths import locate, locate_existing
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mcp_json_yaml_toml.key_paths import KeyPath
+
 MIN_INTEGER = -(2**63)
 MAX_INTEGER = 2**63 - 1
-
-KEY_PATH_TOKEN_RE = re.compile(
-    r"""
-    \[(?P<index>-?\d+)\]
-    | \["(?P<bracket_double>(?:[^"\\]|\\.)*)"\]
-    | \['(?P<bracket_single>[^']*)'\]
-    | \.?"(?P<double>(?:[^"\\]|\\.)*)"
-    | \.?'(?P<single>[^']*)'
-    | \.?(?P<bare>[^.\[\]"']+)
-    """,
-    re.VERBOSE,
-)
-
-
-def parse_key_path(key_path: str) -> list[str | int]:
-    """Split a key path into keys and list indexes.
-
-    Accepts the path forms yq does: ``a.b``, ``.a.b``, ``a[0].b``, ``a."b.c"``
-    and ``a["b.c"]``.
-
-    Raises:
-        ValueError: If the path is empty or malformed.
-    """
-    parts: list[str | int] = []
-    position = 0
-    while position < len(key_path):
-        match = KEY_PATH_TOKEN_RE.match(key_path, position)
-        if match is None or (position > 0 and match.group()[0] not in ".["):
-            raise ValueError(f"Invalid key path '{key_path}' at position {position}")
-        text = match[str(match.lastgroup)]
-        match match.lastgroup:
-            case "index":
-                parts.append(int(text))
-            case "double" | "bracket_double":
-                parts.append(str(load_json(f'"{text}"')))
-            case _:
-                parts.append(text)
-        position = match.end()
-    if not parts:
-        raise ValueError(f"Invalid key path '{key_path}': no key given")
-    return parts
-
-
-def get_child(container: Any, part: str | int, key_path: str) -> Any:
-    """Return the child of a table or array.
-
-    Raises:
-        KeyError: If the key or index does not exist.
-        TypeError: If the container cannot hold this kind of key.
-    """
-    if isinstance(part, int):
-        if not isinstance(container, MutableSequence):
-            raise TypeError(f"Cannot use index [{part}] on a non-array value")
-        if not -len(container) <= part < len(container):
-            raise KeyError(f"Index [{part}] in '{key_path}' is out of range")
-        return container[part]
-    if not isinstance(container, MutableMapping):
-        raise TypeError(f"Cannot navigate through non-table value to key '{part}'")
-    if part not in container:
-        raise KeyError(f"Key path '{key_path}' not found")
-    return container[part]
 
 
 def to_toml_value(value: Any, path: str = "") -> Any:
@@ -132,28 +72,8 @@ def serialize(data: Mapping[str, Any]) -> str:
     return content
 
 
-def replace_item(items: list[Any], index: int, value: Any, key_path: str) -> list[Any]:
-    """Return a list with one item replaced, or added one past the end.
-
-    Raises:
-        KeyError: If the index is out of range.
-    """
-    if index == len(items):
-        return [*items, value]
-    get_child(items, index, key_path)
-    items[index] = value
-    return items
-
-
-def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
-    """Set a value in a TOML file, creating missing tables.
-
-    An index one past the end of an array appends to it.
-
-    Args:
-        file_path: Path to TOML file
-        key_path: Key path (e.g., "database.port" or "servers[0].port")
-        value: Value to set
+def set_toml_value(file_path: Path, key_path: KeyPath, value: Any) -> str:
+    """Set a value in a TOML file, creating missing tables and arrays.
 
     Returns:
         Modified TOML content as string (preserves comments and formatting)
@@ -161,45 +81,34 @@ def set_toml_value(file_path: Path, key_path: str, value: Any) -> str:
     Raises:
         KeyError: If an array index is out of range.
         TypeError: If the path goes through a value that has no children.
-        ValueError: If the path is malformed or the value cannot be stored.
+        ValueError: If the path names the whole file or the value cannot be stored.
     """
     data = tomlkit.parse(file_path.read_text(encoding="utf-8"))
-    *parents, last = parse_key_path(key_path)
-    new_value = to_toml_value(value, key_path)
+    location = locate(data, key_path)
+    new_value = to_toml_value(value, key_path.text)
+    for part in reversed(location.missing[1:]):
+        new_value = [new_value] if isinstance(part, int) else {part: new_value}
+    *parents, last = (*location.found, *location.missing[:1])
     owner: Any = None
     current: Any = data
     for part in parents:
-        if (
-            isinstance(part, str)
-            and isinstance(current, MutableMapping)
-            and part not in current
-        ):
-            current[part] = {}
-        owner = current
-        current = get_child(current, part, key_path)
+        owner, current = current, current[part]
 
-    if isinstance(last, int):
-        if isinstance(current, AoT) and not isinstance(new_value, dict):
-            # [[name]] syntax holds only tables, so a mixed array is written inline
-            current = current.unwrap()
-            owner[parents[-1]] = replace_item(current, last, new_value, key_path)
-            return serialize(data)
-        if isinstance(current, MutableSequence) and last == len(current):
-            current.append(new_value)
-            return serialize(data)
-        get_child(current, last, key_path)
-    elif not isinstance(current, MutableMapping):
-        raise TypeError(f"Cannot set key '{last}' on a non-table value")
-    current[last] = new_value
+    # [[name]] syntax holds only tables, so a mixed array is written inline
+    is_mixed = isinstance(current, AoT) and not isinstance(new_value, dict)
+    if is_mixed:
+        current = current.unwrap()
+    if isinstance(current, list) and location.missing:
+        current.append(new_value)
+    else:
+        current[last] = new_value
+    if is_mixed:
+        owner[parents[-1]] = current
     return serialize(data)
 
 
-def delete_toml_key(file_path: Path, key_path: str) -> str:
+def delete_toml_key(file_path: Path, key_path: KeyPath) -> str:
     """Delete a key or array element from a TOML file.
-
-    Args:
-        file_path: Path to TOML file
-        key_path: Key path (e.g., "database.port" or "servers[0]")
 
     Returns:
         Modified TOML content as string (preserves comments and formatting)
@@ -207,13 +116,12 @@ def delete_toml_key(file_path: Path, key_path: str) -> str:
     Raises:
         KeyError: If the path does not exist.
         TypeError: If the path goes through a value that has no children.
-        ValueError: If the path is malformed.
+        ValueError: If the path names the whole file.
     """
     data = tomlkit.parse(file_path.read_text(encoding="utf-8"))
-    *parents, last = parse_key_path(key_path)
+    *parents, last = locate_existing(data, key_path)
     current: Any = data
     for part in parents:
-        current = get_child(current, part, key_path)
-    get_child(current, last, key_path)
+        current = current[part]
     del current[last]
     return serialize(data)

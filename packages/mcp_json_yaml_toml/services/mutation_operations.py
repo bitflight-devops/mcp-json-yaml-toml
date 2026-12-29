@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
-    key_path_expression,
     parse_content_for_validation,
     parse_set_value,
     wrap_mutation_expression_for_document,
 )
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
+from mcp_json_yaml_toml.key_paths import (
+    delete_expression,
+    locate,
+    locate_existing,
+    parse_key_path,
+    set_expression,
+    skeleton_expression,
+)
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -29,26 +37,100 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from mcp_json_yaml_toml.key_paths import KeyPath
     from mcp_json_yaml_toml.schemas import SchemaManager
 
 __all__ = ["delete_value", "set_value"]
 
 
-def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
-    """Return the content of a file after an edit, without writing it.
+def set_in_documents(
+    documents: dict[int, Any], key_path: KeyPath, json_value: str
+) -> dict[int, str]:
+    """Get the yq expression that sets a value in each document.
 
     Raises:
+        KeyError: If a document has no such list position, not even as the next one.
+        TypeError: If the path goes through a value in a document.
+    """
+    return {
+        index: set_expression(locate(document, key_path), json_value)
+        for index, document in documents.items()
+    }
+
+
+def delete_in_documents(documents: dict[int, Any], key_path: KeyPath) -> dict[int, str]:
+    """Get the yq expression that deletes a value in each document that has it.
+
+    Raises:
+        KeyError: If no document has the value.
+        TypeError: If the path goes through a value, and no document has the value.
+    """
+    expressions = {}
+    errors = []
+    for index, document in documents.items():
+        try:
+            expressions[index] = delete_expression(locate_existing(document, key_path))
+        except (KeyError, TypeError) as e:
+            errors.append(e)
+    if not expressions:
+        raise errors[0]
+    return expressions
+
+
+def edit_with_yq(
+    path: Path,
+    key_path: KeyPath,
+    get_expressions: Callable[[dict[int, Any]], dict[int, str]],
+    input_format: FormatType,
+    document_index: int | None,
+) -> str:
+    """Return the content of a file after an edit, without writing it.
+
+    Args:
+        path: File to read.
+        key_path: What the edit changes.
+        get_expressions: Gets the edit of each document from what ``locate`` needs to
+            know of the documents.
+        input_format: Format of the file.
+        document_index: YAML document to edit. All are edited without it.
+
+    Raises:
+        KeyError: If the key path does not lead to a place in the file.
         OSError: If the file cannot be read.
-        UnicodeDecodeError: If a file with CRLF is not UTF-8.
+        TypeError: If the key path goes through a value.
+        ValueError: If the key path names the whole file or a YAML merge key, or if a
+            file with CRLF is not UTF-8.
         YQExecutionError: If yq fails.
     """
+    if input_format == FormatType.YAML and "<<" in key_path.parts:
+        # yq also drops a quoted "<<" when it resolves aliases, so locate cannot see it
+        raise ValueError(f"'{key_path.text}' has the YAML merge key '<<' in it")
     content = path.read_bytes()
     # yq adds blank lines after comments, or moves them, in CRLF input
     has_crlf = b"\r\n" in content
+    input_data = content.replace(b"\r\n", b"\n").decode() if has_crlf else None
+    input_file = None if has_crlf else path
+    skeletons = run_yq(
+        skeleton_expression(key_path),
+        input_data=input_data,
+        input_file=input_file,
+        input_format=input_format,
+        output_format=FormatType.JSON,
+        options=("-I0",),
+    )
+    documents = dict(enumerate(decode_json_values(skeletons.stdout)))
+    is_only_document = len(documents) == 1
+    if document_index is not None:
+        documents = {document_index: documents[document_index]}
     return execute_yq(
-        expression,
-        input_data=content.replace(b"\r\n", b"\n").decode() if has_crlf else None,
-        input_file=None if has_crlf else path,
+        " | ".join(
+            wrap_mutation_expression_for_document(
+                expression, None if is_only_document else index
+            )
+            for index, expression in get_expressions(documents).items()
+        ),
+        input_data=input_data,
+        input_file=input_file,
         input_format=input_format,
         output_format=input_format,
     ).stdout
@@ -178,14 +260,16 @@ def set_value(
     parsed_value = parse_set_value(value, value_type)
 
     def edit() -> str:
+        target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return set_toml_value(path, key_path, parsed_value)
+            return set_toml_value(path, target, parsed_value)
         json_value = expand_small_floats(dump_json(parsed_value))
-        expression = f"{key_path_expression(key_path)} = {json_value}"
         return edit_with_yq(
             path,
-            wrap_mutation_expression_for_document(expression, document_index),
+            target,
+            lambda documents: set_in_documents(documents, target, json_value),
             input_format,
+            document_index,
         )
 
     return save_edit(
@@ -215,14 +299,15 @@ def delete_value(
     input_format, document_index = check_input_file(path, document_index)
 
     def edit() -> str:
+        target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return delete_toml_key(path, key_path)
+            return delete_toml_key(path, target)
         return edit_with_yq(
             path,
-            wrap_mutation_expression_for_document(
-                f"del({key_path_expression(key_path)})", document_index
-            ),
+            target,
+            lambda documents: delete_in_documents(documents, target),
             input_format,
+            document_index,
         )
 
     return save_edit(
