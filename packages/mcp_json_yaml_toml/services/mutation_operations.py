@@ -17,8 +17,9 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
-    unavailable_schema_message,
+    unchecked_schema_message,
     validate_against_schema_documents,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
@@ -53,27 +54,40 @@ def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
     ).stdout
 
 
-def validate_and_write(
+def check_against_schema(
     path: Path,
     content: str,
-    schema_path: Path | None,
     input_format: FormatType,
     document_index: int | None,
-) -> None:
-    """Validate content against schema (if present) and write to file.
+    schema_manager: SchemaManager,
+) -> UnusableSchemaError | None:
+    """Check edited content against the file's schema, if it has one.
+
+    Returns:
+        Why the schema could not check the content. None if it did, or if there is none.
 
     Raises:
-        ToolError: If validation fails
+        ToolError: If the content breaks the schema.
     """
-    if schema_path:
+    try:
+        schema_path = schema_manager.get_schema_path_for_file(path)
+        if schema_path is None:
+            return None
         validation_data = parse_content_for_validation(content, input_format)
-        if validation_data is not None:
-            is_valid, msg, _ = validate_against_schema_documents(
-                validation_data, schema_path, document_index
-            )
-            if not is_valid:
-                raise ToolError(f"Schema validation failed: {msg}")
+        if validation_data is None:
+            return None
+        is_valid, msg, _ = validate_against_schema_documents(
+            validation_data, schema_path, document_index
+        )
+    except UnusableSchemaError as e:
+        return e
+    if not is_valid:
+        raise ToolError(f"Schema validation failed: {msg}")
+    return None
 
+
+def write_content(path: Path, content: str) -> None:
+    """Write edited content to a file, with the line endings that the file uses."""
     current = path.read_bytes()
     crlf_count = current.count(b"\r\n")
     newline = "\r\n" if crlf_count * 2 > current.count(b"\n") else "\n"
@@ -91,6 +105,9 @@ def save_edit(
 ) -> MutationResponse:
     """Write the edited content of a file, unless it breaks the file's schema.
 
+    A schema that cannot be used does not stop the edit. The response says why the
+    content was not checked.
+
     Args:
         path: File to change.
         edit: Returns the new content.
@@ -105,15 +122,15 @@ def save_edit(
             unchanged, unless the write itself failed.
     """
     schema_info = schema_manager.get_schema_info_for_file(path)
-    schema_path = schema_manager.get_schema_path_for_file(path) if schema_info else None
     optimized = None
     try:
         content = edit()
         if operation == "set" and input_format == FormatType.YAML:
             optimized = optimize_yaml_file(content)
-        validate_and_write(
-            path, optimized or content, schema_path, input_format, document_index
+        problem = check_against_schema(
+            path, optimized or content, input_format, document_index, schema_manager
         )
+        write_content(path, optimized or content)
     except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
         label = (
             f"TOML {operation}"
@@ -125,8 +142,8 @@ def save_edit(
     notes = []
     if optimized is not None:
         notes.append("File modified and optimized with YAML anchors")
-    if schema_info and schema_path is None:
-        notes.append(f"Not validated: {unavailable_schema_message(schema_info)}")
+    if schema_info and problem:
+        notes.append(f"Not validated: {unchecked_schema_message(schema_info, problem)}")
     return MutationResponse(
         success=True,
         result="File modified successfully",
