@@ -472,6 +472,33 @@ def test_data_edit_when_key_has_special_characters_then_uses_exactly_that_key(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"\\server\share",
+        r"^\\d+$",
+        r"\(1 + 1)",
+        r"\\(1 + 1)",
+        r"\\(strenv(PATH))",
+        "\x00\x1b[0m\x7f",
+        'tab\t "line"\n return\r end\\',
+        "5e-05",
+    ],
+)
+def test_data_set_when_text_has_special_characters_then_stores_exactly_that_text(
+    tmp_path: Path, suffix: str, text: str
+) -> None:
+    """Text in a value or in its keys is never unescaped twice, and never evaluated."""
+    source = write_document(tmp_path, suffix, {"a": 1})
+
+    data(str(source), "set", key_path="a", value=text, value_type="string")
+    data(str(source), "set", key_path="b", value=json.dumps({text: [text, 1.5]}))
+
+    assert read_document(source) == {"a": text, "b": {text: [text, 1.5]}}
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("suffix", ["json", "yaml"])
 @pytest.mark.parametrize(
     ("key_path", "expected"),
