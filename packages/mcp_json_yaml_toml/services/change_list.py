@@ -11,7 +11,7 @@ from mcp_json_yaml_toml.services.outline import Found
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-__all__ = ["describe_changes"]
+__all__ = ["HIDDEN", "describe_changes", "shown"]
 
 MAX_CHANGES = 50
 MAX_VALUE_CHARS = 60
@@ -33,15 +33,15 @@ def masked(found: Found) -> Any:
     return found.value if is_json else str(found.value)
 
 
-def shown(found: Found) -> str:
-    """Write a value as JSON, cut off if it is long."""
+def shown(found: Found, limit: int = MAX_VALUE_CHARS) -> str:
+    """Write a value as JSON, cut off if it is longer than the limit."""
     value = masked(found)
     text = str(value) if isinstance(value, float) else dump_json(value)
     if value == HIDDEN:
         return HIDDEN
-    if len(text) <= MAX_VALUE_CHARS:
+    if len(text) <= limit:
         return text
-    return f"{text[:MAX_VALUE_CHARS]}... ({len(text)} chars)"
+    return f"{text[:limit]}... ({len(text)} chars)"
 
 
 def changes_inside(old: Found, new: Found, edits: Edits) -> Iterator[str]:

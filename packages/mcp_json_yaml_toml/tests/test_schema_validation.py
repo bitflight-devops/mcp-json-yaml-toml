@@ -82,6 +82,53 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
+    ("rule", "path"),
+    [
+        ({"properties": {"T": {"maxLength": 3}}}, "$.env.T: "),
+        ({"properties": {"l": {"items": {"type": "null"}}}}, "$.env.l[0]: "),
+        ({"properties": {"l": {"prefixItems": [{}], "items": False}}}, "$.env.l: "),
+        ({"properties": {"l": {"unevaluatedItems": False}}}, "$.env.l: "),
+        ({"properties": {"l": {"uniqueItems": True}}}, "$.env.l: "),
+        ({"properties": {"T": False}}, "$.env.T: "),
+        ({"anyOf": [{"required": ["x"]}]}, "$.env: "),
+    ],
+)
+def test_validate_when_a_credential_is_invalid_then_names_only_its_path(
+    tmp_path: Path, rule: dict[str, Any], path: str
+) -> None:
+    content = {"n": 1, "env": {"T": "hunter2", "l": ["hunter3", "hunter3"]}}
+
+    inner = validate(tmp_path, content, {"properties": {"env": rule}})
+    outer = validate(tmp_path, content, {"not": {"required": ["env"]}})
+
+    assert path in inner["schema_message"]
+    assert "$: " in outer["schema_message"]
+    assert "hunter" not in str(inner) + str(outer)
+
+
+@pytest.mark.integration
+def test_validate_when_schema_forbids_a_key_then_names_it(tmp_path: Path) -> None:
+    result = validate(
+        tmp_path,
+        {"a": {"old": 3}},
+        {"properties": {"a": {"properties": {"old": False}}}},
+    )
+
+    assert "$.a.old: False schema does not allow 3" in result["schema_message"]
+
+
+@pytest.mark.integration
+def test_validate_when_invalid_value_is_long_then_cuts_it_off(tmp_path: Path) -> None:
+    result = validate(
+        tmp_path, {"l": ["word"] * 9000}, {"properties": {"l": {"type": "string"}}}
+    )
+
+    assert "is not of type 'string'" in result["schema_message"]
+    assert len(result["schema_message"]) < 400
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
     ("schema", "message"),
     [
         ({"$ref": "#"}, "references itself"),

@@ -28,6 +28,8 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.change_list import HIDDEN, shown
+from mcp_json_yaml_toml.services.outline import Found
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -38,6 +40,10 @@ if TYPE_CHECKING:
 
 MAX_ERRORS = 20
 MAX_SCHEMAS = 20
+MAX_VALUE_CHARS = 200
+
+# These list the surplus items of a list after the first ":" or "("
+LISTS_ITEMS = {"additionalItems", "items", "unevaluatedItems"}
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
 # that a schema links to, so a mistake in one can raise nearly anything.
@@ -75,7 +81,8 @@ CHOOSE_SCHEMA = (
     "To choose the schema, pass its URL as schema_url in the next set, delete, or edit "
     'of data, or in data_schema with action="validate". To save the choice for this file, call '
     'data_schema with action="associate", this file_path, and the URL as schema_url. '
-    'Without these tools, name the schema in the file, such as with "$schema" in JSON'
+    'Without these tools, name the schema in the file: with "$schema" in JSON, with a '
+    'first line "# yaml-language-server: $schema=URL" in YAML, or "#:schema URL" in TOML'
 )
 
 
@@ -218,12 +225,32 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def describe_error(error: ValidationError) -> str:
+    """Say what is wrong, without secrets and without the whole of a long value."""
+    if error.validator in LISTS_ITEMS:
+        return re.split(r": | \(", error.message, maxsplit=1)[0]
+    if list(error.absolute_schema_path)[-2:-1] == ["propertyNames"]:
+        # The value is a key, and the path leads to the object around it
+        return error.message
+    # Without a validator, the key of a value that the schema forbids is not known
+    found = Found(error.instance, "", secret=error.validator is None)
+    for key in error.absolute_path:
+        found = found.child(key, error.instance)
+    value = shown(found, MAX_VALUE_CHARS)
+    exact = repr(error.instance)
+    if len(exact) <= MAX_VALUE_CHARS and HIDDEN not in value:
+        return error.message
+    return error.message.replace(exact, value, 1)
+
+
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    shown = [f"{error.json_path}: {error.message}" for error in errors[:MAX_ERRORS]]
+    described = [
+        f"{error.json_path}: {describe_error(error)}" for error in errors[:MAX_ERRORS]
+    ]
     if len(errors) > MAX_ERRORS:
-        shown.append(f"and {len(errors) - MAX_ERRORS} more")
-    return "; ".join(shown)
+        described.append(f"and {len(errors) - MAX_ERRORS} more")
+    return "; ".join(described)
 
 
 def schema_problem(error: Exception, schema_path: Path) -> str:
@@ -246,6 +273,20 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return problem
 
 
+def add_forbidden_key(error: ValidationError, data: Any) -> None:
+    """Complete the path of an error about a value that the schema forbids.
+
+    For a schema of false, jsonschema gives only the path of the container.
+    """
+    for key in error.absolute_path:
+        data = data[key]
+    children = data.items() if isinstance(data, dict) else enumerate(data)
+    keys = [key for key, value in children if value is error.instance]
+    if len(keys) == 1:
+        error.path.append(keys[0])
+        error.validator = "false"
+
+
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
@@ -258,6 +299,8 @@ def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     try:
         validator = build_validator(load_schema(schema_path))
         for error in validator.iter_errors(data):
+            if error.validator is None and error.instance is not data:
+                add_forbidden_key(error, data)
             insort(errors, error, key=lambda e: e.json_path)
     except YQBinaryNotFoundError:
         raise

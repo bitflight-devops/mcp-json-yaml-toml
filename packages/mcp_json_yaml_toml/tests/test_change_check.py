@@ -261,7 +261,7 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
 ) -> None:
     paths = [tmp_path / f"{name}.json" for name in "abcde"]
     for path in paths:
-        save(path, schema_url, mode="x" * 5000)
+        save(path, schema_url, ports=["x" * 180] * 20)
     command = "touch a.json b.json c.json d.json e.json"
 
     result = report(check_changed_files(str(tmp_path), command=command))
