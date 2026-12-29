@@ -144,7 +144,7 @@ The result is text with one line for each path:
 .projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
 ```
 
-`[]` stands for all items of a list, and for all entries of an object whose entries are alike. The paths work in `data_query`. Values are left out where the path can hold a credential, such as `env` or `token`.
+`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`. Text is only shown if it is one or a few plain words, and never below a key that can hold a credential, such as `env` or `token`.
 
 ---
 

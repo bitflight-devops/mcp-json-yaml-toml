@@ -1225,9 +1225,9 @@ class TestDataMeta:
     ) -> None:
         """A long key listing gets the same advice as a long value."""
         path = tmp_path / "many.json"
-        path.write_text(
-            json.dumps({f"key{i}": {f"k{i}": i} for i in range(1500)}), "utf-8"
-        )
+        names = [f"one-part-of-a-long-record-{i}" for i in range(8)]
+        content = {a: {b: dict.fromkeys(names, 1) for b in names} for a in names}
+        path.write_text(json.dumps(content), "utf-8")
 
         result = data_fn(str(path), operation="get", return_type="keys")
 

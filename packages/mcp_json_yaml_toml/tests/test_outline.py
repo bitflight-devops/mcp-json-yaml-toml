@@ -66,45 +66,146 @@ def test_outline_when_fields_of_a_record_differ_then_keeps_them_apart(
     assert ".test.retries  number, 1x, 1 chars, values: 2" in lines
 
 
-@pytest.mark.parametrize("key", ["apiToken", "PASSWORD", "authorization", "env"])
-def test_outline_when_a_path_can_hold_a_credential_then_hides_its_value(
-    tmp_path: Path, key: str
+SECRET = "hunter"
+
+
+@pytest.mark.parametrize(
+    ("content", "key_path"),
+    [
+        *(({key: SECRET}, None) for key in ("apiToken", "PASSWORD", "authorization")),
+        *(({key: SECRET}, None) for key in ("env", "db_pwd", "pin", "sessionId")),
+        ({"env": {"FOO": SECRET}}, None),
+        ({"env": {"FOO": SECRET}}, "env"),
+        ({"auth": {"token": SECRET}}, "auth.token"),
+        ({f"s{i}": {"v": "a"} for i in range(9)} | {"key": {"v": SECRET}}, None),
+        ({f"flag{i}": "a" for i in range(60)} | {"token": SECRET}, None),
+        ([{"name": "API", "value": "hunter2"}], None),
+        ({"url": "https://a.example/?q=hunter"}, None),
+        ({"url": "postgres://u:hunter@h/db"}, None),
+    ],
+)
+def test_outline_when_a_value_can_be_a_credential_then_hides_it(
+    tmp_path: Path, content: Any, key_path: str | None
 ) -> None:
-    lines = outline(tmp_path / "a.json", {key: {"value": "hunter2"}, key + "s": "abc1"})
-
-    assert "hunter2" not in str(lines)
-    assert "abc1" not in str(lines)
+    assert SECRET not in str(outline(tmp_path / "a.json", content, key_path))
 
 
-def test_outline_when_given_a_key_path_then_describes_that_part(tmp_path: Path) -> None:
-    lines = outline(tmp_path / "a.yaml", "a:\n  b: 1\nc: 2\n", key_path="a")
+def test_outline_when_values_are_many_or_differ_then_leaves_them_out(
+    tmp_path: Path,
+) -> None:
+    words = ["a", "b", "c", "d", "e", "f", "g"]
+    items = [
+        {"seven": w, "six": min(w, "f"), "id": i, "long": "x" * 25, "author": "Ann"}
+        for i, w in enumerate(words * 2)
+    ]
 
-    assert lines == [".  object, 1x, 7 chars", ".b  number, 1x, 1 chars, values: 1"]
+    lines = outline(tmp_path / "a.json", items)
+
+    assert "values" not in next(line for line in lines if line.startswith(".[].seven"))
+    assert "values" not in next(line for line in lines if line.startswith(".[].id"))
+    assert "values" not in next(line for line in lines if line.startswith(".[].long"))
+    assert lines[-1].endswith('values: "Ann" (14x)')
+    assert 'values: "f" (4x)' in next(
+        line for line in lines if line.startswith(".[].six")
+    )
+
+
+SERVERS = {f"server {i}": {"port": i, "tls": True} for i in range(2000)}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        SERVERS,
+        {**SERVERS, "new": {}},
+        {**SERVERS, "new": None, "old": "off", "": {"link": True}},
+        {f"user {i}": {f"option{i % 90}": 1} for i in range(2000)},
+        {f"name {i}": {} for i in range(2000)},
+        {f"name {i}": i if i % 2 else i / 7 for i in range(2000)},
+        {f"name {i}": None if i % 2 else "on" for i in range(2000)},
+        {f"{i} {'x' * 5000}\n": {"port": i} for i in range(20)},
+    ],
+)
+def test_outline_when_a_collection_has_odd_entries_then_stays_short(
+    tmp_path: Path, content: Any
+) -> None:
+    lines = outline(tmp_path / "a.json", {"all": content})
+
+    assert len("\n".join(lines)) < 5000
+    assert lines[1].startswith(".all  object")
+    assert "and 19" in lines[1] or "and 14 more" in lines[1]
+    assert lines[2].startswith(".all[]  ")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"database": {"host": "a"}, "server": {"host": "b"}, "logging": {"host": "c"}},
+        {f"option{i}": i % 3 == 0 for i in range(40)},
+        {f"tool{i}": {f"setting{i}": 1} for i in range(12)},
+        {f"option{i}": [1, "a", None, {}][i % 4] for i in range(200)},
+    ],
+)
+def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
+    tmp_path: Path, content: dict[str, Any]
+) -> None:
+    lines = outline(tmp_path / "a.json", content)
+
+    assert all(any(line.startswith(f".{key}  ") for line in lines) for key in content)
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "key_path"),
+    [
+        ([{"n": 1}, {"n": 2}], None),
+        ({f"s {i}": {"n": i} for i in range(9)}, None),
+        ({"a": {"b c": [{"n": 1}, {"n": 2}]}}, "a"),
+        ({"items": [{"a": 1}, "s", 3, [1, 2]], "x": [[{"a": 1}], {"a": 2}]}, None),
+        ([[1], {"a": 1}], None),
+        (
+            {
+                "a.b": {"with space": [1, 2], "1": "x", "it's": False, 'q"': 1},
+                "jobs": {"x/y": {"on": 1}, "z": {"on": 2, "off": [{"q": 1}, {"q": 2}]}},
+            },
+            None,
+        ),
+    ],
+)
 def test_outline_paths_when_used_in_a_query_then_find_as_many_values_as_they_say(
-    tmp_path: Path,
+    tmp_path: Path, content: Any, key_path: str | None
 ) -> None:
     path = tmp_path / "a.json"
-    content = {
-        "a.b": {
-            "with space": [1, 2],
-            "1": "x",
-            "it's": False,
-            "dash-ed": True,
-            'q"': 1,
-        },
-        "jobs": {"x/y": {"on": 1}, "z": {"on": 2, "off": [{"q": 1}, {"q": 2}]}},
-    }
 
-    for line in outline(path, content):
+    for line in outline(path, content, key_path):
         yq_path, described = line.split("  ", 1)
         count = int(described.split("x,")[0].split(", ")[-1])
-        assert (
-            data_query(str(path), f"[{yq_path} | select(. != null)] | length").result
-            == count
-        ), line
+        query = f"[{yq_path} | select(. != null)] | length"
+        assert data_query(str(path), query).result == count, line
+
+
+@pytest.mark.integration
+def test_outline_when_yaml_has_several_documents_then_describes_them_as_one(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.yaml"
+    content = "kind: Pod\n---\nkind: Service\nport: 1\n---\n[]\n"
+
+    assert outline(path, content)[1:] == [
+        '. | select(kind == "map") | .kind  string, 2x, 14 chars',
+        '. | select(kind == "map") | .port  number, 1x, 1 chars, values: 1',
+    ]
+    only = data(str(path), "get", return_type="keys", document_index=1)
+    assert isinstance(only, DataResponse)
+    assert ".port  number, 1x, 1 chars, values: 1" in only.result
+
+
+def test_outline_when_one_of_a_hundred_entries_is_odd_then_stays_short(
+    tmp_path: Path,
+) -> None:
+    content = {f"server {i}": {"port": i} for i in range(99)} | {"default": "on"}
+
+    assert len(outline(tmp_path / "a.json", content)) == 3
 
 
 def test_outline_when_data_is_deeply_nested_then_describes_it(tmp_path: Path) -> None:
@@ -115,8 +216,12 @@ def test_outline_when_data_is_deeply_nested_then_describes_it(tmp_path: Path) ->
     assert len(lines) == depth + 1
 
 
-def test_outline_when_it_is_long_then_pages_are_plain_text(tmp_path: Path) -> None:
-    lines = outline(tmp_path / "a.json", {f"k{i}": {f"n{i}": i} for i in range(900)})
+NAMES = [f"part-of-a-record-{i}" for i in range(8)]
+SECTIONS = {a: {b: dict.fromkeys(NAMES, 1) for b in NAMES} for a in NAMES}
 
-    assert lines[1] == ".k0  object, 1x, 8 chars"
+
+def test_outline_when_it_is_long_then_pages_are_plain_text(tmp_path: Path) -> None:
+    lines = outline(tmp_path / "a.json", SECTIONS)
+
+    assert lines[1].startswith(".part-of-a-record-0  object, 1x, ")
     assert len(lines) > 100

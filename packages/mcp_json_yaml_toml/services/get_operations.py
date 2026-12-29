@@ -81,9 +81,9 @@ def get_structure(
         ToolError: If query fails
     """
     input_format, document_index = check_input_file(path, document_index)
-    expression = wrap_expression_for_document(
-        key_path_expression(key_path or "."), document_index
-    )
+    yq_path = key_path_expression(key_path or ".")
+    # One list for each YAML document, which is empty for one that is not selected
+    expression = f"[{wrap_expression_for_document(yq_path, document_index)}]"
     try:
         result = execute_yq(
             expression,
@@ -94,7 +94,9 @@ def get_structure(
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
 
-    if result.data is None:
+    found = result.data if len(result.data) != 1 else [result.data]
+    documents = [document for in_document in found for document in in_document]
+    if all(document is None for document in documents):
         return DataResponse(
             success=True,
             result=None,
@@ -104,7 +106,7 @@ def get_structure(
         )
 
     return build_data_response(
-        outline(result.data),
+        outline(documents, yq_path.removesuffix(".")),
         None,
         path,
         cursor,
