@@ -42,6 +42,7 @@ AI coding tools often destroy structured data files:
 - **Token-efficient**: Extract exactly what you need without loading entire files.
 - **Schema validation**: Enforce the schemas that you choose, and get warnings from schemas in SchemaStore.org that fit the file's name.
 - **Safe modifications**: **Enforced validation on write**; preserve comments and formatting.
+- **Bulk edits**: Change many values in a large file with one yq expression, and see the changes in a dry run first.
 - **Multi-format**: JSON, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
 - **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
@@ -50,7 +51,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. `set` and `delete` keep them in JSON files, and change only the text that has to change.
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. `set`, `delete` and `edit` keep them in JSON files, and change only the text that has to change.
 
 ---
 
@@ -128,7 +129,7 @@ This server provides constraints in the style of **LMQL (Language Model Query La
 
 | Tool                  | Description                                    |
 | --------------------- | ---------------------------------------------- |
-| `data`                | Get, set, or delete values at specific paths   |
+| `data`                | Get, set, or delete one value, or edit many    |
 | `data_query`          | Advanced yq/jq expressions for transformations |
 | `data_schema`         | Manage schemas and validate files              |
 | `data_convert`        | Convert between JSON, YAML, and TOML           |

@@ -39,7 +39,7 @@
     },
     {
       "name": "data",
-      "description": "Get, set, or delete values at specific paths in structured data files"
+      "description": "Get, set, or delete values at specific paths in structured data files, or change many with one yq expression"
     },
     {
       "name": "data_schema",

@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
@@ -61,6 +61,33 @@ def test_set_when_yaml_has_comment_then_keeps_it(
         app_yaml.read_text(encoding="utf-8")
         == "# server\nserver:\n  port: 90\n  host: a\n"
     )
+
+
+def test_edit_when_expression_selects_then_dry_run_shows_what_the_edit_does(
+    mcp_client_module: MCPClient, app_yaml: Path
+) -> None:
+    """A dry run writes the result elsewhere, and the edit writes the same result."""
+    text = app_yaml.read_text(encoding="utf-8")
+    arguments = {
+        "file_path": str(app_yaml),
+        "operation": "edit",
+        "expression": '(.server | select(.host == "a") | .port) = 90',
+    }
+
+    planned = mcp_client_module.call_tool("data", arguments | {"dry_run": True})
+
+    assert app_yaml.read_text(encoding="utf-8") == text
+    result_file = Path(planned["result_file"])
+    result = result_file.read_text(encoding="utf-8")
+    result_file.unlink()
+    assert result == text.replace("80", "90")
+    assert planned["changes"] == [".server.port: 80 -> 90"]
+
+    done = mcp_client_module.call_tool("data", arguments)
+
+    assert app_yaml.read_text(encoding="utf-8") == result
+    assert done["changes"] == planned["changes"]
+    assert done["result_file"] is None
 
 
 def test_convert_when_yaml_to_toml_then_writes_file(
