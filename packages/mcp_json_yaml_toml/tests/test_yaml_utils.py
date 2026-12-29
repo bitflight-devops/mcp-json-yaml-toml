@@ -303,7 +303,7 @@ def test_data_set_when_value_repeats_then_only_that_value_changes(
 
     assert result["optimized"] is True
     assert source.read_text(encoding="utf-8") == (
-        "base: &base {x: 1, y: 'two', z: 3}\nweb: *base\n01: [a, b]\napi: *base\n"
+        "base: &base {x: 1, y: 'two', z: 3}\nweb: *base\n01: [a,   b]\napi: *base\n"
     )
 
 

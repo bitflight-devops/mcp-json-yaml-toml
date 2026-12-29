@@ -40,6 +40,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     validate_against_schema_documents,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
+from mcp_json_yaml_toml.yaml_layout import keep_layout
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents
 
@@ -347,6 +348,8 @@ def save_edit(
         if operation != "delete" and input_format == FormatType.YAML:
             optimized = optimize_yaml_file(edited.content)
         content = optimized or edited.content
+        if input_format == FormatType.YAML:
+            content = keep_layout(before.decode().replace("\r\n", "\n"), content)
         check_note = check_against_schema(
             path, content, input_format, document_index, schemas, schema_manager
         )

@@ -703,7 +703,7 @@ def test_data_edit_when_yaml_has_many_documents_then_follows_each_document(
     ("suffix", "expected"),
     [
         ("json", f'{{"a": 1, "big": "{LONGER_THAN_ONE_ARGUMENT}"}}'),
-        ("yaml", f'{{"a": 1, big: {LONGER_THAN_ONE_ARGUMENT}}}\n'),
+        ("yaml", f'{{"a": 1, big: {LONGER_THAN_ONE_ARGUMENT}}}'),
     ],
     ids=["json", "yaml"],
 )
