@@ -36,8 +36,8 @@ DIGITS_RE = re.compile(r"[0-9]+")
 WILDCARD_RE = re.compile(r"[*?]|\A\Z")
 
 JSON_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*+"')
-
-YQ_ESCAPES = str.maketrans({"\\": "\\" * 4, '"': '\\"', "\n": "\\n", "\r": "\\r"})
+BETWEEN_BACKSLASHES_RE = re.compile(r"(?<=\\)(?=\\)")
+YQ_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"})
 YQ_IS_VALUE = '(kind == "scalar" and tag != "!!null")'
 
 KEY_PATH_HELP = (
@@ -161,13 +161,15 @@ def locate_existing(data: Any, key_path: KeyPath) -> tuple[str | int, ...]:
 
 
 def yq_string(text: str) -> str:
-    r"""Write text as a yq string.
+    """Write text as a yq string.
 
-    yq unescapes a string twice, except that it reads ``\\(`` only once. It has no
-    escape for most control characters, but accepts them as they are.
+    Some yq versions turn two backslashes into one after they unescape a string, so
+    they are written in separate strings. yq has no escape for most control
+    characters, but accepts them as they are.
     """
-    escaped = text.translate(YQ_ESCAPES).replace("\\" * 4 + "(", "\\" * 2 + "(")
-    return f'"{escaped}"'
+    pieces = BETWEEN_BACKSLASHES_RE.split(text)
+    joined = " + ".join(f'"{piece.translate(YQ_ESCAPES)}"' for piece in pieces)
+    return joined if len(pieces) == 1 else f"({joined})"
 
 
 def yq_literal(json_text: str) -> str:
