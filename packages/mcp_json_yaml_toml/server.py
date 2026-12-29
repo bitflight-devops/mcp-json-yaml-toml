@@ -6,11 +6,14 @@ Composes the FastMCP server from the components in ``tools/`` and defines
 
 from __future__ import annotations
 
+import sys
+
 from fastmcp import FastMCP
 
 from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.models.responses import SchemaResponse
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.tools.claude_code import check_changed_files
 from mcp_json_yaml_toml.tools.constraints import (
     complete_argument,
     constraint_list,
@@ -82,6 +85,8 @@ __all__ = [
 def main() -> None:  # pragma: no cover
     """Entry point for the MCP server."""
     configure_logging()
+    if "--claude-code-hook" in sys.argv[1:]:
+        mcp.add_tool(check_changed_files)
     mcp.run()
 
 
