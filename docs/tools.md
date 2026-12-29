@@ -38,7 +38,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be downloaded, for example when offline, the change is still made and `message` says that it was not validated. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
+> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
 
 \*Required for certain operations
 
