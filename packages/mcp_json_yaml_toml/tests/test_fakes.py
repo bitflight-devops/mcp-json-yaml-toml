@@ -44,6 +44,26 @@ def test_fake_when_another_replaces_it_unused_then_fails(
             check.__exit__(None, None, None)
 
 
+def test_fake_when_only_the_check_could_call_it_then_fails(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Installing a fake must not call an earlier one, such as a fake os.stat."""
+    stat = os.stat
+
+    def fake_stat(*args: Any, **options: Any) -> os.stat_result:
+        return stat(*args, **options)
+
+    with pytest.MonkeyPatch.context() as patch:
+        check = require_fakes_to_run(patch, request.node.originalname)
+        check.__enter__()
+        patch.setattr(os, "stat", fake_stat)
+        patch.setattr(shutil, "which", lambda _: None)
+        patch.undo()
+
+        with pytest.raises(pytest.fail.Exception, match=r"os\.stat"):
+            check.__exit__(None, None, None)
+
+
 def test_fake_when_code_calls_it_then_passes(request: pytest.FixtureRequest) -> None:
     with (
         pytest.MonkeyPatch.context() as patch,
