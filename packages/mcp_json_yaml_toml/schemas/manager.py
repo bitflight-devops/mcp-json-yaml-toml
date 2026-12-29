@@ -23,8 +23,8 @@ from strong_typing.serialization import json_to_object, object_to_json
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
-    _extract_schema_url_from_content,
-    _match_glob_pattern,
+    extract_schema_url_from_content,
+    match_glob_pattern,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -49,10 +49,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Names that many unrelated schemas use, so a match on the name alone proves nothing.
-_GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
+GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
 
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
-_MAX_CACHE_STEM_CHARS = 50
+MAX_CACHE_STEM_CHARS = 50
 
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
@@ -63,7 +63,7 @@ CATALOG_RETRY_SECONDS = 60
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
 
-def _schema_filename(url: str) -> str:
+def schema_filename(url: str) -> str:
     """Get the filename a schema URL points to, always ending in .json."""
     try:
         path = urlsplit(url).path
@@ -167,11 +167,109 @@ def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
         return None
 
 
+def load_config(config_path: Path) -> SchemaConfig:
+    """Load schema configuration from file."""
+    if config_path.exists():
+        try:
+            raw_data = load_json(config_path.read_bytes())
+            return json_to_object(SchemaConfig, raw_data)
+        except (ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
+            logger.debug("Failed to load schema config: %s", e)
+
+    return SchemaConfig()
+
+
+def try_load_local_schema(schema_path: Path) -> Schema | None:
+    """Attempt to load a local JSON schema file."""
+    try:
+        if not schema_path.is_file():  # Reading a pipe could wait forever
+            return None
+        bytes_data = schema_path.read_bytes()
+        if not bytes_data:
+            return None
+        data = load_json(bytes_data)
+    except (OSError, ValueError):
+        return None
+
+    if isinstance(data, dict) and all(isinstance(k, str) for k in data):
+        return data
+    return None
+
+
+def search_hash_based_cache(cache_dir: Path, schema_url: str) -> Schema | None:
+    """Find a schema in an editor's cache folder, by the URL that it came from."""
+    for name in editor_cache_filenames(schema_url):
+        schema = try_load_local_schema(cache_dir / name)
+        if schema is not None:
+            return schema
+
+    wanted = normalize_schema_url(schema_url)
+    filename = schema_filename(schema_url)
+    try:
+        # Versions of a schema can share an $id, so the file named like the URL goes first
+        entries = sorted(
+            cache_dir.iterdir(), key=lambda path: (path.name != filename, path.name)
+        )
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            if not entry.is_file():
+                continue
+        except OSError:
+            continue
+        schema = try_load_local_schema(entry)
+        own_id = declared_id(schema) if schema else ""
+        if own_id and normalize_schema_url(own_id) == wanted:
+            return schema
+    return None
+
+
+def fetch_from_ide_cache(schema_url: str) -> Schema | None:
+    """Find a schema that an editor or the user already has on this machine."""
+    cache_dirs = get_ide_schema_locations()
+
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futures = {
+            executor.submit(search_hash_based_cache, cache_dir, schema_url)
+            for cache_dir in cache_dirs
+        }
+
+        for future in as_completed(futures):
+            result = future.result()
+            if result is not None:
+                for f in futures:
+                    f.cancel()
+                return result
+
+    filename = schema_filename(schema_url)
+    if filename in GENERIC_SCHEMA_FILENAMES:
+        return None
+    # Elsewhere, unrelated files share names such as package.json and config.schema.json
+    for user_dir in get_user_schema_dirs():
+        schema = try_load_local_schema(user_dir / filename)
+        if schema is not None and not (
+            is_url(schema_url) and is_url(declared_id(schema))
+        ):
+            return schema
+    return None
+
+
+def is_cache_valid(path: Path) -> bool:
+    """Check if a cached file is valid and not expired."""
+    if not path.exists():
+        return False
+
+    mtime = path.stat().st_mtime
+    age = time.time() - mtime
+    return age < CACHE_EXPIRY_SECONDS
+
+
 class SchemaManager:
     """Manages JSON schemas with local caching and Schema Store integration."""
 
     config: SchemaConfig
-    _ide_provider: IDESchemaProvider
+    ide_provider: IDESchemaProvider
 
     def __init__(self, cache_dir: Path | None = None) -> None:
         """Initialize schema manager.
@@ -182,23 +280,12 @@ class SchemaManager:
         self.cache_dir = cache_dir or schema_cache_dir()
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
-        self.config = self._load_config()
-        self._ide_provider = IDESchemaProvider()
-        self._session_cache: tempfile.TemporaryDirectory[str] | None = None
+        self.config = load_config(self.config_path)
+        self.ide_provider = IDESchemaProvider()
+        self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failed_catalog_requests: dict[str, float] = {}
 
-    def _load_config(self) -> SchemaConfig:
-        """Load schema configuration from file."""
-        if self.config_path.exists():
-            try:
-                raw_data = load_json(self.config_path.read_bytes())
-                return json_to_object(SchemaConfig, raw_data)
-            except (ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
-                logger.debug("Failed to load schema config: %s", e)
-
-        return SchemaConfig()
-
-    def _save_config(self) -> None:
+    def save_config(self) -> None:
         """Save schema configuration to file."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.config_path.write_bytes(
@@ -211,7 +298,7 @@ class SchemaManager:
         Returns:
             The catalog, or None if it is unavailable and no copy is cached.
         """
-        raw_catalog = self._get_raw_catalog(uri)
+        raw_catalog = self.get_raw_catalog(uri)
         return None if raw_catalog is None else parse_catalog(raw_catalog)
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
@@ -234,26 +321,6 @@ class SchemaManager:
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)
         if schema_store:
             yield from schema_store.schemas
-
-    def get_ide_provider(self) -> IDESchemaProvider:
-        """Get the IDE schema provider instance."""
-        return self._ide_provider
-
-    def _try_load_local_schema(self, schema_path: Path) -> Schema | None:
-        """Attempt to load a local JSON schema file."""
-        try:
-            if not schema_path.is_file():  # Reading a pipe could wait forever
-                return None
-            bytes_data = schema_path.read_bytes()
-            if not bytes_data:
-                return None
-            data = load_json(bytes_data)
-        except (OSError, ValueError):
-            return None
-
-        if isinstance(data, dict) and all(isinstance(k, str) for k in data):
-            return data
-        return None
 
     def get_schema_path_for_file(self, file_path: Path) -> Path | None:
         """Find and return the cached schema file path for a given file.
@@ -278,7 +345,7 @@ class SchemaManager:
             is_unavailable = info.source == "catalog" and not path_exists(path)
             return None if is_unavailable else path
 
-        return self._fetch_schema_to_cache(url)
+        return self.fetch_schema_to_cache(url)
 
     def get_schema_for_file(self, file_path: Path) -> Schema | None:
         """Find and return the schema for a given file.
@@ -296,17 +363,17 @@ class SchemaManager:
         url = info.url
         if url.startswith("file://"):
             schema_path = local_path(url)
-            loaded = self._try_load_local_schema(schema_path)
+            loaded = try_load_local_schema(schema_path)
             if loaded is not None:
                 return loaded
 
-        return self._fetch_schema(url)
+        return self.fetch_schema(url)
 
-    def _lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
+    def lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
         """Look up a file's schema in the catalogs."""
         for schema_entry in self.catalog_entries():
             for pattern in schema_entry.fileMatch:
-                if file_path.name == pattern or _match_glob_pattern(file_path, pattern):
+                if file_path.name == pattern or match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=schema_entry.name, url=schema_entry.url, source="catalog"
                     )
@@ -328,20 +395,20 @@ class SchemaManager:
                 name="User Association", url=assoc.schema_url, source="user"
             )
 
-        content_schema_url = _extract_schema_url_from_content(file_path)
+        content_schema_url = extract_schema_url_from_content(file_path)
         if content_schema_url:
             return SchemaInfo(
                 name="In-file $schema", url=content_schema_url, source="content"
             )
 
         filename = file_path.name
-        ide_result = self._ide_provider.lookup_schema(filename, file_path)
+        ide_result = self.ide_provider.lookup_schema(filename, file_path)
         if ide_result:
             return SchemaInfo(
                 name=ide_result.name, url=ide_result.url, source=ide_result.source
             )
 
-        return self._lookup_catalog_schema(file_path)
+        return self.lookup_catalog_schema(file_path)
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None
@@ -357,7 +424,7 @@ class SchemaManager:
         self.config.file_associations[file_str] = FileAssociation(
             schema_url=schema_url, source=schema_name or "user"
         )
-        self._save_config()
+        self.save_config()
 
     def remove_file_association(self, file_path: Path) -> bool:
         """Remove file-to-schema association.
@@ -371,21 +438,21 @@ class SchemaManager:
         file_str = str(file_path.resolve())
         if file_str in self.config.file_associations:
             del self.config.file_associations[file_str]
-            self._save_config()
+            self.save_config()
             return True
         return False
 
-    def _get_raw_catalog(self, uri: str) -> Schema | None:
+    def get_raw_catalog(self, uri: str) -> Schema | None:
         """Get a catalog, using the cache if it was downloaded before.
 
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
         """
         if not uri.startswith(("http://", "https://")):
-            return self._try_load_local_schema(local_path(uri))
+            return try_load_local_schema(local_path(uri))
 
         catalog_path = self.catalog_cache_path(uri)
-        if self._is_cache_valid(catalog_path):
+        if is_cache_valid(catalog_path):
             try:
                 cached: Schema = load_json(catalog_path.read_bytes())
             except ValueError:
@@ -397,7 +464,7 @@ class SchemaManager:
         if failed_at is None or time.monotonic() - failed_at > CATALOG_RETRY_SECONDS:
             catalog = download_catalog(uri)
             if catalog is not None:
-                self._write_cache(catalog_path, catalog)
+                self.write_cache(catalog_path, catalog)
                 return catalog
             self.failed_catalog_requests[uri] = time.monotonic()
 
@@ -411,17 +478,17 @@ class SchemaManager:
         """Get the cache path for a catalog URL."""
         if url == SCHEMA_STORE_CATALOG_URL:
             return self.catalog_path
-        return self._get_cache_path_for_url(url)
+        return self.get_cache_path_for_url(url)
 
-    def _get_cache_path_for_url(self, url: str) -> Path:
+    def get_cache_path_for_url(self, url: str) -> Path:
         """Get the cache path for a schema URL."""
         # Many schemas share a filename such as schema.json, so the URL's hash
         # keeps them apart.
         digest = hashlib.sha256(url.encode()).hexdigest()[:16]
-        stem = Path(_schema_filename(url)).stem[:_MAX_CACHE_STEM_CHARS]
+        stem = Path(schema_filename(url)).stem[:MAX_CACHE_STEM_CHARS]
         return self.cache_dir / f"{stem}-{digest}.json"
 
-    def _write_cache(self, path: Path, content: Schema | None) -> None:
+    def write_cache(self, path: Path, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -429,7 +496,7 @@ class SchemaManager:
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
-    def _fetch_schema_to_cache(self, url: str) -> Path | None:
+    def fetch_schema_to_cache(self, url: str) -> Path | None:
         """Fetch a schema and return the cache path.
 
         Ensures the schema is cached locally and returns the path to the cache file.
@@ -437,12 +504,12 @@ class SchemaManager:
         Returns:
             Path to the cached schema file, or None if fetch fails.
         """
-        cache_path = self._get_cache_path_for_url(url)
+        cache_path = self.get_cache_path_for_url(url)
 
-        if self._is_cache_valid(cache_path):
+        if is_cache_valid(cache_path):
             return cache_path
 
-        schema = self._fetch_schema(url)
+        schema = self.fetch_schema(url)
 
         # A failed fetch may still leave a stale copy to use
         if cache_path.exists():
@@ -451,20 +518,20 @@ class SchemaManager:
             return None
 
         # The cache cannot be written, but the schema must still be applied
-        if self._session_cache is None:
-            self._session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
-        session_path = Path(self._session_cache.name) / cache_path.name
+        if self.session_cache is None:
+            self.session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
+        session_path = Path(self.session_cache.name) / cache_path.name
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
-    def _fetch_schema(self, url: str) -> Schema | None:
+    def fetch_schema(self, url: str) -> Schema | None:
         """Fetch a schema from a URL, using cache if available.
 
         Returns:
             Parsed schema dict if available, None if fetch fails and no cache exists.
         """
-        cache_path = self._get_cache_path_for_url(url)
-        if self._is_cache_valid(cache_path):
+        cache_path = self.get_cache_path_for_url(url)
+        if is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
             except ValueError:
@@ -472,15 +539,15 @@ class SchemaManager:
             else:
                 return cached
 
-        ide_schema = self._fetch_from_ide_cache(url)
+        ide_schema = fetch_from_ide_cache(url)
         if ide_schema is not None:
-            self._write_cache(cache_path, ide_schema)
+            self.write_cache(cache_path, ide_schema)
             return ide_schema
 
         schema: Schema | None = None
         try:
             schema = download_json(url)
-            self._write_cache(cache_path, schema)
+            self.write_cache(cache_path, schema)
         except DOWNLOAD_ERRORS:
             if cache_path.exists():
                 try:
@@ -491,72 +558,6 @@ class SchemaManager:
                     return stale
             return None
         return schema
-
-    def _search_hash_based_cache(
-        self, cache_dir: Path, schema_url: str
-    ) -> Schema | None:
-        for name in editor_cache_filenames(schema_url):
-            schema = self._try_load_local_schema(cache_dir / name)
-            if schema is not None:
-                return schema
-
-        wanted = normalize_schema_url(schema_url)
-        filename = _schema_filename(schema_url)
-        try:
-            # Versions of a schema can share an $id, so the file named like the URL goes first
-            entries = sorted(
-                cache_dir.iterdir(), key=lambda path: (path.name != filename, path.name)
-            )
-        except OSError:
-            return None
-        for entry in entries:
-            try:
-                if not entry.is_file():
-                    continue
-            except OSError:
-                continue
-            schema = self._try_load_local_schema(entry)
-            own_id = declared_id(schema) if schema else ""
-            if own_id and normalize_schema_url(own_id) == wanted:
-                return schema
-        return None
-
-    def _fetch_from_ide_cache(self, schema_url: str) -> Schema | None:
-        cache_dirs = get_ide_schema_locations()
-
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            futures = {
-                executor.submit(self._search_hash_based_cache, cache_dir, schema_url)
-                for cache_dir in cache_dirs
-            }
-
-            for future in as_completed(futures):
-                result = future.result()
-                if result is not None:
-                    for f in futures:
-                        f.cancel()
-                    return result
-
-        filename = _schema_filename(schema_url)
-        if filename in _GENERIC_SCHEMA_FILENAMES:
-            return None
-        # Elsewhere, unrelated files share names such as package.json and config.schema.json
-        for user_dir in get_user_schema_dirs():
-            schema = self._try_load_local_schema(user_dir / filename)
-            if schema is not None and not (
-                is_url(schema_url) and is_url(declared_id(schema))
-            ):
-                return schema
-        return None
-
-    def _is_cache_valid(self, path: Path) -> bool:
-        """Check if a cached file is valid and not expired."""
-        if not path.exists():
-            return False
-
-        mtime = path.stat().st_mtime
-        age = time.time() - mtime
-        return age < CACHE_EXPIRY_SECONDS
 
     def scan_for_schema_dirs(
         self, search_paths: list[Path], max_depth: int = 5
@@ -599,7 +600,7 @@ class SchemaManager:
 
         self.config.discovered_dirs = [str(p) for p in discovered]
         self.config.last_scan = datetime.datetime.now(datetime.UTC).isoformat()
-        self._save_config()
+        self.save_config()
 
         return discovered
 
@@ -612,7 +613,7 @@ class SchemaManager:
         dir_str = str(directory.expanduser().resolve())
         if dir_str not in self.config.custom_cache_dirs:
             self.config.custom_cache_dirs.append(dir_str)
-            self._save_config()
+            self.save_config()
 
     def add_custom_catalog(self, name: str, uri: str) -> None:
         """Add a custom schema catalog, and forget any copy that was downloaded before.
@@ -624,15 +625,7 @@ class SchemaManager:
         if "://" not in uri:
             uri = str(Path(uri).expanduser().resolve())
         self.config.custom_catalogs[name] = uri
-        self._save_config()
+        self.save_config()
         self.failed_catalog_requests.pop(uri, None)
         with contextlib.suppress(OSError):
             self.catalog_cache_path(uri).unlink(missing_ok=True)
-
-    def get_config(self) -> SchemaConfig:
-        """Get current schema configuration.
-
-        Returns:
-            Current config dataclass.
-        """
-        return self.config

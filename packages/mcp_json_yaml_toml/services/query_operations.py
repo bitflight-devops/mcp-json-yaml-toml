@@ -18,8 +18,8 @@ from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
     PAGE_SIZE_CHARS,
-    _get_pagination_hint,
-    _paginate_result,
+    get_pagination_hint,
+    paginate_result,
 )
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ def build_data_response(
             success=True, result=result, format=output_format, file=str(path)
         )
 
-    page = _paginate_result(text, cursor, advisory_hint=hint)
+    page = paginate_result(text, cursor, advisory_hint=hint)
     return DataResponse(
         success=True,
         result=page["data"],
@@ -127,5 +127,5 @@ def query_file(
         used_format,
         path,
         cursor,
-        _get_pagination_hint(result.data),
+        get_pagination_hint(result.data),
     )

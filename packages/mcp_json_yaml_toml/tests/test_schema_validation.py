@@ -37,7 +37,7 @@ def refuse_connection(url: str) -> httpx.Response:
     raise httpx.ConnectError(f"offline: {url}")
 
 
-def _validate(tmp_path: Path, content: Any, schema: Any) -> dict[str, Any]:
+def validate(tmp_path: Path, content: Any, schema: Any) -> dict[str, Any]:
     """Validate content against a schema and return the tool's response."""
     source = tmp_path / "source.json"
     source.write_text(json.dumps(content), encoding="utf-8")
@@ -54,7 +54,7 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
     tmp_path: Path,
 ) -> None:
     """All errors come back at once, with the location of each."""
-    result = _validate(
+    result = validate(
         tmp_path,
         {"name": 1, "server": {"port": "x"}},
         {
@@ -88,7 +88,7 @@ def test_validate_when_schema_is_unusable_then_reports_why(
     tmp_path: Path, schema: Any, message: str
 ) -> None:
     """A broken schema gives a failed validation with a reason, not a crash."""
-    result = _validate(tmp_path, {"a": 1}, schema)
+    result = validate(tmp_path, {"a": 1}, schema)
 
     assert result["overall_valid"] is False
     assert message in result["schema_message"]
@@ -100,7 +100,7 @@ def test_validate_when_schema_is_draft_4_then_uses_its_rules(
     tmp_path: Path, value: int, is_valid: bool
 ) -> None:
     """In Draft 4, exclusiveMinimum is a flag that modifies minimum."""
-    result = _validate(
+    result = validate(
         tmp_path,
         {"n": value},
         {
@@ -194,12 +194,12 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     extensions = tmp_path / "extensions"
     extensions.mkdir()
     module = "mcp_json_yaml_toml.schemas.ide_cache"
-    mocker.patch(f"{module}._expand_ide_patterns", return_value=[extensions])
+    mocker.patch(f"{module}.expand_ide_patterns", return_value=[extensions])
     mocker.patch(
         f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
     )
     config = tmp_path / "tool.config.json"
-    before = SchemaManager(cache_dir=tmp_path / "cache").get_ide_provider()
+    before = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
     assert before.lookup_schema(config.name, config) is None
 
     extension = extensions / "acme.tool-1.0.0"
@@ -217,7 +217,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
         }),
         encoding="utf-8",
     )
-    after = SchemaManager(cache_dir=tmp_path / "cache").get_ide_provider()
+    after = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
 
     found = after.lookup_schema(config.name, config)
     assert found is not None

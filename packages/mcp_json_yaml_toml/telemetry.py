@@ -14,7 +14,7 @@ from opentelemetry import trace
 if TYPE_CHECKING:
     from opentelemetry.trace import Tracer
 
-_TRACER_NAME = "mcp-json-yaml-toml"
+TRACER_NAME = "mcp-json-yaml-toml"
 
 
 def get_tracer() -> Tracer:
@@ -23,7 +23,7 @@ def get_tracer() -> Tracer:
     Returns a no-op tracer when no OTEL SDK is configured,
     so there is zero overhead for users without telemetry.
     """
-    return trace.get_tracer(_TRACER_NAME)
+    return trace.get_tracer(TRACER_NAME)
 
 
 __all__ = ["get_tracer"]

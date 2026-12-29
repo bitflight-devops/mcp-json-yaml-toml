@@ -12,13 +12,13 @@ from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
-from mcp_json_yaml_toml.schemas.loading import _match_glob_pattern
+from mcp_json_yaml_toml.schemas.loading import match_glob_pattern
 from mcp_json_yaml_toml.schemas.models import (
     ExtensionSchemaMapping,
     IDESchemaIndex,
     SchemaInfo,
 )
-from mcp_json_yaml_toml.schemas.scanning import _expand_ide_patterns, schema_cache_dir
+from mcp_json_yaml_toml.schemas.scanning import expand_ide_patterns, schema_cache_dir
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -33,7 +33,7 @@ def get_ide_schema_index_path() -> Path:
     return schema_cache_dir() / "ide_schema_index.json"
 
 
-def _extract_validation_mapping(
+def extract_validation_mapping(
     validation: dict[str, Any], extension_dir: Path, extension_id: str
 ) -> ExtensionSchemaMapping | None:
     """Extract schema mapping from a validation entry."""
@@ -105,7 +105,7 @@ def parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]
             if not isinstance(validation, dict):
                 continue
 
-            mapping = _extract_validation_mapping(
+            mapping = extract_validation_mapping(
                 validation, extension_dir, extension_id
             )
             if mapping:
@@ -114,7 +114,7 @@ def parse_extension_schemas(extension_dir: Path) -> list[ExtensionSchemaMapping]
     return mappings
 
 
-def _find_potential_extension_dirs(extension_dirs: list[Path]) -> Iterator[Path]:
+def find_potential_extension_dirs(extension_dirs: list[Path]) -> Iterator[Path]:
     """Yield potential extension directories from a list of roots."""
     for ext_parent in extension_dirs:
         if not ext_parent.exists() or not ext_parent.is_dir():
@@ -131,16 +131,16 @@ def _find_potential_extension_dirs(extension_dirs: list[Path]) -> Iterator[Path]
                 pass
 
 
-def _get_extension_mtimes(extension_dirs: list[Path]) -> dict[str, float]:
+def get_extension_mtimes(extension_dirs: list[Path]) -> dict[str, float]:
     """Map each installed extension's directory to its modification time."""
     mtimes: dict[str, float] = {}
-    for ext_dir in _find_potential_extension_dirs(extension_dirs):
+    for ext_dir in find_potential_extension_dirs(extension_dirs):
         with contextlib.suppress(OSError):
             mtimes[str(ext_dir)] = ext_dir.stat().st_mtime
     return mtimes
 
 
-def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
+def build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
     """Build index of schemas from IDE extensions.
 
     Scans provided directories for extensions with package.json that define
@@ -151,9 +151,9 @@ def _build_ide_schema_index(extension_dirs: list[Path]) -> IDESchemaIndex:
                        (e.g., ~/.antigravity/extensions/).
     """
     all_mappings: list[ExtensionSchemaMapping] = []
-    extension_mtimes = _get_extension_mtimes(extension_dirs)
+    extension_mtimes = get_extension_mtimes(extension_dirs)
 
-    for ext_dir in _find_potential_extension_dirs(extension_dirs):
+    for ext_dir in find_potential_extension_dirs(extension_dirs):
         all_mappings.extend(parse_extension_schemas(ext_dir))
 
     return IDESchemaIndex(
@@ -168,23 +168,23 @@ class IDESchemaProvider:
 
     def __init__(self) -> None:
         """Initialize the IDE schema provider."""
-        self._cache: IDESchemaIndex | None = None
+        self.cache: IDESchemaIndex | None = None
 
     def get_index(self) -> IDESchemaIndex:
         """Get the IDE schema index, building and caching as needed."""
-        if self._cache is not None:
-            return self._cache
+        if self.cache is not None:
+            return self.cache
 
-        index = self._load_index()
+        index = self.load_index()
         if index is not None:
-            self._cache = index
+            self.cache = index
             return index
 
-        extension_dirs = _expand_ide_patterns()
-        index = _build_ide_schema_index(extension_dirs)
+        extension_dirs = expand_ide_patterns()
+        index = build_ide_schema_index(extension_dirs)
 
-        self._save_index(index)
-        self._cache = index
+        self.save_index(index)
+        self.cache = index
 
         return index
 
@@ -208,7 +208,7 @@ class IDESchemaProvider:
                         url=f"file://{mapping.schema_path}",
                         source="ide",
                     )
-                if _match_glob_pattern(file_path, pattern):
+                if match_glob_pattern(file_path, pattern):
                     return SchemaInfo(
                         name=mapping.extension_id,
                         url=f"file://{mapping.schema_path}",
@@ -217,7 +217,7 @@ class IDESchemaProvider:
 
         return None
 
-    def _load_index(self) -> IDESchemaIndex | None:
+    def load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""
         index_path = get_ide_schema_index_path()
         if not index_path.exists():
@@ -230,12 +230,12 @@ class IDESchemaProvider:
             return None
 
         # Rebuild when an extension was added, removed, or updated
-        if index.extension_mtimes != _get_extension_mtimes(_expand_ide_patterns()):
+        if index.extension_mtimes != get_extension_mtimes(expand_ide_patterns()):
             return None
 
         return index
 
-    def _save_index(self, index: IDESchemaIndex) -> None:
+    def save_index(self, index: IDESchemaIndex) -> None:
         """Save IDE schema index to cache file."""
         index_path = get_ide_schema_index_path()
         # Without a writable cache, the index is rebuilt in the next process

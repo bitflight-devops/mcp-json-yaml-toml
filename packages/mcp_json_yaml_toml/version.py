@@ -14,7 +14,7 @@ from __future__ import annotations
 import pathlib
 
 
-def _get_hatch_version() -> str | None:
+def get_hatch_version() -> str | None:
     """Compute the most up-to-date version number in a development environment.
 
     For more details, see <https://github.com/maresb/hatch-vcs-footgun-example/>.
@@ -40,7 +40,7 @@ def _get_hatch_version() -> str | None:
     return str(metadata.core.version or metadata.hatch.version.cached)
 
 
-def _get_importlib_metadata_version() -> str:
+def get_importlib_metadata_version() -> str:
     """Compute the version number using importlib.metadata.
 
     This is the official Pythonic way to get the version number of an installed
@@ -56,4 +56,4 @@ def _get_importlib_metadata_version() -> str:
     return version(__package__ or __name__)
 
 
-__version__ = _get_hatch_version() or _get_importlib_metadata_version()
+__version__ = get_hatch_version() or get_importlib_metadata_version()

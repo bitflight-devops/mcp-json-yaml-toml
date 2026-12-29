@@ -12,9 +12,9 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import data_query
 from mcp_json_yaml_toml.services.pagination import (
-    _decode_cursor,
-    _encode_cursor,
-    _paginate_result,
+    decode_cursor,
+    encode_cursor,
+    paginate_result,
 )
 
 if TYPE_CHECKING:
@@ -44,30 +44,30 @@ class TestCursorEncoding:
         test_offsets = [0, 100, 1000, 10000, 50000, 100000]
 
         for offset in test_offsets:
-            cursor = _encode_cursor(offset)
-            decoded = _decode_cursor(cursor)
+            cursor = encode_cursor(offset)
+            decoded = decode_cursor(cursor)
             assert decoded == offset, f"Roundtrip failed for offset {offset}"
 
     def test_encode_cursor_when_number_then_produces_opaque_string(self) -> None:
         """Test that cursors are opaque (base64 encoded)."""
-        cursor = _encode_cursor(12345)
+        cursor = encode_cursor(12345)
 
         assert isinstance(cursor, str)
 
         assert "12345" not in cursor
 
-        decoded = _decode_cursor(cursor)
+        decoded = decode_cursor(cursor)
         assert decoded == 12345
 
 
 class TestPaginationHelper:
-    """Test the _paginate_result helper function."""
+    """Test the paginate_result helper function."""
 
     def test_paginate_when_exact_boundary_then_no_pagination(self) -> None:
         """Test that exactly 10k chars is not paginated."""
         exact_data = "y" * 10000
 
-        result = _paginate_result(exact_data, None)
+        result = paginate_result(exact_data, None)
 
         assert len(result["data"]) == 10000
         assert "nextCursor" not in result
@@ -77,7 +77,7 @@ class TestPaginationHelper:
         """Test that data over 10k chars is paginated."""
         large_data = "z" * 10001
 
-        result = _paginate_result(large_data, None)
+        result = paginate_result(large_data, None)
 
         assert len(result["data"]) == 10000
         assert "nextCursor" in result
@@ -88,12 +88,12 @@ class TestPaginationHelper:
         """Test navigation through a 2-page result."""
         data = "a" * 15000
 
-        page1 = _paginate_result(data, None)
+        page1 = paginate_result(data, None)
         assert len(page1["data"]) == 10000
         assert "nextCursor" in page1
         assert "advisory" not in page1  # Only 2 pages
 
-        page2 = _paginate_result(data, page1["nextCursor"])
+        page2 = paginate_result(data, page1["nextCursor"])
         assert len(page2["data"]) == 5000
         assert "nextCursor" not in page2
         assert page2["data"] != page1["data"]
@@ -102,7 +102,7 @@ class TestPaginationHelper:
         """Test that multi-page results (>2 pages) include advisory."""
         large_data = "b" * 25000
 
-        result = _paginate_result(large_data, None)
+        result = paginate_result(large_data, None)
 
         assert "advisory" in result
         assert "3 pages" in result["advisory"]
@@ -114,7 +114,7 @@ class TestPaginationHelper:
         """Test that advisory shows correct page count for many pages."""
         huge_data = "c" * 100000
 
-        result = _paginate_result(huge_data, None)
+        result = paginate_result(huge_data, None)
 
         assert "advisory" in result
         assert "10 pages" in result["advisory"]
@@ -128,7 +128,7 @@ class TestPaginationHelper:
         total_chars = 0
 
         while True:
-            page = _paginate_result(data, cursor)
+            page = paginate_result(data, cursor)
             pages.append(page["data"])
             total_chars += len(page["data"])
 
@@ -145,10 +145,10 @@ class TestPaginationHelper:
     def test_paginate_when_cursor_beyond_data_then_raises_error(self) -> None:
         """Test that cursor offset beyond data size raises error."""
         data = "e" * 5000
-        cursor = _encode_cursor(10000)
+        cursor = encode_cursor(10000)
 
         with pytest.raises(ToolError, match="exceeds result size"):
-            _paginate_result(data, cursor)
+            paginate_result(data, cursor)
 
 
 class TestPaginationIntegration:
@@ -199,7 +199,7 @@ class TestPaginationIntegration:
 
         assert len(yaml_content) > 10000
 
-        page1 = _paginate_result(yaml_content, None)
+        page1 = paginate_result(yaml_content, None)
         assert page1["data"].startswith("items:\n")
         assert "nextCursor" in page1
 
@@ -211,7 +211,7 @@ class TestBackwardCompatibility:
         """Test that small results are returned unchanged."""
         small_data = '{"test": "value"}'
 
-        result = _paginate_result(small_data, None)
+        result = paginate_result(small_data, None)
 
         assert result["data"] == small_data
         assert "nextCursor" not in result
@@ -224,7 +224,7 @@ class TestEdgeCases:
 
     def test_paginate_when_empty_string_then_returns_empty(self) -> None:
         """Test pagination with empty string."""
-        result = _paginate_result("", None)
+        result = paginate_result("", None)
 
         assert result["data"] == ""
         assert "nextCursor" not in result
@@ -233,10 +233,10 @@ class TestEdgeCases:
         """Test cursor at exactly 10k chars."""
         data = "a" * 20000
 
-        page1 = _paginate_result(data, None)
+        page1 = paginate_result(data, None)
         assert len(page1["data"]) == 10000
 
-        page2 = _paginate_result(data, page1["nextCursor"])
+        page2 = paginate_result(data, page1["nextCursor"])
         assert len(page2["data"]) == 10000
         assert "nextCursor" not in page2
 
@@ -259,7 +259,7 @@ class TestEdgeCases:
         cursor = None
         pages = []
         while True:
-            page = _paginate_result(data, cursor)
+            page = paginate_result(data, cursor)
             pages.append(page["data"])
             if "nextCursor" not in page:
                 break

@@ -23,11 +23,11 @@ from loguru import logger
 
 __all__ = ["configure_logging"]
 
-_DEFAULT_LOG_DIR = Path.home() / ".local" / "share" / "mcp-json-yaml-toml" / "logs"
-_DEFAULT_LOG_LEVEL = "WARNING"
+DEFAULT_LOG_DIR = Path.home() / ".local" / "share" / "mcp-json-yaml-toml" / "logs"
+DEFAULT_LOG_LEVEL = "WARNING"
 
 
-def _is_testing() -> bool:
+def is_testing() -> bool:
     """Detect if running under pytest.
 
     Checks both ``sys.modules`` for pytest presence and the
@@ -52,16 +52,16 @@ def configure_logging() -> None:
     # Remove loguru's default stderr handler
     logger.remove()
 
-    level = os.environ.get("MCP_JYT_LOG_LEVEL", _DEFAULT_LOG_LEVEL).upper()
+    level = os.environ.get("MCP_JYT_LOG_LEVEL", DEFAULT_LOG_LEVEL).upper()
 
     log_file_override = os.environ.get("MCP_JYT_LOG_FILE", "").strip()
     log_file = (
         Path(log_file_override)
         if log_file_override
-        else _DEFAULT_LOG_DIR / "server.jsonl"
+        else DEFAULT_LOG_DIR / "server.jsonl"
     )
 
-    if not _is_testing():
+    if not is_testing():
         log_file.parent.mkdir(parents=True, exist_ok=True)
         logger.add(
             log_file,
@@ -91,7 +91,7 @@ def configure_logging() -> None:
             enqueue=False,
         )
 
-    _install_intercept_handler()
+    install_intercept_handler()
 
 
 class InterceptHandler(_stdlib_logging.Handler):
@@ -124,7 +124,7 @@ class InterceptHandler(_stdlib_logging.Handler):
         )
 
 
-def _install_intercept_handler() -> None:
+def install_intercept_handler() -> None:
     """Attach InterceptHandler to ``mcp_json_yaml_toml.*`` namespace loggers only."""
     handler = InterceptHandler()
 

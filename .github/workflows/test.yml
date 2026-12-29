@@ -43,8 +43,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # The private name check compares with main
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -60,7 +58,7 @@ jobs:
       - name: Lint code
         run: uv run ruff check --no-fix --output-format=github
 
-      - name: Reject new private Python names
+      - name: Reject private Python names
         run: uv run -q .github/scripts/check_private_names.py
 
   typecheck:

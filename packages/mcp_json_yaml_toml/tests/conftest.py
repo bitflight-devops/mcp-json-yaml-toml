@@ -265,7 +265,7 @@ def invalid_json_config(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _clear_config_cache() -> Generator[None, None, None]:
+def clear_config_cache() -> Generator[None, None, None]:
     """Clear config cache before and after each test for isolation."""
     parse_enabled_formats.cache_clear()
     yield

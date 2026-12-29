@@ -20,7 +20,7 @@ Two daemon threads prevent this:
 * **stderr drain thread** — continuously reads ``stderr`` and discards output
   (or accumulates it for diagnostics) so the buffer never fills.
 * **stdout reader thread** — reads ``stdout`` into a ``queue.Queue`` so that
-  ``_send_request`` can call ``queue.get(timeout=…)`` instead of the blocking
+  ``send_request`` can call ``queue.get(timeout=…)`` instead of the blocking
   ``readline()`` that never returns when the server is silent.
 
 Both threads are daemons, so they never prevent process exit.
@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # Seconds to wait for a JSON-RPC response before raising an error.
-_RESPONSE_TIMEOUT: float = 30.0
+RESPONSE_TIMEOUT: float = 30.0
 
 
 def server_command() -> list[str]:
@@ -63,57 +63,57 @@ class MCPClient:
     Attributes:
         env: Environment of the server, or None to inherit this process's
         process: The subprocess running the MCP server
-        _request_id: Counter for generating unique request IDs
-        _initialized: Whether the client has completed MCP initialization
-        _stdout_queue: Queue fed by the stdout reader thread
-        _stderr_lines: Accumulated stderr output for diagnostics
-        _stderr_thread: Daemon thread draining stderr
-        _stdout_thread: Daemon thread reading stdout into _stdout_queue
+        request_id: Counter for generating unique request IDs
+        initialized: Whether the client has completed MCP initialization
+        stdout_queue: Queue fed by the stdout reader thread
+        stderr_lines: Accumulated stderr output for diagnostics
+        stderr_thread: Daemon thread draining stderr
+        stdout_thread: Daemon thread reading stdout into stdout_queue
     """
 
     env: dict[str, str] | None = None
     process: subprocess.Popen[str] | None = field(default=None, init=False)
-    _request_id: int = field(default=0, init=False)
-    _initialized: bool = field(default=False, init=False)
-    _stdout_queue: queue.Queue[str | None] = field(
+    request_id: int = field(default=0, init=False)
+    initialized: bool = field(default=False, init=False)
+    stdout_queue: queue.Queue[str | None] = field(
         default_factory=queue.Queue, init=False
     )
-    _stderr_lines: list[str] = field(default_factory=list, init=False)
-    _stderr_thread: threading.Thread | None = field(default=None, init=False)
-    _stdout_thread: threading.Thread | None = field(default=None, init=False)
+    stderr_lines: list[str] = field(default_factory=list, init=False)
+    stderr_thread: threading.Thread | None = field(default=None, init=False)
+    stdout_thread: threading.Thread | None = field(default=None, init=False)
 
-    def _drain_stderr(self) -> None:
+    def drain_stderr(self) -> None:
         """Background thread: drain stderr so the OS pipe buffer never fills.
 
-        Accumulates lines in ``self._stderr_lines`` for diagnostics. Runs
+        Accumulates lines in ``self.stderr_lines`` for diagnostics. Runs
         until the pipe closes (EOF), which happens when the subprocess exits.
         """
         if self.process is None or self.process.stderr is None:
             return
         try:
             for line in self.process.stderr:
-                self._stderr_lines.append(line)
+                self.stderr_lines.append(line)
         except ValueError:
             # Pipe was closed externally (e.g. during stop()); ignore.
             pass
 
-    def _read_stdout(self) -> None:
+    def read_stdout(self) -> None:
         """Background thread: read stdout lines and push them to the queue.
 
         Pushes ``None`` as a sentinel when EOF is reached so that
-        ``_send_request`` can detect server exit instead of blocking forever.
+        ``send_request`` can detect server exit instead of blocking forever.
         """
         if self.process is None or self.process.stdout is None:
-            self._stdout_queue.put(None)
+            self.stdout_queue.put(None)
             return
         try:
             for line in self.process.stdout:
-                self._stdout_queue.put(line)
+                self.stdout_queue.put(line)
         except ValueError:
             # Pipe closed externally during stop().
             pass
         finally:
-            self._stdout_queue.put(None)
+            self.stdout_queue.put(None)
 
     def start(self) -> None:
         """Start the MCP server subprocess.
@@ -121,8 +121,8 @@ class MCPClient:
         Raises:
             RuntimeError: If server fails to start or initialize
         """
-        self._stdout_queue = queue.Queue()
-        self._stderr_lines = []
+        self.stdout_queue = queue.Queue()
+        self.stderr_lines = []
 
         self.process = subprocess.Popen(
             server_command(),
@@ -135,20 +135,20 @@ class MCPClient:
         )
 
         # Start stderr drain thread first so startup messages never block.
-        self._stderr_thread = threading.Thread(
-            target=self._drain_stderr, name="mcp-stderr-drain", daemon=True
+        self.stderr_thread = threading.Thread(
+            target=self.drain_stderr, name="mcp-stderr-drain", daemon=True
         )
-        self._stderr_thread.start()
+        self.stderr_thread.start()
 
-        # Start stdout reader thread so _send_request never calls blocking readline().
-        self._stdout_thread = threading.Thread(
-            target=self._read_stdout, name="mcp-stdout-reader", daemon=True
+        # Start stdout reader thread so send_request never calls blocking readline().
+        self.stdout_thread = threading.Thread(
+            target=self.read_stdout, name="mcp-stdout-reader", daemon=True
         )
-        self._stdout_thread.start()
+        self.stdout_thread.start()
 
-        self._perform_initialization()
+        self.perform_initialization()
 
-    def _perform_initialization(self) -> None:
+    def perform_initialization(self) -> None:
         """Perform MCP protocol initialization handshake.
 
         Sends initialize request and notifications/initialized notification
@@ -157,7 +157,7 @@ class MCPClient:
         Raises:
             RuntimeError: If initialization fails
         """
-        init_response = self._send_request(
+        init_response = self.send_request(
             "initialize",
             {
                 "protocolVersion": "2024-11-05",
@@ -170,11 +170,11 @@ class MCPClient:
             error_msg = f"MCP initialization failed: {init_response['error']}"
             raise RuntimeError(error_msg)
 
-        self._send_notification("notifications/initialized", {})
+        self.send_notification("notifications/initialized", {})
 
-        self._initialized = True
+        self.initialized = True
 
-    def _send_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def send_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Send a JSON-RPC request and wait for response.
 
         Reads the response via the stdout queue with a timeout so that the call
@@ -190,7 +190,7 @@ class MCPClient:
 
         Raises:
             RuntimeError: If process not started, communication fails, or
-                the server does not respond within ``_RESPONSE_TIMEOUT`` seconds
+                the server does not respond within ``RESPONSE_TIMEOUT`` seconds
         """
         if (
             self.process is None
@@ -200,12 +200,12 @@ class MCPClient:
             error_msg = "MCP client not started. Call start() first."
             raise RuntimeError(error_msg)
 
-        self._request_id += 1
+        self.request_id += 1
         request = {
             "jsonrpc": "2.0",
             "method": method,
             "params": params,
-            "id": self._request_id,
+            "id": self.request_id,
         }
 
         request_json = json.dumps(request)
@@ -213,18 +213,18 @@ class MCPClient:
         self.process.stdin.flush()
 
         try:
-            response_line = self._stdout_queue.get(timeout=_RESPONSE_TIMEOUT)
+            response_line = self.stdout_queue.get(timeout=RESPONSE_TIMEOUT)
         except queue.Empty as err:
-            stderr_snippet = "".join(self._stderr_lines[-20:])
+            stderr_snippet = "".join(self.stderr_lines[-20:])
             error_msg = (
-                f"MCP server did not respond within {_RESPONSE_TIMEOUT}s "
+                f"MCP server did not respond within {RESPONSE_TIMEOUT}s "
                 f"(method={method!r}).\n"
                 f"Last stderr output:\n{stderr_snippet}"
             )
             raise RuntimeError(error_msg) from err
 
         if response_line is None:
-            stderr_snippet = "".join(self._stderr_lines[-20:])
+            stderr_snippet = "".join(self.stderr_lines[-20:])
             error_msg = (
                 f"MCP server stdout closed unexpectedly (method={method!r}).\n"
                 f"Last stderr output:\n{stderr_snippet}"
@@ -234,7 +234,7 @@ class MCPClient:
         result: dict[str, Any] = json.loads(response_line)
         return result
 
-    def _send_notification(
+    def send_notification(
         self, method: str, params: dict[str, Any] | None = None
     ) -> None:
         """Send a JSON-RPC notification (no response expected).
@@ -259,7 +259,7 @@ class MCPClient:
         self.process.stdin.flush()
 
     def list_tools(self) -> dict[str, dict[str, Any]]:
-        response = self._send_request("tools/list", {})
+        response = self.send_request("tools/list", {})
         return {tool["name"]: tool for tool in response["result"]["tools"]}
 
     def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -275,11 +275,11 @@ class MCPClient:
         Raises:
             RuntimeError: If client not initialized or tool call fails
         """
-        if not self._initialized:
+        if not self.initialized:
             error_msg = "MCP client not initialized. Call start() first."
             raise RuntimeError(error_msg)
 
-        response = self._send_request(
+        response = self.send_request(
             "tools/call", {"name": tool_name, "arguments": arguments}
         )
 
@@ -321,12 +321,12 @@ class MCPClient:
 
         # Join background threads — they are daemons so they won't block exit,
         # but joining ensures clean teardown during normal test runs.
-        if self._stderr_thread is not None:
-            self._stderr_thread.join(timeout=2)
-            self._stderr_thread = None
+        if self.stderr_thread is not None:
+            self.stderr_thread.join(timeout=2)
+            self.stderr_thread = None
 
-        if self._stdout_thread is not None:
-            self._stdout_thread.join(timeout=2)
-            self._stdout_thread = None
+        if self.stdout_thread is not None:
+            self.stdout_thread.join(timeout=2)
+            self.stdout_thread = None
 
-        self._initialized = False
+        self.initialized = False

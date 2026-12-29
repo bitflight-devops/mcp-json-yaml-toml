@@ -11,7 +11,7 @@ from pydantic import Field
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.config import require_format_enabled
-from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
+from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import DiffResponse
 from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_statistics,
@@ -50,8 +50,8 @@ def data_diff(
     path1 = resolve_file_path(file_path1)
     path2 = resolve_file_path(file_path2)
 
-    format1 = _detect_file_format(path1)
-    format2 = _detect_file_format(path2)
+    format1 = detect_file_format(path1)
+    format2 = detect_file_format(path2)
 
     require_format_enabled(format1)
     require_format_enabled(format2)

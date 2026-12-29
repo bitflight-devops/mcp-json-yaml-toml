@@ -559,7 +559,7 @@ class TestGetYQVersion:
         assert result == DEFAULT_YQ_VERSION
 
 
-def _is_versioned_binary(binary_path: Path, version: str) -> bool:
+def is_versioned_binary(binary_path: Path, version: str) -> bool:
     """Check if binary path is a versioned cached binary (not system yq).
 
     Args:
@@ -592,7 +592,7 @@ class TestVersionedBinaryNaming:
         binary_path = get_yq_binary_path()
         version = get_yq_version()
 
-        if not _is_versioned_binary(binary_path, version):
+        if not is_versioned_binary(binary_path, version):
             pytest.skip(
                 f"Using system yq at {binary_path} (test requires versioned cached binary)"
             )

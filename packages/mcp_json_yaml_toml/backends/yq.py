@@ -28,7 +28,7 @@ from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
 
-def _validate_execute_args(
+def validate_execute_args(
     input_data: str | None,
     input_file: Path | str | None,
     in_place: bool,
@@ -49,14 +49,14 @@ def _validate_execute_args(
         raise ValueError("null_input cannot be used with input_data or input_file")
 
 
-def _read_input(input_data: str | None, input_file: Path | str | None) -> str:
+def read_input(input_data: str | None, input_file: Path | str | None) -> str:
     """Return the input text from whichever source was given."""
     if input_file is not None:
         return Path(input_file).read_text(encoding="utf-8")
     return input_data or ""
 
 
-def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
+def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
     """Parse JSON, YAML, or TOML text directly, which keeps every type exact.
 
     Raises:
@@ -76,10 +76,10 @@ def _parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
 
 def toml_as_yaml(text: str, *, tag_times: bool) -> str:
     """Rewrite TOML as YAML, because yq cannot read local dates and times in TOML."""
-    return dump_yaml(*_parse_whole_input(text, FormatType.TOML), tag_times=tag_times)
+    return dump_yaml(*parse_whole_input(text, FormatType.TOML), tag_times=tag_times)
 
 
-def _evaluate(
+def evaluate_to_python(
     expression: str,
     *,
     input_data: str | None,
@@ -96,10 +96,10 @@ def _evaluate(
         FormatType.TOML,
         FormatType.YAML,
     }:
-        return _parse_whole_input(_read_input(input_data, input_file), input_format)
+        return parse_whole_input(read_input(input_data, input_file), input_format)
 
     if input_format in {FormatType.YAML, FormatType.TOML}:
-        text = _read_input(input_data, input_file)
+        text = read_input(input_data, input_file)
         if input_format == FormatType.TOML:
             text = toml_as_yaml(text, tag_times=True)
         return load_yaml_documents(text, expression)
@@ -119,17 +119,17 @@ def load_documents(path: Path, input_format: FormatType) -> list[Any]:
     Raises:
         YQExecutionError: If the file cannot be parsed.
     """
-    return _evaluate(".", input_data=None, input_file=path, input_format=input_format)
+    return evaluate_to_python(
+        ".", input_data=None, input_file=path, input_format=input_format
+    )
 
 
-def _is_unsupported_toml_date(
-    error: YQExecutionError, input_format: FormatType
-) -> bool:
+def is_unsupported_toml_date(error: YQExecutionError, input_format: FormatType) -> bool:
     """Check whether yq failed because the TOML input has a local date or time."""
     return input_format == FormatType.TOML and "unsupported type Local" in error.stderr
 
 
-def _single_table(values: list[Any]) -> dict[Any, Any] | None:
+def single_table(values: list[Any]) -> dict[Any, Any] | None:
     """Return the table a query produced, or None if it produced only scalars.
 
     Raises:
@@ -146,7 +146,7 @@ def _single_table(values: list[Any]) -> dict[Any, Any] | None:
     return values[0]
 
 
-def _query_as_toml(
+def query_as_toml(
     expression: str,
     *,
     input_data: str | None,
@@ -163,17 +163,17 @@ def _query_as_toml(
         YQExecutionError: If yq fails.
     """
     if expression == "." and input_format == FormatType.TOML:
-        text = _read_input(input_data, input_file)
-        _parse_whole_input(text, input_format)
+        text = read_input(input_data, input_file)
+        parse_whole_input(text, input_format)
         return YQResult(stdout=text)
 
-    values = _evaluate(
+    values = evaluate_to_python(
         expression,
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
     )
-    table = _single_table(values)
+    table = single_table(values)
     content: str | None = None
     if table is not None:
         try:
@@ -228,12 +228,12 @@ def execute_yq(
         TOMLOutputError: If TOML output is requested for data TOML cannot store
         ValueError: If arguments are invalid (e.g., both input_data and input_file)
     """
-    _validate_execute_args(input_data, input_file, in_place, null_input)
+    validate_execute_args(input_data, input_file, in_place, null_input)
 
     options = (*(("-i",) if in_place else ()), *(("-n",) if null_input else ()))
     try:
         if output_format == FormatType.TOML and not options:
-            return _query_as_toml(
+            return query_as_toml(
                 expression,
                 input_data=input_data,
                 input_file=input_file,
@@ -248,12 +248,12 @@ def execute_yq(
             options=options,
         )
     except YQExecutionError as e:
-        if in_place or not _is_unsupported_toml_date(e, input_format):
+        if in_place or not is_unsupported_toml_date(e, input_format):
             raise
         return execute_yq(
             expression,
             input_data=toml_as_yaml(
-                _read_input(input_data, input_file),
+                read_input(input_data, input_file),
                 tag_times=output_format == FormatType.TOML,
             ),
             input_format=FormatType.YAML,

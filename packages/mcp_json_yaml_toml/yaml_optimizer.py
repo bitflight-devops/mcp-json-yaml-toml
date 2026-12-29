@@ -40,7 +40,7 @@ PLAIN_TAGS = frozenset({
 })
 
 
-def _parse_env_int(name: str, default: int) -> int:
+def parse_env_int(name: str, default: int) -> int:
     """Parse an integer from environment variable with fallback."""
     raw = os.getenv(name, "")
     if not raw:
@@ -51,7 +51,7 @@ def _parse_env_int(name: str, default: int) -> int:
         return default
 
 
-def _parse_env_bool(name: str, *, default: bool) -> bool:
+def parse_env_bool(name: str, *, default: bool) -> bool:
     """Parse a boolean from environment variable with fallback."""
     raw = os.getenv(name, "")
     if not raw:
@@ -59,26 +59,26 @@ def _parse_env_bool(name: str, *, default: bool) -> bool:
     return raw.strip().lower() == "true"
 
 
-YAML_ANCHOR_MIN_SIZE = _parse_env_int("YAML_ANCHOR_MIN_SIZE", 3)
-YAML_ANCHOR_MIN_DUPLICATES = _parse_env_int("YAML_ANCHOR_MIN_DUPLICATES", 2)
-YAML_ANCHOR_OPTIMIZATION = _parse_env_bool("YAML_ANCHOR_OPTIMIZATION", default=True)
+YAML_ANCHOR_MIN_SIZE = parse_env_int("YAML_ANCHOR_MIN_SIZE", 3)
+YAML_ANCHOR_MIN_DUPLICATES = parse_env_int("YAML_ANCHOR_MIN_DUPLICATES", 2)
+YAML_ANCHOR_OPTIMIZATION = parse_env_bool("YAML_ANCHOR_OPTIMIZATION", default=True)
 
 
-def _canonical_text(value: Any) -> str:
+def canonical_text(value: Any) -> str:
     """Describe a value so that only equal values of equal types share a text.
 
     JSON would not do: it writes a date like a string, and NaN like a null. The order
     of keys counts, because an alias would change it.
     """
     if isinstance(value, dict):
-        items = [f"{key!r}: {_canonical_text(item)}" for key, item in value.items()]
+        items = [f"{key!r}: {canonical_text(item)}" for key, item in value.items()]
         return "{" + ", ".join(items) + "}"
     if isinstance(value, list):
-        return "[" + ", ".join(_canonical_text(item) for item in value) + "]"
+        return "[" + ", ".join(canonical_text(item) for item in value) + "]"
     return repr(value)
 
 
-def _compute_structure_hash(value: Any) -> str | None:
+def compute_structure_hash(value: Any) -> str | None:
     """Compute a hash for a data structure.
 
     Returns:
@@ -87,10 +87,10 @@ def _compute_structure_hash(value: Any) -> str | None:
     if not isinstance(value, dict | list):
         return None
 
-    return hashlib.sha256(_canonical_text(value).encode()).hexdigest()
+    return hashlib.sha256(canonical_text(value).encode()).hexdigest()
 
 
-def _get_structure_size(value: Any) -> int:
+def get_structure_size(value: Any) -> int:
     """Get the size of a structure for threshold checking.
 
     Returns:
@@ -101,7 +101,7 @@ def _get_structure_size(value: Any) -> int:
     return 0
 
 
-def _traverse_structure(data: Any, path: str = "") -> list[tuple[str, Any, str | None]]:
+def traverse_structure(data: Any, path: str = "") -> list[tuple[str, Any, str | None]]:
     """Traverse a data structure and collect all nodes with their paths and hashes.
 
     Args:
@@ -114,20 +114,20 @@ def _traverse_structure(data: Any, path: str = "") -> list[tuple[str, Any, str |
     nodes: list[tuple[str, Any, str | None]] = []
 
     if isinstance(data, dict):
-        struct_hash = _compute_structure_hash(data)
+        struct_hash = compute_structure_hash(data)
         nodes.append((path or ".", data, struct_hash))
 
         for key, value in data.items():
             child_path = f"{path}.{key}" if path else str(key)
-            nodes.extend(_traverse_structure(value, child_path))
+            nodes.extend(traverse_structure(value, child_path))
 
     elif isinstance(data, list):
-        struct_hash = _compute_structure_hash(data)
+        struct_hash = compute_structure_hash(data)
         nodes.append((path or ".", data, struct_hash))
 
         for i, item in enumerate(data):
             child_path = f"{path}[{i}]"
-            nodes.extend(_traverse_structure(item, child_path))
+            nodes.extend(traverse_structure(item, child_path))
 
     return nodes
 
@@ -142,7 +142,7 @@ def find_duplicates(data: Any) -> dict[str, list[tuple[str, Any]]]:
         Dict mapping structure hash -> list of (path, value) tuples
         Only includes hashes with 2+ occurrences that meet size threshold
     """
-    nodes = _traverse_structure(data)
+    nodes = traverse_structure(data)
 
     hash_groups: dict[str, list[tuple[str, Any]]] = defaultdict(list)
     for path, value, struct_hash in nodes:
@@ -155,7 +155,7 @@ def find_duplicates(data: Any) -> dict[str, list[tuple[str, Any]]]:
             continue
 
         _, first_value = occurrences[0]
-        if _get_structure_size(first_value) < YAML_ANCHOR_MIN_SIZE:
+        if get_structure_size(first_value) < YAML_ANCHOR_MIN_SIZE:
             continue
 
         duplicates[struct_hash] = occurrences
@@ -163,7 +163,7 @@ def find_duplicates(data: Any) -> dict[str, list[tuple[str, Any]]]:
     return duplicates
 
 
-def _sanitize_anchor_name(name: str) -> str:
+def sanitize_anchor_name(name: str) -> str:
     """Sanitize a string to be a valid YAML anchor name.
 
     Returns:
@@ -182,7 +182,7 @@ def _sanitize_anchor_name(name: str) -> str:
 
 def reserve_anchor_name(proposed: str, used_names: set[str]) -> str:
     """Return an anchor name that yq accepts and that is not in ``used_names`` yet."""
-    base_name = _sanitize_anchor_name(proposed)
+    base_name = sanitize_anchor_name(proposed)
     anchor_name = base_name
     counter = 1
     while anchor_name in used_names:
@@ -214,7 +214,7 @@ class AnchorPlanner:
         """Plan aliases for a value and, if it is not shared, for what it contains."""
         text_path = tuple(str(part) for part in path)
         is_alias = text_path in self.aliases
-        struct_hash = _compute_structure_hash(value)
+        struct_hash = compute_structure_hash(value)
         if struct_hash in self.shared_hashes:
             first_path = self.first_paths.setdefault(struct_hash, path)
             if first_path != path and not self.holds_anchor(text_path):
@@ -284,7 +284,7 @@ def share_duplicates(
         has_file_content=True,
     ).stdout
     # yq reads "*" in a key as a pattern, so check that no other value changed
-    is_same = _canonical_text(load(optimized)) == _canonical_text([data])
+    is_same = canonical_text(load(optimized)) == canonical_text([data])
     return optimized if is_same else None
 
 
@@ -305,7 +305,7 @@ def optimize_yaml(data: Any) -> str | None:
     return share_duplicates(dump_yaml(data), data, [], load_yaml_documents)
 
 
-def _can_rewrite(content: str) -> bool:
+def can_rewrite(content: str) -> bool:
     """Check whether aliases can replace values in a YAML file without loss.
 
     An alias drops the comments and tags of the value it replaces, and merge keys
@@ -351,7 +351,7 @@ def optimize_anchored(content: str) -> str | None:
     names = [use.name for use in uses if not use.is_alias]
     # A name used twice means that an alias depends on where it stands
     has_reused_name = len(names) != len(set(names))
-    if has_reused_name or not _can_rewrite(content):
+    if has_reused_name or not can_rewrite(content):
         return None
     load = load_yaml_documents_as_written
     return share_duplicates(content, load(content)[0], uses, load)

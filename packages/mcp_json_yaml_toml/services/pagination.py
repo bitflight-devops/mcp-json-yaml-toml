@@ -16,14 +16,14 @@ __all__ = [
     "ADVISORY_PAGE_THRESHOLD",
     "MAX_PRIMITIVE_DISPLAY_LENGTH",
     "PAGE_SIZE_CHARS",
-    "_decode_cursor",
-    "_encode_cursor",
-    "_get_pagination_hint",
-    "_paginate_result",
-    "_summarize_depth_exceeded",
-    "_summarize_list_structure",
-    "_summarize_primitive",
-    "_summarize_structure",
+    "decode_cursor",
+    "encode_cursor",
+    "get_pagination_hint",
+    "paginate_result",
+    "summarize_depth_exceeded",
+    "summarize_list_structure",
+    "summarize_primitive",
+    "summarize_structure",
 ]
 
 PAGE_SIZE_CHARS = 10000
@@ -31,7 +31,7 @@ ADVISORY_PAGE_THRESHOLD = 2
 MAX_PRIMITIVE_DISPLAY_LENGTH = 100
 
 
-def _encode_cursor(offset: int) -> str:
+def encode_cursor(offset: int) -> str:
     """Encode pagination offset into opaque cursor token.
 
     Args:
@@ -41,7 +41,7 @@ def _encode_cursor(offset: int) -> str:
     return base64.b64encode(cursor_data).decode()
 
 
-def _decode_cursor(cursor: str) -> int:
+def decode_cursor(cursor: str) -> int:
     """Decode cursor token to extract offset.
 
     Raises:
@@ -59,7 +59,7 @@ def _decode_cursor(cursor: str) -> int:
     return offset
 
 
-def _paginate_result(
+def paginate_result(
     result_str: str, cursor: str | None, advisory_hint: str | None = None
 ) -> dict[str, Any]:
     """Paginate a result string at PAGE_SIZE_CHARS boundary.
@@ -68,7 +68,7 @@ def _paginate_result(
         Dictionary with 'data' (page content), 'nextCursor' (if more pages),
         and 'advisory' (if result spans >2 pages)
     """
-    offset = 0 if cursor is None else _decode_cursor(cursor)
+    offset = 0 if cursor is None else decode_cursor(cursor)
 
     if cursor is not None and offset >= len(result_str):
         raise ToolError(f"Cursor offset {offset} exceeds result size {len(result_str)}")
@@ -79,7 +79,7 @@ def _paginate_result(
     response: dict[str, Any] = {"data": page_data}
 
     if page_end < len(result_str):
-        response["nextCursor"] = _encode_cursor(page_end)
+        response["nextCursor"] = encode_cursor(page_end)
 
         total_pages = (len(result_str) + PAGE_SIZE_CHARS - 1) // PAGE_SIZE_CHARS
         if total_pages > ADVISORY_PAGE_THRESHOLD:
@@ -95,10 +95,10 @@ def _paginate_result(
     return response
 
 
-def _summarize_list_structure(
+def summarize_list_structure(
     data: list[Any], depth: int, max_depth: int, full_keys_mode: bool
 ) -> Any:
-    """Summarize list structure for _summarize_structure.
+    """Summarize list structure for summarize_structure.
 
     Args:
         data: List to summarize
@@ -113,28 +113,28 @@ def _summarize_list_structure(
         first_item = data[0]
         if isinstance(first_item, (dict, list)):
             return [
-                _summarize_structure(first_item, depth + 1, max_depth, full_keys_mode)
+                summarize_structure(first_item, depth + 1, max_depth, full_keys_mode)
             ]
         return [type(first_item).__name__]
     summary = f"<list with {len(data)} items>"
-    sample = _summarize_structure(data[0], depth + 1, max_depth, full_keys_mode)
+    sample = summarize_structure(data[0], depth + 1, max_depth, full_keys_mode)
     return {"__summary__": summary, "first_item_sample": sample}
 
 
-def _summarize_depth_exceeded(data: Any) -> Any:
+def summarize_depth_exceeded(data: Any) -> Any:
     """Return summary showing keys for dicts (recursively) when max depth is exceeded.
 
     Returns:
         Dict with keys mapped to summaries, or type string for primitives
     """
     if isinstance(data, dict):
-        return {k: _summarize_depth_exceeded(v) for k, v in data.items()}
+        return {k: summarize_depth_exceeded(v) for k, v in data.items()}
     if isinstance(data, list):
         return f"<list with {len(data)} items>"
     return type(data).__name__
 
 
-def _summarize_primitive(data: Any, full_keys_mode: bool) -> Any:
+def summarize_primitive(data: Any, full_keys_mode: bool) -> Any:
     """Summarize a primitive value.
 
     Args:
@@ -152,7 +152,7 @@ def _summarize_primitive(data: Any, full_keys_mode: bool) -> Any:
     return s[: MAX_PRIMITIVE_DISPLAY_LENGTH - 3] + "..."
 
 
-def _summarize_structure(
+def summarize_structure(
     data: Any, depth: int = 0, max_depth: int = 1, full_keys_mode: bool = False
 ) -> Any:
     """Create a summary of the data structure.
@@ -164,19 +164,19 @@ def _summarize_structure(
         full_keys_mode: If True, recursively show all keys and types without depth limits
     """
     if not full_keys_mode and depth > max_depth:
-        return _summarize_depth_exceeded(data)
+        return summarize_depth_exceeded(data)
 
     if isinstance(data, dict):
         return {
-            k: _summarize_structure(v, depth + 1, max_depth, full_keys_mode)
+            k: summarize_structure(v, depth + 1, max_depth, full_keys_mode)
             for k, v in data.items()
         }
     if isinstance(data, list):
-        return _summarize_list_structure(data, depth, max_depth, full_keys_mode)
-    return _summarize_primitive(data, full_keys_mode)
+        return summarize_list_structure(data, depth, max_depth, full_keys_mode)
+    return summarize_primitive(data, full_keys_mode)
 
 
-def _get_pagination_hint(data: Any) -> str | None:
+def get_pagination_hint(data: Any) -> str | None:
     """Get advisory hint for paginated data."""
     if isinstance(data, list):
         return "Result is a list. Use '.[start:end]' to slice or '. | length' to count."

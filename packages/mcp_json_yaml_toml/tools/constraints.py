@@ -26,7 +26,7 @@ from mcp_json_yaml_toml.models.responses import (
     ConstraintValidateResponse,
 )
 
-_CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
+CONSTRAINT_TEMPLATE_URI = "lmql://constraints/{name}"
 
 
 @resource("lmql://constraints", mime_type="application/json")
@@ -46,7 +46,7 @@ def list_all_constraints() -> dict[str, Any]:
     }
 
 
-@resource(_CONSTRAINT_TEMPLATE_URI, mime_type="application/json")
+@resource(CONSTRAINT_TEMPLATE_URI, mime_type="application/json")
 def get_constraint_definition(name: str) -> dict[str, Any]:
     """Retrieve the definition of a named LMQL constraint.
 
@@ -73,7 +73,7 @@ def complete_argument(
     """Suggest constraint names for the ``lmql://constraints/{name}`` template."""
     if (
         isinstance(ref, ResourceTemplateReference)
-        and ref.uri == _CONSTRAINT_TEMPLATE_URI
+        and ref.uri == CONSTRAINT_TEMPLATE_URI
     ):
         prefix = argument.value.upper()
         return [

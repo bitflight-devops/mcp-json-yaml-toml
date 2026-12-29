@@ -66,7 +66,7 @@ return JSON instead of that error.
 
 This project uses the Go-based mikefarah/yq, NOT the Python kislyuk/yq.
 
-**System yq selection logic** (`_find_system_yq()`):
+**System yq selection logic** (`find_system_yq()`):
 
 1. Check if yq is in PATH
 2. Verify it's mikefarah/yq (contains "mikefarah/yq" in version output)
@@ -79,9 +79,9 @@ features (e.g., nested TOML output support added in v4.52.2).
 
 Key functions:
 
-- `_get_yq_version_string()`: Extract version from yq binary
-- `_version_meets_minimum()`: Compare versions using tuple comparison
-- `_find_system_yq()`: Find compatible system yq or return None
+- `get_yq_version_string()`: Extract version from yq binary
+- `version_meets_minimum()`: Compare versions using tuple comparison
+- `find_system_yq()`: Find compatible system yq or return None
 
 ## Weekly Update Workflow
 

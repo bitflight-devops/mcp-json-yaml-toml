@@ -9,17 +9,17 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
-    _parse_content_for_validation,
-    _parse_set_value,
     check_input_file,
     key_path_expression,
+    parse_content_for_validation,
+    parse_set_value,
     wrap_mutation_expression_for_document,
 )
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
-    _validate_against_schema_documents,
     unavailable_schema_message,
+    validate_against_schema_documents,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
@@ -66,9 +66,9 @@ def validate_and_write(
         ToolError: If validation fails
     """
     if schema_path:
-        validation_data = _parse_content_for_validation(content, input_format)
+        validation_data = parse_content_for_validation(content, input_format)
         if validation_data is not None:
-            is_valid, msg, _ = _validate_against_schema_documents(
+            is_valid, msg, _ = validate_against_schema_documents(
                 validation_data, schema_path, document_index
             )
             if not is_valid:
@@ -158,7 +158,7 @@ def set_value(
             "value is required for operation='set' (except when value_type='null')"
         )
     input_format, document_index = check_input_file(path, document_index)
-    parsed_value = _parse_set_value(value, value_type)
+    parsed_value = parse_set_value(value, value_type)
 
     def edit() -> str:
         if input_format == FormatType.TOML:

@@ -12,13 +12,13 @@ from pydantic import Field
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq, load_documents
 from mcp_json_yaml_toml.config import require_format_enabled, validate_format
-from mcp_json_yaml_toml.formats.base import _detect_file_format, resolve_file_path
+from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import check_and_count_documents, dump_yaml
 
 
-def _convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
+def convert(path: Path, input_format: FormatType, output_format: FormatType) -> str:
     """Return a file's content in another format.
 
     Raises:
@@ -28,7 +28,7 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
         YQExecutionError: If the file cannot be parsed or converted.
     """
     if output_format == FormatType.TOML:
-        return dump_toml(_load_mapping(path, input_format))
+        return dump_toml(load_mapping(path, input_format))
     if input_format == FormatType.YAML and output_format == FormatType.JSON:
         content = path.read_text(encoding="utf-8")
         document_count = check_and_count_documents(content)
@@ -49,7 +49,7 @@ def _convert(path: Path, input_format: FormatType, output_format: FormatType) ->
     ).stdout
 
 
-def _load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
+def load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
     """Load a file whose top level is a mapping. An empty file is an empty mapping.
 
     Raises:
@@ -68,7 +68,7 @@ def _load_mapping(path: Path, input_format: FormatType) -> dict[Any, Any]:
     return data
 
 
-def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
+def serialize(data: dict[Any, Any], output_format: FormatType) -> str:
     """Write data in the output format.
 
     Raises:
@@ -89,13 +89,13 @@ def _serialize(data: dict[Any, Any], output_format: FormatType) -> str:
     ).stdout
 
 
-def _deep_merge(base: dict[Any, Any], overlay: dict[Any, Any]) -> dict[Any, Any]:
+def deep_merge(base: dict[Any, Any], overlay: dict[Any, Any]) -> dict[Any, Any]:
     """Merge overlay into base. Nested mappings merge; other values are replaced."""
     merged = dict(base)
     for key, value in overlay.items():
         current = merged.get(key)
         merged[key] = (
-            _deep_merge(current, value)
+            deep_merge(current, value)
             if isinstance(current, dict) and isinstance(value, dict)
             else value
         )
@@ -135,7 +135,7 @@ def data_convert(
     """
     path = resolve_file_path(file_path)
 
-    input_format = _detect_file_format(path)
+    input_format = detect_file_format(path)
     require_format_enabled(input_format)
 
     output_fmt: FormatType = validate_format(output_format)
@@ -144,7 +144,7 @@ def data_convert(
         raise ToolError(f"Input and output formats are the same: {input_format}")
 
     try:
-        content = _convert(path, input_format, output_fmt)
+        content = convert(path, input_format, output_fmt)
     except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Conversion failed: {e}") from e
 
@@ -213,8 +213,8 @@ def data_merge(
     path1 = resolve_file_path(file_path1)
     path2 = resolve_file_path(file_path2)
 
-    format1 = _detect_file_format(path1)
-    format2 = _detect_file_format(path2)
+    format1 = detect_file_format(path1)
+    format2 = detect_file_format(path2)
 
     require_format_enabled(format1)
     require_format_enabled(format2)
@@ -222,10 +222,8 @@ def data_merge(
     output_fmt = validate_format(output_format or format1.value)
 
     try:
-        merged = _deep_merge(
-            _load_mapping(path1, format1), _load_mapping(path2, format2)
-        )
-        merged_content = _serialize(merged, output_fmt)
+        merged = deep_merge(load_mapping(path1, format1), load_mapping(path2, format2))
+        merged_content = serialize(merged, output_fmt)
     except (YQExecutionError, TypeError, ValueError) as e:
         raise ToolError(f"Merge failed: {e}") from e
 

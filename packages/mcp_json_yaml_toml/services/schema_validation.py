@@ -20,8 +20,8 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
-    _detect_file_format,
-    _parse_content_for_validation,
+    detect_file_format,
+    parse_content_for_validation,
 )
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ def unavailable_schema_message(schema: SchemaInfo) -> str:
     return f"The schema for this file could not be loaded ({schema.url})"
 
 
-def _validate_against_schema_documents(
+def validate_against_schema_documents(
     data: Any, schema_path: Path, document_index: int | None = None
 ) -> tuple[bool, str, list[dict[str, Any]] | None]:
     """Validate data against schema, including YAML multi-document content.
@@ -54,7 +54,7 @@ def _validate_against_schema_documents(
                 f"Document index {document_index} out of range for single document",
                 None,
             )
-        is_valid, message = _validate_against_schema(data, schema_path)
+        is_valid, message = validate_against_schema(data, schema_path)
         return is_valid, message, None
 
     if document_index is None:
@@ -73,7 +73,7 @@ def _validate_against_schema_documents(
     per_document_results: list[dict[str, Any]] = []
     all_valid = True
     for idx, document_data in documents_to_validate:
-        is_valid, message = _validate_against_schema(document_data, schema_path)
+        is_valid, message = validate_against_schema(document_data, schema_path)
         per_document_results.append({
             "document_index": idx,
             "valid": is_valid,
@@ -100,7 +100,7 @@ def _validate_against_schema_documents(
     )
 
 
-def _retrieve_via_httpx(uri: str) -> Resource:
+def retrieve_via_httpx(uri: str) -> Resource:
     """Retrieve schema from HTTP(S) URI using httpx."""
     try:
         response = httpx.get(uri, follow_redirects=True, timeout=10.0)
@@ -111,7 +111,7 @@ def _retrieve_via_httpx(uri: str) -> Resource:
         raise NoSuchResource(ref=uri) from e
 
 
-def _load_schema(schema_path: Path) -> dict[str, Any]:
+def load_schema(schema_path: Path) -> dict[str, Any]:
     """Load a JSON, YAML, or TOML schema file.
 
     Raises:
@@ -120,7 +120,7 @@ def _load_schema(schema_path: Path) -> dict[str, Any]:
     schema = execute_yq(
         ".",
         input_file=schema_path,
-        input_format=_detect_file_format(schema_path),
+        input_format=detect_file_format(schema_path),
         output_format=FormatType.JSON,
     ).data
     if isinstance(schema, bool):
@@ -131,7 +131,7 @@ def _load_schema(schema_path: Path) -> dict[str, Any]:
     return schema
 
 
-def _build_validator(schema: dict[str, Any]) -> Validator:
+def build_validator(schema: dict[str, Any]) -> Validator:
     """Build the validator for the schema's dialect, defaulting to Draft 2020-12.
 
     Raises:
@@ -139,11 +139,11 @@ def _build_validator(schema: dict[str, Any]) -> Validator:
     """
     validator_class = validator_for(schema, default=Draft202012Validator)
     validator_class.check_schema(schema)
-    registry: Registry = Registry(retrieve=_retrieve_via_httpx)
+    registry: Registry = Registry(retrieve=retrieve_via_httpx)
     return validator_class(schema, registry=registry)
 
 
-def _format_errors(errors: list[ValidationError]) -> str:
+def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
     shown = [f"{error.json_path}: {error.message}" for error in errors[:MAX_ERRORS]]
     if len(errors) > MAX_ERRORS:
@@ -151,7 +151,7 @@ def _format_errors(errors: list[ValidationError]) -> str:
     return "; ".join(shown)
 
 
-def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
+def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """Validate data against JSON schema.
 
     Uses referencing.Registry to handle $ref resolution without deprecated auto-fetch.
@@ -161,9 +161,9 @@ def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """
     problem = ""
     try:
-        schema = _load_schema(schema_path)
+        schema = load_schema(schema_path)
         errors = sorted(
-            _build_validator(schema).iter_errors(data), key=lambda e: e.json_path
+            build_validator(schema).iter_errors(data), key=lambda e: e.json_path
         )
     except SchemaError as e:
         problem = f"Invalid schema: {e.message}"
@@ -177,13 +177,13 @@ def _validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
         problem = f"Schema validation error: {e}"
     else:
         if errors:
-            problem = f"Schema validation failed: {_format_errors(errors)}"
+            problem = f"Schema validation failed: {format_errors(errors)}"
     return not problem, problem or "Schema validation passed"
 
 
 __all__ = [
-    "_parse_content_for_validation",
-    "_validate_against_schema",
-    "_validate_against_schema_documents",
+    "parse_content_for_validation",
     "unavailable_schema_message",
+    "validate_against_schema",
+    "validate_against_schema_documents",
 ]

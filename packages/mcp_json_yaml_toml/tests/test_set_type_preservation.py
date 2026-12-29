@@ -1021,7 +1021,7 @@ class TestAIAgentVersionStrings:
         }
         file_path = config_map[file_format]
 
-        response = mcp_client._send_request(
+        response = mcp_client.send_request(
             "tools/call",
             {
                 "name": "data",
