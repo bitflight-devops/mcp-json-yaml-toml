@@ -14,6 +14,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+
+@pytest.fixture(autouse=True)
+def empty_schema_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the schemas that one test downloads away from the next test."""
+    monkeypatch.setattr(schema_manager, "cache_dir", tmp_path / "schema-cache")
 
 
 def answer_http(
@@ -1116,3 +1123,142 @@ def test_validate_when_named_schema_is_unusable_then_reports_that_schema_only(
     assert "associate" not in result["schema_message"]
     assert each["overall_valid"] is False
     assert all("missing.json" in d["message"] for d in each["document_results"])
+
+
+@pytest.mark.integration
+def test_edit_when_repeated_then_a_linked_schema_is_downloaded_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    requests: list[str] = []
+
+    def respond(url: str) -> httpx.Response:
+        requests.append(url)
+        return httpx.Response(200, json={"type": "integer"})
+
+    answer_http(mocker, respond)
+    schema = tmp_path / "app.schema.json"
+    schema.write_text(
+        '{"properties": {"port": {"$ref": "https://a.example/port.json"}}}', "utf-8"
+    )
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"$schema": schema.as_uri(), "port": 1}), encoding="utf-8"
+    )
+
+    data(str(config), "set", key_path="port", value="2")
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="port", value='"a"')
+
+    assert requests == ["https://a.example/port.json"]
+
+
+@pytest.mark.integration
+def test_edit_when_a_download_failed_just_now_then_does_not_wait_for_it_again(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    request = mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ReadTimeout("")
+    )
+    config = tmp_path / "app.json"
+    url = "https://slow.example/app.json"
+    config.write_text(json.dumps({"$schema": url, "port": 1}), encoding="utf-8")
+
+    messages = [
+        data(str(config), "set", key_path="port", value=value)["message"]
+        for value in ("2", "3")
+    ]
+
+    assert all("too long" in message for message in messages)
+    assert request.call_count == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("has_id", [False, True])
+def test_edit_when_a_local_file_has_the_linked_name_or_id_then_uses_the_download(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, has_id: bool
+) -> None:
+    url = "https://a.example/common.json"
+    folder = tmp_path / "other project"
+    folder.mkdir()
+    copy = {"type": "integer"} | ({"$id": url} if has_id else {})
+    (folder / "common.json").write_text(json.dumps(copy), "utf-8")
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"type": "string"}))
+    schema = tmp_path / "s.json"
+    schema.write_text(json.dumps({"properties": {"port": {"$ref": url}}}), "utf-8")
+    config = tmp_path / "app.json"
+    content = {"$schema": schema.as_uri(), "port": "x"}
+    config.write_text(json.dumps(content), "utf-8")
+
+    assert data(str(config), "set", key_path="port", value='"y"')["success"]
+    with pytest.raises(ToolError, match="is not of type 'string'"):
+        data(str(config), "set", key_path="port", value="5")
+
+
+@pytest.mark.integration
+def test_edit_when_an_old_linked_schema_cannot_be_refreshed_then_tries_only_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    schema = tmp_path / "s.json"
+    link = {"$ref": "https://a.example/port.json"}
+    schema.write_text(json.dumps({"properties": {"ports": {"items": link}}}), "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(json.dumps({"$schema": schema.as_uri(), "ports": [1]}), "utf-8")
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"type": "integer"}))
+    data(str(config), "set", key_path="ports", value="[2]")
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager.is_cache_valid", return_value=False
+    )
+    request = mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ReadTimeout("")
+    )
+
+    for value in ("[1, 2, 3]", "[4, 5, 6]"):
+        assert data(str(config), "set", key_path="ports", value=value)["success"]
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="ports", value='["a"]')
+
+    assert request.call_count == 1
+
+
+@pytest.mark.integration
+def test_edit_when_the_schema_has_moved_then_its_new_address_is_used(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    moved = "https://new.example/app.json"
+    answer_http(
+        mocker,
+        lambda url: (
+            httpx.Response(200, json={"properties": {"port": {"type": "integer"}}})
+            if url == moved
+            else httpx.Response(301, headers={"location": moved})
+        ),
+    )
+    config = tmp_path / "app.json"
+    config.write_text(
+        '{"$schema": "https://old.example/app.json", "port": 1}', encoding="utf-8"
+    )
+
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="port", value='"a"')
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("link", ["common.json", "file:///missing/common.json"])
+def test_edit_when_another_project_has_a_file_with_the_linked_name_then_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    other = tmp_path / "other" / ".schemas"
+    other.mkdir(parents=True)
+    (other / "common.json").write_text('{"type": "integer"}', encoding="utf-8")
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other))
+    schema = tmp_path / "app.schema.json"
+    schema.write_text(json.dumps({"properties": {"port": {"$ref": link}}}), "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"$schema": schema.as_uri(), "port": "x"}), encoding="utf-8"
+    )
+
+    edited = data(str(config), "set", key_path="port", value='"y"')
+
+    assert "Not validated" in edited["message"]

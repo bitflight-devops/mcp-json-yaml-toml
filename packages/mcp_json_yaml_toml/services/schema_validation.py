@@ -1,16 +1,16 @@
 """JSON Schema validation logic extracted from server.py.
 
 Provides schema validation using jsonschema, in the dialect each schema declares.
-Uses referencing.Registry for $ref resolution via httpx.
+Uses referencing.Registry for $ref resolution, with the schema cache.
 """
 
 from __future__ import annotations
 
 import re
 from bisect import insort
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
-import httpx
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
@@ -26,6 +26,7 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
@@ -143,15 +144,15 @@ def validate_against_schema_documents(
     )
 
 
-def retrieve_via_httpx(uri: str) -> Resource:
-    """Retrieve schema from HTTP(S) URI using httpx."""
+def retrieve_linked_schema(uri: str) -> Resource:
+    """Get a schema that another schema links to, from the cache if it is there."""
+    if not uri.lower().startswith(("http://", "https://")):
+        raise NoSuchResource(ref=uri)
     try:
-        response = httpx.get(uri, follow_redirects=True, timeout=10.0)
-        response.raise_for_status()
-        contents = response.json()
-        return Resource.from_contents(contents, default_specification=DRAFT202012)
-    except (httpx.HTTPError, httpx.TimeoutException, ValueError) as e:
+        contents = schema_manager.fetch_schema(uri, linked=True)
+    except UnusableSchemaError as e:
         raise NoSuchResource(ref=uri) from e
+    return Resource.from_contents(contents, default_specification=DRAFT202012)
 
 
 def load_schema(schema_path: Path) -> dict[str, Any]:
@@ -182,7 +183,7 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     """
     validator_class = validator_for(schema, default=Draft202012Validator)
     validator_class.check_schema(schema)
-    registry: Registry = Registry(retrieve=retrieve_via_httpx)
+    registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
     return validator_class(schema, registry=registry)
 
 
