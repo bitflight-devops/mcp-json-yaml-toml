@@ -103,6 +103,26 @@ def test_check_when_a_command_names_the_file_that_it_changed_then_reports_it(
     assert "turbo" in report(result)
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd 'a b' && touch app.json",
+        'echo hi; cd "a b"; cd c; cd ..; touch app.json; touch ./app.json',
+        "(cd 'a b' && touch app.json)",
+    ],
+)
+def test_check_when_a_command_changes_the_folder_then_finds_the_file(
+    config: Path, command: str
+) -> None:
+    folder = config.parent / "a b"
+    (folder / "c").mkdir(parents=True)
+    config.rename(folder / config.name)
+
+    result = check_changed_files(str(config.parent), command=command)
+
+    assert report(result).count("turbo") == 1
+
+
 @pytest.mark.parametrize("name", ["my app.json", "app.yaml", "app.yml", "app.toml"])
 def test_check_when_the_file_has_another_name_or_format_then_reports_it(
     tmp_path: Path, schema_url: str, name: str
