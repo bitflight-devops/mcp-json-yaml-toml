@@ -253,7 +253,6 @@ def test_edit_when_the_cause_of_an_empty_value_is_unclear_then_lists_it(
         ("keys", "into a list"),
         (".a = ", "expects 2 args"),
         (".a = ]", "bad expression"),
-        (".new = .big", "yq reads 12345678901234567890123 as 1.23"),
         ("", "expression is required"),
     ],
 )
@@ -266,6 +265,27 @@ def test_edit_when_result_is_not_the_document_then_is_refused(
         edit(path, expression)
 
     assert path.read_text("utf-8") == SETTINGS
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("del(.ids[0])", {"ids": [2**53], "last": 2**53}),
+        (".ids |= reverse", {"ids": [2**53, 2**53 + 1], "last": 2**53}),
+        (".last = .ids[0]", {"ids": [2**53 + 1, 2**53], "last": 2**53 + 1}),
+        ("del(.ids[] | select(. == .))", {"ids": [], "last": 2**53}),
+    ],
+)
+def test_edit_when_json_integers_are_equal_as_floats_then_keeps_them_apart(
+    tmp_path: Path, expression: str, expected: Any
+) -> None:
+    text = json.dumps({"ids": [2**53 + 1, 2**53], "last": 2**53})
+    path = write(tmp_path, "a.json", text)
+
+    response = edit(path, expression)
+
+    assert json.loads(path.read_text("utf-8")) == expected
+    assert response.changed
 
 
 @pytest.mark.parametrize("name", ["a.json", "a.yaml"])
@@ -517,6 +537,9 @@ def test_edit_when_data_and_expression_are_random_then_holds_what_yq_returns(
         if name == "a.toml":
             source = source.replace("null", "7")
         before = json.loads(source)
+        # The editor reads JSON in another way if it has such an integer
+        large = {"large": 2**70} if name == "a.jsonc" and seed % 2 else {}
+        before |= large
         text = write_random(rng, name, before)
         path.write_text(text, encoding="utf-8")
         expression = rng.choice(EXPRESSIONS)
@@ -528,7 +551,7 @@ def test_edit_when_data_and_expression_are_random_then_holds_what_yq_returns(
         response = edit(path, expression)
 
         after = read_independently(name, path.read_text("utf-8"))
-        assert after == expected, (seed, expression, text)
+        assert after == expected | large, (seed, expression, text)
         for change in response.changes or []:
             key_path, _, what = change.partition(": ")
             if key_path != change:

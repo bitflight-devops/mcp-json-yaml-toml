@@ -17,10 +17,15 @@ from mcp_json_yaml_toml.data_edits import (
     is_same,
     is_same_kind,
 )
-from mcp_json_yaml_toml.json_text import edit_document, read_documents, replace_document
+from mcp_json_yaml_toml.json_text import (
+    Document,
+    edit_document,
+    read_documents,
+    replace_document,
+)
 from mcp_json_yaml_toml.key_paths import delete_expression, is_wildcard, yq_path
 from mcp_json_yaml_toml.toml_utils import edit_toml
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents, write_flow
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -31,6 +36,9 @@ MISSING = object()
 
 KINDS: dict[type, str] = {dict: "map", list: "seq"}
 KIND_NAMES = {"map": "mapping", "seq": "list", "scalar": "single value"}
+
+# yq reads JSON numbers as 64-bit floats
+MAX_JSON_INTEGER = 2**53
 
 NO_DATA = "The file has no data. Use operation='set'"
 
@@ -366,17 +374,28 @@ def check_exact(original: Any, read_by_yq: Any, edits: Edits) -> None:
             )
 
 
+def json_source(documents: list[Document], expression: str) -> tuple[Source, list[Any]]:
+    """Get what yq reads for JSON documents, and the data that it finds there."""
+    exact = [document.value for document in documents]
+    if any(isinstance(n, int) and abs(n) > MAX_JSON_INTEGER for n in scalars(exact)):
+        # Two such numbers can be the same for yq in JSON, but not in YAML
+        text = "".join(
+            f"---\n{write_flow(value, tag_times=False)}\n" for value in exact
+        )
+        return Source(text, FormatType.YAML, expression), load_yaml_documents(text)
+    # Without comments, which yq cannot read in JSON
+    text = "".join(document.plain for document in documents)
+    source = Source(text, FormatType.JSON, expression)
+    return source, decode_json_values(source.run(".", FormatType.JSON))
+
+
 def edit_json(text: str, expression: str) -> Edited:
     """Change JSON text, and leave the rest of it as it is."""
     documents = read_documents(text)
     if not documents:
         raise ValueError(NO_DATA)
-    # Without comments, which yq cannot read in JSON
-    source = Source(
-        "".join(document.plain for document in documents), FormatType.JSON, expression
-    )
+    source, before = json_source(documents, expression)
     results = source.results(".")
-    before = decode_json_values(source.run(".", FormatType.JSON))
     changed = {}
     for index, (old, found) in enumerate(zip(before, results, strict=True)):
         new_kind = kind_of(found[0][1]) if found else ""
