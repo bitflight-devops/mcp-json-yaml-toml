@@ -168,6 +168,8 @@ ONLY_LOOKS = [
     "(.new[0].x | select(. == 1)) = 2",
     "(.list[5] | select(. == 1)) = 2",
     "(.none.x.y | select(. == 1)) = 2",
+    "(.none.x.y | select(. != null)) = 2",
+    "(.new[].x | select(. == 1)) = 2",
     ".new = .missing",
 ]
 
@@ -228,6 +230,28 @@ def test_edit_when_expression_writes_an_empty_value_then_keeps_it(
     assert json.loads(path.read_text("utf-8")) == {"none": None, "new": added}
 
 
+@pytest.mark.parametrize("name", ["a.json", "a.yaml", "a.toml"])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "(.s[] | select(.l == null) | .l) = []",
+        ".s[].l |= (. // [])",
+        '(.s[] | select(has("l") | not)) |= . + {"l": []}',
+        '.s |= map({"l": []} * .)',
+    ],
+)
+def test_edit_when_expression_adds_only_missing_empty_lists_then_keeps_them(
+    tmp_path: Path, name: str, expression: str
+) -> None:
+    before = {"s": [{"n": 1}, {"n": 2, "l": [3]}]}
+    dump = {"a.json": json.dumps, "a.yaml": dump_yaml, "a.toml": dump_toml}[name]
+    path = write(tmp_path, name, dump(before))
+
+    response = edit(path, expression)
+
+    assert response.changes == [".s[0].l: added []"]
+
+
 @pytest.mark.parametrize(
     "expression", [".new += []", '(.["a*"].b | select(. == 1)) = 2']
 )
@@ -273,7 +297,15 @@ def test_edit_when_result_is_not_the_document_then_is_refused(
         ("del(.ids[0])", {"ids": [2**53], "last": 2**53}),
         (".ids |= reverse", {"ids": [2**53, 2**53 + 1], "last": 2**53}),
         (".last = .ids[0]", {"ids": [2**53 + 1, 2**53], "last": 2**53 + 1}),
-        ("del(.ids[] | select(. == .))", {"ids": [], "last": 2**53}),
+        (".ids[] += 1", {"ids": [2**53 + 2, 2**53 + 1], "last": 2**53}),
+        (
+            ".last = (.ids[0] | tostring)",
+            {"ids": [2**53 + 1, 2**53], "last": "9007199254740993"},
+        ),
+        (
+            "del(.ids[] | select(. == 9007199254740993))",
+            {"ids": [2**53], "last": 2**53},
+        ),
     ],
 )
 def test_edit_when_json_integers_are_equal_as_floats_then_keeps_them_apart(

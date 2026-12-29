@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,10 @@ if TYPE_CHECKING:
 __all__ = ["Edited", "edit_text"]
 
 MISSING = object()
+
+# Where an expression can write an empty value itself. "a[]" and "== null" only look
+EMPTY_LIST = re.compile(r"(?<![\w.?\"\])}])\[\s*\]")
+NULL = re.compile(r"(?<![\w.])(?<![=!]=)(?<![=!]= )null\b")
 
 KINDS: dict[type, str] = {dict: "map", list: "seq"}
 KIND_NAMES = {"map": "mapping", "seq": "list", "scalar": "single value"}
@@ -306,10 +311,17 @@ def clean(
         places = find_side_effects(source, marked) if marked else set()
     except YQExecutionError:
         marked, places = {}, set()
+    # The mark also stays if the expression writes only where a value is missing
+    unclear = {
+        path
+        for path in places
+        if (NULL if empties[path] is None else EMPTY_LIST).search(source.expression)
+    }
+    places -= unclear
     notes = []
-    if len(marked) < len(empties):
+    if unclear or len(marked) < len(empties):
         notes.append(
-            "yq adds null where an expression only looks. Check the empty values in the "
+            "yq adds empty values where an expression only looks. Check those in the "
             "changes, because they could be such side effects"
         )
     for index, (old, new) in documents.items():
@@ -323,7 +335,8 @@ def clean(
         notes.append(
             f"Left out {len(left_out)} empty values that yq adds where an expression "
             "only looks, or assigns a missing value, such as at "
-            f"{yq_path(min(left_out, key=str)[1:])}"
+            f"{yq_path(min(left_out, key=str)[1:])}. If one belongs there, add it with "
+            "operation='set'"
         )
     return cleaned, notes
 
