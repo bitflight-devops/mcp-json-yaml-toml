@@ -39,7 +39,8 @@ mcp = FastMCP(
     description="Query, edit, validate, convert, merge, and diff JSON, YAML, and TOML files.",
     instructions=(
         "Use data_query to read or transform values with a yq expression, and data to "
-        "get, set, or delete one key path. Use data_schema to validate a file against "
+        "get, set, or delete one key path. For a large or unknown file, start with the "
+        "outline: data with operation get and return_type keys. Use data_schema to validate a file against "
         "its schema. Large results are paginated: when a response contains nextCursor, "
         "pass it back as cursor to read the next page."
     ),

@@ -33,7 +33,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `key_path`      | string | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)                                             |
 | `value`         | string | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                |
 | `value_type`    | enum   | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`) |
-| `return_type`   | enum   | No       | For `get`: `keys` (structure) or `all` (full data)                                                                |
+| `return_type`   | enum   | No       | For `get`: `keys` (outline) or `all` (full data)                                                                  |
 | `data_type`     | enum   | No       | For `get`: `data` or `schema` (default: `data`)                                                                   |
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
@@ -143,7 +143,9 @@ Returns: `"mcp-json-yaml-toml"`
 }
 ```
 
-#### Get structure only
+#### Get an outline
+
+Shows every path once with its type, how often it occurs, its size, and its values when there are only a few. Start with it on a file that is large or that you do not know.
 
 ```json
 {
@@ -152,6 +154,20 @@ Returns: `"mcp-json-yaml-toml"`
   "return_type": "keys"
 }
 ```
+
+The result is text with one line for each path:
+
+```text
+.projects  object, 1x, 7887542 chars, keys: /code/api, /code/web and 118 more
+.projects[]  object, 120x, 7883702 chars
+.projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
+```
+
+`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`.
+
+The outline always fits on one page. Where it would get longer, it leaves out the deepest parts, and the `advisory` says so. A line then names the first keys, and the `advisory` gives the `key_path` of one such value to go on from. If the object itself is too wide for a page, you get as many of its keys as fit.
+
+Text is only shown if it is one or a few plain words, and never below a key that can hold a credential, such as `env` or `token`.
 
 ---
 
