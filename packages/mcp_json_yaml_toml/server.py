@@ -37,13 +37,18 @@ mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
     description="Query, edit, validate, convert, merge, and diff JSON, YAML, and TOML files.",
+    # Clients may show only this text until an agent searches for the tools, so it has
+    # to say when to use them
     instructions=(
-        "Use data_query to read or transform values with a yq expression, and data to "
-        "get, set, or delete one key path. To change many values, use data with "
-        "operation edit and a yq expression. For a large or unknown file, start with the "
-        "outline: data with operation get and return_type keys. Use data_schema to validate a file against "
-        "its schema. Large results are paginated: when a response contains nextCursor, "
-        "pass it back as cursor to read the next page."
+        "For work on JSON, YAML and TOML files. After you change such a file, by any "
+        "means, check it with data_schema: it finds keys and values that the file's "
+        "schema does not allow, which are easy to miss. Do the same when you are asked "
+        "whether a file is right. For a large or unknown file, or to change many values, "
+        "use data: operation get with return_type keys gives an outline, and operation "
+        "edit changes all values that a yq expression selects. data also sets or deletes "
+        "one key path and keeps comments. data_query reads values with a yq expression. "
+        "When a response contains nextCursor, pass it back as cursor to read the next "
+        "page."
     ),
     website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
     mask_error_details=False,
