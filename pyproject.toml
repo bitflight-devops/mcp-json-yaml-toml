@@ -226,8 +226,10 @@ max-complexity = 12
     "line-too-long", # Line length relaxed for test data
     "EXE", # Shebang executable check skipped for PEP723 test files
     "N", # camelCase in test names acceptable when testing API fields
-    "PLC", # Local imports acceptable in test helpers
-    "PLR", # Test methods need not use self, and tests can use plain numbers
+    "compare-to-empty-string", # Tests can state the exact value they expect
+    "import-outside-top-level", # Local imports acceptable in test helpers
+    "unnecessary-dunder-call", # Tests can enter and exit a context manager by hand
+    "PLR", # Tests can use plain numbers
     "pytest-raises-too-broad", # pytest.raises match patterns optional in tests
     "bad-exit-annotation", # Test __exit__ signatures can be flexible
     "S", # Security checks not needed in tests
