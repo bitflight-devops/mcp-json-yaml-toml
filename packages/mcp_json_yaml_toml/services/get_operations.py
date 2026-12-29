@@ -82,8 +82,8 @@ def get_structure(
     """
     input_format, document_index = check_input_file(path, document_index)
     yq_path = key_path_expression(key_path or ".")
-    # One list for each YAML document, which is empty for one that is not selected
-    expression = f"[{wrap_expression_for_document(yq_path, document_index)}]"
+    # A list in a list for each YAML document. A single result comes without its list.
+    expression = f"[[{wrap_expression_for_document(yq_path, document_index)}]]"
     try:
         result = execute_yq(
             expression,
@@ -94,8 +94,8 @@ def get_structure(
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
 
-    found = result.data if len(result.data) != 1 else [result.data]
-    documents = [document for in_document in found for document in in_document]
+    found = [result.data] if len(result.data) == 1 else result.data
+    documents = [value for [in_document] in found for value in in_document]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
@@ -105,13 +105,14 @@ def get_structure(
             structure_summary="Empty or invalid data",
         )
 
-    return build_data_response(
-        outline(documents, yq_path.removesuffix(".")),
-        None,
-        path,
-        cursor,
-        hint="Pass key_path to outline only one part of the file.",
-    )
+    text, left_out = outline(documents, yq_path.removesuffix("."))
+    response = build_data_response(text, None, path, cursor)
+    if left_out:
+        response.advisory = (
+            "The deepest parts are left out. To see what is below a path, pass it as "
+            "key_path."
+        )
+    return response
 
 
 def get_data(

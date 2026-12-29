@@ -43,7 +43,7 @@ def test_outline_when_entries_are_alike_then_describes_them_once(
         ".projects[].servers[].port",
     ]
     assert "/code/p0" in lines[1]
-    assert "494 more" in lines[1]
+    assert "490 more" in lines[1]
     assert "true (250x), false (250x)" in lines[3]
 
 
@@ -78,7 +78,10 @@ SECRET = "hunter"
         ({"env": {"FOO": SECRET}}, "env"),
         ({"auth": {"token": SECRET}}, "auth.token"),
         ({f"s{i}": {"v": "a"} for i in range(9)} | {"key": {"v": SECRET}}, None),
-        ({f"flag{i}": "a" for i in range(60)} | {"token": SECRET}, None),
+        ({f"flag{i}": "a" for i in range(400)} | {"token": SECRET}, None),
+        *(({key: SECRET}, None) for key in ("db_pw", "creds", "wifi_psk")),
+        ([{"name": "SMTP", "value": "hunt erhu nter hunter"}], None),
+        ({"text": "hunterAbCd"}, None),
         ([{"name": "API", "value": "hunter2"}], None),
         ({"url": "https://a.example/?q=hunter"}, None),
         ({"url": "postgres://u:hunter@h/db"}, None),
@@ -131,9 +134,9 @@ def test_outline_when_a_collection_has_odd_entries_then_stays_short(
 ) -> None:
     lines = outline(tmp_path / "a.json", {"all": content})
 
-    assert len("\n".join(lines)) < 5000
+    assert len("\n".join(lines)) < 6000
     assert lines[1].startswith(".all  object")
-    assert "and 19" in lines[1] or "and 14 more" in lines[1]
+    assert "and 19" in lines[1] or "and 10 more" in lines[1]
     assert lines[2].startswith(".all[]  ")
 
 
@@ -144,6 +147,12 @@ def test_outline_when_a_collection_has_odd_entries_then_stays_short(
         {f"option{i}": i % 3 == 0 for i in range(40)},
         {f"tool{i}": {f"setting{i}": 1} for i in range(12)},
         {f"option{i}": [1, "a", None, {}][i % 4] for i in range(200)},
+        {
+            f"part{i}": {"enabled": True, **{f"p{i}s{j}": j for j in range(5)}}
+            for i in range(12)
+        },
+        {f"field{i}": "text" for i in range(60)},
+        {f"field{i}": "text" for i in range(10)} | {"author": {"name": "Ann"}},
     ],
 )
 def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
@@ -152,6 +161,7 @@ def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
     lines = outline(tmp_path / "a.json", content)
 
     assert all(any(line.startswith(f".{key}  ") for line in lines) for key in content)
+    assert "keys:" not in lines[0]
 
 
 @pytest.mark.integration
@@ -163,6 +173,9 @@ def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
         ({"a": {"b c": [{"n": 1}, {"n": 2}]}}, "a"),
         ({"items": [{"a": 1}, "s", 3, [1, 2]], "x": [[{"a": 1}], {"a": 2}]}, None),
         ([[1], {"a": 1}], None),
+        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[]"),
+        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[].b"),
+        ({"a": ["one", "two"]}, "a[]"),
         (
             {
                 "a.b": {"with space": [1, 2], "1": "x", "it's": False, 'q"': 1},
@@ -216,12 +229,71 @@ def test_outline_when_data_is_deeply_nested_then_describes_it(tmp_path: Path) ->
     assert len(lines) == depth + 1
 
 
-NAMES = [f"part-of-a-record-{i}" for i in range(8)]
-SECTIONS = {a: {b: dict.fromkeys(NAMES, 1) for b in NAMES} for a in NAMES}
+def test_outline_when_entries_are_lists_of_like_objects_then_describes_them_once(
+    tmp_path: Path,
+) -> None:
+    releases = {f"1.{i}": [{"url": i, "size": i}] * (i % 3) for i in range(12)}
+
+    lines = outline(tmp_path / "a.json", {"releases": releases})
+
+    assert [line.split("  ")[0] for line in lines[2:]] == [
+        ".releases[]",
+        ".releases[][]",
+        ".releases[][].url",
+        ".releases[][].size",
+    ]
 
 
-def test_outline_when_it_is_long_then_pages_are_plain_text(tmp_path: Path) -> None:
-    lines = outline(tmp_path / "a.json", SECTIONS)
+PARTS = {
+    f"part{i}": {f"p{i}k{j}": {f"v{k}": 1 for k in range(8)} for j in range(8)}
+    for i in range(8)
+}
 
-    assert lines[1].startswith(".part-of-a-record-0  object, 1x, ")
-    assert len(lines) > 100
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        PARTS,
+        list(PARTS.values()) * 20,
+        {f"{'x' * 90}{i}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
+    ],
+)
+def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
+    tmp_path: Path, content: Any
+) -> None:
+    path = tmp_path / "a.json"
+
+    lines = outline(path, content)
+
+    assert len(lines) > 1
+    assert len("\n".join(lines)) < 10_000
+    response = data(str(path), "get", return_type="keys")
+    assert isinstance(response, DataResponse)
+    assert response.nextCursor is None
+
+
+def test_outline_when_parts_are_left_out_then_they_can_be_reached(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.json"
+    lines = outline(path, PARTS)
+
+    response = data(str(path), "get", return_type="keys")
+
+    assert isinstance(response, DataResponse)
+    assert "key_path" in str(response.advisory)
+    assert lines[-1].startswith(".part7.p7k7  object, 1x, ")
+    assert lines[-1].endswith("keys: v0, v1, v2, v3, v4, v5, v6, v7")
+    assert ".part7.p7k7.v7  number, 1x, 1 chars, values: 1" in outline(
+        path, PARTS, "part7.p7k7"
+    )
+
+
+def test_outline_when_all_is_shown_then_says_nothing_about_more(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    path.write_text("[1]", "utf-8")
+
+    response = data(str(path), "get", return_type="keys")
+
+    assert isinstance(response, DataResponse)
+    assert response.advisory is None

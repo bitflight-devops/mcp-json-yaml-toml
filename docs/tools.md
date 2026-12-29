@@ -139,12 +139,16 @@ Shows every path once with its type, how often it occurs, its size, and its valu
 The result is text with one line for each path:
 
 ```text
-.projects  object, 1x, 7887542 chars, entries: /code/api, /code/web and 118 more
+.projects  object, 1x, 7887542 chars, keys: /code/api, /code/web and 118 more
 .projects[]  object, 120x, 7883702 chars
 .projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
 ```
 
-`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`. Text is only shown if it is one or a few plain words, and never below a key that can hold a credential, such as `env` or `token`.
+`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`, and as `key_path`.
+
+The outline always fits on one page. Where it would get longer, it leaves out the deepest parts, and the `advisory` says so. A line then names the first keys. Pass its path as `key_path` to go on from there.
+
+Text is only shown if it is one or a few plain words, and never below a key that can hold a credential, such as `env` or `token`.
 
 ---
 

@@ -3,39 +3,39 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass, field
+from typing import Any
 
 from mcp_json_yaml_toml.json_utils import dump_json
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
 __all__ = ["outline"]
+
+# An outline has to fit on one page of a response
+MAX_CHARS = 9500
 
 PLAIN_KEY = re.compile(r"[A-Za-z_][\w-]*")
 
 # Keys that can lead to a credential. The values below them stay out of the outline.
 SECRET = re.compile(
-    r"env|token|secret|pass|pwd|auth(?!ors?\b)|key|credential|header|cookie|session"
-    r"|private|bearer|jwt|signature|connection|webhook|cert|mnemonic"
+    r"env|token|secret|pass|pwd|auth(?!ors?\b)|key|cred|header|cookie|session"
+    r"|private|psk|pw|bearer|jwt|signature|connection|webhook|cert|mnemonic"
     r"|\b(?:pin|otp|dsn|sas)\b",
     re.IGNORECASE,
 )
 
 # Text of any other form could be a credential, also under a harmless key
-WORD = re.compile(r"[A-Za-z]+(?:[ _-][A-Za-z]+)*")
+WORD = re.compile(
+    r"(?!(?:[a-z]{4} ){3})(?:[A-Z]?[a-z]+|[A-Z]+)(?:[ _-](?:[A-Z]?[a-z]+|[A-Z]+))*"
+)
 MAX_WORD_CHARS = 24
 
-MAX_NAMES = 6
+MAX_NAMES = 10
 MAX_NAME_CHARS = 60
 MAX_VALUES = 6
 
-# An object with more keys than this is a collection of entries if they are alike
+# An object with more keys than this can be a collection of entries
 MAX_SECTIONS = 8
-# With more keys than this, the entries are alike if they have the same type
-MAX_FIELDS = 50
 # With more keys than this, it is a collection whatever it holds
 MAX_KEYS = 300
 # This share of the entries has to have the same type
@@ -93,84 +93,145 @@ def describe_values(found: list[Found]) -> str:
     return f", values: {', '.join(texts)}" + (f", hidden ({hidden}x)" if hidden else "")
 
 
+def inner_keys(value: Any) -> set[str]:
+    """Get the keys of an object, or of the objects in a list."""
+    objects = value if isinstance(value, list) else [value]
+    return {key for item in objects if isinstance(item, dict) for key in item}
+
+
 def is_collection(fields: dict[str, list[Found]]) -> bool:
     """Tell whether objects hold similar entries, and are not records.
 
     The keys of a collection are names, such as the projects in a settings file. Its
-    entries are described together. A few odd entries do not matter.
+    entries are described together. They are alike if most of the keys in them are keys
+    that at least half of them have. Plain
+    values have no keys. A few odd entries do not matter.
     """
+    if len(fields) <= MAX_SECTIONS or len(fields) > MAX_KEYS:
+        return len(fields) > MAX_KEYS
     values = [f.value for found in fields.values() for f in found]
     types = Counter(TYPE_NAMES[type(v)] for v in values if v is not None)
-    if len(fields) <= MAX_SECTIONS:
+    entries = [keys for v in values if (keys := inner_keys(v))]
+    if not entries or max(types.values()) < ALIKE * types.total():
         return False
-    if len(fields) > MAX_KEYS or not types:
-        return len(fields) > MAX_FIELDS
-    name, count = types.most_common(1)[0]
-    if count < ALIKE * types.total():
-        return False
-    if len(fields) > MAX_FIELDS:
-        return True
-    entries = [v for v in values if isinstance(v, dict) and v]
-    shared = Counter(key for entry in entries for key in entry).most_common(1)
-    return name == "object" and bool(shared) and shared[0][1] * 2 >= len(entries)
+    seen = Counter(key for keys in entries for key in keys)
+    common = sum(times for times in seen.values() if times * 2 >= len(entries))
+    return common * 2 > seen.total()
 
 
 def describe_names(names: list[str]) -> str:
-    """List the first few keys of a collection."""
+    """List the first few keys of an object whose keys get no lines of their own."""
+    if not names:
+        return ""
     first = [dump_json(name[:MAX_NAME_CHARS])[1:-1] for name in names[:MAX_NAMES]]
     more = len(names) - MAX_NAMES
-    return f", entries: {', '.join(first)}" + (f" and {more} more" if more > 0 else "")
+    return f", keys: {', '.join(first)}" + (f" and {more} more" if more > 0 else "")
 
 
-def describe(path: str, found: list[Found]) -> Iterator[str]:
-    """Describe the values at a path, then everything below them.
+@dataclass
+class Entry:
+    """All values at one path, with the line that describes them.
 
-    Yields:
-        One line for each path.
+    Attributes:
+        path: The yq path.
+        found: The values.
+        types: Names of their types.
+        fields: The values below each key of those that are objects.
+        folded: Whether the keys are named in the line, and get no lines of their own.
+        below: What the outline shows below this path.
     """
-    types = dict.fromkeys(TYPE_NAMES[type(f.value)] for f in found)
-    chars = sum(len(dump_json(f.value)) for f in found)
-    items = [
-        Found(item, f.secret)
-        for f in found
-        if isinstance(f.value, list)
-        for item in f.value
-    ]
-    fields: defaultdict[str, list[Found]] = defaultdict(list)
-    for f in found:
-        if isinstance(f.value, dict):
-            for key, value in f.value.items():
-                secret = f.secret or SECRET.search(key) is not None
-                fields[key].append(Found(value, secret))
-    collection = is_collection(fields)
 
-    yield (
-        f"{path or '.'}  {' or '.join(types)}, {len(found)}x, {chars} chars"
-        f"{describe_names(list(fields)) if collection else ''}{describe_values(found)}"
-    )
-    # yq cannot take a key from a list, so a path into mixed values has to select
-    mixed = "object" in types and "list" in types
-    if items:
-        lists = f'{path or "."} | select(kind == "seq") | ' if mixed else path
-        yield from describe(each(lists), items)
-    objects = f'{path or "."} | select(kind == "map") | ' if mixed else path
-    if collection:
-        yield from describe(each(objects), [f for v in fields.values() for f in v])
-        return
-    for key, values in fields.items():
-        yield from describe(step(objects, key), values)
+    path: str
+    found: list[Found]
+    types: list[str] = field(init=False)
+    fields: dict[str, list[Found]] = field(init=False)
+    folded: bool = field(default=True, init=False)
+    below: list[Entry] = field(default_factory=list, init=False)
+    line_start: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Describe the values."""
+        self.types = list(dict.fromkeys(TYPE_NAMES[type(f.value)] for f in self.found))
+        fields: defaultdict[str, list[Found]] = defaultdict(list)
+        for f in self.found:
+            if isinstance(f.value, dict):
+                for key, value in f.value.items():
+                    secret = f.secret or SECRET.search(key) is not None
+                    fields[key].append(Found(value, secret))
+        self.fields = fields
+        chars = sum(len(dump_json(f.value)) for f in self.found)
+        self.line_start = (
+            f"{self.path or '.'}  {' or '.join(self.types)}, {len(self.found)}x, "
+            f"{chars} chars{describe_values(self.found)}"
+        )
+
+    @property
+    def line(self) -> str:
+        """The line that describes the values."""
+        names = describe_names(list(self.fields)) if self.folded else ""
+        return self.line_start + names
+
+    def items(self, *, folded: bool) -> list[Entry]:
+        """Get what is one level below this path."""
+        # yq cannot take a key from a list, so a path into mixed values has to select
+        mixed = "object" in self.types and "list" in self.types
+        objects = lists = self.path
+        if mixed:
+            objects = f'{self.path or "."} | select(kind == "map") | '
+            lists = f'{self.path or "."} | select(kind == "seq") | '
+        items = [
+            Found(item, f.secret)
+            for f in self.found
+            if isinstance(f.value, list)
+            for item in f.value
+        ]
+        below = [Entry(each(lists), items)] if items else []
+        if folded and self.fields:
+            entries = [f for found in self.fields.values() for f in found]
+            return [*below, Entry(each(objects), entries)]
+        return below + [Entry(step(objects, k), v) for k, v in self.fields.items()]
+
+    def lines(self) -> list[str]:
+        """Get the line of this path and of all paths below it."""
+        return [self.line, *(line for entry in self.below for line in entry.lines())]
 
 
-def outline(documents: list[Any], path: str = "") -> str:
+def outline(documents: list[Any], path: str = "") -> tuple[str, bool]:
     """Describe JSON data with one line for each path.
 
     A line has the path, its types, how often it occurs, its size as JSON, and its
     values if there are only a few. ``[]`` stands for all items of a list, and for all
     entries of an object whose entries are alike. The paths work in yq.
 
+    What is deeper is left out if the outline would get longer than a page.
+
     Args:
         documents: The data. A YAML file can have several documents.
         path: The yq path that leads to the data.
+
+    Returns:
+        The outline, and whether anything was left out.
     """
     secret = SECRET.search(path) is not None
-    return "\n".join(describe(path, [Found(d, secret) for d in documents]))
+    root = Entry(path, [Found(document, secret) for document in documents])
+    room = MAX_CHARS - len(root.line)
+    left_out = False
+    # Each level comes before the next, so that the outline is as wide as possible
+    waiting = deque([root])
+    while waiting:
+        entry = waiting.popleft()
+        folded = is_collection(entry.fields)
+        below = entry.items(folded=folded)
+        size = sum(len(item.line) + 1 for item in below)
+        if size > room and entry is root and not folded:
+            folded = True
+            below = entry.items(folded=True)
+            size = sum(len(item.line) + 1 for item in below)
+        if size > room:
+            left_out = True
+            continue
+        room -= size
+        entry.folded = folded
+        entry.below = below
+        waiting.extend(below)
+    return "\n".join(root.lines()), left_out
