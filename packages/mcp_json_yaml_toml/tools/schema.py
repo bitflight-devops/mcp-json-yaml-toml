@@ -18,8 +18,9 @@ from mcp_json_yaml_toml.formats.base import (
     resolve_file_path,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
-    unavailable_schema_message,
+    unchecked_schema_message,
     validate_against_schema_documents,
 )
 
@@ -67,20 +68,29 @@ def handle_schema_validate(
     parsed_data = parse_content_for_validation(
         file_path_obj.read_text(encoding="utf-8"), input_format
     )
-    schema_file, per_document_schema_files = resolve_schema_targets(
-        file_path_obj, schema_path, schema_paths, schema_manager
-    )
-    validation_results.update(
-        run_schema_validation(
-            parsed_data, schema_file, per_document_schema_files, document_index
+    schema_file = per_document_schema_files = None
+    try:
+        schema_file, per_document_schema_files = resolve_schema_targets(
+            file_path_obj, schema_path, schema_paths, schema_manager
         )
-    )
-    if schema_file is None and per_document_schema_files is None:
-        schema_info = schema_manager.get_schema_info_for_file(file_path_obj)
-        if schema_info is not None:
-            validation_results["schema_message"] = unavailable_schema_message(
-                schema_info
+        validation_results.update(
+            run_schema_validation(
+                parsed_data, schema_file, per_document_schema_files, document_index
             )
+        )
+    except UnusableSchemaError as e:
+        schema_info = (
+            None
+            if schema_path
+            else schema_manager.get_schema_info_for_file(file_path_obj)
+        )
+        validation_results["schema_message"] = (
+            unchecked_schema_message(schema_info, e) if schema_info else str(e)
+        )
+        if schema_file:
+            validation_results["schema_file"] = str(schema_file)
+        if e.document_results:
+            validation_results["document_results"] = e.document_results
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (
         validation_results["schema_validated"] or not schema_was_checked
@@ -137,9 +147,12 @@ def validate_with_schema_paths(
             })
             all_valid = False
             continue
-        is_valid, message, _ = validate_against_schema_documents(
-            parsed_data, per_document_schema_files[idx], idx
-        )
+        try:
+            is_valid, message, _ = validate_against_schema_documents(
+                parsed_data, per_document_schema_files[idx], idx
+            )
+        except UnusableSchemaError as e:
+            is_valid, message = False, str(e)
         all_valid = all_valid and is_valid
         document_results.append({
             "document_index": idx,

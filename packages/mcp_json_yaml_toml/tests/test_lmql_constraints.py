@@ -180,6 +180,7 @@ class TestKeyPathConstraint:
             "'my key'",
             'files["a*.txt"]."b\\u00e9\\"c"',
             'packages[""].version',
+            '"\\ud83d\\ude00"',
         ],
     )
     def test_key_path_when_valid_then_accepts(self, key_path: str) -> None:
@@ -220,6 +221,7 @@ class TestKeyPathConstraint:
             '"\\x"',
             '"a\nb"',
             "length(a)",
+            '"\\ud800"',
         ],
     )
     def test_key_path_when_invalid_then_refuses(self, key_path: str) -> None:
