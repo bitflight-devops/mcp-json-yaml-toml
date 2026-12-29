@@ -1173,6 +1173,55 @@ def test_edit_when_a_download_failed_just_now_then_does_not_wait_for_it_again(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("has_id", [False, True])
+def test_edit_when_a_local_file_has_the_linked_name_or_id_then_uses_the_download(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, has_id: bool
+) -> None:
+    url = "https://a.example/common.json"
+    folder = tmp_path / "other project"
+    folder.mkdir()
+    copy = {"type": "integer"} | ({"$id": url} if has_id else {})
+    (folder / "common.json").write_text(json.dumps(copy), "utf-8")
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"type": "string"}))
+    schema = tmp_path / "s.json"
+    schema.write_text(json.dumps({"properties": {"port": {"$ref": url}}}), "utf-8")
+    config = tmp_path / "app.json"
+    content = {"$schema": schema.as_uri(), "port": "x"}
+    config.write_text(json.dumps(content), "utf-8")
+
+    assert data(str(config), "set", key_path="port", value='"y"')["success"]
+    with pytest.raises(ToolError, match="is not of type 'string'"):
+        data(str(config), "set", key_path="port", value="5")
+
+
+@pytest.mark.integration
+def test_edit_when_an_old_linked_schema_cannot_be_refreshed_then_tries_only_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    schema = tmp_path / "s.json"
+    link = {"$ref": "https://a.example/port.json"}
+    schema.write_text(json.dumps({"properties": {"ports": {"items": link}}}), "utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(json.dumps({"$schema": schema.as_uri(), "ports": [1]}), "utf-8")
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"type": "integer"}))
+    data(str(config), "set", key_path="ports", value="[2]")
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.manager.is_cache_valid", return_value=False
+    )
+    request = mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ReadTimeout("")
+    )
+
+    for value in ("[1, 2, 3]", "[4, 5, 6]"):
+        assert data(str(config), "set", key_path="ports", value=value)["success"]
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="ports", value='["a"]')
+
+    assert request.call_count == 1
+
+
+@pytest.mark.integration
 def test_edit_when_the_schema_has_moved_then_its_new_address_is_used(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
