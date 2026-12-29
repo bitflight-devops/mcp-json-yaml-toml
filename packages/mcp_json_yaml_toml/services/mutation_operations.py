@@ -17,8 +17,13 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import (
+    AmbiguousSchemaError,
+    MismatchedSchemaError,
+    UnusableSchemaError,
+)
 from mcp_json_yaml_toml.services.schema_validation import (
+    guessed_schema_note,
     unchecked_schema_message,
     validate_against_schema_documents,
 )
@@ -54,23 +59,44 @@ def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
     ).stdout
 
 
+def fits_schema(
+    path: Path, schema_path: Path, input_format: FormatType, document_index: int | None
+) -> bool:
+    """Tell whether a file fits a schema now. True if the schema cannot tell."""
+    current = parse_content_for_validation(
+        path.read_text(encoding="utf-8"), input_format
+    )
+    if current is None:
+        return True
+    try:
+        is_valid, _, _ = validate_against_schema_documents(
+            current, schema_path, document_index
+        )
+    except UnusableSchemaError:
+        return True
+    return is_valid
+
+
 def check_against_schema(
     path: Path,
     content: str,
     input_format: FormatType,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None,
 ) -> UnusableSchemaError | None:
     """Check edited content against the file's schema, if it has one.
 
     Returns:
-        Why the schema could not check the content. None if it did, or if there is none.
+        Why the schema did not decide about the content. None if it did, or if there
+        is none.
 
     Raises:
-        ToolError: If the content breaks the schema.
+        ToolError: If the content breaks the schema. A guessed schema only counts if
+            the file fits it before the edit.
     """
     try:
-        schema_path = schema_manager.get_schema_path_for_file(path)
+        schema_path = schema_manager.get_schema_path_for_file(path, schema_url)
         if schema_path is None:
             return None
         validation_data = parse_content_for_validation(content, input_format)
@@ -82,7 +108,14 @@ def check_against_schema(
     except UnusableSchemaError as e:
         return e
     if not is_valid:
-        raise ToolError(f"Schema validation failed: {msg}")
+        schema = schema_manager.get_schema_info_for_file(path, schema_url)
+        if (
+            schema
+            and schema.is_guess()
+            and not fits_schema(path, schema_path, input_format, document_index)
+        ):
+            return MismatchedSchemaError(msg)
+        raise ToolError(f"{msg}{guessed_schema_note(schema)}")
     return None
 
 
@@ -102,6 +135,7 @@ def save_edit(
     input_format: FormatType,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None = None,
 ) -> MutationResponse:
     """Write the edited content of a file, unless it breaks the file's schema.
 
@@ -116,19 +150,25 @@ def save_edit(
         input_format: Format of the file.
         document_index: YAML document to validate. All are validated without it.
         schema_manager: Finds the schema of the file.
+        schema_url: Schema to use in place of the one that is found.
 
     Raises:
         ToolError: If the edit, its validation, or the write fails. The file is then
             unchanged, unless the write itself failed.
     """
-    schema_info = schema_manager.get_schema_info_for_file(path)
+    schema_info = schema_manager.get_schema_info_for_file(path, schema_url)
     optimized = None
     try:
         content = edit()
         if operation == "set" and input_format == FormatType.YAML:
             optimized = optimize_yaml_file(content)
         problem = check_against_schema(
-            path, optimized or content, input_format, document_index, schema_manager
+            path,
+            optimized or content,
+            input_format,
+            document_index,
+            schema_manager,
+            schema_url,
         )
         write_content(path, optimized or content)
     except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
@@ -142,8 +182,12 @@ def save_edit(
     notes = []
     if optimized is not None:
         notes.append("File modified and optimized with YAML anchors")
-    if schema_info and problem:
+    if problem:
         notes.append(f"Not validated: {unchecked_schema_message(schema_info, problem)}")
+    elif schema_info and schema_info.is_guess():
+        notes.append(
+            f'Validated with the schema "{schema_info.name}", found by the file name'
+        )
     return MutationResponse(
         success=True,
         result="File modified successfully",
@@ -151,6 +195,9 @@ def save_edit(
         optimized=optimized is not None,
         message=". ".join(notes) or None,
         schema_info=schema_info,
+        schema_candidates=problem.candidates
+        if isinstance(problem, AmbiguousSchemaError)
+        else None,
     )
 
 
@@ -162,6 +209,7 @@ def set_value(
     *,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None = None,
 ) -> MutationResponse:
     """Set the value at a key path, creating missing parents.
 
@@ -195,6 +243,7 @@ def set_value(
         input_format=input_format,
         document_index=document_index,
         schema_manager=schema_manager,
+        schema_url=schema_url,
     )
 
 
@@ -204,6 +253,7 @@ def delete_value(
     *,
     document_index: int | None,
     schema_manager: SchemaManager,
+    schema_url: str | None = None,
 ) -> MutationResponse:
     """Delete the key or the array element at a key path.
 
@@ -232,4 +282,5 @@ def delete_value(
         input_format=input_format,
         document_index=document_index,
         schema_manager=schema_manager,
+        schema_url=schema_url,
     )

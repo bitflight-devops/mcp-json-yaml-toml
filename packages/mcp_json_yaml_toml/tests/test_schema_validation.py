@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
@@ -15,11 +16,12 @@ from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.loading import narrowest_matches
+from mcp_json_yaml_toml.schemas.models import SchemaInfo
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -201,7 +203,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
-    assert before.lookup_schema(config.name, config) is None
+    assert before.lookup_schemas(config) == []
 
     extension = extensions / "acme.tool-1.0.0"
     extension.mkdir()
@@ -220,9 +222,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     )
     after = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
 
-    found = after.lookup_schema(config.name, config)
-    assert found is not None
-    assert found.name == "acme.tool"
+    assert [s.name for s in after.lookup_schemas(config)] == ["acme.tool"]
 
 
 @pytest.fixture
@@ -1116,3 +1116,192 @@ def test_validate_when_named_schema_is_unusable_then_reports_that_schema_only(
     assert "associate" not in result["schema_message"]
     assert each["overall_valid"] is False
     assert all("missing.json" in d["message"] for d in each["document_results"])
+
+
+@pytest.fixture
+def shared_name(tmp_path: Path, mocker: MockerFixture) -> tuple[Path, dict[str, str]]:
+    """Make a manifest.json that two schemas claim, and a third by its folder."""
+    schemas = {
+        "browser": ("manifest.json", '{"properties": {"v": {"type": "integer"}}}'),
+        "server": ("manifest.json", '{"properties": {"v": {"type": "string"}}}'),
+        "home": ("**/parts/*/manifest.json", '{"required": ["domain"]}'),
+    }
+    entries = []
+    urls = {}
+    for name, (pattern, schema) in schemas.items():
+        path = tmp_path / f"{name}.schema.json"
+        path.write_text(schema, encoding="utf-8")
+        urls[name] = path.as_uri()
+        entries.append({
+            "name": name,
+            "description": f"A {name} manifest",
+            "url": urls[name],
+            "fileMatch": [pattern],
+        })
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"schemas": entries}), encoding="utf-8")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("mine", catalog.as_uri())
+    for tool in ("data", "schema"):
+        mocker.patch(f"mcp_json_yaml_toml.tools.{tool}.schema_manager", manager)
+    config = tmp_path / "manifest.json"
+    config.write_text('{"v": 1}', encoding="utf-8")
+    return config, urls
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_edit_when_schemas_share_a_file_name_then_lists_them_without_a_check(
+    shared_name: tuple[Path, dict[str, str]],
+) -> None:
+    config, urls = shared_name
+
+    edited = data(str(config), "set", key_path="v", value="[]")
+    read = data(str(config), "get", key_path="v")
+    validated = data_schema("validate", file_path=str(config))
+    schema = data(str(config), "get", data_type="schema")
+
+    assert json.loads(config.read_text()) == {"v": []}
+    assert "Not validated: 2 schemas" in edited["message"]
+    assert edited["schema_info"] is None
+    assert not validated["schema_validated"]
+    assert not schema["success"]
+    for response in (edited, read, validated, schema):
+        assert [
+            (candidate.name, candidate.url, candidate.description)
+            for candidate in response["schema_candidates"]
+        ] == [
+            ("browser", urls["browser"], "A browser manifest"),
+            ("server", urls["server"], "A server manifest"),
+        ]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_schema_url_when_given_in_a_call_then_only_that_call_uses_it(
+    shared_name: tuple[Path, dict[str, str]],
+) -> None:
+    config, urls = shared_name
+
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="v", value='"a"', schema_url=urls["browser"])
+    validated = data_schema(
+        "validate", file_path=str(config), schema_url=urls["server"]
+    )
+    skipped = data(str(config), "set", key_path="v", value='"b"', schema_url="none")
+
+    assert "is not of type 'string'" in validated["schema_message"]
+    assert skipped["message"] is None
+    assert data(str(config), "get", key_path="v")["schema_candidates"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_associate_when_schemas_share_a_file_name_then_the_choice_is_kept(
+    shared_name: tuple[Path, dict[str, str]],
+) -> None:
+    config, urls = shared_name
+
+    data_schema("associate", file_path=str(config), schema_url=urls["browser"])
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="v", value='"a"')
+    data_schema("associate", file_path=str(config), schema_url="none")
+    edited = data(str(config), "set", key_path="v", value='"a"')
+
+    assert edited["message"] is None
+    assert edited["schema_candidates"] is None
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_schema_when_a_pattern_names_the_folder_too_then_it_wins(
+    shared_name: tuple[Path, dict[str, str]],
+) -> None:
+    config, _ = shared_name
+    part = config.parent / "parts" / "lamp" / "manifest.json"
+    part.parent.mkdir(parents=True)
+    part.write_text('{"domain": "lamp"}', encoding="utf-8")
+
+    with pytest.raises(ToolError, match="'domain' is a required property"):
+        data(str(part), "delete", key_path="domain")
+
+
+@pytest.fixture
+def claimed_name(
+    tmp_path: Path, mocker: MockerFixture, schemas_unavailable: None
+) -> Path:
+    """Name a project.json, a file name that one schema of Schema Store claims."""
+    catalog = write_catalog(tmp_path, name="acme", file_match="project.json")
+    answer_http(mocker, lambda _url: httpx.Response(200, content=catalog.read_bytes()))
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    for tool in ("data", "schema"):
+        mocker.patch(f"mcp_json_yaml_toml.tools.{tool}.schema_manager", manager)
+    return tmp_path / "project.json"
+
+
+@pytest.mark.integration
+def test_edit_when_the_file_never_fit_a_guessed_schema_then_it_is_not_blocked(
+    claimed_name: Path,
+) -> None:
+    claimed_name.write_text('{"host": "a"}', encoding="utf-8")
+
+    edited = data(str(claimed_name), "set", key_path="host", value='"b"')
+
+    assert json.loads(claimed_name.read_text(encoding="utf-8")) == {"host": "b"}
+    assert "Not validated: the file did not fit its schema" in edited["message"]
+    assert "'port' is a required property" in edited["message"]
+    assert 'The schema is "acme"' in edited["message"]
+
+
+@pytest.mark.integration
+def test_edit_when_it_breaks_a_guessed_schema_then_the_error_says_how_to_go_on(
+    claimed_name: Path,
+) -> None:
+    claimed_name.write_text('{"port": 1, "host": "a"}', encoding="utf-8")
+
+    edited = data(str(claimed_name), "set", key_path="host", value='"b"')
+    with pytest.raises(ToolError) as refused:
+        data(str(claimed_name), "delete", key_path="port")
+    data(str(claimed_name), "delete", key_path="port", schema_url="none")
+    validated = data_schema("validate", file_path=str(claimed_name))
+
+    assert 'the schema "acme", found by the file name' in edited["message"]
+    for text in (str(refused.value), validated["schema_message"]):
+        assert "'port' is a required property" in text
+        assert 'The schema is "acme"' in text
+        assert '"none" if it has no schema' in text
+
+
+@pytest.mark.integration
+def test_edit_when_the_file_never_fit_a_chosen_schema_then_it_is_refused(
+    claimed_name: Path,
+) -> None:
+    claimed_name.write_text('{"host": "a"}', encoding="utf-8")
+    schema = (claimed_name.parent / "acme.schema.json").as_uri()
+
+    data_schema("associate", file_path=str(claimed_name), schema_url=schema)
+
+    with pytest.raises(ToolError, match="'port' is a required property"):
+        data(str(claimed_name), "set", key_path="host", value='"b"')
+
+
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    [
+        (["*.json", "app.json"], ["app.json"]),
+        (["*.yaml", "*.flow.json", "*.json"], ["*.flow.json"]),
+        (["**/bin/**.json", "app.json"], ["**/bin/**.json", "app.json"]),
+        (["app.json", "**/app.json"], ["app.json", "**/app.json"]),
+    ],
+)
+def test_narrowest_matches_when_patterns_overlap_then_drops_only_looser_ones(
+    patterns: list[str], expected: list[str]
+) -> None:
+    name = "a.flow.json" if "*.flow.json" in patterns else "app.json"
+
+    found = narrowest_matches(
+        Path("/r/bin") / name,
+        [(SchemaInfo(name=p, url=p, source="catalog"), [p]) for p in patterns],
+    )
+
+    assert [schema.name for schema in found] == expected

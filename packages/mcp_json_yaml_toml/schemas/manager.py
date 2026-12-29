@@ -25,9 +25,11 @@ from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
-    match_glob_pattern,
+    narrowest_matches,
 )
 from mcp_json_yaml_toml.schemas.models import (
+    NO_SCHEMA,
+    AmbiguousSchemaError,
     FileAssociation,
     SchemaCatalog,
     SchemaConfig,
@@ -44,7 +46,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from strong_typing.core import Schema
 
@@ -280,6 +282,29 @@ def is_cache_valid(path: Path) -> bool:
     return age < CACHE_EXPIRY_SECONDS
 
 
+def catalog_matches(
+    file_path: Path, catalogs: Iterable[SchemaCatalog | None], source: str
+) -> list[SchemaInfo]:
+    """Find the schemas that catalogs give a file, and mark them with their source."""
+    return narrowest_matches(
+        file_path,
+        (
+            (
+                SchemaInfo(
+                    name=entry.name,
+                    url=entry.url,
+                    source=source,
+                    description=entry.description,
+                ),
+                entry.fileMatch,
+            )
+            for catalog in catalogs
+            if catalog
+            for entry in catalog.schemas
+        ),
+    )
+
+
 class SchemaManager:
     """Manages JSON schemas with local caching and Schema Store integration."""
 
@@ -337,7 +362,9 @@ class SchemaManager:
         if schema_store:
             yield from schema_store.schemas
 
-    def get_schema_path_for_file(self, file_path: Path) -> Path | None:
+    def get_schema_path_for_file(
+        self, file_path: Path, schema_url: str | None = None
+    ) -> Path | None:
         """Find and return the cached schema file path for a given file.
 
         This fetches and caches the schema if needed, then returns the path
@@ -345,23 +372,28 @@ class SchemaManager:
 
         Args:
             file_path: Path to the file to find a schema for.
+            schema_url: Schema chosen for this call. NO_SCHEMA if there is none.
 
         Returns:
             Path to the schema file. None if no schema is found. A missing file that
             the user named is returned.
 
         Raises:
+            AmbiguousSchemaError: If several schemas fit the file.
             UnusableSchemaError: If the schema cannot be downloaded, or a catalog names
                 a file that is missing.
         """
-        info = self.get_schema_info_for_file(file_path)
-        if not info:
+        found = self.find_schemas(file_path, schema_url)
+        if not found:
             return None
+        if len(found) > 1:
+            raise AmbiguousSchemaError(found)
 
+        info = found[0]
         url = info.url
         if url.startswith("file://"):
             path = local_path(url)
-            if info.source == "catalog" and not path_exists(path):
+            if info.source in {"catalog", "custom_catalog"} and not path_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
@@ -392,46 +424,51 @@ class SchemaManager:
         except UnusableSchemaError:
             return None
 
-    def lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
-        """Look up a file's schema in the catalogs."""
-        for schema_entry in self.catalog_entries():
-            for pattern in schema_entry.fileMatch:
-                if file_path.name == pattern or match_glob_pattern(file_path, pattern):
-                    return SchemaInfo(
-                        name=schema_entry.name, url=schema_entry.url, source="catalog"
-                    )
-        return None
+    def find_schemas(
+        self, file_path: Path, schema_url: str | None = None
+    ) -> list[SchemaInfo]:
+        """Find the schemas that a file could have.
 
-    def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
-        """Find and return schema information for a given file.
+        A schema that somebody chose comes first: in this call, in an association, or
+        in the file. Otherwise the file name decides, first in the IDE extensions, then
+        in the custom catalogs, then in Schema Store.
 
         Args:
-            file_path: Path to the file to find a schema for.
+            file_path: File to find schemas for.
+            schema_url: Schema chosen for this call. NO_SCHEMA if there is none.
 
         Returns:
-            Dict with schema name, url, and source if found, None otherwise.
+            One schema if it is clear which one the file has, several if it is not.
         """
-        file_str = str(file_path.resolve())
-        if file_str in self.config.file_associations:
-            assoc = self.config.file_associations[file_str]
-            return SchemaInfo(
-                name="User Association", url=assoc.schema_url, source="user"
+        association = self.config.file_associations.get(str(file_path.resolve()))
+        if schema_url:
+            chosen = SchemaInfo(name="Chosen schema", url=schema_url, source="call")
+        elif association:
+            chosen = SchemaInfo(
+                name="User Association", url=association.schema_url, source="user"
             )
-
-        content_schema_url = extract_schema_url_from_content(file_path)
-        if content_schema_url:
-            return SchemaInfo(
-                name="In-file $schema", url=content_schema_url, source="content"
+        elif content_url := extract_schema_url_from_content(file_path):
+            chosen = SchemaInfo(
+                name="In-file $schema", url=content_url, source="content"
             )
-
-        filename = file_path.name
-        ide_result = self.ide_provider.lookup_schema(filename, file_path)
-        if ide_result:
-            return SchemaInfo(
-                name=ide_result.name, url=ide_result.url, source=ide_result.source
+        else:
+            return (
+                self.ide_provider.lookup_schemas(file_path)
+                or catalog_matches(
+                    file_path, self.load_custom_catalogs(), "custom_catalog"
+                )
+                or catalog_matches(
+                    file_path, [self.load_catalog(SCHEMA_STORE_CATALOG_URL)], "catalog"
+                )
             )
+        return [] if chosen.url == NO_SCHEMA else [chosen]
 
-        return self.lookup_catalog_schema(file_path)
+    def get_schema_info_for_file(
+        self, file_path: Path, schema_url: str | None = None
+    ) -> SchemaInfo | None:
+        """Get the schema of a file. None if it has none, or if it is not clear."""
+        found = self.find_schemas(file_path, schema_url)
+        return found[0] if len(found) == 1 else None
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None

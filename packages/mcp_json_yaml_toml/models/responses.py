@@ -81,6 +81,7 @@ class DataResponse(ToolResponse):
     nextCursor: str | None = None
     advisory: str | None = None
     schema_info: SchemaInfo | None = None
+    schema_candidates: list[SchemaInfo] | None = None
     structure_summary: str | None = None
 
 
@@ -91,6 +92,7 @@ class MutationResponse(ToolResponse):
     optimized: bool = False
     message: str | None = None
     schema_info: SchemaInfo | None = None
+    schema_candidates: list[SchemaInfo] | None = None
 
 
 class ServerInfoResponse(ToolResponse):
@@ -173,6 +175,7 @@ class SchemaResponse(DictAccessMixin, BaseModel):
     message: str
     schema_: dict[str, Any] | None = Field(default=None, alias="schema")
     schema_info: SchemaInfo | None = None
+    schema_candidates: list[SchemaInfo] | None = None
     schema_file: str | None = None
 
     model_config = {"populate_by_name": True, "serialize_by_alias": True}

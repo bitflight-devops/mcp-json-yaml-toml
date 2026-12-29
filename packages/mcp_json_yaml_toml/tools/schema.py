@@ -18,8 +18,13 @@ from mcp_json_yaml_toml.formats.base import (
     resolve_file_path,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import (
+    NO_SCHEMA,
+    AmbiguousSchemaError,
+    UnusableSchemaError,
+)
 from mcp_json_yaml_toml.services.schema_validation import (
+    guessed_schema_note,
     unchecked_schema_message,
     validate_against_schema_documents,
 )
@@ -34,6 +39,7 @@ def handle_schema_validate(
     file_path: str | None,
     schema_path: str | None,
     schema_paths: list[str] | None,
+    schema_url: str | None,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
@@ -71,22 +77,30 @@ def handle_schema_validate(
     schema_file = per_document_schema_files = None
     try:
         schema_file, per_document_schema_files = resolve_schema_targets(
-            file_path_obj, schema_path, schema_paths, schema_manager
+            file_path_obj, schema_path, schema_paths, schema_url, schema_manager
         )
         validation_results.update(
             run_schema_validation(
                 parsed_data, schema_file, per_document_schema_files, document_index
             )
         )
+        if (
+            schema_file
+            and not schema_path
+            and not validation_results["schema_validated"]
+        ):
+            validation_results["schema_message"] += guessed_schema_note(
+                schema_manager.get_schema_info_for_file(file_path_obj, schema_url)
+            )
     except UnusableSchemaError as e:
         schema_info = (
             None
             if schema_path
-            else schema_manager.get_schema_info_for_file(file_path_obj)
+            else schema_manager.get_schema_info_for_file(file_path_obj, schema_url)
         )
-        validation_results["schema_message"] = (
-            unchecked_schema_message(schema_info, e) if schema_info else str(e)
-        )
+        validation_results["schema_message"] = unchecked_schema_message(schema_info, e)
+        if isinstance(e, AmbiguousSchemaError):
+            validation_results["schema_candidates"] = e.candidates
         if schema_file:
             validation_results["schema_file"] = str(schema_file)
         if e.document_results:
@@ -103,6 +117,7 @@ def resolve_schema_targets(
     file_path_obj: Path,
     schema_path: str | None,
     schema_paths: list[str] | None,
+    schema_url: str | None,
     schema_manager: SchemaManager,
 ) -> tuple[Path | None, list[Path] | None]:
     """Resolve schema target(s) for validation."""
@@ -110,7 +125,7 @@ def resolve_schema_targets(
         return None, [resolve_file_path(path) for path in schema_paths]
     if schema_path:
         return resolve_file_path(schema_path), None
-    return schema_manager.get_schema_path_for_file(file_path_obj), None
+    return schema_manager.get_schema_path_for_file(file_path_obj, schema_url), None
 
 
 def validate_with_schema_paths(
@@ -302,7 +317,9 @@ def handle_schema_associate(
         "file": str(file_path_obj),
         "schema_name": name or "unknown",
         "schema_url": url,
-        "message": "File associated with schema",
+        "message": "The file will not be checked against a schema"
+        if url == NO_SCHEMA
+        else "File associated with schema",
     }
 
 
@@ -373,7 +390,11 @@ def data_schema(
         ),
     ] = None,
     schema_url: Annotated[
-        str | None, Field(description="Schema URL (for associate action)")
+        str | None,
+        Field(
+            description="Schema URL (for validate and associate actions). 'none' for a "
+            "file that has no schema"
+        ),
     ] = None,
     schema_name: Annotated[
         str | None, Field(description="Schema name from catalog (for associate action)")
@@ -413,7 +434,12 @@ def data_schema(
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
         "validate": lambda: handle_schema_validate(
-            file_path, schema_path, schema_paths, document_index, schema_manager
+            file_path,
+            schema_path,
+            schema_paths,
+            schema_url,
+            document_index,
+            schema_manager,
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),

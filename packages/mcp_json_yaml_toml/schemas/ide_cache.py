@@ -12,7 +12,7 @@ from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
-from mcp_json_yaml_toml.schemas.loading import match_glob_pattern
+from mcp_json_yaml_toml.schemas.loading import narrowest_matches
 from mcp_json_yaml_toml.schemas.models import (
     ExtensionSchemaMapping,
     IDESchemaIndex,
@@ -188,34 +188,31 @@ class IDESchemaProvider:
 
         return index
 
-    def lookup_schema(self, filename: str, file_path: Path) -> SchemaInfo | None:
-        """Look up schema info from IDE extension index.
-
-        Args:
-            filename: Base filename to match against patterns.
-            file_path: Full path for glob pattern matching.
+    def lookup_schemas(self, file_path: Path) -> list[SchemaInfo]:
+        """Find the schemas that IDE extensions give a file.
 
         Returns:
-            SchemaInfo with name, url (file://), and source if found.
+            The schemas that fit the file best. A schema that is in two installed
+            versions of an extension is listed once.
         """
-        index = self.get_index()
-
-        for mapping in index.mappings:
-            for pattern in mapping.file_match:
-                if filename == pattern:
-                    return SchemaInfo(
+        found = narrowest_matches(
+            file_path,
+            (
+                (
+                    SchemaInfo(
                         name=mapping.extension_id,
                         url=f"file://{mapping.schema_path}",
                         source="ide",
-                    )
-                if match_glob_pattern(file_path, pattern):
-                    return SchemaInfo(
-                        name=mapping.extension_id,
-                        url=f"file://{mapping.schema_path}",
-                        source="ide",
-                    )
-
-        return None
+                    ),
+                    mapping.file_match,
+                )
+                for mapping in self.get_index().mappings
+            ),
+        )
+        by_extension: dict[tuple[str, str], SchemaInfo] = {}
+        for schema in found:
+            by_extension.setdefault((schema.name, Path(schema.url).name), schema)
+        return list(by_extension.values())
 
     def load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""

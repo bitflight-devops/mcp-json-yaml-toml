@@ -37,8 +37,20 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `data_type`     | enum   | No       | For `get`: `data` or `schema` (default: `data`)                                                                   |
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
+| `schema_url`    | string | No       | For `set` and `delete`: schema to check against, or `none` to skip the check                                      |
 
 > **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
+
+#### When several schemas fit a file
+
+Different products use the same file names. SchemaStore.org has three schemas for `manifest.json`, for example. A pattern that also names the folder wins over one that names only the file. If several schemas still fit, the server does not choose one. The change is made without validation, and `schema_candidates` lists the name, URL, and description of each schema. `get` with `data_type="data"` lists them too. To have the file checked, do one of these:
+
+- Pass the right `url` as `schema_url` in the next `set`, `delete`, or `validate` call.
+- Save the choice for the file with the `associate` action of `data_schema`.
+
+Use `"none"` as `schema_url` if the file has none of these schemas. A schema that the file names itself, for example with `$schema`, is always used without this choice.
+
+If exactly one schema of SchemaStore.org or of an IDE extension fits the file name, the server uses it, but the file can still belong to another product. `message` then names the schema and says that it was found by the file name. If the file did not fit that schema before the change either, the schema may be the wrong one, so the change is made and `message` lists the errors. If the file did fit it, a change that breaks it is refused. Both messages say how to use another schema or none. A schema that the file names, that you chose, or that comes from a catalog you added always refuses a change that breaks it. To give all files in a folder such as `.my-tool/` a schema, add a catalog with a pattern like `**/.my-tool/plugin.json` (see `add_catalog`).
 
 \*Required for certain operations
 
@@ -206,7 +218,7 @@ Manage and validate against JSON schemas.
 | `action`       | enum    | Yes      | Action to perform (see below)                      |
 | `file_path`    | string  | No\*     | Path to file (for validate/associate/disassociate) |
 | `schema_path`  | string  | No       | Path to schema file                                |
-| `schema_url`   | string  | No       | Schema URL                                         |
+| `schema_url`   | string  | No       | Schema URL (for validate/associate), or `none`     |
 | `schema_name`  | string  | No       | Schema name from catalog                           |
 | `path`         | string  | No       | Directory path (for add_dir)                       |
 | `name`         | string  | No       | Catalog name (for add_catalog)                     |

@@ -287,7 +287,7 @@ class TestParseExtensionSchemas:
 
 
 class TestLookupIdeSchema:
-    """Tests for IDESchemaProvider.lookup_schema method."""
+    """Tests for IDESchemaProvider.lookup_schemas method."""
 
     def test_lookup_schema_when_exact_filename_then_returns_match(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -311,17 +311,16 @@ class TestLookupIdeSchema:
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
 
         provider = IDESchemaProvider()
-        result = provider.lookup_schema(".myconfig.json", tmp_path / ".myconfig.json")
+        [result] = provider.lookup_schemas(tmp_path / ".myconfig.json")
 
-        assert result is not None
         assert result.name == "test.extension"
         assert result.url == "file:///path/to/schema.json"
         assert result.source == "ide"
 
-    def test_lookup_schema_when_no_match_then_returns_none(
+    def test_lookup_schema_when_no_match_then_returns_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Verify None is returned when no patterns match."""
+        """Verify nothing is returned when no patterns match."""
         from mcp_json_yaml_toml.schemas import (
             ExtensionSchemaMapping,
             IDESchemaIndex,
@@ -337,9 +336,30 @@ class TestLookupIdeSchema:
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
 
         provider = IDESchemaProvider()
-        result = provider.lookup_schema("unknown.json", tmp_path / "unknown.json")
+        assert provider.lookup_schemas(tmp_path / "unknown.json") == []
 
-        assert result is None
+    def test_lookup_schemas_when_two_versions_are_installed_then_lists_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mcp_json_yaml_toml.schemas import (
+            ExtensionSchemaMapping,
+            IDESchemaIndex,
+            IDESchemaProvider,
+        )
+
+        index = IDESchemaIndex(
+            mappings=[
+                ExtensionSchemaMapping(
+                    file_match=["tool.json"],
+                    schema_path=f"/ext/acme.tool-{version}/tool.schema.json",
+                    extension_id="acme.tool",
+                )
+                for version in ("1.0.0", "1.1.0")
+            ]
+        )
+        monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: index)
+
+        assert len(IDESchemaProvider().lookup_schemas(tmp_path / "tool.json")) == 1
 
     @pytest.mark.parametrize(
         ("folder", "extension_id"),
@@ -373,9 +393,8 @@ class TestLookupIdeSchema:
             })
         )
 
-        found = IDESchemaProvider().lookup_schema("tool.json", tmp_path / "tool.json")
+        [found] = IDESchemaProvider().lookup_schemas(tmp_path / "tool.json")
 
-        assert found is not None
         assert found.name == extension_id
 
 

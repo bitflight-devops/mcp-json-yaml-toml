@@ -7,6 +7,9 @@ from typing import Annotated, Any
 
 from strong_typing.auxiliary import Alias
 
+# Given in place of a schema URL, for a file that has no schema
+NO_SCHEMA = "none"
+
 
 class UnusableSchemaError(Exception):
     """A schema that cannot be fetched or cannot check data. The text says why.
@@ -25,6 +28,24 @@ class SchemaInfo:
     name: str
     url: str
     source: str
+    description: str = ""
+
+    def is_guess(self) -> bool:
+        """Tell whether only a public list of file names links the schema to the file."""
+        return self.source in {"catalog", "ide"}
+
+
+class AmbiguousSchemaError(UnusableSchemaError):
+    """Several schemas fit a file, and nothing says which one is right."""
+
+    def __init__(self, candidates: list[SchemaInfo]) -> None:
+        """Keep the candidates, to show them to the caller."""
+        super().__init__(f"{len(candidates)} schemas match the name of this file")
+        self.candidates = candidates
+
+
+class MismatchedSchemaError(UnusableSchemaError):
+    """A guessed schema that the file did not fit before it was edited either."""
 
 
 @dataclass

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
@@ -12,6 +13,13 @@ from tomlkit.exceptions import ParseError, TOMLKitError
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+
+WILDCARDS = re.compile(r"\[[^\]]*\]|[*?]")
 
 # Matches strings as well as comments, so that "https://..." is not a comment.
 # An unterminated string is matched to the end, so that it is scanned only once.
@@ -138,3 +146,53 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
 
     suffix = pattern.split("**/", 1)[-1].removeprefix("/")
     return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
+
+
+def pattern_detail(pattern: str) -> tuple[int, int]:
+    """Measure how much of a file name, and of its folders, a pattern spells out.
+
+    Returns:
+        The count of fixed characters in the file name, with one more if it has no
+        wildcard, and the count of fixed characters in the folders.
+    """
+    *folders, name = pattern.replace("\\", "/").split("/")
+    fixed_name = WILDCARDS.sub("", name)
+    fixed_folders = WILDCARDS.sub("", "".join(folders))
+    return len(fixed_name) + (fixed_name == name), len(fixed_folders)
+
+
+def narrowest_matches(
+    file_path: Path, schemas: Iterable[tuple[SchemaInfo, list[str]]]
+) -> list[SchemaInfo]:
+    """Find the schemas whose patterns fit a file, without those that fit it loosely.
+
+    A schema is left out if another one spells out as much of both the file name and
+    the folders, and more of one of them.
+
+    Args:
+        file_path: File to find schemas for.
+        schemas: Each schema with its file patterns.
+
+    Returns:
+        The schemas in the order given, each URL once.
+    """
+    matches = [
+        (schema, pattern_detail(pattern))
+        for schema, patterns in schemas
+        for pattern in patterns
+        if file_path.name == pattern or match_glob_pattern(file_path, pattern)
+    ]
+    details = {detail for _, detail in matches}
+    narrowest = {
+        (name, folders)
+        for name, folders in details
+        if not any(
+            other != (name, folders) and other[0] >= name and other[1] >= folders
+            for other in details
+        )
+    }
+    found: dict[str, SchemaInfo] = {}
+    for schema, detail in matches:
+        if detail in narrowest:
+            found.setdefault(schema.url, schema)
+    return list(found.values())

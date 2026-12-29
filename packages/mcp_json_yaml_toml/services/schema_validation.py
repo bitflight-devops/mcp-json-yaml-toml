@@ -26,7 +26,12 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import (
+    NO_SCHEMA,
+    AmbiguousSchemaError,
+    MismatchedSchemaError,
+    UnusableSchemaError,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,8 +61,24 @@ SCHEMA_ERRORS = (
 )
 
 
-def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -> str:
-    """Say why a file's schema was not used, and how to give the file another one."""
+def unchecked_schema_message(
+    schema: SchemaInfo | None, problem: UnusableSchemaError
+) -> str:
+    """Say why a file was not checked, and how to give it a schema that works."""
+    if isinstance(problem, AmbiguousSchemaError):
+        return (
+            f"{problem}. Find the right one in schema_candidates. Pass its url as "
+            "schema_url in the next call, or save the choice for this file: call "
+            'data_schema with action="associate", this file_path, and the url as '
+            f'schema_url. If none is right, use "{NO_SCHEMA}" as schema_url'
+        )
+    if schema is None:
+        return str(problem)
+    if isinstance(problem, MismatchedSchemaError):
+        return (
+            "the file did not fit its schema before this change either, so the schema "
+            f"may be the wrong one. {problem}{guessed_schema_note(schema)}"
+        )
     return (
         f"The schema for this file could not be used ({schema.url}): "
         f"{str(problem).rstrip('.')}. "
@@ -65,6 +86,23 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
         "folder that several projects share. Then call data_schema with "
         'action="associate", this file_path, and the file:// URL of the schema as '
         "schema_url"
+    )
+
+
+def guessed_schema_note(schema: SchemaInfo | None) -> str:
+    """Say how to replace a schema that was found by the file name alone.
+
+    Returns:
+        A sentence to put after a failed validation. Empty if the file, or somebody,
+        named the schema.
+    """
+    if schema is None or not schema.is_guess():
+        return ""
+    return (
+        f'. The schema is "{schema.name}" ({schema.url}), found by the file name. If '
+        "this file belongs to another product, pass the URL of its schema as "
+        f'schema_url, or "{NO_SCHEMA}" if it has no schema. To save that choice for '
+        'this file, call data_schema with action="associate" and the same schema_url'
     )
 
 

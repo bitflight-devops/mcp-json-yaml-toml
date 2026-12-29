@@ -24,8 +24,10 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
+from mcp_json_yaml_toml.schemas.models import AmbiguousSchemaError
 from mcp_json_yaml_toml.services.pagination import summarize_structure
 from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
+from mcp_json_yaml_toml.services.schema_validation import unchecked_schema_message
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
@@ -67,6 +69,14 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
             schema_info=schema_manager.get_schema_info_for_file(path),
         )
 
+    candidates = schema_manager.find_schemas(path)
+    if len(candidates) > 1:
+        return SchemaResponse(
+            success=False,
+            file=str(path),
+            message=unchecked_schema_message(None, AmbiguousSchemaError(candidates)),
+            schema_candidates=candidates,
+        )
     return SchemaResponse(
         success=False, file=str(path), message=f"No schema found for file: {path.name}"
     )
@@ -138,5 +148,9 @@ def get_data(
             document_index=document_index,
         )
     if not response.paginated:
-        response.schema_info = schema_manager.get_schema_info_for_file(path)
+        found = schema_manager.find_schemas(path)
+        if len(found) == 1:
+            response.schema_info = found[0]
+        elif found:
+            response.schema_candidates = found
     return response
