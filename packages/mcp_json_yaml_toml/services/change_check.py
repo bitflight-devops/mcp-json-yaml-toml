@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 __all__ = ["changed_files", "schema_errors", "start_time"]
 
 QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
+PATCHED = re.compile(
+    r"^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )(.+)$", re.MULTILINE
+)
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
 CONFIG_PATH = re.compile(r".+\.(?:json|ya?ml|toml)\b")
 LIST_INDEX = re.compile(r"\[\d+\]")
@@ -50,8 +53,12 @@ GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def config_paths(command: str) -> list[str]:
-    """Find the names of config files in a shell command."""
-    names = [quoted for _, quoted in QUOTED.findall(command)] + WORD.findall(command)
+    """Find the names of config files in a shell command or a patch."""
+    names = [
+        *(quoted for _, quoted in QUOTED.findall(command)),
+        *PATCHED.findall(command),
+        *WORD.findall(command),
+    ]
     found = [match[0] for name in names if (match := CONFIG_PATH.match(name))]
     return list(dict.fromkeys(found))
 
@@ -77,7 +84,7 @@ def changed_files(
     Args:
         cwd: Folder that the tool ran in.
         file_path: File that an edit tool changed, or empty.
-        command: Shell command, or empty.
+        command: Shell command or patch, or empty.
         started: When the tool began.
     """
     if file_path:

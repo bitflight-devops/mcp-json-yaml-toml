@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -14,10 +15,10 @@ import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import SchemaEntry
-from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
+from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
-HOOKS = Path(__file__).parents[3] / "plugins/json-yaml-toml/hooks/hooks.json"
+PLUGIN = Path(__file__).parents[3] / "plugins/json-yaml-toml"
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -312,15 +313,34 @@ def test_check_when_a_repository_hides_another_with_a_program_then_does_not_run_
     assert not ran.exists()
 
 
-@pytest.mark.e2e
-@pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure"])
-def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
-    config: Path, event: str
+@pytest.mark.parametrize(
+    "line", ["*** Update File: my app.json", "@@:open my app.json"]
+)
+def test_check_when_a_patch_names_the_file_then_reports_it(
+    tmp_path: Path, schema_url: str, line: str
 ) -> None:
-    hook = json.loads(HOOKS.read_text("utf-8"))["hooks"][event][0]["hooks"][0]
-    manifest = json.loads(
-        (HOOKS.parents[1] / ".claude-plugin/plugin.json").read_text("utf-8")
-    )
+    save(tmp_path / "my app.json", schema_url, mode="turbo")
+
+    result = check_changed_files(str(tmp_path), command=f"start\n{line}\n-a\n+b")
+
+    assert "turbo" in report(result)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("agent", "hooks", "event", "server_prefix"),
+    [
+        ("claude", "hooks.json", "PostToolUse", "plugin:json-yaml-toml:"),
+        ("claude", "hooks.json", "PostToolUseFailure", "plugin:json-yaml-toml:"),
+        ("codex", "codex.json", "PostToolUse", ""),
+    ],
+)
+def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
+    config: Path, agent: str, hooks: str, event: str, server_prefix: str
+) -> None:
+    hook = json.loads((PLUGIN / "hooks" / hooks).read_text("utf-8"))["hooks"][event][0]
+    call = hook["hooks"][0]
+    manifest = json.loads((PLUGIN / f".{agent}-plugin/plugin.json").read_text("utf-8"))
     ((server, start),) = manifest["mcpServers"].items()
     values = {
         "${cwd}": str(config.parent),
@@ -334,12 +354,69 @@ def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
     client.start()
     try:
         answer = client.call_tool(
-            hook["tool"], {key: values[value] for key, value in hook["input"].items()}
+            call["tool"], {key: values[value] for key, value in call["input"].items()}
         )
     finally:
         client.stop()
 
-    assert hook["server"] == f"plugin:{manifest['name']}:{server}"
+    assert call["server"] == server_prefix + server
     output = answer["hookSpecificOutput"]
     assert output["hookEventName"] == event
     assert "turbo" in output["additionalContext"]
+
+
+RUN_EXTENSION = """
+import { pathToFileURL } from "node:url";
+const [file, cwd, command] = process.argv.slice(2);
+const handlers = {};
+(await import(pathToFileURL(file))).default({ on: (name, run) => (handlers[name] = run) });
+await handlers.session_start();
+const event = { toolCallId: "1", toolName: "bash", input: { command }, content: ["old"] };
+handlers.tool_call(event);
+console.log(JSON.stringify((await handlers.tool_result(event, { cwd })) ?? null));
+await handlers.session_shutdown();
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("node") is None, reason="needs node and a shell"
+)
+@pytest.mark.parametrize("uvx", ["server", "dies", "missing"])
+def test_extension_when_a_command_changed_a_file_then_adds_the_report_if_it_can(
+    config: Path, tmp_path: Path, uvx: str
+) -> None:
+    """Pi and OMP load this file. An agent must go on when the server does not start."""
+    root = PLUGIN.parents[1]
+    package = json.loads((root / "package.json").read_text("utf-8"))
+    script = tmp_path / "run.mjs"
+    script.write_text(RUN_EXTENSION, "utf-8")
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    server = " ".join(shlex.quote(part) for part in server_command())
+    bodies = {"server": f'shift; exec {server} "$@"', "dies": "echo text; exit 3"}
+    if uvx in bodies:
+        (programs / "uvx").write_text(f"#!/bin/sh\n{bodies[uvx]}\n", "utf-8")
+        (programs / "uvx").chmod(0o755)
+
+    done = subprocess.run(
+        [
+            str(shutil.which("node")),
+            str(script),
+            str(root / package["pi"]["extensions"][0]),
+            str(config.parent),
+            "touch app.json",
+        ],
+        env={**os.environ, "PATH": f"{programs}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+    result = json.loads(done.stdout)
+    if uvx == "server":
+        assert result["content"][0] == "old"
+        assert "turbo" in result["content"][1]["text"]
+    else:
+        assert result is None

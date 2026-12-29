@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "json-yaml-toml",
+            "tool": "check_changed_files",
+            "input": {
+              "cwd": "${cwd}",
+              "command": "${tool_input.command}"
+            },
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
