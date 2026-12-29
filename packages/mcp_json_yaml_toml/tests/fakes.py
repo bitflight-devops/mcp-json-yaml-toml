@@ -39,7 +39,9 @@ def require_fakes_to_run(
         # setattr("module.name", fake) has no value
         fake_key = "value" if "value" in arguments else "name"
         fake = arguments[fake_key]
-        caller = inspect.stack(context=0)[1].function
+        # inspect.stack() reads source files, which would call a fake os.stat
+        frame = inspect.currentframe()
+        caller = frame.f_back.f_code.co_name if frame and frame.f_back else ""
         if caller != test_name or not inspect.isfunction(fake) or fake is must_not_run:
             install(*args, **kwargs)
             return
