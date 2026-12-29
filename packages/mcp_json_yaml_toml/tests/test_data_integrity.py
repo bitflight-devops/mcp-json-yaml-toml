@@ -1191,3 +1191,16 @@ def test_data_delete_when_yaml_key_is_a_number_then_deletes_it(
     data(str(file), "delete", key_path=key_path)
 
     assert file.read_text(encoding="utf-8") == after
+
+
+def test_data_delete_when_parent_key_is_an_alias_then_adds_no_key(
+    tmp_path: Path,
+) -> None:
+    """A delete that cannot find its mapping does not create another one."""
+    file = tmp_path / "config.yaml"
+    before = "x: &k foo\nm:\n  *k :\n    bar: 1\n    z: 2\n"
+    file.write_text(before, encoding="utf-8")
+
+    data(str(file), "delete", key_path="m.foo.bar")
+
+    assert file.read_text(encoding="utf-8") == before
