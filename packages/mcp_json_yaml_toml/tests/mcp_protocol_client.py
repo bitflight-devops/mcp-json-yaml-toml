@@ -62,6 +62,7 @@ class MCPClient:
 
     Attributes:
         env: Environment of the server, or None to inherit this process's
+        args: Arguments of the server
         process: The subprocess running the MCP server
         request_id: Counter for generating unique request IDs
         initialized: Whether the client has completed MCP initialization
@@ -72,6 +73,7 @@ class MCPClient:
     """
 
     env: dict[str, str] | None = None
+    args: list[str] = field(default_factory=list)
     process: subprocess.Popen[str] | None = field(default=None, init=False)
     request_id: int = field(default=0, init=False)
     initialized: bool = field(default=False, init=False)
@@ -125,7 +127,7 @@ class MCPClient:
         self.stderr_lines = []
 
         self.process = subprocess.Popen(
-            server_command(),
+            [*server_command(), *self.args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
