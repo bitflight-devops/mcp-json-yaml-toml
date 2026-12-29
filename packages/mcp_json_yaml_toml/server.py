@@ -6,7 +6,10 @@ Composes the FastMCP server from the components in ``tools/`` and defines
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastmcp import FastMCP
+from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.models.responses import SchemaResponse
@@ -56,6 +59,7 @@ for resource in (list_all_constraints, get_constraint_definition):
 for prompt in (explain_config, suggest_improvements, convert_to_schema):
     mcp.add_prompt(prompt)
 mcp.completion(complete_argument)
+mcp.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "skills"))
 
 __all__ = [
     "SchemaResponse",
