@@ -147,7 +147,7 @@ def resolve_reference(reference: str, file_path: Path) -> str:
         return reference
     name = reference.partition("#")[0]
     folder = file_path.resolve().parent
-    for text in (name, unquote(name)):
+    for text in (unquote(name), name):
         # As in a URL, ".." takes away the folder before it, also if that is a link
         path = Path(os.path.normpath(folder / text))
         if file_exists(path):

@@ -152,13 +152,14 @@ def test_schema_when_the_file_is_a_link_then_starts_in_the_folder_of_the_real_fi
     assert SchemaManager().get_schema_for_file(home / "a.json") == LOCAL
 
 
+@pytest.mark.parametrize("reference", ["./my tool.json", "./my%20tool.json"])
 def test_schema_when_a_file_has_the_escaped_name_then_uses_the_one_that_is_named(
-    home: Path,
+    home: Path, reference: str
 ) -> None:
     save(home / "project" / "my%20tool.json", {"title": "Other"})
     save(home / "project" / "my tool.json", LOCAL)
 
-    assert schema_for(home, "./my tool.json") == LOCAL
+    assert schema_for(home, reference) == LOCAL
 
 
 @pytest.mark.parametrize("reference", ["./a%b.json", "a" * 5000, "\0", "#", "."])
