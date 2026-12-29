@@ -9,7 +9,7 @@ import subprocess
 import time
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
+from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import find_errors, format_errors
 
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas import SchemaManager
 
-__all__ = ["changed_files", "schema_errors"]
+__all__ = ["changed_files", "schema_errors", "start_time"]
 
 QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
@@ -55,8 +56,19 @@ def config_paths(command: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def start_time(duration_ms: float | None) -> float:
+    """Get the time when a tool call that just ended began, or a bit earlier.
+
+    Args:
+        duration_ms: How long the tool ran, or None if it is not known.
+    """
+    if duration_ms is None:
+        duration_ms = UNKNOWN_DURATION_MS
+    return time.time() - duration_ms / 1000 - MTIME_MARGIN_SECONDS
+
+
 def changed_files(
-    cwd: Path, file_path: str, command: str, duration_ms: float | None
+    cwd: Path, file_path: str, command: str, started: float
 ) -> list[Path]:
     """Find the config files that a tool call changed.
 
@@ -66,13 +78,10 @@ def changed_files(
         cwd: Folder that the tool ran in.
         file_path: File that an edit tool changed, or empty.
         command: Shell command, or empty.
-        duration_ms: How long the tool ran, or None if it is not known.
+        started: When the tool began.
     """
     if file_path:
         return [Path(file_path)] if CONFIG_PATH.fullmatch(file_path) else []
-    if duration_ms is None:
-        duration_ms = UNKNOWN_DURATION_MS
-    started = time.time() - duration_ms / 1000 - MTIME_MARGIN_SECONDS
     changed = []
     for name in config_paths(command):
         try:
@@ -84,23 +93,50 @@ def changed_files(
     return changed
 
 
-def committed_content(path: Path) -> str | None:
-    """Read the last committed version of a file, or None if there is none."""
+def run_git(folder: Path, *args: str) -> str:
+    """Run a Git command that only reads, and return what it prints.
+
+    Raises:
+        OSError: If there is no Git.
+        subprocess.SubprocessError: If Git fails or takes too long.
+        UnicodeDecodeError: If the output is not UTF-8.
+    """
     git = shutil.which("git")
     if git is None:
-        return None
+        raise FileNotFoundError("git")
+    return subprocess.run(
+        [git, *GIT_ARGS, *args],
+        cwd=folder,
+        env={**os.environ, **GIT_ENV},
+        capture_output=True,
+        check=True,
+        timeout=GIT_SECONDS,
+    ).stdout.decode()
+
+
+def committed_content(path: Path, before: float) -> str | None:
+    """Read the version of a file in the last commit from before a time.
+
+    A command can change a file and commit it, so the last commit can be too new.
+
+    Returns:
+        None if there is no such version, or if Git cannot read it.
+    """
     try:
-        shown = subprocess.run(
-            [git, *GIT_ARGS, "cat-file", "blob", f"HEAD:./{path.name}"],
-            cwd=path.parent,
-            env={**os.environ, **GIT_ENV},
-            capture_output=True,
-            check=True,
-            timeout=GIT_SECONDS,
-        )
-        return shown.stdout.decode()
+        commit = run_git(
+            path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
+        ).strip()
+        return run_git(path.parent, "cat-file", "blob", f"{commit}:./{path.name}")
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
+
+
+def document_errors(document: Any, schema_path: Path) -> list[ValidationError]:
+    """Find what breaks the schema in a document. Nothing if it cannot be checked."""
+    try:
+        return [] if document is None else find_errors(document, schema_path)
+    except UnusableSchemaError:
+        return []
 
 
 def content_errors(
@@ -110,11 +146,8 @@ def content_errors(
     try:
         data = parse_content_for_validation(content, detect_file_format(path))
         documents = data if isinstance(data, MultiDocumentYaml) else [data]
-        return [
-            [] if document is None else find_errors(document, schema_path)
-            for document in documents
-        ]
-    except (ToolError, UnusableSchemaError, YQError):
+        return [document_errors(document, schema_path) for document in documents]
+    except (ToolError, YQError):
         # Content that cannot be parsed can be right, such as JSON with comments or a
         # YAML template
         return []
@@ -145,12 +178,19 @@ def new_errors(
     return found
 
 
-def schema_errors(path: Path, schema_manager: SchemaManager) -> str | None:
+def schema_errors(
+    path: Path, schema_manager: SchemaManager, started: float
+) -> str | None:
     """Describe how a changed file breaks its schema.
 
+    Args:
+        path: The file.
+        schema_manager: Finds its schema.
+        started: When the change began.
+
     Returns:
-        None if the file is fine, cannot be checked, or already had the same errors in
-        its last commit.
+        None if the file is fine, cannot be checked, or already had the same errors
+        in the last commit before the change.
     """
     try:
         content = path.read_text(encoding="utf-8")
@@ -161,8 +201,14 @@ def schema_errors(path: Path, schema_manager: SchemaManager) -> str | None:
     if schema_path is None or schema is None:
         return None
     documents = content_errors(path, content, schema_path)
-    if any(documents) and (committed := committed_content(path)):
-        documents = new_errors(documents, content_errors(path, committed, schema_path))
+    if any(documents) and (committed := committed_content(path, started)):
+        # Under another schema, the old content may have been right
+        same_schema = schema.source != "content" or (
+            schema_url_in(committed, path.name) == schema.url
+        )
+        if same_schema:
+            old = content_errors(path, committed, schema_path)
+            documents = new_errors(documents, old)
     if not any(documents):
         return None
 

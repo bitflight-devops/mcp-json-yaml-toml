@@ -163,7 +163,7 @@ def download_unless_failed(
     """
     failed_at, problem = failed.get(url, (0.0, None))
     if problem is not None and time.monotonic() - failed_at < RETRY_SECONDS:
-        raise problem
+        raise problem.with_traceback(None)
     try:
         return download_json(url)
     except DOWNLOAD_ERRORS as e:
@@ -603,7 +603,9 @@ class SchemaManager:
                     pass
                 else:
                     return stale
-            raise UnusableSchemaError(download_problem(e)) from e
+            raise UnusableSchemaError(
+                f"{download_problem(e)} (the next try is a minute after a failed one)"
+            ) from e
         return schema
 
     def scan_for_schema_dirs(

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -45,11 +46,12 @@ def save(path: Path, schema_url: str, **values: Any) -> None:
     path.write_text(json.dumps({"$schema": schema_url, **values}), encoding="utf-8")
 
 
-def git(folder: Path, *args: str) -> str:
+def git(folder: Path, *args: str, date: str = "2026-01-01T00:00:00Z") -> str:
     settings = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
     return subprocess.run(
         ["git", *settings, *args],
         cwd=folder,
+        env={**os.environ, "GIT_COMMITTER_DATE": date},
         check=True,
         capture_output=True,
         text=True,
@@ -165,6 +167,94 @@ def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
     assert "'b' is not of type 'integer'" in result
     assert "'a'" not in result
     assert "turbo" not in result
+
+
+def test_check_when_a_command_also_commits_the_change_then_reports_it(
+    tmp_path: Path, schema_url: str
+) -> None:
+    config = tmp_path / "sub" / "app.json"
+    config.parent.mkdir()
+    save(config, schema_url, mode="fast", ports=["a"])
+    commit(tmp_path)
+    save(config, schema_url, mode="turbo", ports=["a"])
+    git(
+        tmp_path,
+        "commit",
+        "-qam",
+        "y",
+        "--no-gpg-sign",
+        date=f"@{int(time.time())} +0000",
+    )
+
+    result = check_changed_files(
+        str(config.parent), command="sed -i s/a/b/ app.json; git commit -am y"
+    )
+
+    assert "turbo" in report(result)
+    assert "'a'" not in result
+
+
+@pytest.mark.parametrize("old_schema", [None, "https://a.example/old.json"])
+def test_check_when_the_file_names_another_schema_then_reports_all_errors(
+    config: Path, schema_url: str, old_schema: str | None
+) -> None:
+    old = {"mode": "turbo"} | ({"$schema": old_schema} if old_schema else {})
+    config.write_text(json.dumps(old), "utf-8")
+    commit(config.parent)
+    save(config, schema_url, mode="turbo")
+
+    result = check_changed_files(str(config.parent), file_path=str(config))
+
+    assert "turbo" in report(result)
+
+
+def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
+    config: Path, schema_url: str
+) -> None:
+    save(config, schema_url, mode="turbo", ports=["a"])
+    commit(config.parent)
+    save(config, schema_url, mode="hyper", ports=["a", "a"])
+
+    result = report(check_changed_files(str(config.parent), file_path=str(config)))
+
+    assert "'hyper'" in result
+    assert result.count("'a' is not of type") == 1
+
+
+def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_later(
+    tmp_path: Path, schema_url: str
+) -> None:
+    paths = [tmp_path / f"{name}.json" for name in "abcde"]
+    for path in paths:
+        save(path, schema_url, mode="x" * 5000)
+    command = "touch a.json b.json c.json d.json e.json"
+
+    result = report(check_changed_files(str(tmp_path), command=command))
+
+    assert len(result) < 10_000
+    assert "more files break their schema:" in result
+    assert "b.json breaks its schema" in result
+    assert "e.json" in result.splitlines()[-1]
+    later = check_changed_files(str(tmp_path), file_path=str(paths[-1]))
+    assert "e.json breaks its schema" in report(later)
+
+
+def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    missing = (tmp_path / "missing.json").as_uri()
+    schema.write_text(
+        json.dumps({"properties": {"n": {"type": "integer"}, "x": {"$ref": missing}}}),
+        "utf-8",
+    )
+    path = tmp_path / "a.yaml"
+    head = f"# yaml-language-server: $schema={schema.as_uri()}\n"
+    path.write_text(f"{head}x: 1\n---\nn: a\n", "utf-8")
+
+    result = check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert "document 1: $.n: 'a' is not of type 'integer'" in report(result)
 
 
 def test_check_when_one_yaml_document_is_wrong_then_names_it_and_the_value(

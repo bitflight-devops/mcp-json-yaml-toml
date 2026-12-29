@@ -82,13 +82,7 @@ def extract_from_toml(content: str) -> str | None:
 
 
 def extract_schema_url_from_content(file_path: Path) -> str | None:
-    """Attempt to extract $schema URL from file content.
-
-    Supports:
-    - JSON/JSONC (top-level "$schema" key)
-    - YAML (top-level "$schema" key)
-    - TOML (top-level "$schema" key)
-    """
+    """Get the schema URL that a file names, or None if it names none."""
     if not file_path.exists():
         return None
 
@@ -96,9 +90,16 @@ def extract_schema_url_from_content(file_path: Path) -> str | None:
         content = file_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+    return schema_url_in(content, file_path.name)
 
+
+def schema_url_in(content: str, filename: str) -> str | None:
+    """Get the schema URL that JSON, YAML, or TOML text names.
+
+    It is the value of a top-level "$schema" key, or stands in a YAML comment.
+    """
     # Path.suffix is empty for a dotfile such as ".jsonc"
-    match file_path.name.lower().rpartition(".")[2]:
+    match filename.lower().rpartition(".")[2]:
         case "json" | "jsonc":
             return extract_from_json(content)
         case "yaml" | "yml":
