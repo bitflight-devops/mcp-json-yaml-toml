@@ -6,6 +6,7 @@ Composes the FastMCP server from the components in ``tools/`` and defines
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
@@ -27,6 +28,7 @@ from mcp_json_yaml_toml.tools.constraints import (
 from mcp_json_yaml_toml.tools.convert import data_convert, data_merge
 from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.diff import data_diff
+from mcp_json_yaml_toml.tools.hook import check_changed_files
 from mcp_json_yaml_toml.tools.query import data_query
 from mcp_json_yaml_toml.tools.schema import data_schema
 from mcp_json_yaml_toml.version import __version__
@@ -86,6 +88,8 @@ __all__ = [
 def main() -> None:  # pragma: no cover
     """Entry point for the MCP server."""
     configure_logging()
+    if "--hook" in sys.argv[1:]:
+        mcp.add_tool(check_changed_files)
     mcp.run()
 
 

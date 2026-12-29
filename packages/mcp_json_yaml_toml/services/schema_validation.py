@@ -215,10 +215,29 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return problem
 
 
+def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
+    """Find everything in the data that breaks a JSON schema, sorted by path.
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check all of the data, and the part
+            that it did check has no errors.
+        YQBinaryNotFoundError: If there is no yq to read the schema with.
+    """
+    errors: list[ValidationError] = []
+    try:
+        validator = build_validator(load_schema(schema_path))
+        for error in validator.iter_errors(data):
+            insort(errors, error, key=lambda e: e.json_path)
+    except YQBinaryNotFoundError:
+        raise
+    except SCHEMA_ERRORS as e:
+        if not errors:
+            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+    return errors
+
+
 def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """Validate data against JSON schema.
-
-    Uses referencing.Registry to handle $ref resolution without deprecated auto-fetch.
 
     Returns:
         Tuple of (is_valid, message). The message lists every error with its path.
@@ -227,22 +246,18 @@ def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
     """
-    errors: list[ValidationError] = []
     try:
-        validator = build_validator(load_schema(schema_path))
-        for error in validator.iter_errors(data):
-            insort(errors, error, key=lambda e: e.json_path)
+        errors = find_errors(data, schema_path)
     except YQBinaryNotFoundError as e:
         return False, f"Failed to load schema: {e}"
-    except SCHEMA_ERRORS as e:
-        if not errors:
-            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
     if errors:
         return False, f"Schema validation failed: {format_errors(errors)}"
     return True, "Schema validation passed"
 
 
 __all__ = [
+    "find_errors",
+    "format_errors",
     "parse_content_for_validation",
     "unchecked_schema_message",
     "validate_against_schema",
