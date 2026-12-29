@@ -481,7 +481,7 @@ def test_data_edit_when_key_has_special_characters_then_uses_exactly_that_key(
         r"\(1 + 1)",
         r"\\(1 + 1)",
         r"\\(strenv(PATH))",
-        "\x1b[0m\x7f",
+        "\x00\x1b[0m\x7f",
         'tab\t "line"\n return\r end\\',
         "5e-05",
     ],
