@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Any
 
 from mcp_json_yaml_toml.json_utils import dump_json
@@ -119,12 +120,12 @@ def is_collection(fields: dict[str, list[Found]]) -> bool:
     return common * 2 > seen.total()
 
 
-def describe_names(names: list[str]) -> str:
-    """List the first few keys of an object whose keys get no lines of their own."""
+def describe_names(names: list[str], limit: int) -> str:
+    """List the first keys of an object whose keys get no lines of their own."""
     if not names:
         return ""
-    first = [dump_json(name[:MAX_NAME_CHARS])[1:-1] for name in names[:MAX_NAMES]]
-    more = len(names) - MAX_NAMES
+    first = [dump_json(name[:MAX_NAME_CHARS])[1:-1] for name in names[:limit]]
+    more = len(names) - limit
     return f", keys: {', '.join(first)}" + (f" and {more} more" if more > 0 else "")
 
 
@@ -138,6 +139,7 @@ class Entry:
         types: Names of their types.
         fields: The values below each key of those that are objects.
         folded: Whether the keys are named in the line, and get no lines of their own.
+        max_names: How many keys the line names if it is folded.
         below: What the outline shows below this path.
     """
 
@@ -146,6 +148,7 @@ class Entry:
     types: list[str] = field(init=False)
     fields: dict[str, list[Found]] = field(init=False)
     folded: bool = field(default=True, init=False)
+    max_names: int = field(default=MAX_NAMES, init=False)
     below: list[Entry] = field(default_factory=list, init=False)
     line_start: str = field(init=False)
 
@@ -168,7 +171,7 @@ class Entry:
     @property
     def line(self) -> str:
         """The line that describes the values."""
-        names = describe_names(list(self.fields)) if self.folded else ""
+        names = describe_names(list(self.fields), self.max_names) if self.folded else ""
         return self.line_start + names
 
     def items(self, *, folded: bool) -> list[Entry]:
@@ -223,12 +226,14 @@ def outline(documents: list[Any], path: str = "") -> tuple[str, bool]:
         folded = is_collection(entry.fields)
         below = entry.items(folded=folded)
         size = sum(len(item.line) + 1 for item in below)
-        if size > room and entry is root and not folded:
-            folded = True
-            below = entry.items(folded=True)
-            size = sum(len(item.line) + 1 for item in below)
         if size > room:
             left_out = True
+            if entry is root:
+                # Its other keys can be found nowhere else
+                sizes = accumulate(
+                    len(dump_json(name[:MAX_NAME_CHARS])) for name in root.fields
+                )
+                root.max_names = sum(size <= room for size in sizes)
             continue
         room -= size
         entry.folded = folded

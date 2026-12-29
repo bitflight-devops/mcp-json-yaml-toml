@@ -110,7 +110,7 @@ def get_structure(
     if left_out:
         response.advisory = (
             "The deepest parts are left out. To see what is below a path, pass it as "
-            "key_path."
+            "key_path, with one of its keys if it names some."
         )
     return response
 

@@ -255,7 +255,7 @@ PARTS = {
     [
         PARTS,
         list(PARTS.values()) * 20,
-        {f"{'x' * 90}{i}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
+        {f"{i} {'é' * 90}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
     ],
 )
 def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
@@ -265,11 +265,24 @@ def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
 
     lines = outline(path, content)
 
-    assert len(lines) > 1
     assert len("\n".join(lines)) < 10_000
     response = data(str(path), "get", return_type="keys")
     assert isinstance(response, DataResponse)
     assert response.nextCursor is None
+
+
+def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(300)}
+    content = {"spec": {"production": settings}}
+
+    lines = outline(path, content, "spec.production")
+
+    assert len(lines) == 1
+    assert all(f" {name}" in lines[0] for name in settings)
+    assert outline(path, content, "spec.production.setting_299")[1].startswith(
+        ".spec.production.setting_299.option_299  string, 1x"
+    )
 
 
 def test_outline_when_parts_are_left_out_then_they_can_be_reached(
