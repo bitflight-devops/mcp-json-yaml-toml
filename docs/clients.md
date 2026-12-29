@@ -69,6 +69,36 @@ The hook also checks files that a shell command changed, if the command names th
 
 ---
 
+## Codex, OMP and Pi
+
+These agents get the same check after each edit. Install [uv](https://docs.astral.sh/uv/) first.
+
+Codex:
+
+```bash
+codex plugin marketplace add bitflight-devops/mcp-json-yaml-toml
+codex plugin add json-yaml-toml@mcp-json-yaml-toml
+```
+
+Codex runs a hook only after you have approved it. Until then the check does not run, and Codex may not say so.
+
+OMP (Oh My Pi):
+
+```bash
+omp plugin marketplace add bitflight-devops/mcp-json-yaml-toml
+omp plugin install json-yaml-toml@mcp-json-yaml-toml
+```
+
+Pi:
+
+```bash
+pi install git:github.com/bitflight-devops/mcp-json-yaml-toml
+```
+
+For Codex and OMP, the plugin also adds the server's tools. For Pi, it only adds the check. OMP and Pi run a second server process for it. If that server cannot start, for example without a network, the agent waits for it once, for at most 8 seconds, and then works without the check. In Codex, a check can take up to 15 seconds.
+
+---
+
 ## Cursor IDE
 
 ### Installation

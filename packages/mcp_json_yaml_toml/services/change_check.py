@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 __all__ = ["changed_files", "schema_errors", "start_time"]
 
 QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
+PATCHED = re.compile(
+    r"^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )(.+)$", re.MULTILINE
+)
 # The arguments of cd, which decide what the names after it mean
 FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
@@ -59,8 +62,12 @@ GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def config_paths(command: str) -> list[str]:
-    """Find the names of config files in a shell command."""
-    names = [quoted for _, quoted in QUOTED.findall(command)] + WORD.findall(command)
+    """Find the names of config files in a shell command or a patch."""
+    names = [
+        *(quoted for _, quoted in QUOTED.findall(command)),
+        *PATCHED.findall(command),
+        *WORD.findall(command),
+    ]
     found = [match[0] for name in names if (match := CONFIG_PATH.match(name))]
     return list(dict.fromkeys(found))
 
@@ -96,11 +103,13 @@ def changed_files(
     Args:
         cwd: Folder that the tool ran in.
         file_path: File that an edit tool changed, or empty.
-        command: Shell command, or empty.
+        command: Shell command or patch, or empty.
         started: When the tool began.
     """
     if file_path:
-        return [Path(file_path)] if CONFIG_PATH.fullmatch(file_path) else []
+        if not CONFIG_PATH.fullmatch(file_path):
+            return []
+        return [cwd / Path(file_path).expanduser()]
     changed = []
     folders = command_folders(cwd, command)
     for name, folder in itertools.product(config_paths(command), folders):
