@@ -74,7 +74,8 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
 CHOOSE_SCHEMA = (
     "To choose the schema, pass its URL as schema_url in the next set or delete of "
     'data, or in data_schema with action="validate". To save the choice for this file, call '
-    'data_schema with action="associate", this file_path, and the URL as schema_url'
+    'data_schema with action="associate", this file_path, and the URL as schema_url. '
+    'Without these tools, name the schema in the file, such as with "$schema" in JSON'
 )
 
 
@@ -86,7 +87,7 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     listed = "; ".join(shown)
     return (
         f"{len(schemas)} schemas fit this file equally, so none was used: "
-        f"{listed}. {CHOOSE_SCHEMA}"
+        f"{listed}. {CHOOSE_SCHEMA}."
     )
 
 
