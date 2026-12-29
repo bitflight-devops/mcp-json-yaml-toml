@@ -77,8 +77,7 @@ SECRET = "hunter"
         ({"env": {"FOO": SECRET}}, None),
         ({"env": {"FOO": SECRET}}, "env"),
         ({"auth": {"token": SECRET}}, "auth.token"),
-        ({"apiToken": SECRET}, ".[]"),
-        ({"hosts": [{"password": {"v": SECRET}}]}, "hosts[][]"),
+        ({"hosts": [{"password": {"v": SECRET}}]}, "hosts[0].password"),
         ({f"s{i}": {"v": "a"} for i in range(9)} | {"key": {"v": SECRET}}, None),
         ({f"flag{i}": "a" for i in range(400)} | {"token": SECRET}, None),
         *(({key: SECRET}, None) for key in ("db_pw", "creds", "wifi_psk")),
@@ -175,9 +174,8 @@ def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
         ({"a": {"b c": [{"n": 1}, {"n": 2}]}}, "a"),
         ({"items": [{"a": 1}, "s", 3, [1, 2]], "x": [[{"a": 1}], {"a": 2}]}, None),
         ([[1], {"a": 1}], None),
-        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[]"),
-        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[].b"),
-        ({"a": ["one", "two"]}, "a[]"),
+        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[-1]"),
+        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, '["a"][1].b'),
         (
             {
                 "a.b": {"with space": [1, 2], "1": "x", "it's": False, 'q"': 1},
@@ -299,16 +297,17 @@ def test_outline_when_parts_are_left_out_then_they_can_be_reached(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "a.json"
-    lines = outline(path, PARTS)
+    content = {"parts of all": [PARTS]}
+    lines = outline(path, content)
 
     response = data(str(path), "get", return_type="keys")
 
     assert isinstance(response, DataResponse)
-    assert "key_path" in str(response.advisory)
-    assert lines[-1].startswith(".part7.p7k7  object, 1x, ")
-    assert lines[-1].endswith("keys: v0, v1, v2, v3, v4, v5, v6, v7")
-    assert ".part7.p7k7.v7  number, 1x, 1 chars, values: 1" in outline(
-        path, PARTS, "part7.p7k7"
+    key_path = str(response.advisory).split("such as ")[1]
+    described = "object, 1x, 57 chars, keys: v0, v1, v2, v3, v4, v5, v6, v7"
+    assert f"{key_path.replace('[0]', '[]')}  {described}" in lines
+    assert f"{key_path}.v7  number, 1x, 1 chars, values: 1" in outline(
+        path, content, key_path
     )
 
 

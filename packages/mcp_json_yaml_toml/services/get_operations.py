@@ -15,9 +15,9 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
-    key_path_expression,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.key_paths import KeyPath, parse_key_path, read_expression
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
@@ -72,6 +72,18 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     )
 
 
+def parsed_key_path(key_path: str) -> KeyPath:
+    """Split a key path into its parts.
+
+    Raises:
+        ToolError: If the text is not a key path.
+    """
+    try:
+        return parse_key_path(key_path)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+
+
 def get_structure(
     path: Path, key_path: str | None, cursor: str | None, document_index: int | None
 ) -> DataResponse:
@@ -81,10 +93,10 @@ def get_structure(
         ToolError: If query fails
     """
     input_format, document_index = check_input_file(path, document_index)
-    yq_path = key_path_expression(key_path or ".")
+    key = parsed_key_path(key_path or ".")
     # A list in a list for each YAML document. A single result comes without its list.
-    selected = wrap_expression_for_document(yq_path, document_index)
-    expression = f"[[({selected}) | [path, .]]]"
+    selected = wrap_expression_for_document(read_expression(key), document_index)
+    expression = f"[[{selected}]]"
     try:
         result = execute_yq(
             expression,
@@ -96,9 +108,8 @@ def get_structure(
         raise ToolError(f"Query failed: {e}") from e
 
     found = [result.data] if len(result.data) == 1 else result.data
-    # It is an empty list in a document that does not have the path
-    values = [value for [in_document] in found for value in in_document if value]
-    if all(value is None for _, value in values):
+    documents = [value for [in_document] in found for value in in_document]
+    if all(document is None for document in documents):
         return DataResponse(
             success=True,
             result=None,
@@ -107,12 +118,12 @@ def get_structure(
             structure_summary="Empty or invalid data",
         )
 
-    text, left_out = outline(values, yq_path.removesuffix("."))
+    text, deeper = outline(documents, key.parts)
     response = build_data_response(text, None, path, cursor)
-    if left_out:
+    if deeper:
         response.advisory = (
-            "The deepest parts are left out. To see what is below a path, pass it as "
-            "key_path, with one of its keys if it names some."
+            "The deepest parts are left out. To see more, pass the key_path of one "
+            f"value whose keys are named, such as {deeper}"
         )
     return response
 
@@ -142,7 +153,7 @@ def get_data(
     else:
         response = query_file(
             path,
-            key_path_expression(key_path),
+            read_expression(parsed_key_path(key_path)),
             output_format=output_format,
             cursor=cursor,
             document_index=document_index,

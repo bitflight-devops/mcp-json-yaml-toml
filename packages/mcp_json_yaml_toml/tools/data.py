@@ -41,7 +41,9 @@ def data(
     key_path: Annotated[
         str | None,
         Field(
-            description="Dot-separated key path (required for set/delete, optional for get)"
+            description="Path to one value, such as 'servers[0].name' or "
+            "'files[\"a.txt\"]' (required for set/delete, optional for get). "
+            "Not a yq expression: use data_query for those"
         ),
     ] = None,
     value: Annotated[
@@ -92,8 +94,9 @@ def data(
 
     Operations:
     - get: Retrieve data, schema, or structure
-    - set: Update/create value at key_path (always writes to file)
-    - delete: Remove key/element at key_path (always writes to file)
+    - set: Update/create value at key_path, or add it at the end of a list (always writes
+      to file)
+    - delete: Remove key/element at key_path, which must exist (always writes to file)
     """
     if data_type == "meta":
         return get_server_info()

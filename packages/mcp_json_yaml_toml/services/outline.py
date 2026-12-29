@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from itertools import accumulate
+from itertools import accumulate, starmap
 from typing import Any
 
 from mcp_json_yaml_toml.json_utils import dump_json
@@ -55,15 +55,35 @@ TYPE_NAMES = {
 
 @dataclass(frozen=True, slots=True)
 class Found:
-    """A value at a path, and whether a key that leads to it names a credential."""
+    """A value in the data.
+
+    Attributes:
+        value: The value.
+        path: The path that leads only to it.
+        secret: Whether a key in the path names a credential.
+    """
 
     value: Any
-    secret: bool = False
+    path: str
+    secret: bool
+
+    def child(self, key: str | int, value: Any) -> Found:
+        """Get a value inside this one."""
+        secret = self.secret or (
+            isinstance(key, str) and SECRET.search(key) is not None
+        )
+        return Found(value, step(self.path, key), secret)
+
+    def children(self) -> list[Found]:
+        """Get all values inside this one."""
+        if isinstance(self.value, dict):
+            return list(starmap(self.child, self.value.items()))
+        return list(starmap(self.child, enumerate(self.value)))
 
 
-def step(path: str, key: str) -> str:
-    """Add a key to a yq path."""
-    if PLAIN_KEY.fullmatch(key):
+def step(path: str, key: str | int) -> str:
+    """Add a key or a list position to a path."""
+    if isinstance(key, str) and PLAIN_KEY.fullmatch(key):
         return f"{path}.{key}"
     return f"{path}{'' if path and not path.endswith(' ') else '.'}[{dump_json(key)}]"
 
@@ -162,9 +182,8 @@ class Entry:
         fields: defaultdict[str, list[Found]] = defaultdict(list)
         for f in self.found:
             if isinstance(f.value, dict):
-                for key, value in f.value.items():
-                    secret = f.secret or SECRET.search(key) is not None
-                    fields[key].append(Found(value, secret))
+                for key, child in zip(f.value, f.children(), strict=True):
+                    fields[key].append(child)
         self.fields = fields
         chars = sum(len(dump_json(f.value)) for f in self.found)
         self.line_start = (
@@ -187,10 +206,10 @@ class Entry:
             objects = f'{self.path or "."} | select(kind == "map") | '
             lists = f'{self.path or "."} | select(kind == "seq") | '
         items = [
-            Found(item, f.secret)
+            child
             for f in self.found
             if isinstance(f.value, list)
-            for item in f.value
+            for child in f.children()
         ]
         below = [Entry(each(lists), items)] if items else []
         if folded and self.fields:
@@ -203,7 +222,9 @@ class Entry:
         return [self.line, *(line for entry in self.below for line in entry.lines())]
 
 
-def outline(values: list[tuple[list[Any], Any]], path: str = "") -> tuple[str, bool]:
+def outline(
+    documents: list[Any], key_path: tuple[str | int, ...] = ()
+) -> tuple[str, str | None]:
     """Describe JSON data with one line for each path.
 
     A line has the path, its types, how often it occurs, its size as JSON, and its
@@ -213,22 +234,18 @@ def outline(values: list[tuple[list[Any], Any]], path: str = "") -> tuple[str, b
     What is deeper is left out if the outline would get longer than a page.
 
     Args:
-        values: The keys that lead to each value, and the value. There can be several,
-            because a YAML file can have several documents.
-        path: The yq path that leads to the values. It can hide keys behind ``[]``.
+        documents: The data. A YAML file can have several documents.
+        key_path: The keys that lead to the data.
 
     Returns:
-        The outline, and whether anything was left out.
+        The outline, and the path of a value to go on from if anything was left out.
     """
-    root = Entry(
-        path,
-        [
-            Found(value, any(SECRET.search(str(key)) for key in [path, *keys]))
-            for keys, value in values
-        ],
-    )
+    values = [Found(document, "", secret=False) for document in documents]
+    for key in key_path:
+        values = [value.child(key, value.value) for value in values]
+    root = Entry(values[0].path, values)
     room = MAX_CHARS - len(root.line)
-    left_out = False
+    deeper = None
     # Each level comes before the next, so that the outline is as wide as possible
     waiting = deque([root])
     while waiting:
@@ -237,16 +254,20 @@ def outline(values: list[tuple[list[Any], Any]], path: str = "") -> tuple[str, b
         below = entry.items(folded=folded)
         size = sum(len(item.line) + 1 for item in below)
         if size > room:
-            left_out = True
+            parts = [
+                f for f in entry.found if isinstance(f.value, dict | list) and f.value
+            ]
             if entry is root:
+                parts = [child for f in parts for child in f.children()]
                 # Its other keys can be found nowhere else
                 sizes = accumulate(
                     len(dump_json(name[:MAX_NAME_CHARS])) + 3 for name in root.fields
                 )
                 root.max_names = sum(size <= room for size in sizes)
+            deeper = deeper or parts[0].path
             continue
         room -= size
         entry.folded = folded
         entry.below = below
         waiting.extend(below)
-    return "\n".join(root.lines()), left_out
+    return "\n".join(root.lines()), deeper

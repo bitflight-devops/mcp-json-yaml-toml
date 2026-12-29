@@ -90,6 +90,27 @@ def test_toml_set_when_array_of_tables_becomes_mixed_then_writes_inline_array(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("a.new.key", {"x": 1, "b": {"y": 2}, "new": {"key": 9}}),
+        ("a.b.new.key", {"x": 1, "b": {"y": 2, "new": {"key": 9}}}),
+        ("a.new[0].key", {"x": 1, "b": {"y": 2}, "new": [{"key": 9}]}),
+    ],
+)
+def test_toml_set_when_table_is_split_over_the_file_then_keeps_the_new_value(
+    tmp_path: Path, key_path: str, expected: dict[str, Any]
+) -> None:
+    """tomlkit returns a copy of a table that was just added to a split one."""
+    source = tmp_path / "source.toml"
+    source.write_text("[a]\nx = 1\n[z]\n[a.b]\ny = 2\n", encoding="utf-8")
+
+    data_fn(str(source), "set", key_path=key_path, value="9")
+
+    assert tomllib.loads(source.read_text(encoding="utf-8")) == {"a": expected, "z": {}}
+
+
+@pytest.mark.integration
 def test_toml_set_when_text_is_not_valid_unicode_then_keeps_the_file(
     tmp_path: Path,
 ) -> None:
