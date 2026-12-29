@@ -276,10 +276,13 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
 def add_forbidden_key(error: ValidationError, data: Any) -> None:
     """Complete the path of an error about a value that the schema forbids.
 
-    For a schema of false, jsonschema gives only the path of the container.
+    For a schema of false, jsonschema often gives only the path of the container.
     """
     for key in error.absolute_path:
         data = data[key]
+    if data is error.instance:
+        error.validator = "false"
+        return
     children = data.items() if isinstance(data, dict) else enumerate(data)
     keys = [key for key, value in children if value is error.instance]
     if len(keys) == 1:
@@ -299,7 +302,7 @@ def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     try:
         validator = build_validator(load_schema(schema_path))
         for error in validator.iter_errors(data):
-            if error.validator is None and error.instance is not data:
+            if error.validator is None:
                 add_forbidden_key(error, data)
             insort(errors, error, key=lambda e: e.json_path)
     except YQBinaryNotFoundError:

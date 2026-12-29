@@ -107,14 +107,29 @@ def test_validate_when_a_credential_is_invalid_then_names_only_its_path(
 
 
 @pytest.mark.integration
-def test_validate_when_schema_forbids_a_key_then_names_it(tmp_path: Path) -> None:
-    result = validate(
-        tmp_path,
-        {"a": {"old": 3}},
-        {"properties": {"a": {"properties": {"old": False}}}},
-    )
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"properties": {"old": False}},
+        {"properties": {"old": {"allOf": [False]}}},
+        {"additionalProperties": {"$ref": "#/$defs/never"}},
+    ],
+)
+def test_validate_when_schema_forbids_a_key_then_names_it(
+    tmp_path: Path, rule: dict[str, Any]
+) -> None:
+    schema = {"properties": {"a": rule}, "$defs": {"never": False}}
+
+    result = validate(tmp_path, {"a": {"old": 3}}, schema)
 
     assert "$.a.old: False schema does not allow 3" in result["schema_message"]
+
+
+@pytest.mark.integration
+def test_validate_when_schema_forbids_everything_then_says_so(tmp_path: Path) -> None:
+    result = validate(tmp_path, {"n": 1}, {"allOf": [False]})
+
+    assert "$: False schema does not allow {'n': 1}" in result["schema_message"]
 
 
 @pytest.mark.integration
