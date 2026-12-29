@@ -103,7 +103,8 @@ def edit_with_yq(
         YQExecutionError: If yq fails.
     """
     if input_format == FormatType.YAML and "<<" in key_path.parts:
-        raise ValueError(f"'{key_path.text}' names a YAML merge key, not a value")
+        # yq also drops a quoted "<<" when it resolves aliases, so locate cannot see it
+        raise ValueError(f"'{key_path.text}' has the YAML merge key '<<' in it")
     content = path.read_bytes()
     # yq adds blank lines after comments, or moves them, in CRLF input
     has_crlf = b"\r\n" in content
