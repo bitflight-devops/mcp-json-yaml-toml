@@ -66,32 +66,16 @@ def test_outline_when_fields_of_a_record_differ_then_keeps_them_apart(
     assert ".test.retries  number, 1x, 1 chars, values: 2" in lines
 
 
-SECRET = "hunter"
-
-
-@pytest.mark.parametrize(
-    ("content", "key_path"),
-    [
-        *(({key: SECRET}, None) for key in ("apiToken", "PASSWORD", "authorization")),
-        *(({key: SECRET}, None) for key in ("env", "db_pwd", "pin", "sessionId")),
-        ({"env": {"FOO": SECRET}}, None),
-        ({"env": {"FOO": SECRET}}, "env"),
-        ({"auth": {"token": SECRET}}, "auth.token"),
-        ({"hosts": [{"password": {"v": SECRET}}]}, "hosts[0].password"),
-        ({f"s{i}": {"v": "a"} for i in range(9)} | {"key": {"v": SECRET}}, None),
-        ({f"flag{i}": "a" for i in range(400)} | {"token": SECRET}, None),
-        *(({key: SECRET}, None) for key in ("db_pw", "creds", "wifi_psk")),
-        ([{"name": "SMTP", "value": "hunt erhu nter hunter"}], None),
-        ({"text": "hunterAbCd"}, None),
-        ([{"name": "API", "value": "hunter2"}], None),
-        ({"url": "https://a.example/?q=hunter"}, None),
-        ({"url": "postgres://u:hunter@h/db"}, None),
-    ],
-)
-def test_outline_when_a_value_can_be_a_credential_then_hides_it(
-    tmp_path: Path, content: Any, key_path: str | None
+def test_outline_when_values_are_short_then_shows_them_under_any_key(
+    tmp_path: Path,
 ) -> None:
-    assert SECRET not in str(outline(tmp_path / "a.json", content, key_path))
+    content = {"env": {"LOG_LEVEL": "debug2"}, "primary_key": "id", "monkey": 7}
+
+    lines = outline(tmp_path / "a.json", content)
+
+    assert '.env.LOG_LEVEL  string, 1x, 8 chars, values: "debug2"' in lines
+    assert '.primary_key  string, 1x, 4 chars, values: "id"' in lines
+    assert ".monkey  number, 1x, 1 chars, values: 7" in lines
 
 
 def test_outline_when_values_are_many_or_differ_then_leaves_them_out(

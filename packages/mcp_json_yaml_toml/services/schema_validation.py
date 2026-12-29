@@ -7,7 +7,6 @@ Uses referencing.Registry for $ref resolution, with the schema cache.
 from __future__ import annotations
 
 import re
-import sys
 from bisect import insort
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -27,11 +26,8 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
-from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.change_list import HIDDEN, shown
-from mcp_json_yaml_toml.services.outline import Found
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -41,22 +37,8 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+MAX_MESSAGE_CHARS = 600
 MAX_SCHEMAS = 20
-MAX_VALUE_CHARS = 200
-MAX_MESSAGE_CHARS = 1000
-
-# The entries of these keywords have names, which can look like keywords
-NAMED_SCHEMAS = {
-    "$defs",
-    "definitions",
-    "dependencies",
-    "dependentSchemas",
-    "patternProperties",
-    "properties",
-}
-
-# These list the surplus items of a list after the first ":" or "("
-LISTS_ITEMS = {"additionalItems", "items", "unevaluatedItems"}
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
 # that a schema links to, so a mistake in one can raise nearly anything.
@@ -238,67 +220,23 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
-def shorten(text: str) -> str:
-    """Cut off a long message."""
-    if len(text) <= MAX_MESSAGE_CHARS:
-        return text
-    return f"{text[:MAX_MESSAGE_CHARS]}... ({len(text)} chars)"
-
-
-def is_about_a_key(error: ValidationError) -> bool:
-    """Tell whether an error is about the name of a key, and not about a value."""
-    parts = iter(error.absolute_schema_path)
-    for part in parts:
-        if part == "propertyNames":
-            return True
-        if part in NAMED_SCHEMAS:
-            next(parts, None)
-    return False
-
-
-def describe_forbidden(value: Any) -> str:
-    """Describe a value under a schema of false, for which no key is known.
-
-    The key could name a credential, so the text has no strings from the value.
-    """
-    if isinstance(value, dict):
-        return f"an object with the keys {', '.join(map(str, value))}"
-    if isinstance(value, list):
-        return f"a list with {len(value)} items"
-    if isinstance(value, str):
-        return f"a text with {len(value)} characters"
-    return repr(value)
-
-
-def describe_error(error: ValidationError) -> str:
-    """Say what is wrong, without secrets and without the whole of a long value."""
-    exact = repr(error.instance)
-    if is_about_a_key(error) or exact not in error.message:
-        # Only these errors about a list can quote a value in another form
-        surplus = error.validator in LISTS_ITEMS
-        return re.split(r": | \(", error.message)[0] if surplus else error.message
-    if error.validator is None:
-        return f"The schema forbids this value: {describe_forbidden(error.instance)}"
-    found = Found(error.instance, "", secret=False)
-    for key in error.absolute_path:
-        found = found.child(key, error.instance)
-    if len(exact) <= MAX_VALUE_CHARS and HIDDEN not in shown(found, sys.maxsize):
-        return error.message
-    return (
-        f"{shown(found, MAX_VALUE_CHARS)} breaks the rule {error.validator}: "
-        f"{dump_json(error.validator_value)}"
-    )
+def shorten(message: str) -> str:
+    """Cut the middle out of a long message. The broken rule is often at its end."""
+    left_out = len(message) - MAX_MESSAGE_CHARS
+    if left_out <= 0:
+        return message
+    half = MAX_MESSAGE_CHARS // 2
+    return f"{message[:half]}... ({left_out} chars left out) ...{message[-half:]}"
 
 
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    described = [
-        f"{error.json_path}: {shorten(describe_error(error))}"
-        for error in errors[:MAX_ERRORS]
+    shown = [
+        f"{error.json_path}: {shorten(error.message)}" for error in errors[:MAX_ERRORS]
     ]
     if len(errors) > MAX_ERRORS:
-        described.append(f"and {len(errors) - MAX_ERRORS} more")
-    return "; ".join(described)
+        shown.append(f"and {len(errors) - MAX_ERRORS} more")
+    return "; ".join(shown)
 
 
 def schema_problem(error: Exception, schema_path: Path) -> str:

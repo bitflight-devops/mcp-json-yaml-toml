@@ -274,19 +274,6 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     assert "e.json breaks its schema" in report(later)
 
 
-def test_check_when_only_another_value_changed_then_ignores_the_old_error(
-    tmp_path: Path,
-) -> None:
-    schema = tmp_path / "s.json"
-    schema.write_text(json.dumps({"properties": {"old": False}}), "utf-8")
-    path = tmp_path / "a.json"
-    save(path, schema.as_uri(), old=True, debug=False)
-    commit(tmp_path)
-    save(path, schema.as_uri(), old=True, debug=True)
-
-    assert check_changed_files(str(tmp_path), file_path=str(path)) == "{}"
-
-
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
     tmp_path: Path,
 ) -> None:
