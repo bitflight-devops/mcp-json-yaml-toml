@@ -14,9 +14,9 @@ import pytest
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import SchemaEntry
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
-from mcp_json_yaml_toml.tools.claude_code import check_changed_files
+from mcp_json_yaml_toml.tools.hook import check_changed_files
 
-HOOKS = Path(__file__).parents[3] / "plugins/claude-code/hooks/hooks.json"
+HOOKS = Path(__file__).parents[3] / "plugins/json-yaml-toml/hooks/hooks.json"
 SCHEMA = {
     "type": "object",
     "properties": {

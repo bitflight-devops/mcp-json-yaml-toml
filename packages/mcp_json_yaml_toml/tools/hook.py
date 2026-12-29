@@ -1,4 +1,4 @@
-"""The tool that the Claude Code plugin's hook calls after each edit."""
+"""The tool that the plugin's hook calls after each edit."""
 
 from __future__ import annotations
 

@@ -11,7 +11,7 @@
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uvx",
-      "args": ["mcp-json-yaml-toml@latest", "--claude-code-hook"]
+      "args": ["mcp-json-yaml-toml@latest", "--hook"]
     }
   }
 }
