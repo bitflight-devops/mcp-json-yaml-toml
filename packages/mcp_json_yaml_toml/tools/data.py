@@ -66,7 +66,9 @@ def data(
     return_type: Annotated[
         Literal["keys", "all"],
         Field(
-            description="Return type for get: 'keys' (structure) or 'all' (full data)"
+            description="Return type for get: 'all' (full data) or 'keys' (outline: every "
+            "path once with its type, count, size and few values, however large the "
+            "file is. Use it first on a file that is large or that you do not know)"
         ),
     ] = "all",
     output_format: Annotated[

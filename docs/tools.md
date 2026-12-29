@@ -33,7 +33,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `key_path`      | string | No\*     | Dot-separated path (e.g., `project.name`)                                                                         |
 | `value`         | string | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                |
 | `value_type`    | enum   | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`) |
-| `return_type`   | enum   | No       | For `get`: `keys` (structure) or `all` (full data)                                                                |
+| `return_type`   | enum   | No       | For `get`: `keys` (outline) or `all` (full data)                                                                  |
 | `data_type`     | enum   | No       | For `get`: `data` or `schema` (default: `data`)                                                                   |
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
@@ -124,7 +124,9 @@ Returns: `"mcp-json-yaml-toml"`
 }
 ```
 
-#### Get structure only
+#### Get an outline
+
+Shows every path once with its type, how often it occurs, its size, and its values when there are only a few. Start with it on a file that is large or that you do not know.
 
 ```json
 {
@@ -133,6 +135,16 @@ Returns: `"mcp-json-yaml-toml"`
   "return_type": "keys"
 }
 ```
+
+The result is text with one line for each path:
+
+```text
+.projects  object, 1x, 7887542 chars, entries: /code/api, /code/web and 118 more
+.projects[]  object, 120x, 7883702 chars
+.projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
+```
+
+`[]` stands for all items of a list, and for all entries of an object whose entries are alike. The paths work in `data_query`. Values are left out where the path can hold a credential, such as `env` or `token`.
 
 ---
 
