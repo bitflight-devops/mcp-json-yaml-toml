@@ -50,7 +50,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSONC Support**: Files with `.jsonc` extension (JSON with Comments) are fully supported for **reading**, **querying**, and **schema validation**. However, **write operations will strip comments** due to library limitations.
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. `set` and `delete` keep them in JSON files, and change only the text that has to change.
 
 ---
 

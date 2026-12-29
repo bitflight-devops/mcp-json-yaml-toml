@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
 
 if TYPE_CHECKING:
@@ -180,6 +181,16 @@ def run_yq(
         if input_file is not None:
             command.append(str(input_file))
         result = run_yq_subprocess(command, input_data)
+        if result.returncode != 0 and input_format == FormatType.JSON and not options:
+            # Only now, because looking for comments in a large file takes long
+            text = input_data or ""
+            if input_file is not None:
+                with contextlib.suppress(OSError):
+                    text = Path(input_file).read_text("utf-8", errors="replace")
+            plain = without_comments(text)
+            if plain != text:
+                command = command[:-1] if input_file is not None else command
+                result = run_yq_subprocess(command, plain)
 
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")

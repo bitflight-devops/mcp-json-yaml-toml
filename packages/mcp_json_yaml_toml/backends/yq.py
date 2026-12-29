@@ -24,6 +24,7 @@ from mcp_json_yaml_toml.backends.yq_process import (
     parse_yq_error,
     run_yq,
 )
+from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
@@ -67,7 +68,10 @@ def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
             return [tomllib.loads(text)]
         if input_format == FormatType.YAML:
             return load_yaml_documents(text)
-        return decode_json_values(text)
+        try:
+            return decode_json_values(text)
+        except ValueError:
+            return decode_json_values(without_comments(text))
     except ValueError as e:
         raise YQExecutionError(
             f"Invalid {input_format.upper()}: {e}", stderr=str(e), returncode=1

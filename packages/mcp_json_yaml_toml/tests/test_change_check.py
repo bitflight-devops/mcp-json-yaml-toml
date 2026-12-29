@@ -121,13 +121,17 @@ def test_check_when_a_command_changes_the_folder_then_finds_the_file(
     assert report(result).count("turbo") == 1
 
 
-@pytest.mark.parametrize("name", ["my app.json", "app.yaml", "app.yml", "app.toml"])
+@pytest.mark.parametrize(
+    "name", ["my app.json", "app.jsonc", "app.yaml", "app.yml", "app.toml"]
+)
 def test_check_when_the_file_has_another_name_or_format_then_reports_it(
     tmp_path: Path, schema_url: str, name: str
 ) -> None:
     separator = " = " if name.endswith("toml") else ": "
     lines = [f'"$schema"{separator}"{schema_url}"', f'"mode"{separator}"turbo"']
-    text = "{" + ",".join(lines) + "}" if name.endswith("json") else "\n".join(lines)
+    text = "\n".join(lines)
+    if ".json" in name:
+        text = "{" + ",".join(lines) + "}" + " // why" * name.endswith("jsonc")
     (tmp_path / name).write_text(text, "utf-8")
 
     result = check_changed_files(str(tmp_path), command=f"touch '{name}'")
@@ -152,9 +156,7 @@ def test_check_when_a_command_ends_then_checks_what_changed_since_it_began(
     assert ("turbo" in result) is reported
 
 
-@pytest.mark.parametrize(
-    "rest", ['"mode": "fast"}', '"mode": "turbo" // why\n}', "\xff"]
-)
+@pytest.mark.parametrize("rest", ['"mode": "fast"}', '"mode": "turbo", "a": }', "\xff"])
 def test_check_when_the_file_is_fine_or_unreadable_then_says_nothing(
     config: Path, schema_url: str, rest: str
 ) -> None:

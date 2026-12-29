@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.formats.base import (
     parse_set_value,
     wrap_mutation_expression_for_document,
 )
+from mcp_json_yaml_toml.json_text import delete_json_value, set_json_value
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.key_paths import (
     delete_expression,
@@ -44,6 +45,11 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["delete_value", "set_value"]
+
+
+def read_text(path: Path) -> str:
+    """Read a file with one kind of line break."""
+    return path.read_bytes().decode().replace("\r\n", "\n")
 
 
 def set_in_documents(
@@ -318,6 +324,8 @@ def set_value(
         target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
             return set_toml_value(path, target, parsed_value)
+        if input_format == FormatType.JSON:
+            return set_json_value(read_text(path), target, parsed_value)
         json_value = expand_small_floats(dump_json(parsed_value))
         return edit_with_yq(
             path,
@@ -359,6 +367,8 @@ def delete_value(
         target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
             return delete_toml_key(path, target)
+        if input_format == FormatType.JSON:
+            return delete_json_value(read_text(path), target)
         return edit_with_yq(
             path,
             target,
