@@ -242,6 +242,7 @@ def test_edit_when_expression_writes_an_empty_value_then_keeps_it(
         ".s[].l |= (. // [])",
         '(.s[] | select(has("l") | not)) |= . + {"l": []}',
         '.s |= map({"l": []} * .)',
+        '.s[] |= eval(".l |= (. // [])")',
     ],
 )
 def test_edit_when_expression_adds_only_missing_empty_lists_then_keeps_them(
@@ -258,7 +259,14 @@ def test_edit_when_expression_adds_only_missing_empty_lists_then_keeps_them(
 
 
 @pytest.mark.parametrize(
-    "expression", [".new += []", '(.["a*"].b | select(. == 1)) = 2']
+    "expression",
+    [
+        ".new += []",
+        '(.["a*"].b | select(. == 1)) = 2',
+        ".c# |= (. // []) # not null",
+        '.new tag = "!!null"',
+        '.["#"] |= (. // [])',
+    ],
 )
 def test_edit_when_the_cause_of_an_empty_value_is_unclear_then_lists_it(
     tmp_path: Path, expression: str

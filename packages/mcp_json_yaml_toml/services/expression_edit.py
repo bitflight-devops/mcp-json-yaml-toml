@@ -35,8 +35,11 @@ __all__ = ["Edited", "edit_text"]
 
 MISSING = object()
 
-# Parts of an expression that write no empty value: texts, comments and comparisons
-WRITES_NOTHING = re.compile(r"\"(?:\\.|[^\"\\])*\"|#.*|[=!]=\s*(?:null\b|\[\s*\])")
+TEXT = r"\"(?:\\.|[^\"\\])*\""
+# Comparisons and comments write no empty value. A "#" in a text or a key is no comment
+COMPARED = re.compile(
+    rf"[=!]=\s*(?:{TEXT}|null\b|\[\s*\])|(?P<text>{TEXT})|(?<![^\s()\[\]{{}},;|\"])#.*"
+)
 
 # Where the rest can write one. "a[]" only looks
 EMPTY_LIST = re.compile(r"(?<![\w.?\"\])}])\[\s*\]")
@@ -315,7 +318,7 @@ def clean(
     except YQExecutionError:
         marked, places = {}, set()
     # The mark also stays if the expression writes only where a value is missing
-    writes = WRITES_NOTHING.sub('""', source.expression)
+    writes = COMPARED.sub(lambda found: found["text"] or '""', source.expression)
     unclear = {
         path
         for path in places
