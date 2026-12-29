@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "mcp-json-yaml-toml",
+  "description": "Schema checks for JSON, YAML and TOML files",
+  "owner": {
+    "name": "Bitflight",
+    "url": "https://github.com/bitflight-devops"
+  },
+  "plugins": [
+    {
+      "name": "json-yaml-toml",
+      "source": "./plugins/json-yaml-toml",
+      "description": "Query and edit JSON, YAML and TOML files, and check them against their schemas after every change"
+    }
+  ]
+}
