@@ -132,6 +132,25 @@ def path_exists(path: Path) -> bool:
         return False
 
 
+def resolve_reference(reference: str, folder: Path) -> str:
+    """Turn a path to an existing schema into a file URL, as editors do.
+
+    Args:
+        reference: URL or path. A path can have escapes such as %20.
+        folder: The folder of the file that names the schema.
+
+    Returns:
+        A file URL if the path leads to a file. Otherwise the reference as it is.
+    """
+    if is_url(reference):
+        return reference
+    name = reference.partition("#")[0]
+    for path in (folder / name, folder / unquote(name)):
+        if name and path_exists(path):
+            return Path(os.path.normpath(path.absolute())).as_uri()
+    return reference
+
+
 def download_json(url: str) -> Schema:
     """Download JSON data, in whichever UTF encoding it uses.
 
@@ -442,7 +461,9 @@ class SchemaManager:
         content_schema_url = extract_schema_url_from_content(file_path)
         if content_schema_url:
             return SchemaInfo(
-                name="In-file $schema", url=content_schema_url, source="content"
+                name="In-file $schema",
+                url=resolve_reference(content_schema_url, file_path.parent),
+                source="content",
             )
 
         filename = file_path.name
@@ -600,6 +621,8 @@ class SchemaManager:
         if ide_schema is not None:
             self.write_cache(cache_path, ide_schema)
             return ide_schema
+        if not is_url(url):
+            raise UnusableSchemaError("it is not a URL, and there is no such file")
 
         try:
             schema = download_unless_failed(url, self.failed_downloads)

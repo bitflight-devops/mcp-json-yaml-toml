@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -85,9 +86,9 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
 
 
 @pytest.mark.parametrize(
-    "path", ["../schemas/config.schema.json", "C:\\schemas/config.schema.json"]
+    "path", ["../missing/config.schema.json", "C:\\schemas/config.schema.json"]
 )
-def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
+def test_schema_when_config_names_a_missing_path_then_uses_the_file_of_that_name(
     home: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """A path cannot be downloaded, or compared with the URL in $id."""
@@ -96,6 +97,36 @@ def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, path) == schema
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.json", '{{"$schema": "{}"}}'),
+        ("a.yaml", "# yaml-language-server: $schema={}\na: 1\n"),
+        ("a.toml", "#:schema {}\na = 1\n"),
+    ],
+)
+@pytest.mark.parametrize(
+    "path", ["./my%20tool.json", "my%20tool.json#", "../my%20app/my%20tool.json"]
+)
+def test_schema_when_file_names_a_path_then_starts_in_the_folder_of_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, path: str
+) -> None:
+    """A schema of another project that has the same name is not used."""
+    other = save(home / "schemas" / "my tool.json", {"title": "Other"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other.parent))
+    save(home / "my app" / "my tool.json", LOCAL)
+    config = save(home / "my app" / name, text.format(path))
+
+    assert SchemaManager().get_schema_for_file(config) == LOCAL
+
+
+def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:
+    config = save(home / "a.json", {"$schema": "./tool.json"})
+
+    with pytest.raises(UnusableSchemaError, match="there is no such file"):
+        SchemaManager().get_schema_path_for_file(config)
 
 
 @pytest.mark.parametrize(
