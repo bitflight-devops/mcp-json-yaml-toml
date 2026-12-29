@@ -36,9 +36,8 @@ def extract_from_json(content: str) -> str | None:
         except ValueError:
             return None
 
-    if isinstance(data, dict):
-        return data.get("$schema")
-    return None
+    url = data.get("$schema") if isinstance(data, dict) else None
+    return url if isinstance(url, str) else None
 
 
 def extract_from_yaml(content: str) -> str | None:
@@ -76,11 +75,10 @@ def extract_from_toml(content: str) -> str | None:
         return directive_match.group(1)
 
     try:
-        data = tomlkit.parse(content)
-        return data.get("$schema")
+        url = tomlkit.parse(content).get("$schema")
     except (ParseError, TOMLKitError):
-        pass
-    return None
+        return None
+    return url if isinstance(url, str) else None
 
 
 def extract_schema_url_from_content(file_path: Path) -> str | None:

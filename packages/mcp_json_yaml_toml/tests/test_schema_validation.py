@@ -1153,6 +1153,26 @@ def test_edit_when_repeated_then_a_linked_schema_is_downloaded_once(
 
 
 @pytest.mark.integration
+def test_edit_when_a_download_failed_just_now_then_does_not_wait_for_it_again(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    request = mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ReadTimeout("")
+    )
+    config = tmp_path / "app.json"
+    url = "https://slow.example/app.json"
+    config.write_text(json.dumps({"$schema": url, "port": 1}), encoding="utf-8")
+
+    messages = [
+        data(str(config), "set", key_path="port", value=value)["message"]
+        for value in ("2", "3")
+    ]
+
+    assert all("too long" in message for message in messages)
+    assert request.call_count == 1
+
+
+@pytest.mark.integration
 def test_edit_when_the_schema_has_moved_then_its_new_address_is_used(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
