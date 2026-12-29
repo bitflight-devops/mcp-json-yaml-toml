@@ -145,6 +145,19 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
     return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
 
 
+def normalize_schema_url(url: str) -> str:
+    """Give the URLs that serve the same schema one form."""
+    url = url.removesuffix("#")
+    if url.startswith("http://"):
+        url = f"https://{url.removeprefix('http://')}"
+    for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
+        if url.startswith(host):
+            return (
+                f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
+            )
+    return url
+
+
 def names_folder(pattern: str) -> bool:
     """Tell whether a file pattern spells out a folder, or only the file's name."""
     folders = pattern.replace("\\", "/").split("/")[:-1]
@@ -170,5 +183,5 @@ def best_matches(
         for pattern in patterns:
             if file_path.name == pattern or match_glob_pattern(file_path, pattern):
                 found = by_folder if names_folder(pattern) else by_name
-                found.setdefault(schema.url, schema)
+                found.setdefault(normalize_schema_url(schema.url), schema)
     return list((by_folder or by_name).values())

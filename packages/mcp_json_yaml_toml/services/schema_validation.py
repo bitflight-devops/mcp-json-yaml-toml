@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
 # that a schema links to, so a mistake in one can raise nearly anything.
@@ -71,15 +72,18 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
 
 
 CHOOSE_SCHEMA = (
-    "To choose the schema, pass its URL as schema_url in the next call of data, or of "
-    'data_schema with action="validate". To save the choice for this file, call '
+    "To choose the schema, pass its URL as schema_url in the next set or delete of "
+    'data, or in data_schema with action="validate". To save the choice for this file, call '
     'data_schema with action="associate", this file_path, and the URL as schema_url'
 )
 
 
 def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     """List the schemas that fit a file equally, and say how to choose one."""
-    listed = "; ".join(f"{schema.name} ({schema.url})" for schema in schemas)
+    shown = [f"{schema.name} ({schema.url})" for schema in schemas[:MAX_SCHEMAS]]
+    if len(schemas) > MAX_SCHEMAS:
+        shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
+    listed = "; ".join(shown)
     return (
         f"{len(schemas)} schemas fit this file equally, so none was used: "
         f"{listed}. {CHOOSE_SCHEMA}"

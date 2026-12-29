@@ -27,6 +27,7 @@ from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     best_matches,
     extract_schema_url_from_content,
+    normalize_schema_url,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -98,19 +99,6 @@ def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
-
-
-def normalize_schema_url(url: str) -> str:
-    """Give the URLs that serve the same schema one form."""
-    url = url.removesuffix("#")
-    if url.startswith("http://"):
-        url = f"https://{url.removeprefix('http://')}"
-    for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
-        if url.startswith(host):
-            return (
-                f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
-            )
-    return url
 
 
 def local_path(uri: str) -> Path:

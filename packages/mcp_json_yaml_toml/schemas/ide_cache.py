@@ -203,19 +203,18 @@ class IDESchemaProvider:
             Each schema once, even if several versions of its extension are installed,
             or several editors have it.
         """
-        seen = set()
+        schemas: dict[tuple[str, tuple[str, ...]], tuple[SchemaInfo, list[str]]] = {}
         for mapping in self.get_index().mappings:
             place = (mapping.extension_id, path_in_extension(mapping.schema_path))
-            if place in seen:
-                continue
-            seen.add(place)
             schema = SchemaInfo(
                 name=mapping.extension_id,
                 url=f"file://{mapping.schema_path}",
                 source="ide",
                 guessed=True,
             )
-            yield schema, mapping.file_match
+            _, patterns = schemas.setdefault(place, (schema, []))
+            patterns.extend(mapping.file_match)
+        yield from schemas.values()
 
     def load_index(self) -> IDESchemaIndex | None:
         """Load IDE schema index from cache if valid."""

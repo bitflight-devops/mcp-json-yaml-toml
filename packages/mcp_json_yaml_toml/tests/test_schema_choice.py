@@ -73,18 +73,18 @@ def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
     return folder
 
 
-def install_extension(folder: Path, version: str, pattern: str) -> None:
+def install_extension(folder: Path, version: str, *patterns: str) -> None:
     extension = folder / f"acme.tool-{version}"
     extension.mkdir()
     (extension / "tool.schema.json").write_text(
         '{"properties": {"v": {"type": "array"}}}', "utf-8"
     )
-    rule = {"fileMatch": pattern, "url": "./tool.schema.json"}
+    rules = [{"fileMatch": name, "url": "./tool.schema.json"} for name in patterns]
     (extension / "package.json").write_text(
         json.dumps({
             "publisher": "acme",
             "name": "tool",
-            "contributes": {"jsonValidation": [rule]},
+            "contributes": {"jsonValidation": rules},
         }),
         "utf-8",
     )
@@ -278,6 +278,18 @@ def test_file_when_an_extension_and_the_store_fit_equally_then_lists_both_once(
     assert "text (" in message
 
 
+def test_file_when_an_extension_has_one_schema_for_several_names_then_each_gets_it(
+    tmp_path: Path, extensions: Path
+) -> None:
+    install_extension(extensions, "1.0.0", "a.json", "b.json")
+    install_extension(extensions, "1.1.0", "a.json", "c.json")
+
+    for name in ("a.json", "b.json", "c.json"):
+        path = write(tmp_path / name, '{"v": []}')
+        message = data(path, "set", key_path="v", value="1").model_dump()["message"]
+        assert "1 is not of type 'array'" in message
+
+
 def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them(
     tmp_path: Path,
 ) -> None:
@@ -294,3 +306,17 @@ def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them
     assert message.startswith("Not validated: 2 schemas fit")
     assert "new (" in message
     assert "old (" in message
+
+
+def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
+    tmp_path: Path,
+) -> None:
+    entries = [
+        {"name": host, "url": f"https://{host}/a.json", "fileMatch": ["one.json"]}
+        for host in ("json.schemastore.org", "www.schemastore.org")
+    ]
+    catalog = write(tmp_path / "mine.json", json.dumps({"schemas": entries}))
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("mine", catalog)
+
+    assert len(manager.find_schemas(tmp_path / "one.json")) == 1
