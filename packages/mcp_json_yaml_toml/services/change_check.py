@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import os
 import re
 import shutil
@@ -34,6 +36,8 @@ QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 PATCHED = re.compile(
     r"^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )(.+)$", re.MULTILINE
 )
+# The arguments of cd, which decide what the names after it mean
+FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
 CONFIG_PATH = re.compile(r".+\.(?:json|ya?ml|toml)\b")
 LIST_INDEX = re.compile(r"\[\d+\]")
@@ -74,6 +78,16 @@ def start_time(duration_ms: float | None) -> float:
     return time.time() - duration_ms / 1000 - MTIME_MARGIN_SECONDS
 
 
+def command_folders(cwd: Path, command: str) -> list[Path]:
+    """Get the folders that a shell command runs in, as far as ``cd`` names them."""
+    folders = [cwd]
+    for names in FOLDER.findall(command):
+        with contextlib.suppress(RuntimeError):  # No home folder
+            folder = folders[-1] / Path("".join(names)).expanduser()
+            folders.append(Path(os.path.normpath(folder)))
+    return folders
+
+
 def changed_files(
     cwd: Path, file_path: str, command: str, started: float
 ) -> list[Path]:
@@ -92,10 +106,15 @@ def changed_files(
             return []
         return [cwd / Path(file_path).expanduser()]
     changed = []
-    for name in config_paths(command):
+    folders = command_folders(cwd, command)
+    for name, folder in itertools.product(config_paths(command), folders):
         try:
-            path = cwd / Path(name).expanduser()
-            if path.is_file() and path.stat().st_mtime >= started:
+            path = folder / Path(name).expanduser()
+            if (
+                path not in changed
+                and path.is_file()
+                and path.stat().st_mtime >= started
+            ):
                 changed.append(path)
         except (OSError, RuntimeError):  # Such as a name that is too long
             continue
