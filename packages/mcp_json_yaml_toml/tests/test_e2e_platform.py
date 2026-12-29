@@ -228,3 +228,25 @@ def test_set_when_a_catalog_url_names_an_unknown_server_then_still_edits(
 
     assert "could not be loaded" in added["message"]
     assert config.read_text(encoding="utf-8") == "port: 81\n"
+
+
+def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    schema = home / "schemas" / "my c#.json"
+    schema.parent.mkdir()
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = home / "app.json"
+    server = start_server()
+
+    def errors(reference: str) -> str:
+        config.write_text(json.dumps({"$schema": reference, "port": 80}), "utf-8")
+        result = server.call_tool(
+            "data_schema", {"action": "validate", "file_path": str(config)}
+        )
+        return result["schema_message"]
+
+    for whole in ("./schemas/my%20c%23.json", schema.as_uri(), f"file://{schema}"):
+        assert "80 is not of type 'string'" in errors(whole)
+    for whole in ("./schemas/my%20c%23.json", schema.as_uri()):
+        assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
