@@ -7,6 +7,7 @@ import tomllib
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+import tomlkit
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
@@ -161,6 +162,71 @@ def test_data_set_when_yaml_rewrite_would_change_style_then_leaves_rest_alone(
     data(str(source), "set", key_path="extra", value="1")
 
     assert source.read_text(encoding="utf-8") == f"{content}extra: 1\n"
+
+
+KEY_PATH_FORMATS = ["json", "yaml", "toml"]
+WRITERS = {"json": json.dumps, "yaml": json.dumps, "toml": tomlkit.dumps}
+
+
+def write_document(folder: Path, suffix: str, document: dict[str, object]) -> Path:
+    """Create a file with the same data in any format."""
+    source = folder / f"source.{suffix}"
+    source.write_text(WRITERS[suffix](document), encoding="utf-8")
+    return source
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        ("", {"a": {"b*": 2, "b": 1}, "n": [3, 4]}),
+        (".", {"a": {"b*": 2, "b": 1}, "n": [3, 4]}),
+        ("a.b", 1),
+        ('.a["b"]', 1),
+        ('a["b*"]', 2),
+        ("n[1]", 4),
+        ("n.0", 3),
+        ("missing", None),
+        ("missing.key", None),
+        ("n[7]", None),
+        ('a["c*"]', None),
+    ],
+)
+def test_data_get_when_path_is_valid_then_every_format_returns_the_same_value(
+    tmp_path: Path, suffix: str, key_path: str, expected: object
+) -> None:
+    """Reads follow the rules of edits, but a missing key is not an error."""
+    # In TOML, yq would store the value of "b*" in "b" if "b" came first
+    source = write_document(tmp_path, suffix, {"a": {"b*": 2, "b": 1}, "n": [3, 4]})
+
+    response = data(str(source), "get", key_path=key_path, output_format="json")
+
+    assert response["result"] == expected
+
+
+@pytest.mark.integration
+def test_data_get_keys_when_path_is_a_yq_expression_then_fails(tmp_path: Path) -> None:
+    """The structure summary takes the same key paths as other reads."""
+    source = write_document(tmp_path, "json", {"a": {"b": 1}})
+
+    response = data(str(source), "get", key_path="a", return_type="keys")
+
+    assert response["result"] == {"b": "int"}
+    with pytest.raises(ToolError, match="data_query"):
+        data(str(source), "get", key_path="a | keys", return_type="keys")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("suffix", KEY_PATH_FORMATS)
+def test_data_get_when_path_is_a_yq_expression_then_error_names_data_query(
+    tmp_path: Path, suffix: str
+) -> None:
+    """The error tells an agent which tool takes the expression."""
+    source = write_document(tmp_path, suffix, {"a": {"b": 1}})
+
+    with pytest.raises(ToolError, match="data_query"):
+        data(str(source), "get", key_path=".a | .b")
 
 
 @pytest.mark.integration
