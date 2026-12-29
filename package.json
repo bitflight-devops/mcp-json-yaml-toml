@@ -1,0 +1,14 @@
+{
+  "name": "mcp-json-yaml-toml-hook",
+  "description": "Pi extension that checks JSON, YAML and TOML files against their schemas after every change",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./plugins/json-yaml-toml/hooks/post/check.js"
+    ]
+  }
+}
