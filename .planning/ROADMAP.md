@@ -37,7 +37,7 @@ Full details: [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROADMAP.md)
 - [ ] **Phase 9: Logging Infrastructure** - loguru dependency, centralized configuration, InterceptHandler, caplog fixture, stderr safety
 - [ ] **Phase 10: Logger Migration** - Replace stdlib logging across codebase, add FastMCP LoggingMiddleware
 - [ ] **Phase 11: Validation Models & Logic** - ValidationResult model, backward compat, all-errors reporting with JSON paths
-- [ ] **Phase 12: Pre-Write Validation Gate** - Syntax and schema validation before CRUD writes, skip_validation parameter
+- **Phase 12: Pre-Write Validation Gate** (dropped: the server no longer edits files) - Syntax and schema validation before CRUD writes, skip_validation parameter
 
 ## Phase Details
 
@@ -96,6 +96,7 @@ Plans:
 
 ### Phase 12: Pre-Write Validation Gate
 
+**Status**: Dropped. The server no longer edits files, and checks them after an edit instead.
 **Goal**: CRUD write operations validate syntax and schema before touching disk, with an escape hatch for callers who need to bypass
 **Depends on**: Phase 11
 **Requirements**: SCHV-05, SCHV-06

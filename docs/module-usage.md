@@ -73,8 +73,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Validating files during `data_schema` actions
-- **Enforced validation on write** in `data` tool
+- Validating files for `data_schema` and for the check after each edit
 - Integrated with `referencing` to manage schema registries and avoid legacy auto-fetches.
 
 **Files**: `services/schema_validation.py`

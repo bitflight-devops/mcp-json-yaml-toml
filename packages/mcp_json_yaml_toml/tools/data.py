@@ -21,7 +21,7 @@ from mcp_json_yaml_toml.services.get_operations import (
 )
 
 
-@tool(annotations={"readOnlyHint": True}, timeout=60.0)
+@tool(annotations={"readOnlyHint": True, "openWorldHint": False}, timeout=60.0)
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     key_path: Annotated[

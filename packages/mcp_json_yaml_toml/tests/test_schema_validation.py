@@ -11,10 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.services.schema_validation import find_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -166,7 +169,6 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
 
     assert manager.get_schema_for_file(config) == {"title": "ok"}
-    # Edits are validated through the path, and skip validation without one
     assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
 
 
@@ -1191,3 +1193,28 @@ def test_validate_when_another_project_has_a_file_with_the_linked_name_then_igno
     result = data_schema("validate", str(config))
 
     assert "could not be used" in result["schema_message"]
+
+
+@pytest.mark.integration
+def test_validate_when_yaml_repeats_a_key_then_names_it(tmp_path: Path) -> None:
+    """yq accepts the file, but Python data cannot hold it."""
+    config = tmp_path / "app.yaml"
+    config.write_text("x: &x {a: 1}\ny: *x\nx: 2\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="duplicate key"):
+        data_schema("validate", str(config))
+
+
+@pytest.mark.integration
+def test_find_errors_when_yq_is_missing_then_does_not_blame_the_schema(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text("{}", encoding="utf-8")
+    mocker.patch(
+        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
+        side_effect=YQBinaryNotFoundError("yq binary not found"),
+    )
+
+    with pytest.raises(YQBinaryNotFoundError):
+        find_errors({}, schema)

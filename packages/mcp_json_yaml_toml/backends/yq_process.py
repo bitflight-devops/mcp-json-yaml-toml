@@ -133,8 +133,7 @@ def expression_arguments(expression: str) -> Generator[list[str]]:
     Without a flag, yq opens a file that has the same name as the expression, and
     reads an expression that starts with ``-`` as an option.
 
-    A long expression, such as one that sets a large value, is passed in a
-    temporary file. So is one with a NUL character, which no argument can hold.
+    A long expression is passed in a temporary file. So is one with a NUL character, which no argument can hold.
     """
     if len(expression) <= MAX_ARGUMENT_CHARS and "\0" not in expression:
         yield ["--expression", expression]
@@ -153,12 +152,8 @@ def run_yq(
     input_format: FormatType,
     output_format: FormatType,
     options: tuple[str, ...] = (),
-    has_file_content: bool = False,
 ) -> YQResult:
     """Run yq once and return its raw output.
-
-    Set ``has_file_content`` when the expression holds keys or values read from a
-    file. The trace then leaves the expression out.
 
     Raises:
         YQBinaryNotFoundError: If yq binary cannot be found
@@ -169,8 +164,7 @@ def run_yq(
         expression_arguments(expression) as expression_args,
         get_tracer().start_as_current_span("yq.execute") as span,
     ):
-        if not has_file_content:
-            span.set_attribute("yq.expression", expression)
+        span.set_attribute("yq.expression", expression)
         span.set_attribute("yq.input_format", str(input_format))
         span.set_attribute("yq.output_format", str(output_format))
 

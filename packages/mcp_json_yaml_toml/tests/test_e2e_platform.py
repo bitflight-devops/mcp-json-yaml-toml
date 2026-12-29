@@ -147,6 +147,28 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     assert "$.port" in result["schema_message"]
 
 
+@pytest.mark.parametrize(
+    "city", ["Zürich ✓", pytest.param("ü" * 100_000, id="longer-than-a-command-line")]
+)
+def test_query_when_expression_is_hard_to_pass_to_yq_then_finds_the_value(
+    mcp_client_module: MCPClient, tmp_path: Path, city: str
+) -> None:
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"a": city, "b": "x"}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    result = mcp_client_module.call_tool(
+        "data_query",
+        {
+            "file_path": str(config),
+            "expression": f'to_entries | map(select(.value == "{city}") | .key)',
+        },
+    )
+
+    assert result["result"] == ["a"]
+
+
 def test_query_when_path_starts_with_tilde_then_reads_from_home(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
