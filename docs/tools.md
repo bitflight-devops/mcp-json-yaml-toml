@@ -799,4 +799,4 @@ The server provides one skill, `schema-checks`. It teaches an agent to have the 
 | `skill://schema-checks/playbooks/unusable-schema.md` | Give a file a working schema when its own cannot be used |
 | `skill://schema-checks/_manifest`                    | The skill's files, with the size and hash of each one    |
 
-Any client can list and read these resources. Clients that support the MCP Skills extension can also find the skill with `skills/list`.
+Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.

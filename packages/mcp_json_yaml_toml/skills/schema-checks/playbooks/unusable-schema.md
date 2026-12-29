@@ -4,18 +4,18 @@ Any edit was made, but nothing checked the file. The message names the schema's 
 
 ## 1. Fix the cause
 
-| Reason in the message                                        | Fix                                                                                                                          |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `the server answered HTTP 301`, `302`, `303`, `307` or `308` | The schema moved. Find the final URL and go to step 3 with it.                                                               |
-| `the server answered HTTP 404`                               | Find the schema's current address in the tool's own documentation. Go to step 3 with it.                                     |
-| `the server took too long`, or a connection error            | The machine may be offline. Validate the file again once it is online. If the host is blocked, get a copy another way.       |
-| `is not a 'regex'` or `bad regex`                            | Python cannot read the pattern. In a copy, change each named group `(?<name>` to `(?P<name>`. Leave `(?<=` and `(?<!` alone. |
-| `Unresolvable` with a relative path                          | The link needs a full address. In a copy, change each relative `$ref` to the schema's folder URL followed by that path.      |
-| `Unresolvable` with a full URL                               | The linked schema could not be downloaded. Open that URL, then treat it as one of the rows above.                            |
-| `the server did not send valid JSON`, or `is not a schema`   | The URL gives a web page or other data. Find the address of the raw schema.                                                  |
-| `missing an 'http://' or 'https://' protocol`                | The file names its schema by a path. Go to step 3 with the `file://` URL of that schema.                                     |
-| `Cannot detect format from extension`                        | Save a copy whose name ends in `.json`, `.yaml` or `.toml`.                                                                  |
-| A local file that does not exist or cannot be read           | Correct the path, or restore the file.                                                                                       |
+| Reason in the message                                        | Fix                                                                                                                                                                                                  |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the server answered HTTP 301`, `302`, `303`, `307` or `308` | The schema moved. Find the final URL and go to step 3 with it.                                                                                                                                       |
+| `the server answered HTTP 404` or `410`                      | Find the schema's current address in the tool's own documentation. Go to step 3 with it.                                                                                                             |
+| `the server took too long`, or a connection error            | The machine may be offline. Validate the file again once it is online. If the host is blocked, get a copy another way.                                                                               |
+| `is not a 'regex'` or `bad regex`                            | Python cannot read the pattern. In a copy, change each `(?<name>` to `(?P<name>` and each `\k<name>` to `(?P=name)`. Leave `(?<=` and `(?<!` alone.                                                  |
+| `Unresolvable` with a relative path                          | In a copy, change each relative `$ref` to the schema's folder URL followed by that path. If the schema is a local file, copy the linked schema into its `$defs` instead, and point the `$ref` there. |
+| `Unresolvable` with a full URL                               | The linked schema could not be downloaded. Find its current address. In a copy of the main schema, change the `$ref` to that address.                                                                |
+| `the server did not send valid JSON`, or `is not a schema`   | The URL gives a web page or other data. Find the address of the raw schema.                                                                                                                          |
+| `missing an 'http://' or 'https://' protocol`                | The file names its schema by a path. Go to step 3 with the `file://` URL of that schema.                                                                                                             |
+| `Cannot detect format from extension`                        | Save a copy whose name ends in `.json`, `.yaml` or `.toml`.                                                                                                                                          |
+| A local file that does not exist or cannot be read           | Correct the path, or restore the file.                                                                                                                                                               |
 
 If no fix fits, tell the user that the file is not checked, and why.
 
@@ -33,7 +33,7 @@ Call `data_schema`. For a copy, `schema_url` is its absolute path as a `file://`
 ```json
 {
   "action": "associate",
-  "file_path": "global.json",
+  "file_path": "/home/me/app/global.json",
   "schema_url": "file:///home/me/.schemas/global.json"
 }
 ```
