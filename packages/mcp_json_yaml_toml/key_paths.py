@@ -35,6 +35,7 @@ DIGITS_RE = re.compile(r"[0-9]+")
 # In a yq key, "*" and "?" are wildcards, and "" also matches a list used as a key.
 WILDCARD_RE = re.compile(r"[*?]|\A\Z")
 
+JSON_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*+"')
 BETWEEN_BACKSLASHES_RE = re.compile(r"(?<=\\)(?=\\)")
 YQ_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"})
 YQ_IS_VALUE = '(kind == "scalar" and tag != "!!null")'
@@ -171,6 +172,14 @@ def yq_string(text: str) -> str:
     return joined if len(pieces) == 1 else f"({joined})"
 
 
+def yq_literal(json_text: str) -> str:
+    r"""Write JSON text as a yq expression with the same value.
+
+    yq would evaluate or change some JSON strings, such as ``"\\\\(1 + 1)"``.
+    """
+    return JSON_STRING_RE.sub(lambda match: yq_string(load_json(match[0])), json_text)
+
+
 def is_wildcard(part: str | int) -> TypeGuard[str]:
     """Check whether a part is a key that yq would also match with other keys."""
     return isinstance(part, str) and WILDCARD_RE.search(part) is not None
@@ -221,13 +230,14 @@ def delete_expression(found: tuple[str | int, ...]) -> str:
 def set_expression(location: Location, json_value: str) -> str:
     """Write the yq expression that sets a value, and creates the parts it needs."""
     container = yq_path(location.found)
+    value = yq_literal(json_value)
     name = location.missing[0] if location.missing else None
     if name is None or not is_wildcard(name):
-        return f"{container}{yq_subscripts(location.missing)} = {json_value}"
+        return f"{container}{yq_subscripts(location.missing)} = {value}"
     # yq would set the keys that match the name, so the new key gets its name last
     new = f'{container}["{uuid4().hex}"]'
     return (
-        f"{new}{yq_subscripts(location.missing[1:])} = {json_value} "
+        f"{new}{yq_subscripts(location.missing[1:])} = {value} "
         f"| ({new} | key) = {yq_string(name)}"
     )
 
