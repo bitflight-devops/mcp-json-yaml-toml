@@ -83,7 +83,8 @@ def get_structure(
     input_format, document_index = check_input_file(path, document_index)
     yq_path = key_path_expression(key_path or ".")
     # A list in a list for each YAML document. A single result comes without its list.
-    expression = f"[[{wrap_expression_for_document(yq_path, document_index)}]]"
+    selected = wrap_expression_for_document(yq_path, document_index)
+    expression = f"[[({selected}) | [path, .]]]"
     try:
         result = execute_yq(
             expression,
@@ -95,8 +96,9 @@ def get_structure(
         raise ToolError(f"Query failed: {e}") from e
 
     found = [result.data] if len(result.data) == 1 else result.data
-    documents = [value for [in_document] in found for value in in_document]
-    if all(document is None for document in documents):
+    # It is an empty list in a document that does not have the path
+    values = [value for [in_document] in found for value in in_document if value]
+    if all(value is None for _, value in values):
         return DataResponse(
             success=True,
             result=None,
@@ -105,7 +107,7 @@ def get_structure(
             structure_summary="Empty or invalid data",
         )
 
-    text, left_out = outline(documents, yq_path.removesuffix("."))
+    text, left_out = outline(values, yq_path.removesuffix("."))
     response = build_data_response(text, None, path, cursor)
     if left_out:
         response.advisory = (

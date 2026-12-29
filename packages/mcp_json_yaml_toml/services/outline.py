@@ -124,7 +124,11 @@ def describe_names(names: list[str], limit: int) -> str:
     """List the first keys of an object whose keys get no lines of their own."""
     if not names:
         return ""
-    first = [dump_json(name[:MAX_NAME_CHARS])[1:-1] for name in names[:limit]]
+    first = [
+        dump_json(name[:MAX_NAME_CHARS])[1:-1]
+        + ("..." if len(name) > MAX_NAME_CHARS else "")
+        for name in names[:limit]
+    ]
     more = len(names) - limit
     return f", keys: {', '.join(first)}" + (f" and {more} more" if more > 0 else "")
 
@@ -199,7 +203,7 @@ class Entry:
         return [self.line, *(line for entry in self.below for line in entry.lines())]
 
 
-def outline(documents: list[Any], path: str = "") -> tuple[str, bool]:
+def outline(values: list[tuple[list[Any], Any]], path: str = "") -> tuple[str, bool]:
     """Describe JSON data with one line for each path.
 
     A line has the path, its types, how often it occurs, its size as JSON, and its
@@ -209,14 +213,20 @@ def outline(documents: list[Any], path: str = "") -> tuple[str, bool]:
     What is deeper is left out if the outline would get longer than a page.
 
     Args:
-        documents: The data. A YAML file can have several documents.
-        path: The yq path that leads to the data.
+        values: The keys that lead to each value, and the value. There can be several,
+            because a YAML file can have several documents.
+        path: The yq path that leads to the values. It can hide keys behind ``[]``.
 
     Returns:
         The outline, and whether anything was left out.
     """
-    secret = SECRET.search(path) is not None
-    root = Entry(path, [Found(document, secret) for document in documents])
+    root = Entry(
+        path,
+        [
+            Found(value, any(SECRET.search(str(key)) for key in [path, *keys]))
+            for keys, value in values
+        ],
+    )
     room = MAX_CHARS - len(root.line)
     left_out = False
     # Each level comes before the next, so that the outline is as wide as possible
@@ -231,7 +241,7 @@ def outline(documents: list[Any], path: str = "") -> tuple[str, bool]:
             if entry is root:
                 # Its other keys can be found nowhere else
                 sizes = accumulate(
-                    len(dump_json(name[:MAX_NAME_CHARS])) for name in root.fields
+                    len(dump_json(name[:MAX_NAME_CHARS])) + 3 for name in root.fields
                 )
                 root.max_names = sum(size <= room for size in sizes)
             continue

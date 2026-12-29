@@ -77,6 +77,8 @@ SECRET = "hunter"
         ({"env": {"FOO": SECRET}}, None),
         ({"env": {"FOO": SECRET}}, "env"),
         ({"auth": {"token": SECRET}}, "auth.token"),
+        ({"apiToken": SECRET}, ".[]"),
+        ({"hosts": [{"password": {"v": SECRET}}]}, "hosts[][]"),
         ({f"s{i}": {"v": "a"} for i in range(9)} | {"key": {"v": SECRET}}, None),
         ({f"flag{i}": "a" for i in range(400)} | {"token": SECRET}, None),
         *(({key: SECRET}, None) for key in ("db_pw", "creds", "wifi_psk")),
@@ -283,6 +285,14 @@ def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -
     assert outline(path, content, "spec.production.setting_299")[1].startswith(
         ".spec.production.setting_299.option_299  string, 1x"
     )
+
+
+def test_outline_when_a_key_is_too_long_to_show_then_marks_the_cut(
+    tmp_path: Path,
+) -> None:
+    content = {"é" * 70: 1} | {f"k{i}": i for i in range(400)}
+
+    assert f"keys: {'é' * 60}..., k0, " in outline(tmp_path / "a.json", content)[0]
 
 
 def test_outline_when_parts_are_left_out_then_they_can_be_reached(
