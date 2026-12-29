@@ -165,11 +165,10 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
-    schema_path = manager.get_schema_path_for_file(config)
+    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
 
     assert manager.get_schema_for_file(config) == {"title": "ok"}
     # Edits are validated through the path, and skip validation without one
-    assert schema_path is not None
     assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
 
 
@@ -188,9 +187,10 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
         "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
     )
 
-    schema_path = SchemaManager(tmp_path / "cache").get_schema_path_for_file(config)
+    manager = SchemaManager(tmp_path / "cache")
 
-    assert schema_path is not None
+    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
+
     assert schema_path.parent == tmp_path / "cache"
 
 
@@ -208,7 +208,7 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
-    assert before.lookup_schema(config.name, config) is None
+    assert list(before.schemas()) == []
 
     extension = extensions / "acme.tool-1.0.0"
     extension.mkdir()
@@ -227,9 +227,9 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
     )
     after = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
 
-    found = after.lookup_schema(config.name, config)
-    assert found is not None
+    [(found, patterns)] = after.schemas()
     assert found.name == "acme.tool"
+    assert patterns == [config.name]
 
 
 @pytest.fixture
@@ -498,7 +498,7 @@ def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
     manager.add_custom_catalog("acme", catalog.as_uri())
 
     assert manager.get_schema_for_file(config) == {"required": ["port"]}
-    assert manager.get_schema_path_for_file(config) == schema
+    assert manager.get_schema_path(manager.find_schemas(config)[0]) == schema
 
 
 @pytest.mark.integration

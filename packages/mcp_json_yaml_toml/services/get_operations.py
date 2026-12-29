@@ -26,6 +26,7 @@ from mcp_json_yaml_toml.models.responses import (
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
+from mcp_json_yaml_toml.services.schema_validation import several_schemas_message
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
@@ -67,6 +68,11 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
             schema_info=schema_manager.get_schema_info_for_file(path),
         )
 
+    schemas = schema_manager.find_schemas(path)
+    if len(schemas) > 1:
+        return SchemaResponse(
+            success=False, file=str(path), message=several_schemas_message(schemas)
+        )
     return SchemaResponse(
         success=False, file=str(path), message=f"No schema found for file: {path.name}"
     )

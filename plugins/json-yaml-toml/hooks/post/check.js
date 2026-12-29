@@ -12,6 +12,9 @@ const START_MS = 8_000;
 // The server can take 10 seconds to download a schema
 const CHECK_MS = 12_000;
 const CONFIG_FILE = /\.(jsonc?|ya?ml|toml)\b/;
+const TOO_SLOW =
+  "The schema check of JSON, YAML and TOML files took too long. " +
+  "This change was not checked, and the check is off until the session ends.";
 const STOPPED = Symbol("stopped");
 
 // OMP loads this file again for each subagent. All of them use one server.
@@ -101,7 +104,7 @@ function startServer() {
       server.late = !cancelled?.aborted;
       // The server does not repeat a report, so it must forget the one that is lost
       server.stop();
-      return undefined;
+      return server.late ? TOO_SLOW : undefined;
     }
     if (!result || result.isError) return undefined;
     return JSON.parse(result.content[0].text).hookSpecificOutput

@@ -37,8 +37,9 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `data_type`     | enum   | No       | For `get`: `data` or `schema` (default: `data`)                                                                   |
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
+| `schema_url`    | string | No       | For `set` and `delete`: the schema to check against, for this call only                                           |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
+> **Note:** The `set` and `delete` operations modify the file directly (in-place). An edit that breaks a schema that somebody chose is refused, and the file stays as it was. A schema that the server only guessed never stops an edit. See [How a schema is chosen](#how-a-schema-is-chosen). If the schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
 
 \*Required for certain operations
 
@@ -241,7 +242,7 @@ Manage and validate against JSON schemas.
 | `action`       | enum    | Yes      | Action to perform (see below)                      |
 | `file_path`    | string  | No\*     | Path to file (for validate/associate/disassociate) |
 | `schema_path`  | string  | No       | Path to schema file                                |
-| `schema_url`   | string  | No       | Schema URL                                         |
+| `schema_url`   | string  | No       | Schema URL (for validate/associate)                |
 | `schema_name`  | string  | No       | Schema name from catalog                           |
 | `path`         | string  | No       | Directory path (for add_dir)                       |
 | `name`         | string  | No       | Catalog name (for add_catalog)                     |
@@ -253,12 +254,28 @@ Manage and validate against JSON schemas.
 
 ### Actions
 
-The `data_schema` tool acts as the central hub for schema management. It automatically resolves schemas using multiple strategies:
+The `data_schema` tool acts as the central hub for schema management.
 
-1.  **Directives**: Recognizes `# yaml-language-server` and `#:schema`.
-2.  **In-File Keys**: Detects `$schema` entries.
-3.  **Local IDE Cache**: Discovers schemas from VS Code/Cursor.
-4.  **Auto-Detection**: Glob-based matching via your own catalogs, then SchemaStore.org.
+#### How a schema is chosen
+
+The server uses the first of these that gives a schema:
+
+| Where the schema comes from                                                     | Kind   | An edit that breaks it                  |
+| ------------------------------------------------------------------------------- | ------ | --------------------------------------- |
+| 1. `schema_url` in the call                                                     | Chosen | Is refused                              |
+| 2. An association saved with `associate`                                        | Chosen | Is refused                              |
+| 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen | Is refused                              |
+| 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen | Is refused                              |
+| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  | Is made, and `message` lists the errors |
+
+Different products use the same file names, so a guess can be wrong. The message for a broken guess names the schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
+
+If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used. The edit is made without a check, and the message lists the name and URL of each one. To choose one:
+
+- Pass its URL as `schema_url` in the next call of `data`, or of `data_schema` with the action `validate`. It counts for that call only.
+- Save it for the file with the action `associate`.
+
+#### Local copies of schemas
 
 Many schemas share a file name, so a local copy replaces the download only if one of these is true:
 
@@ -266,7 +283,7 @@ Many schemas share a file name, so a local copy replaces the download only if on
 - VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
 - The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
 
-If `$schema` is a path instead of a URL, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
+If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
 
 If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
 
@@ -285,7 +302,9 @@ Validate file syntax and optionally against schema:
 }
 ```
 
-The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. If the file has a schema that cannot be loaded, `schema_validated` is `false` and the message names the schema.
+The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. If the file has a schema that cannot be loaded, `schema_validated` is `false` and the message names the schema. `schema_info` shows which schema was used and whether it is a guess. `overall_valid` is also `false` when the file breaks a guess.
+
+To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
 
 #### `associate`
 
@@ -345,7 +364,7 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, edits to the matching files are made without validation, and `message` says so.
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, edits to the matching files are made without validation, and `message` says so.
 
 #### `list`
 
@@ -585,7 +604,6 @@ Configure server behavior:
 - Pagination kicks in at 10KB per response
 - TOML write operations use tomlkit (not yq)
 - Binary formats not supported
-- Comments preserved in YAML/TOML only
 
 ---
 

@@ -1154,15 +1154,11 @@ class TestEdgeCases:
         with pytest.raises(ToolError, match="Query failed"):
             data_query_fn(str(binary_file), ".")
 
-    def test_data_query_when_json_with_bom_then_raises_tool_error(
-        self, tmp_path: Path
-    ) -> None:
-        """A JSON file with a UTF-8 BOM gives a clear error, not a crash."""
+    def test_data_query_when_json_with_bom_then_reads_it(self, tmp_path: Path) -> None:
         bom_file = tmp_path / "bom.json"
         bom_file.write_bytes(b"\xef\xbb\xbf" + b'{"key": "value"}')
 
-        with pytest.raises(ToolError, match="Query failed"):
-            data_query_fn(str(bom_file), ".")
+        assert data_query_fn(str(bom_file), ".key")["result"] == "value"
 
     def test_data_query_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
         """Test data_query handles empty files without crashing.

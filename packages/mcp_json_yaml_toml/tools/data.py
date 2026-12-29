@@ -83,6 +83,13 @@ def data(
             description="Optional YAML document index for multi-document files (0-based)"
         ),
     ] = None,
+    schema_url: Annotated[
+        str | None,
+        Field(
+            description="URL of the schema that this set or delete must fit, in place of "
+            "the one that the server finds. An edit that breaks it is refused"
+        ),
+    ] = None,
 ) -> DataResponse | SchemaResponse | MutationResponse | ServerInfoResponse:
     """Get, set, or delete data in JSON, YAML, or TOML files.
 
@@ -124,6 +131,7 @@ def data(
                 value_type,
                 document_index=document_index,
                 schema_manager=schema_manager,
+                schema_url=schema_url,
             )
         case "delete":
             return delete_value(
@@ -131,6 +139,7 @@ def data(
                 key_path,
                 document_index=document_index,
                 schema_manager=schema_manager,
+                schema_url=schema_url,
             )
         case _:
             assert_never(operation)

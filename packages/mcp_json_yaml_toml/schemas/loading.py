@@ -5,24 +5,20 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
-# Matches strings as well as comments, so that "https://..." is not a comment.
-# An unterminated string is matched to the end, so that it is scanned only once.
-STRING_OR_COMMENT_RE = re.compile(
-    r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
-)
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
-
-def strip_json_comments(text: str) -> str:
-    """Strip C-style and C++-style comments from JSON text."""
-    return STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
 
 def extract_from_json(content: str) -> str | None:
@@ -31,8 +27,7 @@ def extract_from_json(content: str) -> str | None:
         data = load_json(content)
     except ValueError:
         try:
-            clean_content = strip_json_comments(content)
-            data = load_json(clean_content)
+            data = load_json(without_comments(content))
         except ValueError:
             return None
 
@@ -137,3 +132,45 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
 
     suffix = pattern.split("**/", 1)[-1].removeprefix("/")
     return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
+
+
+def normalize_schema_url(url: str) -> str:
+    """Give the URLs that serve the same schema one form."""
+    url = url.removesuffix("#")
+    if url.startswith("http://"):
+        url = f"https://{url.removeprefix('http://')}"
+    for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
+        if url.startswith(host):
+            return (
+                f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
+            )
+    return url
+
+
+def names_folder(pattern: str) -> bool:
+    """Tell whether a file pattern spells out a folder, or only the file's name."""
+    folders = pattern.replace("\\", "/").split("/")[:-1]
+    return any(folder.strip("*?") for folder in folders)
+
+
+def best_matches(
+    file_path: Path, schemas: Iterable[tuple[SchemaInfo, list[str]]]
+) -> list[SchemaInfo]:
+    """Find the schemas whose patterns fit a file.
+
+    Args:
+        file_path: File to find schemas for.
+        schemas: Each schema with its file patterns.
+
+    Returns:
+        Each schema once. If the pattern of one also names the folder, those that fit
+        only the file's name are left out.
+    """
+    by_folder: dict[str, SchemaInfo] = {}
+    by_name: dict[str, SchemaInfo] = {}
+    for schema, patterns in schemas:
+        for pattern in patterns:
+            if file_path.name == pattern or match_glob_pattern(file_path, pattern):
+                found = by_folder if names_folder(pattern) else by_name
+                found.setdefault(normalize_schema_url(schema.url), schema)
+    return list((by_folder or by_name).values())
