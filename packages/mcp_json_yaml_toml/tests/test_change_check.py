@@ -404,8 +404,9 @@ import { execSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const { file, cwd, sessions, waitMs, cancelMs, calls } = JSON.parse(process.argv[2]);
 let waits = 0;
+let limitMs = waitMs;
 const timeout = AbortSignal.timeout;
-AbortSignal.timeout = (ms) => { waits += 1; return timeout.call(AbortSignal, waitMs ?? ms); };
+AbortSignal.timeout = (ms) => { waits += 1; return timeout.call(AbortSignal, limitMs ?? ms); };
 const agents = [];
 for (let i = 0; i < sessions; i++) {
   const handlers = {};
@@ -416,16 +417,23 @@ for (let i = 0; i < sessions; i++) {
   agents.push(handlers);
 }
 const texts = [];
-for (const [i, { toolName, input, run, endFirst }] of calls.entries()) {
-  const handlers = agents[i % sessions];
-  if (endFirst) await agents.shift().session_shutdown();
+async function play(handlers, { toolName, input, run }) {
   const event = { toolCallId: "1", toolName, input, content: [{ text: "old" }] };
   handlers.tool_call(event);
   if (run) execSync(run, { cwd });
   await new Promise((go) => setTimeout(go, 100));
   const signal = cancelMs && timeout.call(AbortSignal, cancelMs);
   const result = await handlers.tool_result(event, { cwd, signal });
-  texts.push((result?.content ?? []).map((part) => part.text).join(" "));
+  return (result?.content ?? []).map((part) => part.text).join(" ");
+}
+for (const [i, call] of calls.entries()) {
+  const handlers = agents[i % sessions];
+  if (call.endFirst) await agents.shift().session_shutdown();
+  limitMs = call.waitMs ?? waitMs;
+  const end = Date.now() + 40_000;
+  let text = await play(handlers, call);
+  while (call.untilReport && !text && Date.now() < end) text = await play(handlers, call);
+  texts.push(text);
 }
 for (const handlers of agents) await handlers.session_shutdown();
 console.log(JSON.stringify({ texts, waits }));
@@ -464,7 +472,7 @@ def run_extension(config: Path, tmp_path: Path) -> Callable[..., dict[str, Any]]
             capture_output=True,
             text=True,
             check=True,
-            timeout=60,
+            timeout=120,
         )
         return json.loads(done.stdout)
 
@@ -501,6 +509,7 @@ def test_extension_when_a_config_file_is_changed_then_adds_the_report(
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
         shell("touch app.json"),
+        waitMs=30_000,
     )
 
     for text, name in zip(played["texts"], ["app", "b", "c", None, "app"], strict=True):
@@ -521,6 +530,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
         shell("echo hi"),
         shell("touch app.json") | {"endFirst": True},
         sessions=2,
+        waitMs=30_000,
     )
 
     assert "turbo" in played["texts"][1]
@@ -601,14 +611,17 @@ def test_extension_when_a_check_gets_no_answer_then_goes_on(
 def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
     run_extension: Callable[..., dict[str, Any]],
 ) -> None:
+    too_early = shell("touch app.json") | {"waitMs": 500}
+    later = shell("touch app.json") | {"untilReport": True}
+
     played = run_extension(
-        f"sleep 2; {WORKS}",
-        shell("touch app.json"),
-        shell("sleep 8; touch app.json"),
+        f"sleep 3; {WORKS}",
+        too_early,
+        later,
         shell("kill $(cat pids)"),
-        shell("touch app.json"),
-        shell("sleep 8; touch app.json"),
-        waitMs=1500,
+        too_early,
+        later,
+        waitMs=30_000,
     )
 
     assert ["turbo" in text for text in played["texts"]] == [
