@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -85,9 +86,9 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
 
 
 @pytest.mark.parametrize(
-    "path", ["../schemas/config.schema.json", "C:\\schemas/config.schema.json"]
+    "path", ["../missing/config.schema.json", "C:\\schemas/config.schema.json"]
 )
-def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
+def test_schema_when_config_names_a_missing_path_then_uses_the_file_of_that_name(
     home: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """A path cannot be downloaded, or compared with the URL in $id."""
@@ -96,6 +97,94 @@ def test_schema_when_config_names_a_path_then_uses_the_file_of_that_name(
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, path) == schema
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.json", '{{"$schema": "{}"}}'),
+        ("a.yaml", "# yaml-language-server: $schema={}\na: 1\n"),
+        ("a.toml", "#:schema {}\na = 1\n"),
+    ],
+)
+@pytest.mark.parametrize(
+    "path", ["./my%20tool.json", "my%20tool.json#", "../my%20app/my%20tool.json"]
+)
+def test_schema_when_file_names_a_path_then_starts_in_the_folder_of_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, path: str
+) -> None:
+    """A schema of another project that has the same name is not used."""
+    other = save(home / "schemas" / "my tool.json", {"title": "Other"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other.parent))
+    save(home / "my app" / "my tool.json", LOCAL)
+    config = save(home / "my app" / name, text.format(path))
+
+    assert SchemaManager().get_schema_for_file(config) == LOCAL
+
+
+def link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("This account cannot create links")
+
+
+def test_schema_when_path_leaves_a_linked_folder_then_stays_in_the_project(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = save(home / "package" / "tool.json", {"title": "Other"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other.parent))
+    (home / "package" / "schemas").mkdir()
+    save(home / "project" / "tool.json", LOCAL)
+    link(home / "project" / "link", home / "package" / "schemas")
+
+    assert schema_for(home, "link/../tool.json") == LOCAL
+
+
+def test_schema_when_the_file_is_a_link_then_starts_in_the_folder_of_the_real_file(
+    home: Path,
+) -> None:
+    save(home / "dotfiles" / "tool.json", LOCAL)
+    save(home / "tool.json", {"title": "Other"})
+    real = save(home / "dotfiles" / "a.json", {"$schema": "./tool.json"})
+    link(home / "a.json", real)
+
+    assert SchemaManager().get_schema_for_file(home / "a.json") == LOCAL
+
+
+@pytest.mark.parametrize("reference", ["./my tool.json", "./my%20tool.json"])
+def test_schema_when_a_file_has_the_escaped_name_then_uses_the_one_that_is_named(
+    home: Path, reference: str
+) -> None:
+    save(home / "project" / "my%20tool.json", {"title": "Other"})
+    save(home / "project" / "my tool.json", LOCAL)
+
+    assert schema_for(home, reference) == LOCAL
+
+
+@pytest.mark.parametrize("reference", ["./a%b.json", "a" * 5000, "\0", "#", "."])
+def test_schema_when_reference_is_odd_then_does_not_crash(
+    home: Path, reference: str
+) -> None:
+    save(home / "project" / "a%b.json", LOCAL)
+
+    assert schema_for(home, reference) == (LOCAL if "%" in reference else None)
+
+
+def test_schema_when_a_path_is_associated_then_uses_the_file(home: Path) -> None:
+    schema = save(home / "schemas" / "tool.json", LOCAL)
+    config = save(home / "project" / "a.json", {})
+    manager = SchemaManager()
+    manager.add_file_association(config, str(schema))
+
+    assert manager.get_schema_for_file(config) == LOCAL
+
+
+def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:
+    config = save(home / "a.json", {"$schema": "./tool.json"})
+
+    with pytest.raises(UnusableSchemaError, match="there is no such file"):
+        SchemaManager().get_schema_path_for_file(config)
 
 
 @pytest.mark.parametrize(
