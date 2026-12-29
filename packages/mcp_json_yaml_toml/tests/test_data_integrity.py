@@ -368,12 +368,12 @@ def test_data_get_when_path_is_valid_then_every_format_returns_the_same_value(
 
 @pytest.mark.integration
 def test_data_get_keys_when_path_is_a_yq_expression_then_fails(tmp_path: Path) -> None:
-    """The structure summary takes the same key paths as other reads."""
+    """The outline takes the same key paths as other reads."""
     source = write_document(tmp_path, "json", {"a": {"b": 1}})
 
     response = data(str(source), "get", key_path="a", return_type="keys")
 
-    assert response["result"] == {"b": "int"}
+    assert response["result"].startswith(".a  object, 1x")
     with pytest.raises(ToolError, match="data_query"):
         data(str(source), "get", key_path="a | keys", return_type="keys")
 
