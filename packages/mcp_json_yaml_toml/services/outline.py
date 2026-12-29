@@ -38,7 +38,7 @@ MAX_VALUES = 6
 MAX_SECTIONS = 8
 # With more keys than this, it is a collection whatever it holds
 MAX_KEYS = 300
-# This share of the entries has to have the same type
+# This share of the entries has to be objects, or lists of objects
 ALIKE = 0.8
 
 TYPE_NAMES = {
@@ -110,9 +110,9 @@ def is_collection(fields: dict[str, list[Found]]) -> bool:
     if len(fields) <= MAX_SECTIONS or len(fields) > MAX_KEYS:
         return len(fields) > MAX_KEYS
     values = [f.value for found in fields.values() for f in found]
-    types = Counter(TYPE_NAMES[type(v)] for v in values if v is not None)
-    entries = [keys for v in values if (keys := inner_keys(v))]
-    if not entries or max(types.values()) < ALIKE * types.total():
+    filled = [v for v in values if v is not None and v not in ({}, [])]
+    entries = [keys for v in filled if (keys := inner_keys(v))]
+    if not entries or len(entries) < ALIKE * len(filled):
         return False
     seen = Counter(key for keys in entries for key in keys)
     common = sum(times for times in seen.values() if times * 2 >= len(entries))
