@@ -1126,3 +1126,28 @@ def test_dump_json_when_data_is_too_deep_then_raises_value_error() -> None:
 
     with pytest.raises(ValueError, match="too deep"):
         dump_json(deep)
+
+
+@pytest.mark.parametrize(
+    ("before", "key_path", "after"),
+    [
+        pytest.param(
+            "codes:\n  404: a # x\n  # note\n  500: b\n",
+            "codes.404",
+            "codes:\n  # note\n  500: b\n",
+            id="number",
+        ),
+        pytest.param("0x10: a\nb: 1\n", "0x10", "b: 1\n", id="hexadecimal"),
+        pytest.param("404: {500: a, b: 1}\n", "404.500", "404: {b: 1}\n", id="nested"),
+    ],
+)
+def test_data_delete_when_yaml_key_is_a_number_then_deletes_it(
+    tmp_path: Path, before: str, key_path: str, after: str
+) -> None:
+    """A YAML key that is a number without quotes can be deleted."""
+    file = tmp_path / "config.yaml"
+    file.write_text(before, encoding="utf-8")
+
+    data(str(file), "delete", key_path=key_path)
+
+    assert file.read_text(encoding="utf-8") == after
