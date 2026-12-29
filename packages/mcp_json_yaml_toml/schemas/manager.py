@@ -130,18 +130,26 @@ def resolve_reference(reference: str, file_path: Path) -> str:
         file_path: The file that names the schema. A relative path starts in its folder.
 
     Returns:
-        A file URL if the path leads to a file. Otherwise the reference as it is.
+        A file URL if the path leads to a file, with the part of the schema that the
+        reference names after "#". Otherwise the reference as it is.
     """
     if is_url(reference):
         return reference
-    name = reference.partition("#")[0]
+    name, _, part = reference.partition("#")
     folder = file_path.resolve().parent
     for text in (unquote(name), name):
         # As in a URL, ".." takes away the folder before it, also if that is a link
         path = Path(os.path.normpath(folder / text))
         if file_exists(path):
-            return path.as_uri()
+            return path.as_uri() + (f"#{part}" if part else "")
     return reference
+
+
+def names_part(url: str) -> bool:
+    """Check whether a URL names a part of a schema, such as "s.json#/$defs/port"."""
+    if url.startswith("file://") and file_exists(Path(url.removeprefix("file://"))):
+        return False  # The file's name has a "#" that is not escaped
+    return is_url(url) and bool(url.partition("#")[2])
 
 
 def download_json(url: str) -> Schema:
@@ -392,9 +400,13 @@ class SchemaManager:
             Path to the schema file. A missing file that the user named is returned.
 
         Raises:
-            UnusableSchemaError: If the schema cannot be downloaded, or a catalog names
-                a file that is missing.
+            UnusableSchemaError: If the schema cannot be downloaded, a catalog names a
+                file that is missing, or the URL names only a part of a schema.
         """
+        if names_part(schema.url):
+            raise UnusableSchemaError(
+                "it names a part of a schema, and only a whole schema can be used"
+            )
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
             if schema.source == "catalog" and not file_exists(path):
@@ -413,7 +425,7 @@ class SchemaManager:
             Parsed schema dict if found, None otherwise.
         """
         info = self.get_schema_info_for_file(file_path)
-        if not info:
+        if not info or names_part(info.url):
             return None
 
         url = info.url

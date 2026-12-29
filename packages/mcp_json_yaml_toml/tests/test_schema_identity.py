@@ -162,7 +162,7 @@ def test_schema_when_a_file_has_the_escaped_name_then_uses_the_one_that_is_named
     assert schema_for(home, reference) == LOCAL
 
 
-@pytest.mark.parametrize("reference", ["./a%b.json", "a" * 5000, "\0", "#", "."])
+@pytest.mark.parametrize("reference", ["./a%b.json#", "a" * 5000, "\0", "#", "."])
 def test_schema_when_reference_is_odd_then_does_not_crash(
     home: Path, reference: str
 ) -> None:
@@ -178,6 +178,32 @@ def test_schema_when_a_path_is_associated_then_uses_the_file(home: Path) -> None
     manager.add_file_association(config, str(schema))
 
     assert manager.get_schema_for_file(config) == LOCAL
+
+
+@pytest.mark.parametrize("place", ["./tool.json", "file", "https://a.example/t.json"])
+def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
+    home: Path, place: str
+) -> None:
+    schema = save(home / "tool.json", LOCAL)
+    url = schema.as_uri() if place == "file" else place
+    config = save(home / "a.json", {"$schema": f"{url}#/$defs/port"})
+    manager = SchemaManager()
+    [found] = manager.find_schemas(config)
+
+    with pytest.raises(UnusableSchemaError, match="names a part of a schema"):
+        manager.get_schema_path(found)
+    assert manager.get_schema_for_file(config) is None
+
+
+def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
+    home: Path,
+) -> None:
+    schema = save(home / "c#.json", LOCAL)
+    config = save(home / "a.json", {"$schema": f"file://{schema}"})
+    manager = SchemaManager()
+    [found] = manager.find_schemas(config)
+
+    assert manager.get_schema_path(found) == schema
 
 
 def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:
