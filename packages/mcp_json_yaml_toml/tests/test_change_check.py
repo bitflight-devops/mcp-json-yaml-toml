@@ -533,6 +533,8 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
+    # The first command names no config file
+    assert played["waits"] == 1
 
 
 @needs_node
