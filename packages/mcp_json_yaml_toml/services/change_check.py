@@ -36,7 +36,7 @@ QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 # The arguments of cd, which decide what the names after it mean
 FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
-CONFIG_PATH = re.compile(r".+\.(?:json|ya?ml|toml)\b")
+CONFIG_PATH = re.compile(r".+\.(?:jsonc?|ya?ml|toml)\b")
 LIST_INDEX = re.compile(r"\[\d+\]")
 
 # Covers the time between the end of the command and this check
