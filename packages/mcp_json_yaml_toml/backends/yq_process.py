@@ -129,11 +129,14 @@ def parse_json_output(stdout: str) -> Any:
 def expression_arguments(expression: str) -> Generator[list[str]]:
     """Yield the arguments that pass the expression to yq.
 
+    Without a flag, yq opens a file that has the same name as the expression, and
+    reads an expression that starts with ``-`` as an option.
+
     A long expression, such as one that sets a large value, is passed in a
     temporary file.
     """
     if len(expression) <= MAX_ARGUMENT_CHARS:
-        yield [expression]
+        yield ["--expression", expression]
         return
     with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:
         expression_file = Path(directory) / "expression.yq"
