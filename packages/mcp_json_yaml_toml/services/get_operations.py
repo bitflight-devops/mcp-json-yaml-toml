@@ -1,6 +1,6 @@
 """Get operations of the ``data`` tool.
 
-Values come from ``query_operations``. This module adds the structure summary, the
+Values come from ``query_operations``. This module adds the outline, the
 schema, and the server information.
 """
 
@@ -17,14 +17,14 @@ from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     wrap_expression_for_document,
 )
-from mcp_json_yaml_toml.key_paths import parse_key_path, read_expression
+from mcp_json_yaml_toml.key_paths import KeyPath, parse_key_path, read_expression
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
-from mcp_json_yaml_toml.services.pagination import summarize_structure
+from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
 from mcp_json_yaml_toml.services.schema_validation import several_schemas_message
 from mcp_json_yaml_toml.version import __version__
@@ -78,14 +78,14 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     )
 
 
-def key_path_query(key_path: str) -> str:
-    """Get the yq expression that reads a key path.
+def parsed_key_path(key_path: str) -> KeyPath:
+    """Split a key path into its parts.
 
     Raises:
         ToolError: If the text is not a key path.
     """
     try:
-        return read_expression(parse_key_path(key_path))
+        return parse_key_path(key_path)
     except ValueError as e:
         raise ToolError(str(e)) from e
 
@@ -99,9 +99,10 @@ def get_structure(
         ToolError: If query fails
     """
     input_format, document_index = check_input_file(path, document_index)
-    expression = wrap_expression_for_document(
-        key_path_query(key_path or "."), document_index
-    )
+    key = parsed_key_path(key_path or ".")
+    # A list in a list for each YAML document. A single result comes without its list.
+    selected = wrap_expression_for_document(read_expression(key), document_index)
+    expression = f"[[{selected}]]"
     try:
         result = execute_yq(
             expression,
@@ -112,7 +113,9 @@ def get_structure(
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
 
-    if result.data is None:
+    found = [result.data] if len(result.data) == 1 else result.data
+    documents = [value for [in_document] in found for value in in_document]
+    if all(document is None for document in documents):
         return DataResponse(
             success=True,
             result=None,
@@ -121,8 +124,14 @@ def get_structure(
             structure_summary="Empty or invalid data",
         )
 
-    summary = summarize_structure(result.data, max_depth=1, full_keys_mode=True)
-    return build_data_response(summary, FormatType.JSON, path, cursor)
+    text, deeper = outline(documents, key.parts)
+    response = build_data_response(text, None, path, cursor)
+    if deeper:
+        response.advisory = (
+            "The deepest parts are left out. To see more, pass the key_path of one "
+            f"value whose keys are named, such as {deeper}"
+        )
+    return response
 
 
 def get_data(
@@ -150,7 +159,7 @@ def get_data(
     else:
         response = query_file(
             path,
-            key_path_query(key_path),
+            read_expression(parsed_key_path(key_path)),
             output_format=output_format,
             cursor=cursor,
             document_index=document_index,

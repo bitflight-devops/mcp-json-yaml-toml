@@ -116,21 +116,44 @@ def normalize_schema_url(url: str) -> str:
 def local_path(uri: str) -> Path:
     """Get the path that a file URL or a plain path names."""
     text = uri.removeprefix("file://")
-    path = Path(text)
-    if text == uri or path_exists(path):
-        return path
+    if text == uri:
+        return Path(text)
     try:
-        return Path(url2pathname(text))
+        path = Path(url2pathname(text))
     except (OSError, ValueError):  # From Python 3.14, for file:////server/share
-        return Path(unquote(text))
+        path = Path(unquote(text))
+    # A person can write a file URL without escapes
+    return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
 
 
-def path_exists(path: Path) -> bool:
-    """Check whether a path exists. One that cannot be checked does not."""
+def file_exists(path: Path) -> bool:
+    """Check whether a path leads to a file. One that cannot be checked does not."""
     try:
-        return path.exists()
+        return path.is_file()
     except OSError:  # Such as a name that is too long
         return False
+
+
+def resolve_reference(reference: str, file_path: Path) -> str:
+    """Turn a path to an existing schema into a file URL.
+
+    Args:
+        reference: URL or path. A path can have escapes such as %20.
+        file_path: The file that names the schema. A relative path starts in its folder.
+
+    Returns:
+        A file URL if the path leads to a file. Otherwise the reference as it is.
+    """
+    if is_url(reference):
+        return reference
+    name = reference.partition("#")[0]
+    folder = file_path.resolve().parent
+    for text in (name, unquote(name)):
+        # As in a URL, ".." takes away the folder before it, also if that is a link
+        path = Path(os.path.normpath(folder / text))
+        if file_exists(path):
+            return path.as_uri()
+    return reference
 
 
 def download_json(url: str) -> Schema:
@@ -386,7 +409,7 @@ class SchemaManager:
         """
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source == "catalog" and not path_exists(path):
+            if schema.source == "catalog" and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
@@ -434,17 +457,18 @@ class SchemaManager:
             and then none of them may be used.
         """
         if schema_url:
-            return [SchemaInfo("Chosen in this call", schema_url, "call", False)]
+            url = resolve_reference(schema_url, file_path)
+            return [SchemaInfo("Chosen in this call", url, "call", False)]
 
         association = self.config.file_associations.get(str(file_path.resolve()))
         if association:
-            return [
-                SchemaInfo("User Association", association.schema_url, "user", False)
-            ]
+            url = resolve_reference(association.schema_url, file_path)
+            return [SchemaInfo("User Association", url, "user", False)]
 
         content_url = extract_schema_url_from_content(file_path)
         if content_url:
-            return [SchemaInfo("In-file $schema", content_url, "content", False)]
+            url = resolve_reference(content_url, file_path)
+            return [SchemaInfo("In-file $schema", url, "content", False)]
 
         added = (
             catalog_schemas(catalog, guessed=False)
@@ -613,6 +637,8 @@ class SchemaManager:
         if ide_schema is not None:
             self.write_cache(cache_path, ide_schema)
             return ide_schema
+        if not is_url(url):
+            raise UnusableSchemaError("it is not a URL, and there is no such file")
 
         try:
             schema = download_unless_failed(url, self.failed_downloads)

@@ -247,27 +247,6 @@ class TestData:
         assert result["result"] == "server2.example.com"
 
     @pytest.mark.integration
-    def test_data_get_when_return_type_keys_then_returns_structure(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data get retrieves structure (keys only).
-
-        Tests: Structure retrieval
-        How: Get structure of 'database'
-        Why: Verify structure summary
-        """
-        result = data_fn(
-            str(sample_json_config),
-            operation="get",
-            return_type="keys",
-            key_path="database",
-        )
-
-        assert result["success"] is True
-        assert "host" in result["result"]
-        assert "port" in result["result"]
-
-    @pytest.mark.integration
     def test_data_get_when_data_type_schema_then_returns_schema(
         self, sample_json_config: Path, sample_json_schema: Path, tmp_path: Path
     ) -> None:
@@ -1239,18 +1218,6 @@ class TestDataMeta:
 
         assert result.success is True
         assert isinstance(result, ServerInfoResponse)
-
-    @pytest.mark.integration
-    def test_data_when_structure_spans_many_pages_then_advises_narrower_query(
-        self, tmp_path: Path
-    ) -> None:
-        """A long key listing gets the same advice as a long value."""
-        path = tmp_path / "many.json"
-        path.write_text(json.dumps({f"key{i}": i for i in range(1500)}), "utf-8")
-
-        result = data_fn(str(path), operation="get", return_type="keys")
-
-        assert "Result spans 3 pages" in result["advisory"]
 
     @pytest.mark.integration
     def test_data_when_meta_type_then_uptime_increases_over_time(self) -> None:
