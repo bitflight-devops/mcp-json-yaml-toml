@@ -227,15 +227,11 @@ max-complexity = 12
     "EXE", # Shebang executable check skipped for PEP723 test files
     "N", # camelCase in test names acceptable when testing API fields
     "PLC", # Local imports acceptable in test helpers
-    "PLR", # Testing private methods is valid test pattern
+    "PLR", # Test methods need not use self, and tests can use plain numbers
     "pytest-raises-too-broad", # pytest.raises match patterns optional in tests
     "bad-exit-annotation", # Test __exit__ signatures can be flexible
     "S", # Security checks not needed in tests
-    "SLF", # Private name imports acceptable for testing internals
     "T", # print() statements are intentional for CI output visibility
-]
-"packages/**/schemas/*.py" = [
-    "import-private-name", # Intra-package private imports are expected across sub-modules
 ]
 "packages/**/version.py" = ["ANN", "PLC"]
 "typings/**" = ["A", "ANN", "N"]
