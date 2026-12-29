@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, ClassVar
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.key_paths import KEY_PATH_HELP, KEY_PATH_PATTERN
 from mcp_json_yaml_toml.regex_prefix import remaining_pattern
 
 if TYPE_CHECKING:
@@ -527,55 +528,35 @@ class IntConstraint(Constraint):
 
 @ConstraintRegistry.register("KEY_PATH")
 class KeyPathConstraint(RegexConstraint):
-    """Validates dot-separated key paths.
+    """Validates the ``key_path`` parameter of the ``data`` tool."""
 
-    Used for the key_path parameter in data operations.
-    More permissive than YQ_PATH - doesn't require leading dot.
-    """
-
-    description = "Dot-separated key path (e.g., 'users.0.name')"
-    PATTERN = r"[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)*"
+    description = "Path to one value, such as 'servers[0].name' or 'files[\"a.txt\"]'"
+    PATTERN = KEY_PATH_PATTERN
+    EXAMPLES: ClassVar[list[str]] = [
+        "config.database.host",
+        "servers[0].name",
+        'files["a.txt"]',
+    ]
 
     @classmethod
-    def validate(cls, value: str) -> ValidationResult:
-        """Validate a dot-separated key path; if the input starts with '.', delegate validation to YQPathConstraint.
+    def empty_error(cls) -> str:
+        """Get the error for an empty key path."""
+        return "Empty key path"
 
-        Parameters:
-            value (str): The key path to validate.
-
-        Returns:
-            ValidationResult: Result describing whether the key path is valid. If the input is incomplete the result will have `is_partial=True` and may include `remaining_pattern` for completion; invalid results include an `error` message and optional `suggestions`.
-        """
-        if not value:
-            return ValidationResult(
-                valid=False, is_partial=True, error="Empty key path"
-            )
-
-        if value.startswith("."):
-            return YQPathConstraint.validate(value)
-
-        return super().validate(value)
+    @classmethod
+    def invalid_error(cls, value: str) -> str:
+        """Get the error for text that no added text can turn into a key path."""
+        return f"Invalid key path. {KEY_PATH_HELP}"
 
     @classmethod
     def get_suggestions(cls, value: str) -> list[str]:
-        """Provide example key path suggestions.
-
-        Returns:
-            A list of example key path suggestions.
-        """
-        return ["users", "config.database", "items.0.name"]
+        """Get example key paths."""
+        return cls.EXAMPLES
 
     @classmethod
     def get_definition(cls) -> dict[str, str | bool | list[str]]:
-        """Return the constraint definition extended with example key paths.
-
-        Returns:
-            Dictionary of constraint metadata (name, description, lmql_syntax, supports_partial, etc.)
-            with an added "examples" entry containing sample key paths like "name", "users.0", and "config.database.host".
-        """
-        base = super().get_definition()
-        base["examples"] = ["name", "users.0", "config.database.host"]
-        return base
+        """Get the constraint definition with example key paths."""
+        return {**super().get_definition(), "examples": cls.EXAMPLES}
 
 
 @ConstraintRegistry.register("JSON_VALUE")

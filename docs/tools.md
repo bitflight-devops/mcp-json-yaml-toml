@@ -760,15 +760,15 @@ AI agents can use this tool iteratively:
 
 ### Full List of Built-in Constraints
 
-| Name            | Description                                | Regex Pattern (Simplified)                                    |
-| --------------- | ------------------------------------------ | ------------------------------------------------------------- |
-| `YQ_PATH`       | Strict yq path starting with `.`           | `\.[a-zA-Z_][\w]*(\.[\w]*\|\[\d+\]\|\[\*\])*`                 |
-| `YQ_EXPRESSION` | Full yq expression with pipes              | `\.[@a-zA-Z_][\w\.\[\]\*]*(\s*\|\s*[a-zA-Z_][\w]*(\(.*\))?)*` |
-| `CONFIG_FORMAT` | Supported file formats                     | `(json\|yaml\|toml)`                                          |
-| `KEY_PATH`      | Permissive key path (leading `.` optional) | `[a-zA-Z_][\w]*(\.[\w]+)*`                                    |
-| `INT`           | Strictly digits (optional minus)           | `-?\d+`                                                       |
-| `JSON_VALUE`    | Any valid JSON fragment                    | (State machine based)                                         |
-| `FILE_PATH`     | Valid file path characters                 | `[~./]?[\w./-]+`                                              |
+| Name            | Description                      | Regex Pattern (Simplified)                                    |
+| --------------- | -------------------------------- | ------------------------------------------------------------- |
+| `YQ_PATH`       | Strict yq path starting with `.` | `\.[a-zA-Z_][\w]*(\.[\w]*\|\[\d+\]\|\[\*\])*`                 |
+| `YQ_EXPRESSION` | Full yq expression with pipes    | `\.[@a-zA-Z_][\w\.\[\]\*]*(\s*\|\s*[a-zA-Z_][\w]*(\(.*\))?)*` |
+| `CONFIG_FORMAT` | Supported file formats           | `(json\|yaml\|toml)`                                          |
+| `KEY_PATH`      | Key path for the `data` tool     | `\.?(key\|\[-?[0-9]+\])(\.key\|\[-?[0-9]+\]\|\["key"\])*`     |
+| `INT`           | Strictly digits (optional minus) | `-?\d+`                                                       |
+| `JSON_VALUE`    | Any valid JSON fragment          | (State machine based)                                         |
+| `FILE_PATH`     | Valid file path characters       | `[~./]?[\w./-]+`                                              |
 
 ---
 

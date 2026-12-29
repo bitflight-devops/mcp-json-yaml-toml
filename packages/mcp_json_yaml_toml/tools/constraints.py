@@ -116,7 +116,7 @@ def constraint_validate(
     - YQ_PATH: Valid yq path (e.g., '.users[0].name')
     - YQ_EXPRESSION: Valid yq expression with pipes (e.g., '.items | length')
     - CONFIG_FORMAT: Valid format ('json', 'yaml', 'toml', 'xml')
-    - KEY_PATH: Dot-separated key path (e.g., 'config.database.host')
+    - KEY_PATH: Key path for the data tool (e.g., 'servers[0].name')
     - INT: Valid integer
     - JSON_VALUE: Valid JSON syntax
     - FILE_PATH: Valid file path syntax
