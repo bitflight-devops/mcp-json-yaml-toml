@@ -10,7 +10,7 @@ The server provides 7 focused tools optimized for LLM interaction with JSON, YAM
 
 | Tool                                          | Purpose                          | Key Features                                         |
 | --------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| [`data`](#data)                               | Get, set, delete data            | **Enforced validation on write**, preserves comments |
+| [`data`](#data)                               | Get, set, delete, edit data      | **Enforced validation on write**, preserves comments |
 | [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries                |
 | [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management       |
 | [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                              |
@@ -22,24 +22,27 @@ The server provides 7 focused tools optimized for LLM interaction with JSON, YAM
 
 ## `data`
 
-Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
+Get, set, or delete data at specific paths in JSON, YAML, or TOML files, or change many values with one yq expression.
 
 ### Parameters
 
-| Parameter       | Type   | Required | Description                                                                                                       |
-| --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `file_path`     | string | Yes      | Path to JSON, YAML, or TOML file                                                                                  |
-| `operation`     | enum   | Yes      | One of: `get`, `set`, `delete`                                                                                    |
-| `key_path`      | string | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)                                             |
-| `value`         | string | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                |
-| `value_type`    | enum   | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`) |
-| `return_type`   | enum   | No       | For `get`: `keys` (outline) or `all` (full data)                                                                  |
-| `data_type`     | enum   | No       | For `get`: `data` or `schema` (default: `data`)                                                                   |
-| `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
-| `cursor`        | string | No       | Pagination cursor for large results                                                                               |
-| `schema_url`    | string | No       | For `set` and `delete`: the schema to check against, for this call only                                           |
+| Parameter        | Type    | Required | Description                                                                                                                 |
+| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `file_path`      | string  | Yes      | Path to JSON, YAML, or TOML file                                                                                            |
+| `operation`      | enum    | Yes      | One of: `get`, `set`, `delete`, `edit`                                                                                      |
+| `key_path`       | string  | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)                                                       |
+| `value`          | string  | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                          |
+| `value_type`     | enum    | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`)           |
+| `return_type`    | enum    | No       | For `get`: `keys` (outline) or `all` (full data)                                                                            |
+| `data_type`      | enum    | No       | For `get`: `data` or `schema` (default: `data`)                                                                             |
+| `output_format`  | enum    | No       | Output format: `json`, `yaml`, `toml`                                                                                       |
+| `cursor`         | string  | No       | Pagination cursor for large results                                                                                         |
+| `schema_url`     | string  | No       | For `set`, `delete` and `edit`: the schema to check against, for this call only                                             |
+| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0                                                      |
+| `expression`     | string  | No\*     | For `edit`: a yq expression that returns the whole document with the changes. See [Change many values](#change-many-values) |
+| `dry_run`        | boolean | No       | For `set`, `delete` and `edit`: leave the file as it is. See [Dry run](#dry-run)                                            |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). An edit that breaks a schema that somebody chose is refused, and the file stays as it was. A schema that the server only guessed never stops an edit. See [How a schema is chosen](#how-a-schema-is-chosen). If the schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
+> **Note:** The `set`, `delete` and `edit` operations modify the file directly (in-place). An edit that breaks a schema that somebody chose is refused, and the file stays as it was. A schema that the server only guessed never stops an edit. See [How a schema is chosen](#how-a-schema-is-chosen). If the schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
 
 \*Required for certain operations
 
@@ -60,7 +63,7 @@ The same rules apply to JSON, YAML, and TOML.
 - `set` fails if the path goes through a value that is not a list or a mapping. An empty value (`null`) becomes the list or the mapping that the path needs.
 - `delete` fails if the key does not exist. In a YAML file with several documents, one of them must have it.
 - `set` and `delete` cannot use a path that names a YAML merge key (`<<`).
-- A key path is not a yq expression. Use [`data_query`](#data_query) for those.
+- A key path is not a yq expression. Use [`data_query`](#data_query) to read with one, and the operation `edit` to change values with one.
 
 ### Examples
 
@@ -143,6 +146,45 @@ Returns: `"mcp-json-yaml-toml"`
   "key_path": "deprecated.feature"
 }
 ```
+
+#### Change many values
+
+`edit` changes everything that one yq expression selects. You do not have to read the file first.
+
+```json
+{
+  "file_path": "settings.json",
+  "operation": "edit",
+  "expression": "(.servers[] | select(.type == \"stdio\") | .timeout) = 30"
+}
+```
+
+The reply counts the changes and lists the first 50. Each line starts with a path that works as `key_path`:
+
+```json
+{
+  "result": "File modified successfully",
+  "changed": 2,
+  "changes": [
+    ".servers.docs.timeout: 10 -> 30",
+    ".servers[\"my db\"].timeout: added 30"
+  ],
+  "message": "Not validated: no schema was found for this file"
+}
+```
+
+- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off, and values below a key that can hold a credential, such as `env` or `token`, are hidden.
+- The expression has to return the whole document, such as `.a = 1` or `del(.a)`. To change a part with a function, write `.list |= sort`. An expression that returns only a part, several results or a single value is refused, and the file stays as it was.
+- If nothing changes, the file is not written.
+- In JSON and TOML files, only the text of the changed values changes. The order of keys stays, so `sort_keys` has no effect there. In YAML files, yq writes the file, as it does for `set`.
+- Every document in a file is changed on its own. `document_index` limits the edit to one YAML document.
+- yq adds empty entries where an expression only looks. For example, `(.servers[] | .env | select(.A == "1") | .B) = "2"` gives every server without `env` an `env: null`. `edit` leaves those entries out, and the `message` says how many. It also leaves out an entry whose assigned value does not exist. To add an empty value, write `null` or `[]`. If the server cannot tell whether an entry is a side effect, for example because the expression has a `null` or `[]` in it, it keeps the entry, and the `message` asks you to check the `changes`.
+- Integers of any size stay exact, also when an expression copies them. If an expression calculates with one that needs more than 64 bits, yq rounds the result.
+- If one expression removes some items of a list and changes others, the comments and the listed changes can belong to a neighbor of the item. Use two calls to avoid that.
+
+#### Dry run
+
+With `"dry_run": true`, `set`, `delete` and `edit` leave the file as it is. They check the result against the schema, write it to a new file in the system's temporary folder, and return the path of that file as `result_file`, together with `changed` and `changes`. Only your user can read the new file. It holds the whole result, secrets included, so delete it when you no longer need it. If the schema refuses the result, there is an error and no file.
 
 #### Get an outline
 

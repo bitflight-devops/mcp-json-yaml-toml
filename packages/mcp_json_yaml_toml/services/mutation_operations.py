@@ -1,13 +1,17 @@
-"""Set and delete operations of the ``data`` tool."""
+"""Set, delete, and edit operations of the ``data`` tool."""
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq, parse_whole_input
 from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
@@ -27,6 +31,8 @@ from mcp_json_yaml_toml.key_paths import (
 )
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.change_list import describe_changes
+from mcp_json_yaml_toml.services.expression_edit import Edited, edit_text
 from mcp_json_yaml_toml.services.schema_validation import (
     guess_note,
     several_schemas_message,
@@ -38,13 +44,12 @@ from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Generator
 
     from mcp_json_yaml_toml.key_paths import KeyPath
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
-__all__ = ["delete_value", "set_value"]
+__all__ = ["delete_value", "edit_with_expression", "set_value"]
 
 
 def read_text(path: Path) -> str:
@@ -216,28 +221,89 @@ def check_against_schema(
             if not document["valid"]
         )
     return (
-        f"The edit was made, but {path.name} breaks the schema {schema.url}."
+        f"After this edit, {path.name} breaks the schema {schema.url}."
         f"{guess_note(schema)} {msg}"
     )
 
 
-def write_content(path: Path, content: str) -> None:
-    """Write edited content to a file, with the line endings that the file uses."""
-    current = path.read_bytes()
-    crlf_count = current.count(b"\r\n")
-    newline = "\r\n" if crlf_count * 2 > current.count(b"\n") else "\n"
-    path.write_text(content, encoding="utf-8", newline=newline)
+def newline_of(content: bytes) -> str:
+    """Get the line ending that most lines of a file have."""
+    crlf_count = content.count(b"\r\n")
+    return "\r\n" if crlf_count * 2 > content.count(b"\n") else "\n"
+
+
+def write_dry_run(path: Path, content: str, newline: str) -> str:
+    """Write the result of a dry run to a new file that only this user can read.
+
+    Returns:
+        The path of the new file, which is in the system's folder for such files.
+    """
+    descriptor, name = tempfile.mkstemp(
+        prefix=f"dry-run-{path.stem}-", suffix=path.suffix
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline=newline) as file:
+            file.write(content)
+    except BaseException:
+        Path(name).unlink()
+        raise
+    return name
+
+
+def list_changes(
+    text: str, edited: Edited, input_format: FormatType
+) -> tuple[int | None, list[str] | None, list[str]]:
+    """Describe what an edit changes.
+
+    Returns:
+        How many changes there are, and the first ones. Both are None if the data cannot
+        be compared. Then a list of what the caller of the tool must know about it.
+    """
+    try:
+        old = edited.old or parse_whole_input(text, input_format)
+        new = edited.new or parse_whole_input(edited.content, input_format)
+    except YQExecutionError as e:
+        return None, None, [f"Cannot list the changes: {e}"]
+    changed, changes = describe_changes(old, new)
+    notes = ["Only comments, notation or order change"] if not changed else []
+    return changed, changes, notes
+
+
+@contextlib.contextmanager
+def edit_errors(operation: str, input_format: FormatType) -> Generator[None]:
+    """Name the operation in the errors of an edit.
+
+    Raises:
+        ToolError: In place of any error that an edit can cause.
+    """
+    try:
+        yield
+    except (
+        YQExecutionError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OSError,
+        RecursionError,
+    ) as e:
+        label = (
+            f"TOML {operation}"
+            if input_format == FormatType.TOML
+            else operation.capitalize()
+        )
+        raise ToolError(f"{label} operation failed: {e}") from e
 
 
 def save_edit(
     path: Path,
-    edit: Callable[[], str],
+    edit: Callable[[], Edited],
     *,
-    operation: Literal["set", "delete"],
+    operation: Literal["set", "delete", "edit"],
     input_format: FormatType,
     document_index: int | None,
     schema_manager: SchemaManager,
     schema_url: str | None,
+    dry_run: bool,
 ) -> MutationResponse:
     """Write the edited content of a file, unless it breaks the file's schema.
 
@@ -247,12 +313,13 @@ def save_edit(
     Args:
         path: File to change.
         edit: Returns the new content.
-        operation: Named in errors. Only a set can add repeated YAML values, so only
-            a set replaces them with anchors.
+        operation: Named in errors. A delete cannot add repeated YAML values, so only
+            the others replace them with anchors.
         input_format: Format of the file.
         document_index: YAML document to validate. All are validated without it.
         schema_manager: Finds the schema of the file.
         schema_url: Schema to use in place of the one that is found.
+        dry_run: Whether to write the result to a new file and leave this one alone.
 
     Raises:
         ToolError: If the edit, its validation, or the write fails. The file is then
@@ -260,40 +327,53 @@ def save_edit(
     """
     schemas = schema_manager.find_schemas(path, schema_url)
     optimized = None
-    try:
-        content = edit()
-        if operation == "set" and input_format == FormatType.YAML:
-            optimized = optimize_yaml_file(content)
-        check_note = check_against_schema(
-            path,
-            optimized or content,
-            input_format,
-            document_index,
-            schemas,
-            schema_manager,
-        )
-        write_content(path, optimized or content)
-    except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
-        label = (
-            f"TOML {operation}"
-            if input_format == FormatType.TOML
-            else operation.capitalize()
-        )
-        raise ToolError(f"{label} operation failed: {e}") from e
-
-    notes = []
-    if optimized is not None:
-        notes.append("File modified and optimized with YAML anchors")
-    if check_note:
-        notes.append(check_note)
-    return MutationResponse(
+    lists_changes = dry_run or operation == "edit"
+    response = MutationResponse(
         success=True,
         result="File modified successfully",
         file=str(path),
-        optimized=optimized is not None,
-        message=". ".join(notes) or None,
         schema_info=schemas[0] if len(schemas) == 1 else None,
     )
+    with edit_errors(operation, input_format):
+        before = path.read_bytes()
+        edited = edit()
+        notes = list(edited.notes)
+        text = before.decode().replace("\r\n", "\n") if lists_changes else None
+        if edited.content == text:
+            response.result = "Nothing changes, so nothing was written"
+            response.changed = 0
+            response.message = ". ".join(notes) or None
+            return response
+        if operation != "delete" and input_format == FormatType.YAML:
+            optimized = optimize_yaml_file(edited.content)
+        content = optimized or edited.content
+        check_note = check_against_schema(
+            path, content, input_format, document_index, schemas, schema_manager
+        )
+        if text is not None:
+            response.changed, response.changes, change_notes = list_changes(
+                text, edited, input_format
+            )
+            notes += change_notes
+            if not schemas:
+                notes.append("Not validated: no schema was found for this file")
+        newline = newline_of(before)
+        if dry_run:
+            response.result = "Dry run: the file is unchanged"
+            response.result_file = write_dry_run(path, content, newline)
+        elif path.read_bytes() != before:
+            raise ValueError("Another program changed the file meanwhile. Try again")
+        else:
+            path.write_text(content, encoding="utf-8", newline=newline)
+
+    if optimized is not None:
+        done = "Result" if dry_run else "File modified and"
+        notes.insert(0, f"{done} optimized with YAML anchors")
+    if check_note:
+        notes.append(check_note)
+    response.optimized = optimized is not None
+    response.message = ". ".join(notes) or None
+    return response
 
 
 def set_value(
@@ -305,6 +385,7 @@ def set_value(
     document_index: int | None,
     schema_manager: SchemaManager,
     schema_url: str | None = None,
+    dry_run: bool = False,
 ) -> MutationResponse:
     """Set the value at a key path, creating missing parents.
 
@@ -320,19 +401,21 @@ def set_value(
     input_format, document_index = check_input_file(path, document_index)
     parsed_value = parse_set_value(value, value_type)
 
-    def edit() -> str:
+    def edit() -> Edited:
         target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return set_toml_value(path, target, parsed_value)
+            return Edited(set_toml_value(path, target, parsed_value))
         if input_format == FormatType.JSON:
-            return set_json_value(read_text(path), target, parsed_value)
+            return Edited(set_json_value(read_text(path), target, parsed_value))
         json_value = expand_small_floats(dump_json(parsed_value))
-        return edit_with_yq(
-            path,
-            target,
-            lambda documents: set_in_documents(documents, target, json_value),
-            input_format,
-            document_index,
+        return Edited(
+            edit_with_yq(
+                path,
+                target,
+                lambda documents: set_in_documents(documents, target, json_value),
+                input_format,
+                document_index,
+            )
         )
 
     return save_edit(
@@ -343,6 +426,7 @@ def set_value(
         document_index=document_index,
         schema_manager=schema_manager,
         schema_url=schema_url,
+        dry_run=dry_run,
     )
 
 
@@ -353,6 +437,7 @@ def delete_value(
     document_index: int | None,
     schema_manager: SchemaManager,
     schema_url: str | None = None,
+    dry_run: bool = False,
 ) -> MutationResponse:
     """Delete the key or the array element at a key path.
 
@@ -363,18 +448,20 @@ def delete_value(
         raise ToolError("key_path is required for operation='delete'")
     input_format, document_index = check_input_file(path, document_index)
 
-    def edit() -> str:
+    def edit() -> Edited:
         target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return delete_toml_key(path, target)
+            return Edited(delete_toml_key(path, target))
         if input_format == FormatType.JSON:
-            return delete_json_value(read_text(path), target)
-        return edit_with_yq(
-            path,
-            target,
-            lambda documents: delete_in_documents(documents, target),
-            input_format,
-            document_index,
+            return Edited(delete_json_value(read_text(path), target))
+        return Edited(
+            edit_with_yq(
+                path,
+                target,
+                lambda documents: delete_in_documents(documents, target),
+                input_format,
+                document_index,
+            )
         )
 
     return save_edit(
@@ -385,4 +472,34 @@ def delete_value(
         document_index=document_index,
         schema_manager=schema_manager,
         schema_url=schema_url,
+        dry_run=dry_run,
+    )
+
+
+def edit_with_expression(
+    path: Path,
+    expression: str | None,
+    *,
+    document_index: int | None,
+    schema_manager: SchemaManager,
+    schema_url: str | None = None,
+    dry_run: bool = False,
+) -> MutationResponse:
+    """Change a file with a yq expression, and list what changed.
+
+    Raises:
+        ToolError: If the expression is missing, or the edit fails.
+    """
+    if not expression:
+        raise ToolError("expression is required for operation='edit'")
+    input_format, document_index = check_input_file(path, document_index)
+    return save_edit(
+        path,
+        lambda: edit_text(read_text(path), expression, input_format, document_index),
+        operation="edit",
+        input_format=input_format,
+        document_index=document_index,
+        schema_manager=schema_manager,
+        schema_url=schema_url,
+        dry_run=dry_run,
     )

@@ -1,4 +1,4 @@
-"""The ``data`` tool -- get, set, or delete data in JSON, YAML, and TOML files."""
+"""The ``data`` tool -- read and change data in JSON, YAML, and TOML files."""
 
 from __future__ import annotations
 
@@ -20,7 +20,11 @@ from mcp_json_yaml_toml.services.get_operations import (
     get_schema,
     get_server_info,
 )
-from mcp_json_yaml_toml.services.mutation_operations import delete_value, set_value
+from mcp_json_yaml_toml.services.mutation_operations import (
+    delete_value,
+    edit_with_expression,
+    set_value,
+)
 
 
 @tool(
@@ -28,22 +32,26 @@ from mcp_json_yaml_toml.services.mutation_operations import delete_value, set_va
     annotations={
         "readOnlyHint": False,
         "destructiveHint": True,
-        "idempotentHint": True,
+        "idempotentHint": False,
         "openWorldHint": False,
     },
 )
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     operation: Annotated[
-        Literal["get", "set", "delete"],
-        Field(description="Operation: 'get', 'set', or 'delete'"),
+        Literal["get", "set", "delete", "edit"],
+        Field(
+            description="Operation: 'get', 'set', 'delete', or 'edit' (change many values "
+            "with one yq expression)"
+        ),
     ],
     key_path: Annotated[
         str | None,
         Field(
             description="Path to one value, such as 'servers[0].name' or "
             "'files[\"a.txt\"]' (required for set/delete, optional for get). "
-            "Not a yq expression: use data_query for those"
+            "Not a yq expression: use operation='edit' to change with one, and "
+            "data_query to read"
         ),
     ] = None,
     value: Annotated[
@@ -86,17 +94,33 @@ def data(
     schema_url: Annotated[
         str | None,
         Field(
-            description="URL of the schema that this set or delete must fit, in place of "
+            description="URL of the schema that this change must fit, in place of "
             "the one that the server finds. An edit that breaks it is refused"
         ),
     ] = None,
+    expression: Annotated[
+        str | None,
+        Field(
+            description="yq expression for operation='edit'. It returns the whole "
+            "document with the changes, such as "
+            "'(.users[] | select(.role == \"admin\") | .quota.max) = 5' or "
+            "'del(.jobs[] | select(.done))'"
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        Field(
+            description="For set, delete, and edit: leave the file as it is, write the "
+            "checked result to a temporary file, and list the changes"
+        ),
+    ] = False,
 ) -> DataResponse | SchemaResponse | MutationResponse | ServerInfoResponse:
-    """Get, set, or delete data in JSON, YAML, or TOML files.
+    """Get, set, delete, or edit data in JSON, YAML, or TOML files.
 
-    Use when you need to get, set, or delete specific values or entire sections in a structured data file.
+    Use when you need to read or change specific values or entire sections in a structured data file.
 
     Output contract: Returns {"success": bool, "result": Any, "file": str, ...}.
-    Side effects: Modifies file on disk if operation is 'set' or 'delete'.
+    Side effects: Modifies file on disk if operation is 'set', 'delete', or 'edit', unless dry_run is true.
     Failure modes: FileNotFoundError if file missing. ToolError if format disabled or invalid JSON.
 
     Operations:
@@ -104,6 +128,8 @@ def data(
     - set: Update/create value at key_path, or add it at the end of a list (always writes
       to file)
     - delete: Remove key/element at key_path, which must exist (always writes to file)
+    - edit: Change every value that a yq expression selects, in one call. You need not
+      read the file first: the reply lists each change with its key_path
     """
     if data_type == "meta":
         return get_server_info()
@@ -132,6 +158,7 @@ def data(
                 document_index=document_index,
                 schema_manager=schema_manager,
                 schema_url=schema_url,
+                dry_run=dry_run,
             )
         case "delete":
             return delete_value(
@@ -140,7 +167,16 @@ def data(
                 document_index=document_index,
                 schema_manager=schema_manager,
                 schema_url=schema_url,
+                dry_run=dry_run,
+            )
+        case "edit":
+            return edit_with_expression(
+                path,
+                expression,
+                document_index=document_index,
+                schema_manager=schema_manager,
+                schema_url=schema_url,
+                dry_run=dry_run,
             )
         case _:
             assert_never(operation)
-    return None

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import tomlkit
 from tomlkit.items import AoT
 
+from mcp_json_yaml_toml.data_edits import Edits, set_edits
 from mcp_json_yaml_toml.key_paths import locate, locate_existing
 
 if TYPE_CHECKING:
@@ -72,6 +73,65 @@ def serialize(data: Mapping[str, Any]) -> str:
     return content
 
 
+def edit_table(container: Any, edits: Edits, path: str = "") -> Any:
+    """Change a tomlkit table or array in place.
+
+    Args:
+        container: The table or array.
+        edits: What changes inside it.
+        path: Location of the container, used in error messages.
+
+    Returns:
+        The container, or a new one if it cannot hold what was added.
+
+    Raises:
+        TypeError: If a mapping key is a list.
+        ValueError: If a new value cannot be stored in TOML.
+    """
+
+    def converted(key: str | int, value: Any) -> Any:
+        name = f"[{key}]" if isinstance(key, int) else f".{key}"
+        return to_toml_value(value, f"{path}{name}".removeprefix("."))
+
+    replaced = {key: converted(key, value) for key, value in edits.replaced.items()}
+    added = [(key, converted(key, value)) for key, value in edits.added]
+    new_values = [*replaced.values(), *(value for _, value in added)]
+    # [[name]] syntax holds only tables, so a mixed array is written inline
+    if isinstance(container, AoT) and not all(isinstance(v, dict) for v in new_values):
+        container = container.unwrap()
+    for key, inside in edits.inside.items():
+        name = f"[{key}]" if isinstance(key, int) else f".{key}"
+        child = container[key]
+        edited = edit_table(child, inside, f"{path}{name}".removeprefix("."))
+        if edited is not child:
+            container[key] = edited
+    for key, value in replaced.items():
+        container[key] = value
+    if not isinstance(container, list):
+        for key in edits.removed:
+            del container[key]
+        for key, value in added:
+            container[key] = value
+        return container
+    # From the end, so that the positions of the other items stay right
+    for position, value in reversed(added):
+        container.insert(int(position), value)
+    for position in sorted(edits.removed, key=int, reverse=True):
+        shift = sum(int(before) <= int(position) for before, _ in added)
+        del container[int(position) + shift]
+    return container
+
+
+def edit_toml(text: str, edits: Edits) -> str:
+    """Change a TOML text, and keep its comments and layout.
+
+    Raises:
+        TypeError: If a mapping key is a list.
+        ValueError: If a new value cannot be stored in TOML.
+    """
+    return serialize(edit_table(tomlkit.parse(text), edits))
+
+
 def set_toml_value(file_path: Path, key_path: KeyPath, value: Any) -> str:
     """Set a value in a TOML file, creating missing tables and arrays.
 
@@ -84,27 +144,10 @@ def set_toml_value(file_path: Path, key_path: KeyPath, value: Any) -> str:
         ValueError: If the path names the whole file or the value cannot be stored.
     """
     data = tomlkit.parse(file_path.read_text(encoding="utf-8"))
-    location = locate(data, key_path)
     new_value = to_toml_value(value, key_path.text)
-    for part in reversed(location.missing[1:]):
-        new_value = [new_value] if isinstance(part, int) else {part: new_value}
-    *parents, last = (*location.found, *location.missing[:1])
-    owner: Any = None
-    current: Any = data
-    for part in parents:
-        owner, current = current, current[part]
-
-    # [[name]] syntax holds only tables, so a mixed array is written inline
-    is_mixed = isinstance(current, AoT) and not isinstance(new_value, dict)
-    if is_mixed:
-        current = current.unwrap()
-    if isinstance(current, list) and location.missing:
-        current.append(new_value)
-    else:
-        current[last] = new_value
-    if is_mixed:
-        owner[parents[-1]] = current
-    return serialize(data)
+    # A table is never null, so there are always edits
+    edits = set_edits(data, locate(data, key_path), new_value) or Edits()
+    return serialize(edit_table(data, edits))
 
 
 def delete_toml_key(file_path: Path, key_path: KeyPath) -> str:
@@ -120,8 +163,4 @@ def delete_toml_key(file_path: Path, key_path: KeyPath) -> str:
     """
     data = tomlkit.parse(file_path.read_text(encoding="utf-8"))
     *parents, last = locate_existing(data, key_path)
-    current: Any = data
-    for part in parents:
-        current = current[part]
-    del current[last]
-    return serialize(data)
+    return serialize(edit_table(data, Edits(removed={last}).within(tuple(parents))))
