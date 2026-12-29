@@ -9,9 +9,12 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from mcp_json_yaml_toml import runtime
 from mcp_json_yaml_toml.schemas import SchemaManager
@@ -389,57 +392,150 @@ def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
 
 
 RUN_EXTENSION = """
+import { execSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-const [file, cwd, command] = process.argv.slice(2);
-const handlers = {};
-(await import(pathToFileURL(file))).default({ on: (name, run) => (handlers[name] = run) });
-await handlers.session_start();
-const event = { toolCallId: "1", toolName: "bash", input: { command }, content: ["old"] };
-handlers.tool_call(event);
-console.log(JSON.stringify((await handlers.tool_result(event, { cwd })) ?? null));
-await handlers.session_shutdown();
+const { file, cwd, sessions, waitMs, cancelMs, calls } = JSON.parse(process.argv[2]);
+let waits = 0;
+const timeout = AbortSignal.timeout;
+AbortSignal.timeout = (ms) => { waits += 1; return timeout.call(AbortSignal, waitMs ?? ms); };
+const agents = [];
+for (let i = 0; i < sessions; i++) {
+  const handlers = {};
+  (await import(`${pathToFileURL(file)}?${i}`)).default({
+    on: (name, run) => (handlers[name] = run),
+  });
+  await handlers.session_start();
+  agents.push(handlers);
+}
+const texts = [];
+for (const [i, { toolName, input, run }] of calls.entries()) {
+  const handlers = agents[i % sessions];
+  const event = { toolCallId: "1", toolName, input, content: [{ text: "old" }] };
+  handlers.tool_call(event);
+  if (run) execSync(run, { cwd });
+  await new Promise((go) => setTimeout(go, 100));
+  const signal = cancelMs && timeout.call(AbortSignal, cancelMs);
+  const result = await handlers.tool_result(event, { cwd, signal });
+  texts.push((result?.content ?? []).map((part) => part.text).join(" "));
+}
+for (const handlers of agents) await handlers.session_shutdown();
+console.log(JSON.stringify({ texts, waits }));
 """
+WORKS = "works"
 
 
-@pytest.mark.e2e
-@pytest.mark.skipif(
-    os.name == "nt" or shutil.which("node") is None, reason="needs node and a shell"
-)
-@pytest.mark.parametrize("uvx", ["server", "dies", "missing"])
-def test_extension_when_a_command_changed_a_file_then_adds_the_report_if_it_can(
-    config: Path, tmp_path: Path, uvx: str
-) -> None:
-    """Pi and OMP load this file. An agent must go on when the server does not start."""
+@pytest.fixture
+def run_extension(config: Path, tmp_path: Path) -> Callable[..., dict[str, Any]]:
+    """Play tool calls to the file that Pi and OMP load, with a stand-in for uvx."""
     root = PLUGIN.parents[1]
     package = json.loads((root / "package.json").read_text("utf-8"))
     script = tmp_path / "run.mjs"
     script.write_text(RUN_EXTENSION, "utf-8")
     programs = tmp_path / "bin"
     programs.mkdir()
-    server = " ".join(shlex.quote(part) for part in server_command())
-    bodies = {"server": f'shift; exec {server} "$@"', "dies": "echo text; exit 3"}
-    if uvx in bodies:
-        (programs / "uvx").write_text(f"#!/bin/sh\n{bodies[uvx]}\n", "utf-8")
-        (programs / "uvx").chmod(0o755)
 
-    done = subprocess.run(
-        [
-            str(shutil.which("node")),
-            str(script),
-            str(root / package["pi"]["extensions"][0]),
-            str(config.parent),
-            "touch app.json",
-        ],
-        env={**os.environ, "PATH": f"{programs}:/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
+    def run(
+        uvx: str | None, *calls: dict[str, Any], sessions: int = 1, **options: Any
+    ) -> dict[str, Any]:
+        if uvx:
+            server = " ".join(shlex.quote(part) for part in server_command())
+            text = uvx.replace(WORKS, f'shift; echo $$ >> pids; exec {server} "$@"')
+            (programs / "uvx").write_text(f"#!/bin/sh\n{text}\n", "utf-8")
+            (programs / "uvx").chmod(0o755)
+        options |= {
+            "file": str(root / package["pi"]["extensions"][0]),
+            "cwd": str(config.parent),
+            "sessions": sessions,
+            "calls": calls,
+        }
+        done = subprocess.run(
+            [str(shutil.which("node")), str(script), json.dumps(options)],
+            cwd=config.parent,
+            env={**os.environ, "PATH": f"{programs}:/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        return json.loads(done.stdout)
+
+    return run
+
+
+def shell(command: str) -> dict[str, Any]:
+    return {"toolName": "bash", "input": {"command": command}, "run": command}
+
+
+needs_node = pytest.mark.skipif(
+    os.name == "nt" or shutil.which("node") is None, reason="needs node and a shell"
+)
+
+
+@needs_node
+@pytest.mark.e2e
+def test_extension_when_a_config_file_is_changed_then_adds_the_report(
+    config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
+) -> None:
+    for name in ("b", "c"):
+        save(config.with_name(f"{name}.json"), schema_url, mode="turbo")
+
+    played = run_extension(
+        # Longer than the margin for file times
+        f"sleep 3; {WORKS}",
+        shell("touch app.json"),
+        {"toolName": "write", "input": {"path": "b.json"}},
+        {
+            "toolName": "edit",
+            "input": {"input": "*** Update File: c.json"},
+            "run": "touch c.json",
+        },
+        shell("kill $(cat pids)"),
+        # The server is started again, and has forgotten its reports
+        shell("touch app.json"),
     )
 
-    result = json.loads(done.stdout)
-    if uvx == "server":
-        assert result["content"][0] == "old"
-        assert "turbo" in result["content"][1]["text"]
-    else:
-        assert result is None
+    for text, name in zip(played["texts"], ["app", "b", "c", None, "app"], strict=True):
+        if name:
+            assert text.startswith("old ")
+            assert f"{name}.json breaks its schema" in text
+        else:
+            assert not text
+
+
+@needs_node
+@pytest.mark.e2e
+def test_extension_when_there_are_subagents_then_they_use_one_server(
+    config: Path, run_extension: Callable[..., dict[str, Any]]
+) -> None:
+    played = run_extension(
+        WORKS, *[shell("echo hi"), shell("touch app.json")], sessions=2
+    )
+
+    assert "turbo" in played["texts"][1]
+    assert len(config.with_name("pids").read_text("utf-8").split()) == 1
+
+
+@needs_node
+@pytest.mark.e2e
+@pytest.mark.parametrize("uvx", [None, "echo text; exit 3", "exec sleep 50"])
+def test_extension_when_the_server_does_not_start_then_waits_at_most_once(
+    uvx: str | None, run_extension: Callable[..., dict[str, Any]]
+) -> None:
+    calls = [shell("echo hi"), shell("touch app.json"), shell("touch app.json")]
+
+    played = run_extension(uvx, *calls, waitMs=500)
+
+    assert played["texts"] == ["", "", ""]
+    assert played["waits"] <= 1
+
+
+@needs_node
+@pytest.mark.e2e
+def test_extension_when_the_user_cancels_then_stops_waiting(
+    run_extension: Callable[..., dict[str, Any]],
+) -> None:
+    started = time.monotonic()
+
+    run_extension("exec sleep 50", shell("touch app.json"), cancelMs=200)
+
+    assert time.monotonic() - started < 15

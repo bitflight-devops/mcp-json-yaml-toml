@@ -3,17 +3,28 @@
 // An event handler cannot call the MCP servers of the agent, so this starts its own.
 
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const COMMAND = "uvx";
 const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 const ANSWER_MS = 30_000;
+const CONFIG_FILE = /\.(json|ya?ml|toml)\b/;
+
+// OMP loads this file again for each subagent. All of them use one server.
+const shared = (globalThis[Symbol.for("json-yaml-toml-hook")] ??= {
+  sessions: 0,
+  server: undefined,
+});
 
 function startServer() {
   const child = spawn(COMMAND, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
   const waiting = new Map();
-  const server = { running: true, stop: () => child.kill() };
+  const server = {
+    running: true,
+    answered: false,
+    late: false,
+    stop: () => child.kill(),
+  };
   let lastId = 0;
 
   const end = () => {
@@ -49,14 +60,29 @@ function startServer() {
     protocolVersion: "2025-06-18",
     capabilities: {},
     clientInfo: { name: "json-yaml-toml-hook", version: "1" },
-  }).then(() => server.running && send({ method: "notifications/initialized" }));
+  }).then(() => {
+    if (!server.running) return;
+    server.answered = true;
+    send({ method: "notifications/initialized" });
+  });
 
-  server.check = async (change) => {
-    await ready;
-    const result = await ask("tools/call", {
-      name: "check_changed_files",
-      arguments: change,
+  server.check = async (change, began, signal) => {
+    const stopped = new Promise((stop) => {
+      if (signal.aborted) stop();
+      signal.addEventListener("abort", stop, { once: true });
     });
+    await Promise.race([ready, stopped]);
+    let result;
+    if (!signal.aborted) {
+      const call = ask("tools/call", {
+        name: "check_changed_files",
+        arguments: { ...change, duration_ms: Date.now() - began },
+      });
+      result = await Promise.race([call, stopped]);
+      // The server does not repeat a report, so it must forget the one that is lost
+      if (signal.aborted) server.stop();
+    }
+    if (signal.reason?.name === "TimeoutError") server.late = true;
     if (!result || result.isError) return undefined;
     return JSON.parse(result.content[0].text).hookSpecificOutput
       ?.additionalContext;
@@ -64,41 +90,53 @@ function startServer() {
   return server;
 }
 
+// Gives nothing if an edit would only wait for a server that does not work
+function getServer() {
+  const { server } = shared;
+  if (!server || (!server.running && server.answered && !server.late)) {
+    shared.server = startServer();
+    return shared.server;
+  }
+  return server.running && (server.answered || !server.late)
+    ? server
+    : undefined;
+}
+
 export default function (agent) {
   const began = new Map();
-  let server;
-  const start = () => {
-    if (!server?.running) server = startServer();
-  };
 
-  // The first start can take long, because uvx downloads the server
-  agent.on("session_start", start);
-  agent.on("session_shutdown", () => server?.stop());
+  agent.on("session_start", () => {
+    shared.sessions += 1;
+    // The first start can take long, because uvx downloads the server
+    getServer();
+  });
+  agent.on("session_shutdown", () => {
+    shared.sessions -= 1;
+    if (shared.sessions > 0) return;
+    shared.server?.stop();
+    shared.server = undefined;
+  });
   agent.on("tool_call", (event) => {
     began.set(event.toolCallId, Date.now());
   });
 
   agent.on("tool_result", async (event, context) => {
-    const duration = Date.now() - (began.get(event.toolCallId) ?? Date.now());
+    const start = began.get(event.toolCallId) ?? Date.now();
     began.delete(event.toolCallId);
     if (!["bash", "edit", "write"].includes(event.toolName)) return undefined;
+    // The edit tool of OMP takes a script that names the files
+    const { path = "", input = "", command = input } = event.input;
+    if (!CONFIG_FILE.test(`${path}\n${command}`)) return undefined;
 
-    start();
-    const { path, command, input } = event.input;
-    let timer;
-    const report = await Promise.race([
-      server.check({
-        cwd: context.cwd,
-        file_path: path ? resolve(context.cwd, path) : "",
-        // The edit tool of OMP takes a script that names the files
-        command: command ?? input ?? "",
-        duration_ms: duration,
-      }),
-      new Promise((giveUp) => {
-        timer = setTimeout(giveUp, ANSWER_MS);
-      }),
-    ]);
-    clearTimeout(timer);
+    const server = getServer();
+    if (!server) return undefined;
+    const signals = [AbortSignal.timeout(ANSWER_MS)];
+    if (context.signal) signals.push(context.signal);
+    const report = await server.check(
+      { cwd: context.cwd, file_path: path, command },
+      start,
+      AbortSignal.any(signals),
+    );
     if (!report) return undefined;
     return { content: [...event.content, { type: "text", text: report }] };
   });

@@ -88,7 +88,9 @@ def changed_files(
         started: When the tool began.
     """
     if file_path:
-        return [Path(file_path)] if CONFIG_PATH.fullmatch(file_path) else []
+        if not CONFIG_PATH.fullmatch(file_path):
+            return []
+        return [cwd / Path(file_path).expanduser()]
     changed = []
     for name in config_paths(command):
         try:
