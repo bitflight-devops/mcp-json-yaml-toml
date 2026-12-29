@@ -89,6 +89,8 @@ def handle_schema_validate(
         )
         if schema_file:
             validation_results["schema_file"] = str(schema_file)
+        if e.document_results:
+            validation_results["document_results"] = e.document_results
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (
         validation_results["schema_validated"] or not schema_was_checked

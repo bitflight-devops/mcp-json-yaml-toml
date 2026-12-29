@@ -560,7 +560,7 @@ class SchemaManager:
         if is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
-            except ValueError:
+            except (OSError, ValueError):
                 pass
             else:
                 return cached
@@ -577,7 +577,7 @@ class SchemaManager:
             if cache_path.exists():
                 try:
                     stale: Schema = load_json(cache_path.read_bytes())
-                except ValueError:
+                except (OSError, ValueError):
                     pass
                 else:
                     return stale

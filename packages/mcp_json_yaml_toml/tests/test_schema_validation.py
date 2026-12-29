@@ -953,3 +953,46 @@ def test_validate_when_one_document_cannot_be_checked_then_still_reports_each(
     first, second = result["document_results"]
     assert "$.port" in first["message"]
     assert "missing.json" in second["message"]
+
+
+@pytest.mark.integration
+def test_validate_when_no_document_breaks_the_schema_then_still_names_the_unchecked(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "a.json"
+    schema.write_text(
+        '{"properties": {"port": {"type": "integer"}, "x": {"$ref": "missing.json"}}}',
+        encoding="utf-8",
+    )
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 1\n---\nx: 1\n", encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(schema))
+
+    assert [document["valid"] for document in result["document_results"]] == [
+        True,
+        False,
+    ]
+    assert "missing.json" in result["document_results"][1]["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("days_old", [0, 365])
+def test_edit_when_cached_schema_cannot_be_read_then_is_still_made(
+    tmp_path: Path, mocker: MockerFixture, days_old: int
+) -> None:
+    answer_http(mocker, refuse_connection)
+    url = "https://a.example/s.json"
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    unreadable = manager.get_cache_path_for_url(url)
+    unreadable.mkdir(parents=True)
+    changed = time.time() - days_old * 86400
+    os.utime(unreadable, (changed, changed))
+    config = tmp_path / "app.json"
+    config.write_text(json.dumps({"$schema": url, "port": 1}), encoding="utf-8")
+
+    result = data(str(config), "set", key_path="port", value="2")
+
+    assert "Not validated" in result["message"]
+    assert json.loads(config.read_bytes())["port"] == 2

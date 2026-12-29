@@ -40,7 +40,8 @@ MAX_ERRORS = 20
 def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
-        f"The schema for this file could not be used ({schema.url}): {problem}. "
+        f"The schema for this file could not be used ({schema.url}): "
+        f"{str(problem).rstrip('.')}. "
         "To have the file checked, save a working schema in the project, or in a "
         "folder that several projects share. Then call data_schema with "
         'action="associate", this file_path, and the file:// URL of the schema as '
@@ -101,6 +102,7 @@ def validate_against_schema_documents(
         })
 
     if all_valid and problem:
+        problem.document_results = per_document_results
         raise problem
     if all_valid:
         return (
