@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
@@ -996,3 +997,122 @@ def test_edit_when_cached_schema_cannot_be_read_then_is_still_made(
 
     assert "Not validated" in result["message"]
     assert json.loads(config.read_bytes())["port"] == 2
+
+
+DEAD_LINK_AFTER_PORT = """{
+    "required": ["port"],
+    "properties": {"port": {"type": "integer"}, "tool": {"$ref": "missing.json"}}
+}"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("extension", ["yaml", "json", "toml"])
+def test_edit_when_part_of_schema_is_unusable_then_still_refuses_a_known_error(
+    tmp_path: Path, mocker: MockerFixture, extension: str
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    schema = tmp_path / "s.json"
+    schema.write_text(DEAD_LINK_AFTER_PORT, encoding="utf-8")
+    config = tmp_path / f"app.{extension}"
+    content = {
+        "yaml": "port: 1\ntool: 1\n",
+        "json": '{"port": 1, "tool": 1}',
+        "toml": "port = 1\ntool = 1\n",
+    }[extension]
+    config.write_text(content, encoding="utf-8")
+    manager.add_file_association(config, schema.as_uri())
+
+    with pytest.raises(ToolError, match=r"\$\.port: 'text' is not of type 'integer'"):
+        data(str(config), "set", key_path="port", value='"text"')
+    with pytest.raises(ToolError, match="'port' is a required property"):
+        data(str(config), "delete", key_path="port")
+    assert config.read_text(encoding="utf-8") == content
+
+    result = data(str(config), "set", key_path="port", value="2")
+    assert "missing.json" in result["message"]
+
+
+@pytest.mark.integration
+def test_edit_when_yq_is_missing_then_does_not_blame_the_schema(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A TOML edit needs no yq, but the check of its schema does."""
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    mocker.patch(
+        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
+        side_effect=YQBinaryNotFoundError("yq binary not found"),
+    )
+    schema = tmp_path / "s.json"
+    schema.write_text('{"properties": {"port": {"type": "integer"}}}', "utf-8")
+    config = tmp_path / "app.toml"
+    config.write_text("port = 1\n", encoding="utf-8")
+    manager.add_file_association(config, schema.as_uri())
+
+    with pytest.raises(ToolError, match="yq binary not found") as error:
+        data(str(config), "set", key_path="port", value='"text"')
+
+    assert "associate" not in str(error.value)
+    assert config.read_text(encoding="utf-8") == "port = 1\n"
+
+
+@pytest.mark.integration
+def test_edit_when_cached_schema_is_damaged_then_downloads_it_again(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(
+        mocker,
+        lambda _url: httpx.Response(
+            200, json={"properties": {"n": {"type": "string"}}}
+        ),
+    )
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    url = "https://a.example/s.json"
+    damaged = manager.get_cache_path_for_url(url)
+    damaged.parent.mkdir()
+    damaged.write_text('{"prop', encoding="utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(json.dumps({"$schema": url, "n": "a"}), encoding="utf-8")
+
+    with pytest.raises(ToolError, match=r"\$\.n"):
+        data(str(config), "set", key_path="n", value="1")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "linked", ["[]", '{"multipleOf": 0}', '{"anyOf": {"a": {}}}', '{"$ref": 7}']
+)
+def test_edit_when_linked_schema_is_malformed_then_edits_and_warns(
+    tmp_path: Path, mocker: MockerFixture, linked: str
+) -> None:
+    answer_http(mocker, lambda _url: httpx.Response(200, text=linked))
+    schema = tmp_path / "s.json"
+    schema.write_text(
+        '{"properties": {"port": {"$ref": "https://a.example/linked.json"}}}', "utf-8"
+    )
+
+    result = edit_with_schema(tmp_path, mocker, schema.as_uri(), "port: 1\n", "2")
+
+    assert "Not validated" in result["message"]
+
+
+@pytest.mark.integration
+def test_validate_when_named_schema_is_unusable_then_reports_that_schema_only(
+    tmp_path: Path,
+) -> None:
+    """Associating another schema would not change a call that names its own."""
+    schema = tmp_path / "s.json"
+    schema.write_text('{"$ref": "missing.json"}', encoding="utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text("a: 1\n---\na: 2\n", encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(schema))
+    each = data_schema("validate", str(config), schema_paths=[str(schema)] * 2)
+
+    assert result["schema_file"] == str(schema)
+    assert "missing.json" in result["schema_message"]
+    assert "associate" not in result["schema_message"]
+    assert each["overall_valid"] is False
+    assert all("missing.json" in d["message"] for d in each["document_results"])

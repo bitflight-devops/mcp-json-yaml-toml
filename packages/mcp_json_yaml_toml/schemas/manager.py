@@ -10,6 +10,7 @@ import logging
 import os
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -512,11 +513,15 @@ class SchemaManager:
 
     def write_cache(self, path: Path, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
+        part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(dump_json(content).encode())
+            part.write_bytes(dump_json(content).encode())
+            part.replace(path)
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
+            with contextlib.suppress(OSError):
+                part.unlink()
 
     def fetch_schema_to_cache(self, url: str) -> Path:
         """Fetch a schema and return the cache path.
@@ -530,10 +535,6 @@ class SchemaManager:
             UnusableSchemaError: If the fetch fails and no cache exists.
         """
         cache_path = self.get_cache_path_for_url(url)
-
-        if is_cache_valid(cache_path):
-            return cache_path
-
         schema = self.fetch_schema(url)
 
         # A failed fetch may still leave a stale copy to use

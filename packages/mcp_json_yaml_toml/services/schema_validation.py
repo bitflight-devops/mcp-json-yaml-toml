@@ -7,6 +7,7 @@ Uses referencing.Registry for $ref resolution via httpx.
 from __future__ import annotations
 
 import re
+from bisect import insort
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -18,7 +19,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQError
+from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
@@ -35,6 +36,24 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+
+# What a schema that cannot check data raises. jsonschema does not check the schemas
+# that a schema links to, so a mistake in one can raise nearly anything.
+SCHEMA_ERRORS = (
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    OSError,
+    RecursionError,
+    SchemaError,
+    ToolError,
+    TypeError,
+    UnknownType,
+    Unresolvable,
+    ValueError,
+    YQError,
+    re.error,
+)
 
 
 def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -> str:
@@ -174,6 +193,26 @@ def format_errors(errors: list[ValidationError]) -> str:
     return "; ".join(shown)
 
 
+def schema_problem(error: Exception, schema_path: Path) -> str:
+    """Say why a schema could not check the data."""
+    match error:
+        case SchemaError():
+            problem = f"Invalid schema: {error.message}"
+        case UnknownType():
+            problem = f"Invalid schema: unknown type {error.type!r}"
+        case re.error():
+            problem = f"Invalid schema: bad regex: {error}"
+        case Unresolvable():
+            problem = f"Cannot resolve schema reference: {error}"
+        case RecursionError():
+            problem = f"Schema references itself without end: {schema_path}"
+        case YQError() | ToolError() | OSError():
+            problem = f"Failed to load schema: {error}"
+        case _:
+            problem = f"Schema validation error: {error}"
+    return problem
+
+
 def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
     """Validate data against JSON schema.
 
@@ -183,27 +222,19 @@ def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
         Tuple of (is_valid, message). The message lists every error with its path.
 
     Raises:
-        UnusableSchemaError: If the schema cannot check the data.
+        UnusableSchemaError: If the schema cannot check all of the data, and the part
+            that it did check has no errors.
     """
+    errors: list[ValidationError] = []
     try:
-        schema = load_schema(schema_path)
-        errors = sorted(
-            build_validator(schema).iter_errors(data), key=lambda e: e.json_path
-        )
-    except SchemaError as e:
-        raise UnusableSchemaError(f"Invalid schema: {e.message}") from e
-    except UnknownType as e:
-        raise UnusableSchemaError(f"Invalid schema: unknown type {e.type!r}") from e
-    except re.error as e:
-        raise UnusableSchemaError(f"Invalid schema: bad regex: {e}") from e
-    except Unresolvable as e:
-        raise UnusableSchemaError(f"Cannot resolve schema reference: {e}") from e
-    except RecursionError as e:
-        raise UnusableSchemaError(
-            f"Schema references itself without end: {schema_path}"
-        ) from e
-    except (YQError, ToolError, OSError, TypeError, ValueError) as e:
-        raise UnusableSchemaError(f"Failed to load schema: {e}") from e
+        validator = build_validator(load_schema(schema_path))
+        for error in validator.iter_errors(data):
+            insort(errors, error, key=lambda e: e.json_path)
+    except YQBinaryNotFoundError as e:
+        return False, f"Failed to load schema: {e}"
+    except SCHEMA_ERRORS as e:
+        if not errors:
+            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
     if errors:
         return False, f"Schema validation failed: {format_errors(errors)}"
     return True, "Schema validation passed"
