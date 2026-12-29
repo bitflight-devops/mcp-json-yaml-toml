@@ -220,7 +220,7 @@ def test_data_delete_when_toml_array_index_then_removes_element(tmp_path: Path) 
 @pytest.mark.parametrize(
     ("suffix", "expected"),
     [
-        ("json", f'{{\n  "a": 1,\n  "big": "{LONGER_THAN_ONE_ARGUMENT}"\n}}\n'),
+        ("json", f'{{"a": 1, "big": "{LONGER_THAN_ONE_ARGUMENT}"}}'),
         ("yaml", f'{{"a": 1, big: {LONGER_THAN_ONE_ARGUMENT}}}\n'),
     ],
     ids=["json", "yaml"],

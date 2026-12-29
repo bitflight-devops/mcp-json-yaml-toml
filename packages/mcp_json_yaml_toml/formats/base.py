@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
 )
 from mcp_json_yaml_toml.config import require_format_enabled
+from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.json_utils import load_json, reject_deep_nesting
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
@@ -35,8 +36,7 @@ def detect_file_format(file_path: str | Path) -> FormatType:
     """
     path = Path(file_path)
     suffix = path.suffix.lower().lstrip(".")
-    if suffix == "yml":
-        suffix = "yaml"
+    suffix = {"yml": "yaml", "jsonc": "json"}.get(suffix, suffix)
 
     try:
         return FormatType(suffix)
@@ -56,7 +56,13 @@ def parse_content(content: str, fmt: FormatType) -> Any | None:
     """
     match fmt:
         case FormatType.JSON:
-            return load_json(content)
+            try:
+                return load_json(content)
+            except ValueError:
+                plain = without_comments(content)
+                if plain == content:
+                    raise
+                return load_json(plain)
         case FormatType.YAML:
             documents = load_yaml_documents(content)
             if len(documents) > 1:

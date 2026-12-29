@@ -10,19 +10,9 @@ import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
-
-# Matches strings as well as comments, so that "https://..." is not a comment.
-# An unterminated string is matched to the end, so that it is scanned only once.
-STRING_OR_COMMENT_RE = re.compile(
-    r'("(?:\\.|[^"\\])*+"?)|//.*?$|/\*.*?\*/', re.DOTALL | re.MULTILINE
-)
-
-
-def strip_json_comments(text: str) -> str:
-    """Strip C-style and C++-style comments from JSON text."""
-    return STRING_OR_COMMENT_RE.sub(lambda match: match[1] or "", text)
 
 
 def extract_from_json(content: str) -> str | None:
@@ -31,8 +21,7 @@ def extract_from_json(content: str) -> str | None:
         data = load_json(content)
     except ValueError:
         try:
-            clean_content = strip_json_comments(content)
-            data = load_json(clean_content)
+            data = load_json(without_comments(content))
         except ValueError:
             return None
 

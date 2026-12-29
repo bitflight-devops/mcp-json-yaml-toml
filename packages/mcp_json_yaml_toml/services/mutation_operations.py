@@ -8,6 +8,7 @@ from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq_process import decode_json_values
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     key_path_expression,
@@ -15,6 +16,7 @@ from mcp_json_yaml_toml.formats.base import (
     parse_set_value,
     wrap_mutation_expression_for_document,
 )
+from mcp_json_yaml_toml.json_text import change_json_text, without_comments
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
 from mcp_json_yaml_toml.models.responses import MutationResponse
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -33,15 +35,42 @@ if TYPE_CHECKING:
 __all__ = ["delete_value", "set_value"]
 
 
+def edit_json(text: str, expression: str) -> str:
+    """Return JSON text after an edit, with its layout and comments.
+
+    Raises:
+        YQExecutionError: If yq fails.
+        ValueError: If the text is nested too deeply.
+    """
+    text = text.replace("\r\n", "\n")
+    plain = without_comments(text)
+    # yq rounds large numbers, so both sides have to come from yq
+    old, new = (
+        execute_yq(
+            query,
+            input_data=plain,
+            input_format=FormatType.JSON,
+            output_format=FormatType.JSON,
+        )
+        for query in (".", expression)
+    )
+    before, after = decode_json_values(old.stdout), decode_json_values(new.stdout)
+    if len(before) != 1 or len(after) != 1:
+        return new.stdout
+    return change_json_text(text, before[0], after[0])
+
+
 def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
     """Return the content of a file after an edit, without writing it.
 
     Raises:
         OSError: If the file cannot be read.
-        UnicodeDecodeError: If a file with CRLF is not UTF-8.
+        UnicodeDecodeError: If a JSON file, or a file with CRLF, is not UTF-8.
         YQExecutionError: If yq fails.
     """
     content = path.read_bytes()
+    if input_format == FormatType.JSON:
+        return edit_json(content.decode(), expression)
     # yq adds blank lines after comments, or moves them, in CRLF input
     has_crlf = b"\r\n" in content
     return execute_yq(
