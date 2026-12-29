@@ -19,8 +19,11 @@ HIDDEN = "(hidden)"
 
 
 def masked(found: Found) -> Any:
-    """Get a value with text in place of each secret in it, and of each date."""
-    if found.secret:
+    """Get a value with text in place of each secret in it, and of each date.
+
+    An empty value is no secret, and the caller has to see that it is empty.
+    """
+    if found.secret and found.value not in (None, [], {}):
         return HIDDEN
     if isinstance(found.value, dict):
         return {
