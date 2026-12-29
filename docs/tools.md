@@ -173,12 +173,12 @@ The reply counts the changes and lists the first 50. Each line starts with a pat
 }
 ```
 
-- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off, and values below a key that can hold a credential, such as `env` or `token`, are hidden.
+- A line has the old and the new value, `added` or `removed`. The path of a removed value is the one it had before the edit. Long values are cut off, and values below a key that can hold a credential, such as `env` or `token`, are hidden, except `null`, `[]` and `{}`.
 - The expression has to return the whole document, such as `.a = 1` or `del(.a)`. To change a part with a function, write `.list |= sort`. An expression that returns only a part, several results or a single value is refused, and the file stays as it was.
 - If nothing changes, the file is not written.
 - In JSON and TOML files, only the text of the changed values changes. The order of keys stays, so `sort_keys` has no effect there. In YAML files, yq writes the file, as it does for `set`.
 - Every document in a file is changed on its own. `document_index` limits the edit to one YAML document.
-- yq adds empty entries where an expression only looks. For example, `(.servers[] | .env | select(.A == "1") | .B) = "2"` gives every server without `env` an `env: null`. `edit` leaves those entries out, and the `message` says how many. It also leaves out an entry whose assigned value does not exist. To add an empty value, write `null` or `[]`. If the server cannot tell whether an entry is a side effect, for example because the expression has a `null` or `[]` in it, it keeps the entry, and the `message` asks you to check the `changes`.
+- yq adds empty entries where an expression only looks. For example, `(.servers[] | .env | select(.A == "1") | .B) = "2"` gives every server without `env` an `env: null`. `edit` leaves those entries out, and the `message` says how many. It also leaves out an entry whose assigned value does not exist, and one that is written only where a value is missing if the server cannot see that in the expression. To add an empty value, write `null` or `[]`. If the server cannot tell whether an entry is a side effect, for example because the expression writes a `null` or `[]`, it keeps the entry, and the `message` asks you to check the `changes`.
 - Integers of any size stay exact, also when an expression copies them. If an expression calculates with one that needs more than 64 bits, yq rounds the result.
 - If one expression removes some items of a list and changes others, the comments and the listed changes can belong to a neighbor of the item. Use two calls to avoid that.
 

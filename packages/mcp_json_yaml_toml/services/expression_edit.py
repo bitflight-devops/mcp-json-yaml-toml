@@ -35,9 +35,15 @@ __all__ = ["Edited", "edit_text"]
 
 MISSING = object()
 
-# Where an expression can write an empty value itself. "a[]" and "== null" only look
+TEXT = r"\"(?:\\.|[^\"\\])*\""
+# Comparisons and comments write no empty value. A "#" in a text or a key is no comment
+COMPARED = re.compile(
+    rf"[=!]=\s*(?:{TEXT}|null\b|\[\s*\])|(?P<text>{TEXT})|(?<![^\s()\[\]{{}},;|\"])#.*"
+)
+
+# Where the rest can write one. "a[]" only looks
 EMPTY_LIST = re.compile(r"(?<![\w.?\"\])}])\[\s*\]")
-NULL = re.compile(r"(?<![\w.])(?<![=!]=)(?<![=!]= )null\b")
+NULL = re.compile(r"(?<![\w.])null\b")
 
 KINDS: dict[type, str] = {dict: "map", list: "seq"}
 KIND_NAMES = {"map": "mapping", "seq": "list", "scalar": "single value"}
@@ -312,10 +318,11 @@ def clean(
     except YQExecutionError:
         marked, places = {}, set()
     # The mark also stays if the expression writes only where a value is missing
+    writes = COMPARED.sub(lambda found: found["text"] or '""', source.expression)
     unclear = {
         path
         for path in places
-        if (NULL if empties[path] is None else EMPTY_LIST).search(source.expression)
+        if (NULL if empties[path] is None else EMPTY_LIST).search(writes)
     }
     places -= unclear
     notes = []
@@ -334,7 +341,8 @@ def clean(
     if left_out:
         notes.append(
             f"Left out {len(left_out)} empty values that yq adds where an expression "
-            "only looks, or assigns a missing value, such as at "
+            "only looks, assigns a missing value, or writes only where a value is "
+            "missing, such as at "
             f"{yq_path(min(left_out, key=str)[1:])}. If one belongs there, add it with "
             "operation='set'"
         )

@@ -170,6 +170,10 @@ ONLY_LOOKS = [
     "(.none.x.y | select(. == 1)) = 2",
     "(.none.x.y | select(. != null)) = 2",
     "(.new[].x | select(. == 1)) = 2",
+    "(.new.x | select(.  !=  null)) = 2",
+    '(.new.x | select(tag != "!!null")) = 2',
+    "(.new.x | select(. == 1)) = 2 # not null",
+    "(.new[].x | select(. != [])) = 2",
     ".new = .missing",
 ]
 
@@ -238,6 +242,7 @@ def test_edit_when_expression_writes_an_empty_value_then_keeps_it(
         ".s[].l |= (. // [])",
         '(.s[] | select(has("l") | not)) |= . + {"l": []}',
         '.s |= map({"l": []} * .)',
+        '.s[] |= eval(".l |= (. // [])")',
     ],
 )
 def test_edit_when_expression_adds_only_missing_empty_lists_then_keeps_them(
@@ -250,10 +255,18 @@ def test_edit_when_expression_adds_only_missing_empty_lists_then_keeps_them(
     response = edit(path, expression)
 
     assert response.changes == [".s[0].l: added []"]
+    assert "could be such side effects" in (response.message or "")
 
 
 @pytest.mark.parametrize(
-    "expression", [".new += []", '(.["a*"].b | select(. == 1)) = 2']
+    "expression",
+    [
+        ".new += []",
+        '(.["a*"].b | select(. == 1)) = 2',
+        ".c# |= (. // []) # not null",
+        '.new tag = "!!null"',
+        '.["#"] |= (. // [])',
+    ],
 )
 def test_edit_when_the_cause_of_an_empty_value_is_unclear_then_lists_it(
     tmp_path: Path, expression: str
@@ -391,6 +404,18 @@ def test_changes_when_keys_name_credentials_then_hide_the_values(
         '.url: "http://a" -> "http://b"',
         '.x.sub: added {"env":"(hidden)","n":1}',
     ]
+
+
+def test_changes_when_a_value_that_would_be_hidden_is_empty_then_shows_it(
+    tmp_path: Path,
+) -> None:
+    before = {"s": [{"n": 1}, {"env": {"A": "hunter1"}}]}
+    path = write(tmp_path, "a.json", json.dumps(before))
+
+    response = edit(path, '(.s[].env | select(.A == "hunter1") | .B) = null')
+
+    assert response.changes == [".s[0].env: added null", ".s[1].env.B: added null"]
+    assert "could be such side effects" in (response.message or "")
 
 
 def test_changes_when_there_are_many_then_counts_the_rest(tmp_path: Path) -> None:
