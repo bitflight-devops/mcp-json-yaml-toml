@@ -577,6 +577,11 @@ Configure server behavior:
 - Add schema directory with add_dir action
 - Check SchemaStore.org catalog availability
 
+**"The schema for this file could not be used"**
+
+- The file was not checked. The message gives the reason
+- Follow the steps for that reason in the [`fix-unusable-schema` skill](../packages/mcp_json_yaml_toml/skills/fix-unusable-schema/SKILL.md)
+
 ### Debug Mode
 
 Enable debug output by setting environment variable:
@@ -783,3 +788,11 @@ The server also provides MCP resources for constraint discovery:
 
 Both resources return JSON. MCP clients can read them to understand available constraints before making tool calls.
 Clients that support argument completion get constraint name suggestions for `{name}`.
+
+## MCP Skills
+
+The server also provides skills, which are playbooks for an agent. Each one is a resource. Clients that support the MCP Skills extension can list them too.
+
+| Skill                 | Resource URI                           | Use                                                      |
+| --------------------- | -------------------------------------- | -------------------------------------------------------- |
+| `fix-unusable-schema` | `skill://fix-unusable-schema/SKILL.md` | Give a file a working schema when its own cannot be used |

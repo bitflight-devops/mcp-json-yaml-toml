@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from typing import TYPE_CHECKING, Any
 
@@ -219,3 +220,27 @@ def test_session_when_agent_corrects_an_edit_then_file_holds_it(
     assert check["schema_validated"] is True
     port = server.call_tool("data_query", {**file, "expression": ".services[3].port"})
     assert port["result"].strip() == "9003"
+
+
+def test_edit_when_schema_cannot_be_used_then_names_a_skill_that_the_server_has(
+    mcp_client_module: MCPClient, tmp_path: Path
+) -> None:
+    """The skill's file must reach users in the installed package."""
+    config = tmp_path / "app.json"
+    schema = (tmp_path / "missing.json").as_uri()
+    config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data",
+        {
+            "file_path": str(config),
+            "operation": "set",
+            "key_path": "port",
+            "value": "2",
+        },
+    )
+
+    uri = re.search(r"skill://\S+", result["message"])
+    assert uri is not None
+    skill = mcp_client_module.send_request("resources/read", {"uri": uri[0]})
+    assert "fix-unusable-schema" in skill["result"]["contents"][0]["text"]
