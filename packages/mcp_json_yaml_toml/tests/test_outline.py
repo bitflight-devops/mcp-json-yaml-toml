@@ -78,6 +78,17 @@ def test_outline_when_values_are_short_then_shows_them_under_any_key(
     assert ".monkey  number, 1x, 1 chars, values: 7" in lines
 
 
+def test_outline_when_values_need_too_much_room_then_still_names_all_paths(
+    tmp_path: Path,
+) -> None:
+    content = {f"host_{i}": f"10.0.0.{i}:8080" for i in range(250)}
+
+    lines = outline(tmp_path / "a.json", content)
+
+    assert ".host_0  string, 1x, 15 chars" in lines
+    assert ".host_249  string, 1x, 17 chars" in lines
+
+
 def test_outline_when_values_are_many_or_differ_then_leaves_them_out(
     tmp_path: Path,
 ) -> None:

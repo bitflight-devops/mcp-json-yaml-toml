@@ -82,24 +82,6 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("rule", "message"),
-    [
-        ({"type": "string"}, "is not of type 'string'"),
-        ({"items": {"enum": [str(i) for i in range(9000)]}}, "'word' is not one of"),
-        ({"maxItems": 1}, "is too long"),
-    ],
-)
-def test_validate_when_errors_are_long_then_cuts_them_and_keeps_the_rule(
-    tmp_path: Path, rule: dict[str, Any], message: str
-) -> None:
-    result = validate(tmp_path, {"l": ["word"] * 9000}, {"properties": {"l": rule}})
-
-    assert message in result["schema_message"]
-    assert len(result["schema_message"]) < 15_000
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
     ("schema", "message"),
     [
         ({"$ref": "#"}, "references itself"),

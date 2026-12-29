@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
-MAX_MESSAGE_CHARS = 600
 MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -220,20 +219,9 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
-def shorten(message: str) -> str:
-    """Cut the middle out of a long message. The broken rule is often at its end."""
-    left_out = len(message) - MAX_MESSAGE_CHARS
-    if left_out <= 0:
-        return message
-    half = MAX_MESSAGE_CHARS // 2
-    return f"{message[:half]}... ({left_out} chars left out) ...{message[-half:]}"
-
-
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    shown = [
-        f"{error.json_path}: {shorten(error.message)}" for error in errors[:MAX_ERRORS]
-    ]
+    shown = [f"{error.json_path}: {error.message}" for error in errors[:MAX_ERRORS]]
     if len(errors) > MAX_ERRORS:
         shown.append(f"and {len(errors) - MAX_ERRORS} more")
     return "; ".join(shown)

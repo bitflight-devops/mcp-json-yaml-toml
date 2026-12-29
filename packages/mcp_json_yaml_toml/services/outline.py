@@ -148,6 +148,7 @@ class Entry:
         folded: Whether the keys are named in the line, and get no lines of their own.
         max_names: How many keys the line names if it is folded.
         below: What the outline shows below this path.
+        values: The part of the line that lists the values, which can be left out.
     """
 
     path: str
@@ -158,6 +159,7 @@ class Entry:
     max_names: int = field(default=MAX_NAMES, init=False)
     below: list[Entry] = field(default_factory=list, init=False)
     line_start: str = field(init=False)
+    values: str = field(init=False)
 
     def __post_init__(self) -> None:
         """Describe the values."""
@@ -171,14 +173,15 @@ class Entry:
         chars = sum(len(dump_json(f.value)) for f in self.found)
         self.line_start = (
             f"{self.path or '.'}  {' or '.join(self.types)}, {len(self.found)}x, "
-            f"{chars} chars{describe_values(self.found)}"
+            f"{chars} chars"
         )
+        self.values = describe_values(self.found)
 
     @property
     def line(self) -> str:
         """The line that describes the values."""
         names = describe_names(list(self.fields), self.max_names) if self.folded else ""
-        return self.line_start + names
+        return self.line_start + self.values + names
 
     def items(self, *, folded: bool) -> list[Entry]:
         """Get what is one level below this path."""
@@ -236,6 +239,11 @@ def outline(
         folded = is_collection(entry.fields)
         below = entry.items(folded=folded)
         size = sum(len(item.line) + 1 for item in below)
+        if size > room:
+            # A path is worth more than the values at it
+            for item in below:
+                item.values = ""
+            size = sum(len(item.line) + 1 for item in below)
         if below and size > room:
             parts = [f for f in entry.found if f.has_children]
             if entry is root:
