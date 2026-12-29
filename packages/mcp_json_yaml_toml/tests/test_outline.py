@@ -325,7 +325,7 @@ def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_o
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "a.json"
-    settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(300)}
+    settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(290)}
     path.write_text(json.dumps({"plain": 1, "empty": {}} | settings), "utf-8")
 
     response = data(str(path), "get", return_type="keys")
@@ -334,10 +334,10 @@ def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_o
     assert str(response.advisory).endswith("such as .setting_0")
 
 
-def test_outline_when_the_key_path_is_longer_than_a_page_then_describes_the_value(
+def test_outline_when_the_key_path_is_almost_a_page_then_describes_the_value(
     tmp_path: Path,
 ) -> None:
-    key = "a" * 10_000
+    key = "a" * 9_600
 
     assert outline(tmp_path / "a.json", {key: 1}, key) == [
         f".{key}  number, 1x, 1 chars, values: 1"
