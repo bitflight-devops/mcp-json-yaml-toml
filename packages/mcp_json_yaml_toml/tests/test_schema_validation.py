@@ -14,6 +14,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
@@ -22,6 +23,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+
+@pytest.fixture(autouse=True)
+def empty_schema_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the schemas that one test downloads away from the next test."""
+    monkeypatch.setattr(schema_manager, "cache_dir", tmp_path / "schema-cache")
 
 
 def answer_http(
@@ -1116,3 +1123,52 @@ def test_validate_when_named_schema_is_unusable_then_reports_that_schema_only(
     assert "associate" not in result["schema_message"]
     assert each["overall_valid"] is False
     assert all("missing.json" in d["message"] for d in each["document_results"])
+
+
+@pytest.mark.integration
+def test_edit_when_repeated_then_a_linked_schema_is_downloaded_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    requests: list[str] = []
+
+    def respond(url: str) -> httpx.Response:
+        requests.append(url)
+        return httpx.Response(200, json={"type": "integer"})
+
+    answer_http(mocker, respond)
+    schema = tmp_path / "app.schema.json"
+    schema.write_text(
+        '{"properties": {"port": {"$ref": "https://a.example/port.json"}}}', "utf-8"
+    )
+    config = tmp_path / "app.json"
+    config.write_text(
+        json.dumps({"$schema": schema.as_uri(), "port": 1}), encoding="utf-8"
+    )
+
+    data(str(config), "set", key_path="port", value="2")
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="port", value='"a"')
+
+    assert requests == ["https://a.example/port.json"]
+
+
+@pytest.mark.integration
+def test_edit_when_the_schema_has_moved_then_its_new_address_is_used(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    moved = "https://new.example/app.json"
+    answer_http(
+        mocker,
+        lambda url: (
+            httpx.Response(200, json={"properties": {"port": {"type": "integer"}}})
+            if url == moved
+            else httpx.Response(301, headers={"location": moved})
+        ),
+    )
+    config = tmp_path / "app.json"
+    config.write_text(
+        '{"$schema": "https://old.example/app.json", "port": 1}', encoding="utf-8"
+    )
+
+    with pytest.raises(ToolError, match="is not of type 'integer'"):
+        data(str(config), "set", key_path="port", value='"a"')
