@@ -6,11 +6,13 @@ Uses referencing.Registry for $ref resolution via httpx.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
+from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
@@ -23,6 +25,7 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,9 +37,15 @@ if TYPE_CHECKING:
 MAX_ERRORS = 20
 
 
-def unavailable_schema_message(schema: SchemaInfo) -> str:
-    """Say that a file's schema is known but could not be loaded."""
-    return f"The schema for this file could not be loaded ({schema.url})"
+def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -> str:
+    """Say why a file's schema was not used, and how to give the file another one."""
+    return (
+        f"The schema for this file could not be used ({schema.url}): {problem}. "
+        "To have the file checked, save a working schema in the project, or in a "
+        "folder that several projects share. Then call data_schema with "
+        'action="associate", this file_path, and the file:// URL of the schema as '
+        "schema_url"
+    )
 
 
 def validate_against_schema_documents(
@@ -46,6 +55,10 @@ def validate_against_schema_documents(
 
     Returns:
         Tuple of (is_valid, message, per_document_results).
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check the data. A document that breaks
+            the schema is reported first.
     """
     if not isinstance(data, MultiDocumentYaml):
         if document_index is not None and document_index != 0:
@@ -72,15 +85,23 @@ def validate_against_schema_documents(
 
     per_document_results: list[dict[str, Any]] = []
     all_valid = True
+    problem = None
     for idx, document_data in documents_to_validate:
-        is_valid, message = validate_against_schema(document_data, schema_path)
+        try:
+            is_valid, message = validate_against_schema(document_data, schema_path)
+        except UnusableSchemaError as e:
+            problem = e
+            is_valid, message = False, str(e)
+        else:
+            all_valid = all_valid and is_valid
         per_document_results.append({
             "document_index": idx,
             "valid": is_valid,
             "message": message,
         })
-        all_valid = all_valid and is_valid
 
+    if all_valid and problem:
+        raise problem
     if all_valid:
         return (
             True,
@@ -158,32 +179,37 @@ def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
 
     Returns:
         Tuple of (is_valid, message). The message lists every error with its path.
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check the data.
     """
-    problem = ""
     try:
         schema = load_schema(schema_path)
         errors = sorted(
             build_validator(schema).iter_errors(data), key=lambda e: e.json_path
         )
     except SchemaError as e:
-        problem = f"Invalid schema: {e.message}"
+        raise UnusableSchemaError(f"Invalid schema: {e.message}") from e
+    except UnknownType as e:
+        raise UnusableSchemaError(f"Invalid schema: unknown type {e.type!r}") from e
+    except re.error as e:
+        raise UnusableSchemaError(f"Invalid schema: bad regex: {e}") from e
     except Unresolvable as e:
-        problem = f"Cannot resolve schema reference: {e}"
-    except RecursionError:
-        problem = f"Schema references itself without end: {schema_path}"
-    except YQError as e:
-        problem = f"Failed to load schema: {e}"
-    except (OSError, TypeError, ValueError) as e:
-        problem = f"Schema validation error: {e}"
-    else:
-        if errors:
-            problem = f"Schema validation failed: {format_errors(errors)}"
-    return not problem, problem or "Schema validation passed"
+        raise UnusableSchemaError(f"Cannot resolve schema reference: {e}") from e
+    except RecursionError as e:
+        raise UnusableSchemaError(
+            f"Schema references itself without end: {schema_path}"
+        ) from e
+    except (YQError, ToolError, OSError, TypeError, ValueError) as e:
+        raise UnusableSchemaError(f"Failed to load schema: {e}") from e
+    if errors:
+        return False, f"Schema validation failed: {format_errors(errors)}"
+    return True, "Schema validation passed"
 
 
 __all__ = [
     "parse_content_for_validation",
-    "unavailable_schema_message",
+    "unchecked_schema_message",
     "validate_against_schema",
     "validate_against_schema_documents",
 ]

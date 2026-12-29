@@ -32,6 +32,7 @@ from mcp_json_yaml_toml.schemas.models import (
     SchemaConfig,
     SchemaEntry,
     SchemaInfo,
+    UnusableSchemaError,
 )
 from mcp_json_yaml_toml.schemas.scanning import (
     CACHE_EXPIRY_SECONDS,
@@ -147,6 +148,19 @@ def download_json(url: str) -> Schema:
                 raise TimeoutError(f"{url} took longer than {DOWNLOAD_SECONDS} seconds")
     data: Schema = load_json(body.decode(json.detect_encoding(body)))
     return data
+
+
+def download_problem(error: Exception) -> str:
+    """Say in a few words why a download failed."""
+    match error:
+        case httpx.HTTPStatusError():
+            return f"the server answered HTTP {error.response.status_code}"
+        case httpx.TimeoutException() | TimeoutError():
+            return "the server took too long"
+        case ValueError():
+            return "the server did not send valid JSON"
+        case _:
+            return str(error)
 
 
 def download_catalog(url: str) -> Schema | None:
@@ -332,8 +346,12 @@ class SchemaManager:
             file_path: Path to the file to find a schema for.
 
         Returns:
-            Path to the schema file. None if no schema is found, or if a catalog names
-            one that is unavailable. A missing file that the user named is returned.
+            Path to the schema file. None if no schema is found. A missing file that
+            the user named is returned.
+
+        Raises:
+            UnusableSchemaError: If the schema cannot be downloaded, or a catalog names
+                a file that is missing.
         """
         info = self.get_schema_info_for_file(file_path)
         if not info:
@@ -342,8 +360,9 @@ class SchemaManager:
         url = info.url
         if url.startswith("file://"):
             path = local_path(url)
-            is_unavailable = info.source == "catalog" and not path_exists(path)
-            return None if is_unavailable else path
+            if info.source == "catalog" and not path_exists(path):
+                raise UnusableSchemaError("the file does not exist")
+            return path
 
         return self.fetch_schema_to_cache(url)
 
@@ -367,7 +386,10 @@ class SchemaManager:
             if loaded is not None:
                 return loaded
 
-        return self.fetch_schema(url)
+        try:
+            return self.fetch_schema(url)
+        except UnusableSchemaError:
+            return None
 
     def lookup_catalog_schema(self, file_path: Path) -> SchemaInfo | None:
         """Look up a file's schema in the catalogs."""
@@ -496,13 +518,16 @@ class SchemaManager:
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
-    def fetch_schema_to_cache(self, url: str) -> Path | None:
+    def fetch_schema_to_cache(self, url: str) -> Path:
         """Fetch a schema and return the cache path.
 
         Ensures the schema is cached locally and returns the path to the cache file.
 
         Returns:
-            Path to the cached schema file, or None if fetch fails.
+            Path to the cached schema file.
+
+        Raises:
+            UnusableSchemaError: If the fetch fails and no cache exists.
         """
         cache_path = self.get_cache_path_for_url(url)
 
@@ -514,8 +539,6 @@ class SchemaManager:
         # A failed fetch may still leave a stale copy to use
         if cache_path.exists():
             return cache_path
-        if schema is None:
-            return None
 
         # The cache cannot be written, but the schema must still be applied
         if self.session_cache is None:
@@ -524,11 +547,14 @@ class SchemaManager:
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
-    def fetch_schema(self, url: str) -> Schema | None:
+    def fetch_schema(self, url: str) -> Schema:
         """Fetch a schema from a URL, using cache if available.
 
         Returns:
-            Parsed schema dict if available, None if fetch fails and no cache exists.
+            Parsed schema dict.
+
+        Raises:
+            UnusableSchemaError: If the fetch fails and no cache exists.
         """
         cache_path = self.get_cache_path_for_url(url)
         if is_cache_valid(cache_path):
@@ -544,11 +570,10 @@ class SchemaManager:
             self.write_cache(cache_path, ide_schema)
             return ide_schema
 
-        schema: Schema | None = None
         try:
             schema = download_json(url)
             self.write_cache(cache_path, schema)
-        except DOWNLOAD_ERRORS:
+        except DOWNLOAD_ERRORS as e:
             if cache_path.exists():
                 try:
                     stale: Schema = load_json(cache_path.read_bytes())
@@ -556,7 +581,7 @@ class SchemaManager:
                     pass
                 else:
                     return stale
-            return None
+            raise UnusableSchemaError(download_problem(e)) from e
         return schema
 
     def scan_for_schema_dirs(

@@ -8,6 +8,10 @@ from typing import Annotated
 from strong_typing.auxiliary import Alias
 
 
+class UnusableSchemaError(Exception):
+    """A schema that cannot be fetched or cannot check data. The text says why."""
+
+
 @dataclass
 class SchemaInfo:
     """Schema metadata information."""

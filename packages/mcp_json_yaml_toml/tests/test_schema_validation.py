@@ -536,20 +536,145 @@ def test_associated_schema_when_url_is_bad_then_the_file_can_still_be_edited(
     assert config.read_text(encoding="utf-8") == "host: b\n"
 
 
-@pytest.mark.integration
-def test_associated_schema_when_file_cannot_be_opened_then_the_edit_is_refused(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def edit_with_schema(
+    tmp_path: Path, mocker: MockerFixture, schema_url: str, content: str, value: str
+) -> Any:
+    """Set ``port`` in a file that is associated with a schema."""
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
     config = tmp_path / "app.yaml"
-    config.write_text("host: a\n", encoding="utf-8")
-    manager.add_file_association(config, f"file:///{'a' * 300}.json")
+    config.write_text(content, encoding="utf-8")
+    manager.add_file_association(config, schema_url)
+    return data(str(config), "set", key_path="port", value=value)
 
-    with pytest.raises(ToolError, match="Failed to load schema"):
-        data(str(config), "set", key_path="host", value="b", value_type="string")
 
-    assert config.read_text(encoding="utf-8") == "host: a\n"
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "schema", "reason"),
+    [
+        ("a.json", '{"properties": {"port": {"pattern": "(?<n>a)"}}}', "regex"),
+        ("a.json", '{"$ref": "missing.json"}', "missing.json"),
+        ("a.json", '{"$ref": "#"}', "references itself"),
+        ("a.json", "[]", "is not a schema"),
+        ("a.json", "{", "a.json"),
+        ("a.jsonschema", "{}", ".jsonschema"),
+        (f"{'a' * 300}.json", None, "Failed to load schema"),
+    ],
+    ids=["regex", "dead-ref", "endless-ref", "list", "not-json", "extension", "file"],
+)
+def test_edit_when_schema_cannot_be_used_then_edits_and_says_why(
+    tmp_path: Path, mocker: MockerFixture, name: str, schema: str | None, reason: str
+) -> None:
+    schema_file = tmp_path / name
+    if schema is not None:
+        schema_file.write_text(schema, encoding="utf-8")
+
+    result = edit_with_schema(tmp_path, mocker, schema_file.as_uri(), "port: 1\n", "2")
+
+    assert (tmp_path / "app.yaml").read_text(encoding="utf-8") == "port: 2\n"
+    assert "Not validated" in result["message"]
+    assert reason in result["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "linked", [{"pattern": "(?<n>a)"}, {"type": "nope"}], ids=["regex", "type"]
+)
+def test_edit_when_a_linked_schema_cannot_be_used_then_edits_and_says_why(
+    tmp_path: Path, mocker: MockerFixture, linked: dict[str, str]
+) -> None:
+    answer_http(mocker, lambda _url: httpx.Response(200, json=linked))
+    schema_file = tmp_path / "a.json"
+    schema_file.write_text(
+        '{"properties": {"port": {"$ref": "https://a.example/port.json"}}}', "utf-8"
+    )
+
+    result = edit_with_schema(
+        tmp_path, mocker, schema_file.as_uri(), "port: a\n", '"b"'
+    )
+
+    assert (tmp_path / "app.yaml").read_text(encoding="utf-8") == "port: b\n"
+    assert "Not validated" in result["message"]
+
+
+@pytest.mark.integration
+def test_edit_when_one_document_breaks_the_schema_then_a_dead_link_does_not_hide_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    schema_file = tmp_path / "a.json"
+    schema_file.write_text(
+        '{"properties": {"port": {"type": "integer"}, "x": {"$ref": "missing.json"}}}',
+        "utf-8",
+    )
+    content = "port: 1\n---\nx: 1\n"
+
+    with pytest.raises(ToolError, match="Schema validation failed"):
+        edit_with_schema(tmp_path, mocker, schema_file.as_uri(), content, '"text"')
+
+    assert (tmp_path / "app.yaml").read_text(encoding="utf-8") == content
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (httpx.Response(404), "404"),
+        (httpx.Response(200, content=b"<html>"), "JSON"),
+        (httpx.ConnectError("no route"), "no route"),
+        (httpx.ReadTimeout(""), "too long"),
+    ],
+    ids=["status", "not-json", "connection", "timeout"],
+)
+def test_edit_when_schema_cannot_be_downloaded_then_says_why(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    answer: httpx.Response | httpx.HTTPError,
+    reason: str,
+) -> None:
+    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=[answer])
+
+    result = edit_with_schema(
+        tmp_path, mocker, "https://a.example/s.json", "port: 1\n", "2"
+    )
+
+    assert "https://a.example/s.json" in result["message"]
+    assert reason in result["message"]
+
+
+@pytest.mark.integration
+def test_edit_when_schema_was_replaced_as_the_warning_says_then_is_checked(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The way out that the warning names does work."""
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("offline")
+    )
+    result = edit_with_schema(
+        tmp_path, mocker, "https://a.example/s.json", "port: 1\n", "2"
+    )
+    assert 'action="associate"' in result["message"]
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text('{"properties": {"port": {"type": "integer"}}}', "utf-8")
+
+    with pytest.raises(ToolError, match=r"\$\.port"):
+        edit_with_schema(tmp_path, mocker, replacement.as_uri(), "port: 1\n", '"text"')
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("catalog_tools")
+def test_validate_when_the_found_schema_cannot_be_used_then_says_what_to_do(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "a.json"
+    schema.write_text('{"$ref": "missing.json"}', encoding="utf-8")
+    config = tmp_path / "app.json"
+    config.write_text(f'{{"$schema": "{schema.as_uri()}"}}', encoding="utf-8")
+
+    result = data_schema("validate", str(config))
+
+    assert result["overall_valid"] is False
+    assert "missing.json" in result["schema_message"]
+    assert 'action="associate"' in result["schema_message"]
 
 
 @pytest.mark.integration
@@ -747,7 +872,7 @@ def test_custom_catalog_when_its_schema_file_is_missing_then_the_edit_says_so(
     response = edit_host(tmp_path, "acme.yaml")
 
     assert response["success"] is True
-    assert "could not be loaded" in response["message"]
+    assert "does not exist" in response["message"]
 
 
 @pytest.mark.integration
@@ -808,3 +933,23 @@ def test_edit_when_downloaded_schema_is_not_json_then_says_it_was_not_validated(
     result = data(str(config), "set", key_path="a", value="4")
 
     assert "Not validated" in result["message"]
+
+
+@pytest.mark.integration
+def test_validate_when_one_document_cannot_be_checked_then_still_reports_each(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "a.json"
+    schema.write_text(
+        '{"properties": {"port": {"type": "integer"}, "x": {"$ref": "missing.json"}}}',
+        encoding="utf-8",
+    )
+    config = tmp_path / "app.yaml"
+    config.write_text("port: text\n---\nx: 1\n", encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(schema))
+
+    assert result["overall_valid"] is False
+    first, second = result["document_results"]
+    assert "$.port" in first["message"]
+    assert "missing.json" in second["message"]
