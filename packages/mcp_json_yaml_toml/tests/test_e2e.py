@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from typing import TYPE_CHECKING, Any
 
@@ -219,3 +220,47 @@ def test_session_when_agent_corrects_an_edit_then_file_holds_it(
     assert check["schema_validated"] is True
     port = server.call_tool("data_query", {**file, "expression": ".services[3].port"})
     assert port["result"].strip() == "9003"
+
+
+def read_skill_file(client: MCPClient, uri: str) -> str:
+    response = client.send_request("resources/read", {"uri": uri})
+    assert "result" in response, f"{uri}: {response}"
+    return response["result"]["contents"][0]["text"]
+
+
+def test_edit_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
+    mcp_client_module: MCPClient, tmp_path: Path
+) -> None:
+    """The playbook's file must reach users in the installed package."""
+    config = tmp_path / "app.json"
+    schema = (tmp_path / "missing.json").as_uri()
+    config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data",
+        {
+            "file_path": str(config),
+            "operation": "set",
+            "key_path": "port",
+            "value": "2",
+        },
+    )
+
+    uri = re.search(r"skill://\S+", result["message"])
+    assert uri is not None
+    assert read_skill_file(mcp_client_module, uri[0]).startswith("# Unusable schema")
+
+
+def test_skill_when_read_then_server_has_every_file_it_links_to(
+    mcp_client_module: MCPClient,
+) -> None:
+    """An agent opens each playbook at its path beside the entry point."""
+    skill = "skill://schema-checks"
+
+    links = re.findall(
+        r"\]\(([^)]+)\)", read_skill_file(mcp_client_module, f"{skill}/SKILL.md")
+    )
+
+    assert links
+    for link in links:
+        assert read_skill_file(mcp_client_module, f"{skill}/{link}")
