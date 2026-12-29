@@ -285,6 +285,8 @@ Many schemas share a file name, so a local copy replaces the download only if on
 
 If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
 
+Only a whole schema can be used. If the path or URL names a part, such as `s.json#/$defs/port`, the file is not validated, and the reply says so.
+
 If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
 
 These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
