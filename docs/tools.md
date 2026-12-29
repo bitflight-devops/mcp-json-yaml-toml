@@ -30,7 +30,7 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
 | `file_path`     | string | Yes      | Path to JSON, YAML, or TOML file                                                                                  |
 | `operation`     | enum   | Yes      | One of: `get`, `set`, `delete`                                                                                    |
-| `key_path`      | string | No\*     | Dot-separated path (e.g., `project.name`)                                                                         |
+| `key_path`      | string | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)                                             |
 | `value`         | string | No\*     | Value for `set` operation (interpretation depends on `value_type`)                                                |
 | `value_type`    | enum   | No       | For `set`: How to interpret `value` parameter: `string`, `number`, `boolean`, `null`, or `json` (default: `json`) |
 | `return_type`   | enum   | No       | For `get`: `keys` (structure) or `all` (full data)                                                                |
@@ -38,9 +38,28 @@ Get, set, or delete data at specific paths in JSON, YAML, or TOML files.
 | `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`                                                                             |
 | `cursor`        | string | No       | Pagination cursor for large results                                                                               |
 
-> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be downloaded, for example when offline, the change is still made and `message` says that it was not validated. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
+> **Note:** The `set` and `delete` operations modify the file directly (in-place). If a schema is associated or detected for the file, **validation is automatically enforced before any changes are committed**. If that schema cannot be used, for example because the server is offline or the schema has a pattern that Python cannot read, the change is still made. `message` then says why it was not validated and how to give the file another schema. If the SchemaStore catalog has never been downloaded either, the server cannot tell that the file has a schema, so there is no `message`.
 
 \*Required for certain operations
+
+### Key paths
+
+The same rules apply to JSON, YAML, and TOML.
+
+| Key path              | Names                                                        |
+| --------------------- | ------------------------------------------------------------ |
+| `project.name`        | The key `name` in `project`. A leading `.` is optional.      |
+| `servers[0].name`     | A position in a list. `[-1]` is the last one.                |
+| `servers.0.name`      | The same position, or the key `0` if `servers` is a mapping. |
+| `files["a.txt"].size` | The key `a.txt`. Single quotes also work.                    |
+| `.` or empty text     | The whole file. Only `get` accepts it.                       |
+
+- Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
+- `set` creates missing keys and lists. It can add one item at the end of a list, but it does not leave gaps.
+- `set` fails if the path goes through a value that is not a list or a mapping. An empty value (`null`) becomes the list or the mapping that the path needs.
+- `delete` fails if the key does not exist. In a YAML file with several documents, one of them must have it.
+- `set` and `delete` cannot use a path that names a YAML merge key (`<<`).
+- A key path is not a yq expression. Use [`data_query`](#data_query) for those.
 
 ### Examples
 
@@ -234,6 +253,8 @@ Many schemas share a file name, so a local copy replaces the download only if on
 If `$schema` is a path instead of a URL, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
 
 If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
+
+These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
 
 To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
 
@@ -577,6 +598,11 @@ Configure server behavior:
 - Add schema directory with add_dir action
 - Check SchemaStore.org catalog availability
 
+**"The schema for this file could not be used"**
+
+- The file was not checked. The message gives the reason
+- Follow the steps for that reason in the [Unusable schema playbook](../packages/mcp_json_yaml_toml/skills/schema-checks/playbooks/unusable-schema.md)
+
 ### Debug Mode
 
 Enable debug output by setting environment variable:
@@ -765,7 +791,7 @@ AI agents can use this tool iteratively:
 | `YQ_PATH`       | Strict yq path starting with `.`           | `\.[a-zA-Z_][\w]*(\.[\w]*\|\[\d+\]\|\[\*\])*`                 |
 | `YQ_EXPRESSION` | Full yq expression with pipes              | `\.[@a-zA-Z_][\w\.\[\]\*]*(\s*\|\s*[a-zA-Z_][\w]*(\(.*\))?)*` |
 | `CONFIG_FORMAT` | Supported file formats                     | `(json\|yaml\|toml)`                                          |
-| `KEY_PATH`      | Permissive key path (leading `.` optional) | `[a-zA-Z_][\w]*(\.[\w]+)*`                                    |
+| `KEY_PATH`      | [Key path](#key-paths) for the `data` tool | `\.?(key\|\[-?[0-9]+\])(\.key\|\[-?[0-9]+\]\|\["key"\])*`     |
 | `INT`           | Strictly digits (optional minus)           | `-?\d+`                                                       |
 | `JSON_VALUE`    | Any valid JSON fragment                    | (State machine based)                                         |
 | `FILE_PATH`     | Valid file path characters                 | `[~./]?[\w./-]+`                                              |
@@ -783,3 +809,15 @@ The server also provides MCP resources for constraint discovery:
 
 Both resources return JSON. MCP clients can read them to understand available constraints before making tool calls.
 Clients that support argument completion get constraint name suggestions for `{name}`.
+
+## MCP Skills
+
+The server provides one skill, `schema-checks`. It teaches an agent to have the schema check each JSON, YAML and TOML file that it reads or changes. The entry point says which call checks the file in each case. It leads to playbooks, which an agent opens only when their case comes up.
+
+| Resource URI                                         | Content                                                  |
+| ---------------------------------------------------- | -------------------------------------------------------- |
+| `skill://schema-checks/SKILL.md`                     | The entry point                                          |
+| `skill://schema-checks/playbooks/unusable-schema.md` | Give a file a working schema when its own cannot be used |
+| `skill://schema-checks/_manifest`                    | The skill's files, with the size and hash of each one    |
+
+Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.

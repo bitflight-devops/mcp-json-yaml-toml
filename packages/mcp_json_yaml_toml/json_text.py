@@ -2,25 +2,32 @@
 
 from __future__ import annotations
 
-import itertools
 import json
-import operator
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-from mcp_json_yaml_toml.json_utils import expand_small_floats
+from mcp_json_yaml_toml.json_utils import (
+    expand_small_floats,
+    parse_finite_float,
+    reject_constant,
+)
+from mcp_json_yaml_toml.key_paths import KeyPath, locate, locate_existing
 
-__all__ = ["change_json_text", "without_comments"]
+__all__ = ["delete_json_value", "set_json_value", "without_comments"]
 
-# An unterminated string is matched to the end, so that it is scanned only once
+# An unterminated string or comment is matched to the end, so it is scanned only once
 STRING = r'"(?:\\.|[^"\\])*+"?'
-COMMENT = re.compile(rf"({STRING})|//[^\n]*|/\*.*?\*/", re.DOTALL)
-TRAILING_COMMA = re.compile(rf"({STRING})|,(?=\s*[}}\]])", re.DOTALL)
+BLOCK_COMMENT = r"/\*.*?(?:\*/|\Z)"
+COMMENT = re.compile(rf"({STRING})|//[^\n]*|{BLOCK_COMMENT}", re.DOTALL)
+TRAILING_COMMA = re.compile(rf"({STRING})|,(?=[ \t\r\n]*[}}\]])", re.DOTALL)
 NOT_LINE_BREAK = re.compile(r"[^\n]")
-SPACE = re.compile(r"\s*")
+SPACE = re.compile(r"[ \t\r\n]*")
+REST_OF_LINE = re.compile(rf"(?:[ \t]|,|//[^\n]*|{BLOCK_COMMENT})*+(?=\n)", re.DOTALL)
 INDENT = re.compile(r"\n([ \t]+)\S")
+DECODER = json.JSONDecoder(
+    parse_constant=reject_constant, parse_float=parse_finite_float
+)
 
 # How much of the text is read to see whether it has spaces after colons
 SAMPLE_CHARS = 5000
@@ -33,276 +40,326 @@ def blank(pattern: re.Pattern[str], text: str) -> str:
     )
 
 
-def blank_comments(text: str) -> str:
-    """Replace a byte order mark and comments with as many spaces."""
-    text = text.replace("\ufeff", " ", 1) if text.startswith("\ufeff") else text
-    return blank(COMMENT, text) if "//" in text or "/*" in text else text
+def without_byte_order_mark(text: str) -> str:
+    """Replace a byte order mark with a space."""
+    return " " + text[1:] if text.startswith("\ufeff") else text
 
 
 def without_comments(text: str) -> str:
     """Turn JSON with comments and trailing commas into JSON of the same length."""
-    return blank(TRAILING_COMMA, blank_comments(text))
-
-
-def same(old: Any, new: Any) -> bool:
-    """Compare JSON data, where 1, 1.0 and true all differ."""
-    if isinstance(old, dict) and isinstance(new, dict):
-        return old.keys() == new.keys() and all(
-            same(value, new[key]) for key, value in old.items()
-        )
-    if isinstance(old, list) and isinstance(new, list):
-        return len(old) == len(new) and all(map(same, old, new))
-    return type(old) is type(new) and old == new
-
-
-def kept_items(old: list[Any], new: list[Any]) -> list[int] | None:
-    """Find which items are left if others were only removed. None if not only that."""
-    kept: list[int] = []
-    for index, item in enumerate(old):
-        if len(kept) < len(new) and same(item, new[len(kept)]):
-            kept.append(index)
-    return kept if len(kept) == len(new) else None
+    return blank(TRAILING_COMMA, blank(COMMENT, without_byte_order_mark(text)))
 
 
 @dataclass(frozen=True, slots=True)
 class Member:
     """Where an item, or a key with its value, stands in the text."""
 
-    key: str | None
+    key: str | int
     start: int
     value_start: int
     end: int
 
 
-@dataclass
-class TextChange:
-    """Collects the replacements that turn JSON text into other data.
+@dataclass(frozen=True)
+class Document:
+    """One JSON value, with the text around it.
 
     Attributes:
         text: The text as it is in the file.
         commented: The text without comments, where trailing commas are left.
         plain: The text as JSON. All three have the same length.
-        indent: Indentation of one level, or None if the text has only one line.
-        separators: What the text has between items, and after a key.
-        replacements: Start, end, and new text of each change.
+        value: The data that the text holds.
     """
 
     text: str
-    commented: str = field(init=False)
-    plain: str = field(init=False)
-    indent: str | None = field(init=False)
-    separators: tuple[str, str] = field(init=False)
-    replacements: list[tuple[int, int, str]] = field(default_factory=list, init=False)
-    decoder: json.JSONDecoder = field(default_factory=json.JSONDecoder, init=False)
+    commented: str
+    plain: str
+    value: Any
 
-    def __post_init__(self) -> None:
-        """Read the layout of the text."""
-        self.commented = blank_comments(self.text)
-        self.plain = blank(TRAILING_COMMA, self.commented)
+    @property
+    def indent(self) -> str | None:
+        """Indentation of one level, or None if the text has only one line."""
         found = INDENT.search(self.plain) or INDENT.search(self.text)
-        self.indent = found[1] if found else None
+        return found[1] if found else None
+
+    @property
+    def separators(self) -> tuple[str, str]:
+        """What the text has between items, and after a key."""
         compact = self.indent is None and '": ' not in self.plain[:SAMPLE_CHARS]
-        self.separators = (",", ":") if compact else (", ", ": ")
-
-    def skip_space(self, position: int) -> int:
-        """Get the position of the next character that is not a space."""
-        match = SPACE.match(self.plain, position)
-        return match.end() if match else position
-
-    def write(self, value: Any, depth: int) -> str:
-        """Write a value in the layout of the text."""
-        written = json.dumps(
-            value,
-            ensure_ascii=False,
-            indent=self.indent,
-            separators=(",", ": ") if self.indent else self.separators,
-        )
-        if self.indent:
-            written = written.replace("\n", "\n" + self.indent * depth)
-        return expand_small_floats(written)
+        return (",", ":") if compact else (", ", ": ")
 
     def members(self, start: int) -> tuple[list[Member], int]:
         """Find the members of the object or list at a position, and where it closes."""
         is_object = self.plain[start] == "{"
-        found = []
-        position = self.skip_space(start + 1)
+        found: list[Member] = []
+        position = skip_space(self.plain, start + 1)
         while self.plain[position] not in "}]":
             member_start = position
-            key = None
+            key: str | int = len(found)
             if is_object:
-                key, position = self.decoder.raw_decode(self.plain, position)
-                position = self.skip_space(self.skip_space(position) + 1)
-            _, end = self.decoder.raw_decode(self.plain, position)
+                key, position = DECODER.raw_decode(self.plain, position)
+                position = skip_space(self.plain, position)
+                position = skip_space(self.plain, position + 1)
+            _, end = DECODER.raw_decode(self.plain, position)
             found.append(Member(key, member_start, position, end))
-            position = self.skip_space(end)
+            position = skip_space(self.plain, end)
             if self.plain[position] == ",":
-                position = self.skip_space(position + 1)
+                position = skip_space(self.plain, position + 1)
         return found, position
 
-    def change(self, start: int, old: Any, new: Any, depth: int = 0) -> None:
-        """Change the value at a position from old to new."""
-        if same(old, new):
-            return
-        if isinstance(old, dict) and isinstance(new, dict):
-            members, close = self.members(start)
+    def find(self, parts: tuple[str | int, ...]) -> tuple[Any, int]:
+        """Get the value that parts lead to, and where it starts."""
+        value = self.value
+        start = skip_space(self.plain, 0)
+        for part in parts:
+            members, _ = self.members(start)
+            value = value[part]
             # Of a repeated key, the last one counts
-            by_key = {member.key: member for member in members}
-            for key, member in by_key.items():
-                if key in new:
-                    self.change(member.value_start, old[key], new[key], depth + 1)
-            kept = [member for member in members if member.key in new]
-            added = {key: value for key, value in new.items() if key not in old}
-        elif isinstance(old, list) and isinstance(new, list):
-            members, close = self.members(start)
-            indexes = kept_items(old, new) if len(new) < len(old) else None
-            if len(new) < len(old) and indexes is None:
-                self.replace_value(start, new, depth)
-                return
-            kept = members if indexes is None else [members[i] for i in indexes]
-            if indexes is None:
-                for member, value, item in zip(members, old, new, strict=False):
-                    self.change(member.value_start, value, item, depth + 1)
-            added = new[len(old) :]
+            start = next(m.value_start for m in reversed(members) if m.key == part)
+        return value, start
+
+    def end_of_line(self, position: int) -> int:
+        """Get the line's end if only a comma and comments follow. Or the position."""
+        match = REST_OF_LINE.match(self.text, position)
+        return match.end() if match else position
+
+    def new_line(self, position: int) -> str:
+        """Get a line break with the indentation of the line that a position is in."""
+        line = self.text[self.text.rfind("\n", 0, position) + 1 : position]
+        return "\n" + line[: len(line) - len(line.lstrip(" \t"))]
+
+    def write(self, value: Any, new_line: str | None) -> str:
+        """Write a value in the layout of the text, in one line if new_line is None."""
+        if self.indent is None or new_line is None:
+            written = json.dumps(value, ensure_ascii=False, separators=self.separators)
         else:
-            self.replace_value(start, new, depth)
-            return
-        self.change_members(start, close, members, kept, self.entries(added, depth + 1))
+            written = json.dumps(value, ensure_ascii=False, indent=self.indent)
+            written = written.replace("\n", new_line)
+        return expand_small_floats(written)
 
-    def replace_value(self, start: int, new: Any, depth: int) -> None:
-        """Write another value at a position."""
-        _, end = self.decoder.raw_decode(self.plain, start)
-        self.replacements.append((start, end, self.write(new, depth)))
+    def replace(self, start: int, end: int, new: str) -> str:
+        """Get the text with other text in place of a part."""
+        return self.text[:start] + new + self.text[end:]
 
-    def entries(self, added: Mapping[str, Any] | list[Any], depth: int) -> list[str]:
-        """Write new members of an object or a list."""
-        if isinstance(added, Mapping):
-            return [
-                f"{json.dumps(key, ensure_ascii=False)}{self.separators[1]}"
-                f"{self.write(value, depth)}"
-                for key, value in added.items()
-            ]
-        return [self.write(value, depth) for value in added]
+    def with_root(self, value: Any) -> str:
+        """Get the text with another value."""
+        start = skip_space(self.plain, 0)
+        _, end = DECODER.raw_decode(self.plain, start)
+        return self.replace(start, end, self.write(value, self.new_line(start)))
 
-    def change_members(
-        self,
-        start: int,
-        close: int,
-        members: list[Member],
-        kept: list[Member],
-        added: list[str],
-    ) -> None:
-        """Remove members of the object or list at a position, and add others."""
-        if not kept:
-            if members or added:
-                self.replace_members(start, close, members, added)
-            return
+    def with_member(self, start: int, key: str | int, value: Any) -> str:
+        """Get the text with a member of an object or list set to a value."""
+        members, close = self.members(start)
+        if not members:
+            return self.with_first_member(start, close, key, value)
+        first = members[0].start
+        new_line = self.new_line(first) if "\n" in self.text[start:first] else None
+        for member in reversed(members):
+            if member.key == key:
+                old = self.text[member.value_start : member.end]
+                if old[0] in "{[" and len(old) > len("{}") and "\n" not in old:
+                    new_line = None
+                written = self.write(value, new_line)
+                return self.replace(member.value_start, member.end, written)
 
-        end_of_kept = kept[-1].end
-        for member, following in itertools.pairwise(members):
-            if member not in kept and member.start < end_of_kept:
-                self.replacements.append((member.start, following.start, ""))
-        if members[-1] is not kept[-1]:
-            if not added:
-                self.remove_last(kept[-1], members, close)
-                return
-            self.replacements.append((end_of_kept, members[-1].end, ""))
-        if not added:
-            return
+        added = self.write_member(key, value, new_line)
+        last = members[-1].end
+        if new_line is None:
+            return self.replace(last, last, self.separators[0] + added)
+        # A comment at the end of the line belongs to the member before
+        end = self.end_of_line(last)
+        rest = self.text[last:end]
+        if "," in self.commented[last:end]:
+            return self.replace(last, end, f"{rest}{new_line}{added},")
+        return self.replace(last, end, f",{rest}{new_line}{added}")
 
-        before = self.plain[start + 1 : members[0].start]
-        glue = self.separators[0]
-        if "\n" in before:
-            glue = ",\n" + before.rsplit("\n", 1)[1]
-        self.add_after(kept[-1], members[-1], close, glue, added)
+    def with_first_member(
+        self, start: int, close: int, key: str | int, value: Any
+    ) -> str:
+        """Get the text with a member in an empty object or list."""
+        comments = self.text[start + 1 : close].rstrip()
+        if self.indent is None and "\n" not in self.text[start:close]:
+            added = self.write_member(key, value, None)
+            return self.replace(start + 1, close, comments + added)
+        outer = self.new_line(close if "\n" in self.text[start:close] else start)
+        new_line = outer + (self.indent or "")
+        added = self.write_member(key, value, new_line)
+        return self.replace(start + 1, close, f"{comments}{new_line}{added}{outer}")
 
-    def replace_members(
-        self, start: int, close: int, members: list[Member], added: list[str]
-    ) -> None:
-        """Remove all members, if there are any, and add others."""
-        first = members[0].start if members else close
-        # A comment before the first member may be about the whole object
-        kept = self.text[start + 1 : first].rstrip()
-        own_lines = bool(kept) or (
-            self.indent is not None and (not members or "\n" in self.plain[start:first])
-        )
-        line = self.line_before(start, close) if own_lines else ""
-        before = f"{line}{self.indent or ''}" if own_lines else ""
-        glue = f",{before}" if own_lines else self.separators[0]
-        body = before + glue.join(added) + line if added else line if kept else ""
-        self.replacements.append((start + 1 + len(kept), close, body))
+    def write_member(self, key: str | int, value: Any, new_line: str | None) -> str:
+        """Write an item, or a key with its value."""
+        written = self.write(value, new_line)
+        if isinstance(key, int):
+            return written
+        name = json.dumps(key, ensure_ascii=False)
+        return f"{name}{self.separators[1]}{written}"
 
-    def remove_last(self, last: Member, members: list[Member], close: int) -> None:
-        """Remove all members after the last one that is kept."""
-        end = members[-1].end
-        removed = members[members.index(last) + 1]
-        line_end = self.text.rfind("\n", last.end, removed.start)
-        if line_end < 0:
-            self.replacements.append((last.end, end, ""))
-            return
-        # A comment at the end of the line belongs to the member that is kept
-        trailing_comma = self.commented.find(",", end, close)
-        if trailing_comma < 0:
-            comma = self.plain.index(",", last.end)
-            self.replacements.append((comma, comma + 1, ""))
-        else:
-            end = trailing_comma + 1
-        self.replacements.append((line_end, end, ""))
+    def without_member(self, start: int, key: str | int) -> str:
+        """Get the text without the last member of an object or list that has a key.
 
-    def add_after(
-        self,
-        last: Member,
-        last_removed: Member,
-        close: int,
-        glue: str,
-        added: list[str],
-    ) -> None:
-        """Add members after the last one that is kept."""
-        line_end = self.text.find("\n", last_removed.end, close)
-        comment = line_end > 0 and "/" in self.text[last_removed.end : line_end]
-        if not comment or "\n" not in glue:
-            self.replacements.append((last.end, last.end, glue + glue.join(added)))
-            return
-        # The comment at the end of the line belongs to the member before
-        if "," not in self.commented[last_removed.end : close]:
-            self.replacements.append((last.end, last.end, ","))
-        position = len(self.text[:line_end].rstrip())
-        body = glue.removeprefix(",") + glue.join(added)
-        self.replacements.append((position, position, body))
+        Comments above the member stay, because they can be about others too.
+        """
+        members, close = self.members(start)
+        index = max(i for i, member in enumerate(members) if member.key == key)
+        member = members[index]
+        end = self.end_of_line(member.end)
+        comma = self.commented.find(",", member.end, close)
+        if index + 1 < len(members):
+            rest = self.text[max(end, comma + 1) :]
+            return self.text[: member.start] + rest.lstrip()
 
-    def line_before(self, start: int, close: int) -> str:
-        """Get a line break with the indentation of the line that holds a position."""
-        if "\n" in self.plain[start:close]:
-            line = self.plain[:close].rsplit("\n", 1)[1]
-        else:
-            line = self.plain[:start].rsplit("\n", 1)[-1]
-        return "\n" + line[: len(line) - len(line.lstrip())]
-
-    def result(self) -> str:
-        """Get the text with all replacements made."""
-        parts = []
-        position = 0
-        for start, end, new in sorted(
-            self.replacements, key=operator.itemgetter(slice(2))
-        ):
-            parts += [self.text[position:start], new]
-            position = end
-        return "".join(parts) + self.text[position:]
+        before = self.text[start + 1 : member.start].rstrip()
+        if comma >= 0:
+            end = max(end, comma + 1)
+        elif index > 0:
+            # The comma before the member has to go
+            comma = self.commented.index(",", members[index - 1].end) - start - 1
+            before = (before[:comma] + before[comma + 1 :]).rstrip()
+        after = self.text[end:close]
+        if not before and not after.strip():
+            return self.replace(start + 1, close, "")
+        on_own_line = "\n" in self.text[start + 1 + len(before) : member.start]
+        if on_own_line and not after.lstrip(" \t").startswith("\n"):
+            after = self.new_line(start) + after.lstrip(" \t")
+        return self.replace(start + 1, close, before + after)
 
 
-def change_json_text(text: str, old: Any, new: Any) -> str:
-    """Change JSON text so that it holds other data, and leave the rest as it is.
+def skip_space(text: str, position: int) -> int:
+    """Get the position of the next character that is not a space."""
+    match = SPACE.match(text, position)
+    return match.end() if match else position
+
+
+def read_documents(text: str) -> list[Document]:
+    """Split JSON text into its documents. A file usually has only one.
+
+    Raises:
+        ValueError: If it is not JSON, also without comments and trailing commas.
+    """
+    commented = plain = without_byte_order_mark(text)
+    try:
+        values = read_values(plain)
+    except ValueError:
+        commented = blank(COMMENT, commented)
+        plain = blank(TRAILING_COMMA, commented)
+        values = read_values(plain)
+    starts = [0, *(end for _, end in values[:-1])]
+    ends = [*starts[1:], len(text)]
+    return [
+        Document(text[start:end], commented[start:end], plain[start:end], value)
+        for start, end, (value, _) in zip(starts, ends, values, strict=False)
+    ]
+
+
+def read_values(plain: str) -> list[tuple[Any, int]]:
+    """Read the values in JSON text, and where each one ends."""
+    values = []
+    position = skip_space(plain, 0)
+    while position < len(plain):
+        try:
+            value, end = DECODER.raw_decode(plain, position)
+        except RecursionError as e:
+            raise ValueError("JSON is nested too deeply") from e
+        values.append((value, end))
+        position = skip_space(plain, end)
+    return values
+
+
+def check_edit(text: str, expected: Any) -> str:
+    """Return edited text if it holds the expected data.
+
+    Raises:
+        ValueError: If it does not.
+    """
+    documents = read_documents(text)
+    if len(documents) != 1 or json.dumps(documents[0].value) != json.dumps(expected):
+        raise ValueError("The file has a layout that this edit cannot keep")
+    return text
+
+
+def in_new_containers(parts: tuple[str | int, ...], value: Any) -> Any:
+    """Get a value in a new container for each part."""
+    for part in reversed(parts):
+        value = [value] if isinstance(part, int) else {part: value}
+    return value
+
+
+def set_in_document(document: Document, key_path: KeyPath, value: Any) -> str:
+    """Get the text of a document after a set."""
+    location = locate(document.value, key_path)
+    parts = location.found + location.missing
+    depth = min(len(location.found), len(parts) - 1)
+    container, start = document.find(parts[:depth])
+    if container is None:
+        # A null has no members, so all of it is replaced
+        if depth == 0:
+            value = in_new_containers(parts, value)
+            return check_edit(document.with_root(value), value)
+        depth -= 1
+        container, start = document.find(parts[:depth])
+    name = parts[depth]
+    value = in_new_containers(parts[depth + 1 :], value)
+    text = document.with_member(start, name, value)
+    if isinstance(container, list) and name == len(container):
+        container.append(value)
+    else:
+        container[name] = value
+    return check_edit(text, document.value)
+
+
+def delete_in_document(document: Document, found: tuple[str | int, ...]) -> str:
+    """Get the text of a document after a delete."""
+    *parents, name = found
+    container, start = document.find(tuple(parents))
+    text = document.without_member(start, name)
+    if isinstance(name, str):
+        while name in (again := read_documents(text)[0]).find(tuple(parents))[0]:
+            text = again.without_member(again.find(tuple(parents))[1], name)
+    del container[name]
+    return check_edit(text, document.value)
+
+
+def set_json_value(text: str, key_path: KeyPath, value: Any) -> str:
+    """Set a value in JSON text, and leave the rest of the text as it is.
 
     Args:
         text: JSON, which may have comments and trailing commas.
-        old: The data that the text holds.
-        new: The data that it has to hold.
+        key_path: Where to set the value. Missing parents are created.
+        value: The new value.
 
     Raises:
-        ValueError: If the data is nested too deeply.
+        KeyError: If a list has no such position, not even as the next one.
+        TypeError: If the path goes through a value.
+        ValueError: If the text is not JSON, or the path names the whole file.
     """
-    change = TextChange(text)
-    try:
-        change.change(change.skip_space(0), old, new)
-    except RecursionError as e:
-        raise ValueError("JSON is nested too deeply") from e
-    return change.result()
+    documents = read_documents(text)
+    if not documents:
+        comments = text.rstrip()
+        new = in_new_containers(locate(None, key_path).missing, value)
+        written = expand_small_floats(json.dumps(new, ensure_ascii=False, indent=2))
+        return f"{comments}\n{written}\n" if comments else f"{written}\n"
+    return "".join(set_in_document(each, key_path, value) for each in documents)
+
+
+def delete_json_value(text: str, key_path: KeyPath) -> str:
+    """Delete a value from JSON text, and leave the rest of the text as it is.
+
+    Raises:
+        KeyError: If no document has the value.
+        TypeError: If the path goes through a value, and no document has the value.
+        ValueError: If the text is not JSON, or the path names the whole file.
+    """
+    parts: list[str] = []
+    errors: list[Exception] = []
+    documents = read_documents(text)
+    for document in documents:
+        try:
+            found = locate_existing(document.value, key_path)
+        except (KeyError, TypeError) as e:
+            errors.append(e)
+            parts.append(document.text)
+        else:
+            parts.append(delete_in_document(document, found))
+    if len(errors) == len(documents):
+        raise errors[0] if errors else KeyError(f"'{key_path.text}' not found")
+    return "".join(parts)

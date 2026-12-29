@@ -2,107 +2,199 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.backends.yq_process import decode_json_values
+from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
-    key_path_expression,
     parse_content_for_validation,
     parse_set_value,
     wrap_mutation_expression_for_document,
 )
-from mcp_json_yaml_toml.json_text import change_json_text, without_comments
+from mcp_json_yaml_toml.json_text import delete_json_value, set_json_value
 from mcp_json_yaml_toml.json_utils import dump_json, expand_small_floats
+from mcp_json_yaml_toml.key_paths import (
+    delete_expression,
+    locate,
+    locate_existing,
+    parse_key_path,
+    set_expression,
+    skeleton_expression,
+)
 from mcp_json_yaml_toml.models.responses import MutationResponse
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
-    unavailable_schema_message,
+    unchecked_schema_message,
     validate_against_schema_documents,
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
+from mcp_json_yaml_toml.yaml_utils import count_yaml_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from mcp_json_yaml_toml.key_paths import KeyPath
     from mcp_json_yaml_toml.schemas import SchemaManager
 
 __all__ = ["delete_value", "set_value"]
 
 
-def edit_json(text: str, expression: str) -> str:
-    """Return JSON text after an edit, with its layout and comments.
+def read_text(path: Path) -> str:
+    """Read a file with one kind of line break."""
+    return path.read_bytes().decode().replace("\r\n", "\n")
+
+
+def set_in_documents(
+    documents: dict[int, Any], key_path: KeyPath, json_value: str
+) -> dict[int, str]:
+    """Get the yq expression that sets a value in each document.
 
     Raises:
-        YQExecutionError: If yq fails.
-        ValueError: If the text is nested too deeply.
+        KeyError: If a document has no such list position, not even as the next one.
+        TypeError: If the path goes through a value in a document.
     """
-    text = text.replace("\r\n", "\n")
-    plain = without_comments(text)
-    # yq rounds large numbers, so both sides have to come from yq
-    old, new = (
-        execute_yq(
-            query,
-            input_data=plain,
-            input_format=FormatType.JSON,
-            output_format=FormatType.JSON,
-        )
-        for query in (".", expression)
-    )
-    before, after = decode_json_values(old.stdout), decode_json_values(new.stdout)
-    if len(before) != 1 or len(after) != 1:
-        return new.stdout
-    return change_json_text(text, before[0], after[0])
+    return {
+        index: set_expression(locate(document, key_path), json_value)
+        for index, document in documents.items()
+    }
 
 
-def edit_with_yq(path: Path, expression: str, input_format: FormatType) -> str:
+def delete_in_documents(documents: dict[int, Any], key_path: KeyPath) -> dict[int, str]:
+    """Get the yq expression that deletes a value in each document that has it.
+
+    Raises:
+        KeyError: If no document has the value.
+        TypeError: If the path goes through a value, and no document has the value.
+    """
+    expressions = {}
+    errors = []
+    for index, document in documents.items():
+        try:
+            expressions[index] = delete_expression(locate_existing(document, key_path))
+        except (KeyError, TypeError) as e:
+            errors.append(e)
+    if not expressions:
+        raise errors[0]
+    return expressions
+
+
+def check_anchors_exist(edited: str) -> None:
+    """Check that an edit did not remove an anchor that other values still use.
+
+    Raises:
+        ValueError: If the edited YAML cannot be read again.
+    """
+    try:
+        count_yaml_documents(edited)
+    except YQExecutionError as e:
+        raise ValueError(
+            "The edit removes a value that other places in the file use through a YAML "
+            f"alias. Change those places first ({e})"
+        ) from e
+
+
+def edit_with_yq(
+    path: Path,
+    key_path: KeyPath,
+    get_expressions: Callable[[dict[int, Any]], dict[int, str]],
+    input_format: FormatType,
+    document_index: int | None,
+) -> str:
     """Return the content of a file after an edit, without writing it.
 
+    Args:
+        path: File to read.
+        key_path: What the edit changes.
+        get_expressions: Gets the edit of each document from what ``locate`` needs to
+            know of the documents.
+        input_format: Format of the file.
+        document_index: YAML document to edit. All are edited without it.
+
     Raises:
+        KeyError: If the key path does not lead to a place in the file.
         OSError: If the file cannot be read.
-        UnicodeDecodeError: If a JSON file, or a file with CRLF, is not UTF-8.
+        TypeError: If the key path goes through a value.
+        ValueError: If the key path names the whole file or a YAML merge key, or if a
+            file with CRLF is not UTF-8, or if YAML aliases would lose their anchor.
         YQExecutionError: If yq fails.
     """
+    if input_format == FormatType.YAML and "<<" in key_path.parts:
+        # yq also drops a quoted "<<" when it resolves aliases, so locate cannot see it
+        raise ValueError(f"'{key_path.text}' has the YAML merge key '<<' in it")
     content = path.read_bytes()
-    if input_format == FormatType.JSON:
-        return edit_json(content.decode(), expression)
     # yq adds blank lines after comments, or moves them, in CRLF input
     has_crlf = b"\r\n" in content
-    return execute_yq(
-        expression,
-        input_data=content.replace(b"\r\n", b"\n").decode() if has_crlf else None,
-        input_file=None if has_crlf else path,
+    input_data = content.replace(b"\r\n", b"\n").decode() if has_crlf else None
+    input_file = None if has_crlf else path
+    skeletons = run_yq(
+        skeleton_expression(key_path),
+        input_data=input_data,
+        input_file=input_file,
+        input_format=input_format,
+        output_format=FormatType.JSON,
+        options=("-I0",),
+    )
+    documents = dict(enumerate(decode_json_values(skeletons.stdout)))
+    is_only_document = len(documents) == 1
+    if document_index is not None:
+        documents = {document_index: documents[document_index]}
+    edited = execute_yq(
+        " | ".join(
+            wrap_mutation_expression_for_document(
+                expression, None if is_only_document else index
+            )
+            for index, expression in get_expressions(documents).items()
+        ),
+        input_data=input_data,
+        input_file=input_file,
         input_format=input_format,
         output_format=input_format,
     ).stdout
+    if input_format == FormatType.YAML and "*" in edited:
+        check_anchors_exist(edited)
+    return edited
 
 
-def validate_and_write(
+def check_against_schema(
     path: Path,
     content: str,
-    schema_path: Path | None,
     input_format: FormatType,
     document_index: int | None,
-) -> None:
-    """Validate content against schema (if present) and write to file.
+    schema_manager: SchemaManager,
+) -> UnusableSchemaError | None:
+    """Check edited content against the file's schema, if it has one.
+
+    Returns:
+        Why the schema could not check the content. None if it did, or if there is none.
 
     Raises:
-        ToolError: If validation fails
+        ToolError: If the content breaks the schema.
     """
-    if schema_path:
+    try:
+        schema_path = schema_manager.get_schema_path_for_file(path)
+        if schema_path is None:
+            return None
         validation_data = parse_content_for_validation(content, input_format)
-        if validation_data is not None:
-            is_valid, msg, _ = validate_against_schema_documents(
-                validation_data, schema_path, document_index
-            )
-            if not is_valid:
-                raise ToolError(f"Schema validation failed: {msg}")
+        if validation_data is None:
+            return None
+        is_valid, msg, _ = validate_against_schema_documents(
+            validation_data, schema_path, document_index
+        )
+    except UnusableSchemaError as e:
+        return e
+    if not is_valid:
+        raise ToolError(f"Schema validation failed: {msg}")
+    return None
 
+
+def write_content(path: Path, content: str) -> None:
+    """Write edited content to a file, with the line endings that the file uses."""
     current = path.read_bytes()
     crlf_count = current.count(b"\r\n")
     newline = "\r\n" if crlf_count * 2 > current.count(b"\n") else "\n"
@@ -120,6 +212,9 @@ def save_edit(
 ) -> MutationResponse:
     """Write the edited content of a file, unless it breaks the file's schema.
 
+    A schema that cannot be used does not stop the edit. The response says why the
+    content was not checked.
+
     Args:
         path: File to change.
         edit: Returns the new content.
@@ -134,15 +229,15 @@ def save_edit(
             unchanged, unless the write itself failed.
     """
     schema_info = schema_manager.get_schema_info_for_file(path)
-    schema_path = schema_manager.get_schema_path_for_file(path) if schema_info else None
     optimized = None
     try:
         content = edit()
         if operation == "set" and input_format == FormatType.YAML:
             optimized = optimize_yaml_file(content)
-        validate_and_write(
-            path, optimized or content, schema_path, input_format, document_index
+        problem = check_against_schema(
+            path, optimized or content, input_format, document_index, schema_manager
         )
+        write_content(path, optimized or content)
     except (YQExecutionError, KeyError, TypeError, ValueError, OSError) as e:
         label = (
             f"TOML {operation}"
@@ -154,8 +249,8 @@ def save_edit(
     notes = []
     if optimized is not None:
         notes.append("File modified and optimized with YAML anchors")
-    if schema_info and schema_path is None:
-        notes.append(f"Not validated: {unavailable_schema_message(schema_info)}")
+    if schema_info and problem:
+        notes.append(f"Not validated: {unchecked_schema_message(schema_info, problem)}")
     return MutationResponse(
         success=True,
         result="File modified successfully",
@@ -190,14 +285,18 @@ def set_value(
     parsed_value = parse_set_value(value, value_type)
 
     def edit() -> str:
+        target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return set_toml_value(path, key_path, parsed_value)
+            return set_toml_value(path, target, parsed_value)
+        if input_format == FormatType.JSON:
+            return set_json_value(read_text(path), target, parsed_value)
         json_value = expand_small_floats(dump_json(parsed_value))
-        expression = f"{key_path_expression(key_path)} = {json_value}"
         return edit_with_yq(
             path,
-            wrap_mutation_expression_for_document(expression, document_index),
+            target,
+            lambda documents: set_in_documents(documents, target, json_value),
             input_format,
+            document_index,
         )
 
     return save_edit(
@@ -227,14 +326,17 @@ def delete_value(
     input_format, document_index = check_input_file(path, document_index)
 
     def edit() -> str:
+        target = parse_key_path(key_path)
         if input_format == FormatType.TOML:
-            return delete_toml_key(path, key_path)
+            return delete_toml_key(path, target)
+        if input_format == FormatType.JSON:
+            return delete_json_value(read_text(path), target)
         return edit_with_yq(
             path,
-            wrap_mutation_expression_for_document(
-                f"del({key_path_expression(key_path)})", document_index
-            ),
+            target,
+            lambda documents: delete_in_documents(documents, target),
             input_format,
+            document_index,
         )
 
     return save_edit(
