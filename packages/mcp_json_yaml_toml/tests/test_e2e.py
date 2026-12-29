@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -67,7 +69,8 @@ def test_edit_when_expression_selects_then_dry_run_shows_what_the_edit_does(
     mcp_client_module: MCPClient, app_yaml: Path
 ) -> None:
     """A dry run writes the result elsewhere, and the edit writes the same result."""
-    text = app_yaml.read_text(encoding="utf-8")
+    text = app_yaml.read_text(encoding="utf-8").replace("\n", "\r\n").encode()
+    app_yaml.write_bytes(text)
     arguments = {
         "file_path": str(app_yaml),
         "operation": "edit",
@@ -76,16 +79,19 @@ def test_edit_when_expression_selects_then_dry_run_shows_what_the_edit_does(
 
     planned = mcp_client_module.call_tool("data", arguments | {"dry_run": True})
 
-    assert app_yaml.read_text(encoding="utf-8") == text
+    assert app_yaml.read_bytes() == text
     result_file = Path(planned["result_file"])
-    result = result_file.read_text(encoding="utf-8")
+    result = result_file.read_bytes()
+    mode = result_file.stat().st_mode
     result_file.unlink()
-    assert result == text.replace("80", "90")
+    assert result == text.replace(b"80", b"90")
+    # Windows has no such modes
+    assert os.name == "nt" or stat.S_IMODE(mode) == 0o600
     assert planned["changes"] == [".server.port: 80 -> 90"]
 
     done = mcp_client_module.call_tool("data", arguments)
 
-    assert app_yaml.read_text(encoding="utf-8") == result
+    assert app_yaml.read_bytes() == result
     assert done["changes"] == planned["changes"]
     assert done["result_file"] is None
 
