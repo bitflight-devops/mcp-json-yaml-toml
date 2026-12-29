@@ -32,6 +32,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
 )
 from mcp_json_yaml_toml.toml_utils import delete_toml_key, set_toml_value
 from mcp_json_yaml_toml.yaml_optimizer import optimize_yaml_file
+from mcp_json_yaml_toml.yaml_utils import count_yaml_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -77,6 +78,21 @@ def delete_in_documents(documents: dict[int, Any], key_path: KeyPath) -> dict[in
     return expressions
 
 
+def check_anchors_exist(edited: str) -> None:
+    """Check that an edit did not remove an anchor that other values still use.
+
+    Raises:
+        ValueError: If the edited YAML cannot be read again.
+    """
+    try:
+        count_yaml_documents(edited)
+    except YQExecutionError as e:
+        raise ValueError(
+            "The edit removes a value that other places in the file use through a YAML "
+            f"alias. Change those places first ({e})"
+        ) from e
+
+
 def edit_with_yq(
     path: Path,
     key_path: KeyPath,
@@ -99,7 +115,7 @@ def edit_with_yq(
         OSError: If the file cannot be read.
         TypeError: If the key path goes through a value.
         ValueError: If the key path names the whole file or a YAML merge key, or if a
-            file with CRLF is not UTF-8.
+            file with CRLF is not UTF-8, or if YAML aliases would lose their anchor.
         YQExecutionError: If yq fails.
     """
     if input_format == FormatType.YAML and "<<" in key_path.parts:
@@ -122,7 +138,7 @@ def edit_with_yq(
     is_only_document = len(documents) == 1
     if document_index is not None:
         documents = {document_index: documents[document_index]}
-    return execute_yq(
+    edited = execute_yq(
         " | ".join(
             wrap_mutation_expression_for_document(
                 expression, None if is_only_document else index
@@ -134,6 +150,9 @@ def edit_with_yq(
         input_format=input_format,
         output_format=input_format,
     ).stdout
+    if input_format == FormatType.YAML and "*" in edited:
+        check_anchors_exist(edited)
+    return edited
 
 
 def check_against_schema(

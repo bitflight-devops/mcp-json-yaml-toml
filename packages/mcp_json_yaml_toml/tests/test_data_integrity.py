@@ -537,6 +537,19 @@ def test_data_set_when_file_is_empty_then_creates_the_path(
             "set", "k: &k 1\nx: *k\n", "x.a", None, id="value-in-an-alias-to-a-value"
         ),
         pytest.param(
+            "delete", "k: &k {a: 1}\nx: *k\n", "k", None, id="anchor-that-is-in-use"
+        ),
+        pytest.param(
+            "delete", "- &k {a: 1}\n- *k\n", "[0]", None, id="item-that-is-in-use"
+        ),
+        pytest.param(
+            "set",
+            "o: {k: &k {a: 1}}\nx: *k\n",
+            "o",
+            None,
+            id="mapping-with-an-anchor-that-is-in-use",
+        ),
+        pytest.param(
             "delete", "k: &k {a: 1}\nx: *k\n", "x", "k: &k {a: 1}\n", id="alias"
         ),
         pytest.param(
