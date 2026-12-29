@@ -220,7 +220,13 @@ def read_expression(key_path: KeyPath) -> str:
 
 def delete_expression(found: tuple[str | int, ...]) -> str:
     """Write the yq expression that deletes an existing value."""
-    return f"del({yq_path(found)})"
+    path = yq_path(found)
+    if isinstance(found[-1], int):
+        return f"del({path})"
+    # yq does not delete a key that is a number, so it becomes text first. yq does not
+    # find a mapping whose key is an alias, and without the test it would create one.
+    exists = f'select({yq_path(found[:-1])} | tag != "!!null")'
+    return f'({exists} | {path} | key) tag = "!!str" | del({path})'
 
 
 def set_expression(location: Location, json_value: str) -> str:
