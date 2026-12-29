@@ -7,6 +7,7 @@ Uses referencing.Registry for $ref resolution, with the schema cache.
 from __future__ import annotations
 
 import re
+import sys
 from bisect import insort
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -26,6 +27,7 @@ from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
 )
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.change_list import HIDDEN, shown
@@ -41,6 +43,17 @@ if TYPE_CHECKING:
 MAX_ERRORS = 20
 MAX_SCHEMAS = 20
 MAX_VALUE_CHARS = 200
+MAX_MESSAGE_CHARS = 1000
+
+# The entries of these keywords have names, which can look like keywords
+NAMED_SCHEMAS = {
+    "$defs",
+    "definitions",
+    "dependencies",
+    "dependentSchemas",
+    "patternProperties",
+    "properties",
+}
 
 # These list the surplus items of a list after the first ":" or "("
 LISTS_ITEMS = {"additionalItems", "items", "unevaluatedItems"}
@@ -225,28 +238,63 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def shorten(text: str) -> str:
+    """Cut off a long message."""
+    if len(text) <= MAX_MESSAGE_CHARS:
+        return text
+    return f"{text[:MAX_MESSAGE_CHARS]}... ({len(text)} chars)"
+
+
+def is_about_a_key(error: ValidationError) -> bool:
+    """Tell whether an error is about the name of a key, and not about a value."""
+    parts = iter(error.absolute_schema_path)
+    for part in parts:
+        if part == "propertyNames":
+            return True
+        if part in NAMED_SCHEMAS:
+            next(parts, None)
+    return False
+
+
+def describe_forbidden(value: Any) -> str:
+    """Describe a value under a schema of false, for which no key is known.
+
+    The key could name a credential, so the text has no strings from the value.
+    """
+    if isinstance(value, dict):
+        return f"an object with the keys {', '.join(map(str, value))}"
+    if isinstance(value, list):
+        return f"a list with {len(value)} items"
+    if isinstance(value, str):
+        return f"a text with {len(value)} characters"
+    return repr(value)
+
+
 def describe_error(error: ValidationError) -> str:
     """Say what is wrong, without secrets and without the whole of a long value."""
-    if error.validator in LISTS_ITEMS:
-        return re.split(r": | \(", error.message, maxsplit=1)[0]
-    if list(error.absolute_schema_path)[-2:-1] == ["propertyNames"]:
-        # The value is a key, and the path leads to the object around it
-        return error.message
-    # Without a validator, the key of a value that the schema forbids is not known
-    found = Found(error.instance, "", secret=error.validator is None)
+    exact = repr(error.instance)
+    if is_about_a_key(error) or exact not in error.message:
+        # Only these errors about a list can quote a value in another form
+        surplus = error.validator in LISTS_ITEMS
+        return re.split(r": | \(", error.message)[0] if surplus else error.message
+    if error.validator is None:
+        return f"The schema forbids this value: {describe_forbidden(error.instance)}"
+    found = Found(error.instance, "", secret=False)
     for key in error.absolute_path:
         found = found.child(key, error.instance)
-    value = shown(found, MAX_VALUE_CHARS)
-    exact = repr(error.instance)
-    if len(exact) <= MAX_VALUE_CHARS and HIDDEN not in value:
+    if len(exact) <= MAX_VALUE_CHARS and HIDDEN not in shown(found, sys.maxsize):
         return error.message
-    return error.message.replace(exact, value, 1)
+    return (
+        f"{shown(found, MAX_VALUE_CHARS)} breaks the rule {error.validator}: "
+        f"{dump_json(error.validator_value)}"
+    )
 
 
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
     described = [
-        f"{error.json_path}: {describe_error(error)}" for error in errors[:MAX_ERRORS]
+        f"{error.json_path}: {shorten(describe_error(error))}"
+        for error in errors[:MAX_ERRORS]
     ]
     if len(errors) > MAX_ERRORS:
         described.append(f"and {len(errors) - MAX_ERRORS} more")
@@ -273,23 +321,6 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return problem
 
 
-def add_forbidden_key(error: ValidationError, data: Any) -> None:
-    """Complete the path of an error about a value that the schema forbids.
-
-    For a schema of false, jsonschema often gives only the path of the container.
-    """
-    for key in error.absolute_path:
-        data = data[key]
-    if data is error.instance:
-        error.validator = "false"
-        return
-    children = data.items() if isinstance(data, dict) else enumerate(data)
-    keys = [key for key, value in children if value is error.instance]
-    if len(keys) == 1:
-        error.path.append(keys[0])
-        error.validator = "false"
-
-
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
@@ -302,8 +333,6 @@ def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     try:
         validator = build_validator(load_schema(schema_path))
         for error in validator.iter_errors(data):
-            if error.validator is None:
-                add_forbidden_key(error, data)
             insort(errors, error, key=lambda e: e.json_path)
     except YQBinaryNotFoundError:
         raise

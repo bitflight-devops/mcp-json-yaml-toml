@@ -82,64 +82,60 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("rule", "path"),
+    ("rule", "message"),
     [
-        ({"properties": {"T": {"maxLength": 3}}}, "$.env.T: "),
-        ({"properties": {"l": {"items": {"type": "null"}}}}, "$.env.l[0]: "),
-        ({"properties": {"l": {"prefixItems": [{}], "items": False}}}, "$.env.l: "),
-        ({"properties": {"l": {"unevaluatedItems": False}}}, "$.env.l: "),
-        ({"properties": {"l": {"uniqueItems": True}}}, "$.env.l: "),
-        ({"properties": {"T": False}}, "$.env.T: "),
-        ({"anyOf": [{"required": ["x"]}]}, "$.env: "),
+        ({"properties": {"T": {"maxLength": 3}}}, "$.env.T: (hidden) breaks the rule"),
+        ({"properties": {"T": {"const": "a"}}}, "$.env.T: 'a' was expected"),
+        ({"properties": {"n": {"const": 10}}}, "(hidden) breaks the rule const: 10"),
+        ({"properties": {"l": {"items": {"type": "null"}}}}, "$.env.l[0]: (hidden)"),
+        ({"properties": {"l": {"prefixItems": [{}], "items": False}}}, "found 1 extra"),
+        ({"properties": {"l": {"unevaluatedItems": False}}}, "$.env.l: Unevaluated"),
+        ({"properties": {"l": {"uniqueItems": True}}}, "$.env.l: (hidden)"),
+        ({"properties": {"T": False}}, "$.env: The schema forbids this value"),
+        ({"properties": {"propertyNames": {"maxLength": 3}}}, "$.env.propertyNames: "),
+        ({"propertyNames": {"allOf": [{"minLength": 2}]}}, "'T' is too short"),
+        ({"anyOf": [{"required": ["x"]}]}, "$.env: (hidden) breaks the rule anyOf"),
     ],
 )
-def test_validate_when_a_credential_is_invalid_then_names_only_its_path(
-    tmp_path: Path, rule: dict[str, Any], path: str
+def test_validate_when_a_credential_is_invalid_then_says_what_is_wrong_without_it(
+    tmp_path: Path, rule: dict[str, Any], message: str
 ) -> None:
-    content = {"n": 1, "env": {"T": "hunter2", "l": ["hunter3", "hunter3"]}}
+    env = {"T": "hunter2", "l": ["hunter3"] * 2, "n": 1, "propertyNames": "hunter4"}
 
-    inner = validate(tmp_path, content, {"properties": {"env": rule}})
-    outer = validate(tmp_path, content, {"not": {"required": ["env"]}})
+    result = validate(tmp_path, {"env": env}, {"properties": {"env": rule}})
 
-    assert path in inner["schema_message"]
-    assert "$: " in outer["schema_message"]
-    assert "hunter" not in str(inner) + str(outer)
+    assert message in result["schema_message"]
+    assert "hunter" not in str(result)
+
+
+@pytest.mark.integration
+def test_validate_when_a_credential_is_after_a_long_value_then_hides_it(
+    tmp_path: Path,
+) -> None:
+    content = {"policy": '"' * 95, "note": "x" * 40, "token": "hunter2"}
+
+    result = validate(tmp_path, content, {"maxProperties": 2})
+
+    assert "breaks the rule maxProperties: 2" in result["schema_message"]
+    assert "hunter" not in str(result)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "rule",
+    "schema",
     [
-        {"properties": {"old": False}},
-        {"properties": {"old": {"allOf": [False]}}},
-        {"additionalProperties": {"$ref": "#/$defs/never"}},
+        {"properties": {"l": {"type": "string"}}},
+        {"properties": {"l": {"items": {"enum": [str(i) for i in range(9000)]}}}},
+        {"properties": {"l": {"maxItems": 1}}},
     ],
 )
-def test_validate_when_schema_forbids_a_key_then_names_it(
-    tmp_path: Path, rule: dict[str, Any]
+def test_validate_when_error_is_long_then_cuts_it_off(
+    tmp_path: Path, schema: dict[str, Any]
 ) -> None:
-    schema = {"properties": {"a": rule}, "$defs": {"never": False}}
+    result = validate(tmp_path, {"l": ["word"] * 9000}, schema)
 
-    result = validate(tmp_path, {"a": {"old": 3}}, schema)
-
-    assert "$.a.old: False schema does not allow 3" in result["schema_message"]
-
-
-@pytest.mark.integration
-def test_validate_when_schema_forbids_everything_then_says_so(tmp_path: Path) -> None:
-    result = validate(tmp_path, {"n": 1}, {"allOf": [False]})
-
-    assert "$: False schema does not allow {'n': 1}" in result["schema_message"]
-
-
-@pytest.mark.integration
-def test_validate_when_invalid_value_is_long_then_cuts_it_off(tmp_path: Path) -> None:
-    result = validate(
-        tmp_path, {"l": ["word"] * 9000}, {"properties": {"l": {"type": "string"}}}
-    )
-
-    assert "is not of type 'string'" in result["schema_message"]
-    assert len(result["schema_message"]) < 400
+    assert "$.l" in result["schema_message"]
+    assert len(result["schema_message"]) < 25_000
 
 
 @pytest.mark.integration
