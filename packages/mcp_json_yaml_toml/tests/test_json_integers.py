@@ -48,7 +48,6 @@ def query(tmp_path: Path) -> Any:
         (RECORDS, '.["items"][-1].id', OTHER_ID),
         (RECORDS, ".items[0]", {"id": ID, "n": "a"}),
         (RECORDS, ".items[]", json.loads(RECORDS)["items"]),
-        (RECORDS, ".items[0].missing", None),
         (f"[{ID}, {OTHER_ID}]", ".[]", [ID, OTHER_ID]),
         (f"[{ID}, {OTHER_ID}]", ".[1]", OTHER_ID),
         (f"[{10**16 + 1}, {10**17 + 1}]", ".[]", [10**16 + 1, 10**17 + 1]),
@@ -65,8 +64,38 @@ def test_query_when_a_path_leads_to_long_integers_then_result_is_exact(
 ) -> None:
     response = query(content, expression)
 
-    assert response["result"] == expected
+    # As text, because Claude Code rounds the integers in a result that is data
+    assert json.loads(response["result"]) == expected
+    assert "The result is JSON text" in response["advisory"]
+    assert "yq" not in response["advisory"]
+
+
+@pytest.mark.parametrize("expression", [".items[0].n", ".items[0].missing"])
+def test_query_when_the_result_has_no_long_integer_then_it_stays_data(
+    query: Any, expression: str
+) -> None:
+    response = query(RECORDS, expression)
+
+    assert response["result"] == {".items[0].n": "a"}.get(expression)
     assert response["advisory"] is None
+
+
+@pytest.mark.parametrize("integer", [2**53, -(2**53), 9 * 10**15])
+def test_query_when_a_client_can_hold_the_integer_then_the_result_stays_data(
+    query: Any, integer: int
+) -> None:
+    assert query(f'{{"id": {integer}}}', ".id")["result"] == integer
+
+
+def test_query_when_yaml_has_a_long_integer_then_json_output_is_text(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path / "a.yaml", f"id: {ID}\n")
+
+    response = data_query(path, ".", output_format=FormatType.JSON)
+
+    assert json.loads(response["result"]) == {"id": ID}
+    assert str(ID) in response["advisory"]
 
 
 def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
@@ -79,7 +108,7 @@ def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
 
     result = query(content, ".", output_format=FormatType.JSON)["result"]
 
-    assert result == json.loads(content)
+    assert json.loads(result) == json.loads(content)
 
 
 @pytest.mark.parametrize(
@@ -190,7 +219,7 @@ def test_query_when_file_is_not_utf8_then_long_integer_is_exact(tmp_path: Path) 
     path = tmp_path / "a.json"
     path.write_bytes(b'{"id": %d, "name": "caf\xe9"}' % ID)
 
-    assert data_query(str(path), ".id")["result"] == ID
+    assert data_query(str(path), ".id")["result"] == str(ID)
 
 
 @pytest.mark.parametrize("bad_line", ["", '{"id": 11'])
@@ -214,8 +243,8 @@ def test_data_when_key_is_escaped_then_more_than_64_bits_are_exact(
 
     response = data(path, key_path=json.dumps(key))
 
-    assert response["result"] == ABOVE_64_BIT
-    assert response["advisory"] is None
+    assert response["result"] == str(ABOVE_64_BIT)
+    assert "rounded" not in response["advisory"]
 
 
 def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
@@ -251,8 +280,34 @@ def test_diff_when_only_a_long_id_differs_then_files_are_different(
     response = data_diff(first, second, ignore_order=ignore_order)
 
     assert response["differences"] == {
-        "values_changed": {"root[0]": {"old_value": ID, "new_value": OTHER_ID}}
+        "values_changed": {
+            "root[0]": {"old_value": str(ID), "new_value": str(OTHER_ID)}
+        }
     }
+    assert f"such as {ID} as text" in response["advisory"]
+
+
+def test_diff_when_a_long_id_becomes_text_then_the_types_tell_them_apart(
+    tmp_path: Path,
+) -> None:
+    first = write(tmp_path / "a.json", f'{{"id": {ID}}}')
+    second = write(tmp_path / "b.json", f'{{"id": "{ID}"}}')
+
+    change = data_diff(first, second)["differences"]["type_changes"]["root['id']"]
+
+    assert (change["old_type"], change["new_type"]) == ("int", "str")
+
+
+def test_diff_when_yq_rounds_the_yaml_side_then_response_says_so(
+    tmp_path: Path,
+) -> None:
+    first = write(tmp_path / "a.json", f'{{"wei": {ABOVE_64_BIT}}}')
+    second = write(tmp_path / "b.yaml", f"wei: {ABOVE_64_BIT}\n")
+
+    response = data_diff(first, second)
+
+    assert f"rounded the integer {ABOVE_64_BIT}" in response["advisory"]
+    assert "root['wei']" in response["advisory"]
 
 
 @pytest.mark.parametrize("ignore_order", [False, True])
@@ -318,4 +373,4 @@ def test_query_when_client_uses_the_protocol_then_long_integer_is_exact(
         "data_query", {"file_path": path, "expression": ".items[].id"}
     )
 
-    assert result["result"] == [ID, OTHER_ID]
+    assert json.loads(result["result"]) == [ID, OTHER_ID]
