@@ -337,6 +337,17 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         (".config/tool-*.yaml", "app/tool-a.yaml", False),
         ("*.tool.yaml", "app/a.tool.yaml", True),
         ("**/tool/*.yaml", "app/tool/a.yaml", True),
+        ("**/tool/*.yaml", "tool/a.yaml", True),
+        ("**/tool/*.yaml", "tool/app/a.yaml", False),
+        ("tool/**/*.yaml", "tool/a.yaml", True),
+        ("tool/**/*.yaml", "app/tool/b/c/a.yaml", True),
+        ("tool/**/*.yaml", "app/a.yaml", False),
+        ("**/tool/**/*.yaml", "app/tool/a.yaml", True),
+        ("/tool/*.yaml", "app/tool/a.yaml", True),
+        ("**/forms/!(config).yml", "app/forms/bug.yml", True),
+        ("**/forms/!(config).yml", "app/forms/config.yml", False),
+        ("**/!(old|new)/a.json", "app/a.json", True),
+        ("**/!(old|new)/a.json", "new/a.json", False),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
