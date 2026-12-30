@@ -57,6 +57,8 @@ def query(tmp_path: Path) -> Any:
         (f'{{"id": {ID} // the id: it is long\n}}', ".id", ID),
         (f'{{"big": {ABOVE_64_BIT}}}', ".big", ABOVE_64_BIT),
         (f'{{"a": {{"big": {-ABOVE_64_BIT}}}}}', ".a.big", -ABOVE_64_BIT),
+        # The longest integer that Python reads
+        (f'{{"big": {10**4299}}}', ".big", 10**4299),
     ],
 )
 def test_query_when_a_path_leads_to_long_integers_then_result_is_exact(
