@@ -433,7 +433,6 @@ These rules complete the table:
 - yq reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
-- `data_query` can read a named pipe. yq then rounds integers above 2^53, and no `advisory` says so.
 
 In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
 

@@ -13,12 +13,14 @@ The server makes these requests. Each one tells the other side your IP address a
 | A catalog that you add with a web address | That address                                                                                                                                                              | When you add it, and when a tool looks for a schema.                                                                       |
 | A schema, and the schemas it links to     | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it.                                                                                                      |
 
-The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. If the download fails, the server uses the old copy. It does not delete old copies.
+The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. If the download fails, the server uses the old copy. It does not delete a copy because of its age.
 
 The check after each edit makes these requests too. A check downloads nothing if both of these are true:
 
 - The computer has a version of yq that fits.
-- The file itself, a user schema association, or a project schema association names [a schema on your computer](docs/schema-choice.md), and that schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
+- The schema of the file is on your computer, and it links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
+
+The file, a user schema association, or a project schema association can name a schema on your computer. If more than one of them names a schema, [the first in the order](docs/schema-choice.md#the-order) counts.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
