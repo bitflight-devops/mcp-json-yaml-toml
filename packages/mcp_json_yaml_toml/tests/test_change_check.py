@@ -381,6 +381,21 @@ def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
     assert second == "{}"
 
 
+def test_check_when_a_file_that_is_too_large_is_not_utf_8_then_says_only_the_size(
+    tmp_path: Path,
+) -> None:
+    """Making the text of a file costs several times its size, so the size comes first."""
+    path = tmp_path / "a.jsonl"
+    path.write_bytes(b'{"a": "' + b"x" * 1_000_001 + b'\xff"}\n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result == (
+        f"{path} was not checked. It is over 1 MB. "
+        'Check it with data_schema action="validate".'
+    )
+
+
 @pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
 def test_check_when_the_committed_file_was_too_large_then_still_spares_a_template(
     tmp_path: Path, after: str, reported: bool

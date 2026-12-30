@@ -61,7 +61,7 @@ class Version:
     """What a file held at one time.
 
     Attributes:
-        text: Its text, or None if it is not UTF-8.
+        text: Its text, or None if it is not UTF-8 or was not read.
         data: The parsed value: JsonLines, MultiDocumentYaml, or a single document.
         faults: What cannot be parsed. Without any, the version can still be unread.
         is_read: Whether it was parsed. False if it is too large or yq did not work.
@@ -93,14 +93,18 @@ def in_template_folder(path: Path) -> bool:
 
 
 def read_version(path: Path, content: bytes) -> Version:
-    """Parse the content that a file has or had."""
+    """Parse the content that a file has or had.
+
+    The size comes first, because the text of a file takes several times its size in
+    memory, and a file that is too large is not read at all.
+    """
     file_format = detect_file_format(path)
+    if len(content) > MAX_MB[file_format] * 1_000_000:
+        return Version(None, is_read=False, size_limit=MAX_MB[file_format])
     try:
         text = text_to_check(content, file_format)
     except ToolError as e:
         return Version(None, faults=(Fault(str(e), known_by="encoding"),))
-    if len(content) > MAX_MB[file_format] * 1_000_000:
-        return Version(text, is_read=False, size_limit=MAX_MB[file_format])
     if file_format == FormatType.JSONL:
         return read_lines(text)
     return read_documents(text, file_format)
