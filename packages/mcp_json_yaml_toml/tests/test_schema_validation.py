@@ -945,12 +945,13 @@ def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_a
 
 
 @pytest.mark.integration
-def test_catalog_when_it_holds_a_huge_integer_then_still_applies(
-    tmp_path: Path, mocker: MockerFixture
+@pytest.mark.parametrize("version", [1, 1.0, 2**70])
+def test_catalog_when_its_version_is_any_number_then_applies(
+    tmp_path: Path, mocker: MockerFixture, version: float
 ) -> None:
     catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
     content = json.loads(catalog.read_text(encoding="utf-8"))
-    content["version"] = 2**70
+    content["version"] = version
     answer_http(mocker, lambda _url: httpx.Response(200, json=content))
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", "https://acme.example/catalog.json")
