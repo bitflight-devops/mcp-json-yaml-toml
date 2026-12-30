@@ -26,11 +26,11 @@ __all__ = ["Version", "find_break", "read_version"]
 # A hook has to answer in seconds, and it can need two versions of a file. A slow schema
 # takes a second for 1,000 JSON lines. A version of these sizes takes 2.5 seconds as TOML,
 # 4.5 as YAML, and 1 as JSON.
-MAX_BYTES = {
-    FormatType.JSON: 10_000_000,
-    FormatType.JSONL: 1_000_000,
-    FormatType.TOML: 1_000_000,
-    FormatType.YAML: 2_000_000,
+MAX_MB = {
+    FormatType.JSON: 10,
+    FormatType.JSONL: 1,
+    FormatType.TOML: 1,
+    FormatType.YAML: 2,
 }
 MAX_FAULTS = 10
 
@@ -66,12 +66,14 @@ class Version:
         data: The parsed value: JsonLines, MultiDocumentYaml, or a single document.
         faults: What cannot be parsed. Without any, the version can still be unread.
         is_read: Whether it was parsed. False if it is too large or yq did not work.
+        size_limit: The number of MB that it is too large for, or 0.
     """
 
     text: str | None
     data: Any = None
     faults: tuple[Fault, ...] = ()
     is_read: bool = True
+    size_limit: int = 0
 
     @property
     def is_blank(self) -> bool:
@@ -99,8 +101,8 @@ def read_version(path: Path, content: bytes) -> Version:
     except UnicodeDecodeError as e:
         why = f"it is not UTF-8 text (byte {e.start})"
         return Version(None, faults=(Fault(why, known_by="encoding"),))
-    if len(content) > MAX_BYTES[file_format]:
-        return Version(text, is_read=False)
+    if len(content) > MAX_MB[file_format] * 1_000_000:
+        return Version(text, is_read=False, size_limit=MAX_MB[file_format])
     if file_format == FormatType.JSONL:
         return read_lines(text)
     return read_documents(text, file_format)
