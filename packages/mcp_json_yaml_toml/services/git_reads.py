@@ -14,9 +14,10 @@ __all__ = ["run_git"]
 
 GIT_SECONDS = 5
 
-# A repository can hold a folder that Git takes for another repository, whose settings
-# name a program to fetch missing objects with. These keep Git from running it.
-GIT_ARGS = ("-c", "safe.bareRepository=explicit")
+# The settings of a repository can name programs: one that watches its files, and one
+# that fetches missing objects. A folder in it can pass for another repository with such
+# settings. These keep Git from running them.
+GIT_ARGS = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
 GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
