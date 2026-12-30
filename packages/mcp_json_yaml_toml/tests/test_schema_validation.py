@@ -82,6 +82,24 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 
 @pytest.mark.integration
+def test_validate_when_a_long_list_has_errors_then_reports_them_in_its_order(
+    tmp_path: Path,
+) -> None:
+    """Item 2 comes before item 10, so a cut list keeps the first errors of the file."""
+    items: list[Any] = ["ok"] * 12
+    items[2], items[10] = 2, 10
+
+    result = validate(
+        tmp_path, {"v": items}, {"properties": {"v": {"items": {"type": "string"}}}}
+    )
+
+    assert result["schema_check"] == "invalid"
+    assert result["schema_message"] == (
+        "$.v[2]: 2 is not of type 'string'; $.v[10]: 10 is not of type 'string'"
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("schema", "message"),
     [

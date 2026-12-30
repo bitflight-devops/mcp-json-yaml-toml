@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import time
-from bisect import insort
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cache
@@ -46,7 +45,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
 from mcp_json_yaml_toml.uncertain_values import as_text, uncertain_in
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
     from jsonschema.protocols import Validator
@@ -383,6 +382,11 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
+    """Order a path by where it is in the data, so that item 2 comes before item 10."""
+    return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
+
+
 def cut_middle(text: str, limit: int) -> str:
     """Cut the middle out of a long text."""
     half = limit // 2
@@ -577,19 +581,20 @@ def find_problems(
             that it did check has no errors.
     """
     errors: list[ValidationError] = []
-    undecided: dict[str, UndecidedError] = {}
+    undecided: dict[tuple[str | int, ...], UndecidedError] = {}
     if any(uncertain_in(data)):
         validator = UncertainCheck().adapt(validator)
     try:
         for error in validator.iter_errors(data):
             if isinstance(error, UndecidedError):
-                undecided.setdefault(error.json_path, error)
+                undecided.setdefault(tuple(error.absolute_path), error)
             else:
-                insort(errors, error, key=lambda e: e.json_path)
+                errors.append(error)
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
-    return errors, [undecided[path] for path in sorted(undecided)]
+    errors.sort(key=lambda error: by_position(error.absolute_path))
+    return errors, [undecided[path] for path in sorted(undecided, key=by_position)]
 
 
 def find_errors_with(
