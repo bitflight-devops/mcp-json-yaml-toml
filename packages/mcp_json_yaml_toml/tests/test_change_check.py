@@ -342,6 +342,38 @@ def test_check_when_the_file_stops_naming_its_schema_then_reports_all_errors(
     assert "turbo" in report(result)
 
 
+def test_check_when_a_price_is_written_then_reports_only_a_part_of_a_cent(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"additionalProperties": {"multipleOf": 0.01}}', "utf-8")
+    path = tmp_path / "prices.yaml"
+    head = f"# yaml-language-server: $schema={schema.as_uri()}\n"
+    path.write_text(f"{head}book: 19.99\npen: 19.995\n", "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert "$.pen: 19.995 is not a multiple of 0.01" in result
+    assert "$.book" not in result
+
+
+def test_check_when_toml_has_infinity_or_nan_then_they_are_no_multiples(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"additionalProperties": {"multipleOf": 0.1}}', "utf-8")
+    path = tmp_path / "prices.toml"
+    head = f"#:schema {schema.as_uri()}\n"
+    path.write_text(f"{head}a = 1_000.10\nb = inf\nc = -inf\nd = nan\n", "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result.endswith(
+        " $.b: inf is not a multiple of 0.1; $.c: -inf is not a multiple of 0.1; "
+        "$.d: nan is not a multiple of 0.1"
+    )
+
+
 def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
     config: Path, schema_url: str
 ) -> None:

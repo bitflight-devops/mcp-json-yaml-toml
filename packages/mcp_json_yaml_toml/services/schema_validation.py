@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import unquote
 
 from fastmcp.exceptions import ToolError
-from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
@@ -37,6 +36,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     turns_schema_off,
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.uncertain_check import (
     TEXT_WANTED,
     UncertainCheck,
@@ -385,7 +385,7 @@ def build_validator(schema: dict[str, Any]) -> Validator:
         SchemaError: If the schema is not valid in its dialect.
         TypeError: If it has no rule, as in JSON that is not a schema. Any data fits it.
     """
-    validator_class = validator_for(schema, default=Draft202012Validator)
+    validator_class = validator_for(schema, default=LatestValidator)
     validator_class.check_schema(schema)
     if schema.keys().isdisjoint(validator_class.VALIDATORS):
         raise TypeError("it is not a schema, or it has no rules to check a file with")
