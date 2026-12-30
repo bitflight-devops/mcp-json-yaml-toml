@@ -74,7 +74,7 @@ jobs:
         if: steps.version.outputs.tag
         run: |
           uv run --locked --only-group release git-cliff --bump --unreleased --output "$RUNNER_TEMP/notes.md"
-          head -c 120000 "$RUNNER_TEMP/notes.md" | iconv -c -f utf-8 -t utf-8 > notes.md
+          jq --raw-input --slurp --join-output '.[:120000]' "$RUNNER_TEMP/notes.md" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tag locally, so that hatch-vcs builds this version
