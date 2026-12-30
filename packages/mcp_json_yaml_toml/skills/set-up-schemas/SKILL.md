@@ -1,6 +1,6 @@
 ---
 name: set-up-schemas
-description: Give each data file of this project its schema. Run it once per project, and again after you add a new kind of file.
+description: Give each data file of this project its schema. Run it once per project, and again after you add data files.
 disable-model-invocation: true
 ---
 
@@ -19,9 +19,9 @@ Data files are all JSON, JSON Lines, YAML and TOML files: content, records, test
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
    - TOML, first line: `#:schema <schema>`
-   - JSON, a key: `"$schema": "<schema>"`
+   - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In a map**, for several files of one kind, or JSON whose schema rejects the `$schema` key. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder:
+   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder:
 
    ```json
    {

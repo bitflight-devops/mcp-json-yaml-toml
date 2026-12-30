@@ -830,7 +830,7 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add a new kind of file, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
 
 | Resource URI                       | Content                                               |
 | ---------------------------------- | ----------------------------------------------------- |
