@@ -150,6 +150,7 @@ def test_schema_when_a_bare_name_is_also_a_script_then_uses_the_schema(
     assert schema_for(home, "app") == LOCAL
 
 
+@pytest.mark.e2e
 def test_schema_when_a_link_moves_to_another_version_then_reads_that_one(
     home: Path,
 ) -> None:
