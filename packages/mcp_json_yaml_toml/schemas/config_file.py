@@ -95,7 +95,11 @@ def change_config(path: Path) -> Generator[SchemaConfig]:
 
 
 def replace_file(path: Path, content: bytes) -> None:
-    """Write a file so that a reader finds the old content or the new, never a part.
+    """Write a file in one step, so that a reader finds the old content or the new.
+
+    A file that the system refuses to replace, because it is a mount of its own, is
+    written in place instead. A reader can then find a part of the content, and a
+    crash in that moment leaves a part of it in the file.
 
     Raises:
         OSError: If the file cannot be written.

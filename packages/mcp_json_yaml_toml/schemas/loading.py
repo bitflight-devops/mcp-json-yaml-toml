@@ -137,9 +137,13 @@ def match_in_any_folder(path: PurePath, pattern: str) -> bool:
 def match_from_top(path: PurePath, pattern: str) -> bool:
     """Match a path in a project against a glob that starts in its top folder.
 
-    A star stays within one folder, and ** stands for any number of folders.
+    A star stays within one folder, and ** stands for any number of folders. A glob
+    that ends in a slash names a folder, so it matches no file.
     """
-    folders = pattern.replace("\\", "/").removeprefix("./").strip("/").split("/")
+    glob = pattern.replace("\\", "/")
+    if glob.endswith("/"):
+        return False
+    folders = glob.removeprefix("./").strip("/").split("/")
     # Not path.parts, where the drive of a Windows path ends in a backslash
     # From the end, because most globs already fail at the file's name
     names = path.as_posix().split("/")[::-1]
