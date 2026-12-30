@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.services.get_operations import get_schema
 from mcp_json_yaml_toml.services.schema_validation import find_errors
 
 if TYPE_CHECKING:
@@ -141,7 +142,7 @@ def test_schema_cache_when_urls_share_filename_then_keeps_them_apart(
         config.write_text(
             json.dumps({"$schema": f"https://{host}.example/schema.json"}), "utf-8"
         )
-        schema = manager.get_schema_for_file(config)
+        schema = get_schema(config, manager).schema_
         assert schema is not None
         titles.append(schema["title"])
 
@@ -168,7 +169,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     manager = SchemaManager(cache_dir=blocker / "cache")
     schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
 
-    assert manager.get_schema_for_file(config) == {"title": "ok"}
+    assert get_schema(config, manager).schema_ == {"title": "ok"}
     assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
 
 
@@ -309,15 +310,15 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
     config = tmp_path / "acme.yaml"
     config.write_text("host: a\n", encoding="utf-8")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
-    assert manager.get_schema_for_file(config) is None
+    assert get_schema(config, manager).schema_ is None
 
     manager.add_custom_catalog(
         "acme", str(write_catalog(tmp_path, name="acme", file_match="acme.yaml"))
     )
 
-    assert manager.get_schema_for_file(config) == {"required": ["port"]}
+    assert get_schema(config, manager).schema_ == {"required": ["port"]}
     restarted = SchemaManager(cache_dir=tmp_path / "cache")
-    assert restarted.get_schema_for_file(config) == {"required": ["port"]}
+    assert get_schema(config, restarted).schema_ == {"required": ["port"]}
 
 
 @pytest.mark.integration
@@ -417,6 +418,101 @@ def test_associate_when_schema_is_in_custom_catalog_then_finds_it_by_name(
     assert data_schema("validate", file_path=str(config))["overall_valid"] is False
 
 
+def add_catalog_of(tmp_path: Path, mocker: MockerFixture, names: list[str]) -> None:
+    """Make a catalog with these schema names available."""
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    catalog = tmp_path / "names.json"
+    schemas = [
+        {"name": name, "url": f"https://a.example/{n}"} for n, name in enumerate(names)
+    ]
+    catalog.write_text(json.dumps({"schemas": schemas}), encoding="utf-8")
+    data_schema("add_catalog", name="mine", uri=str(catalog))
+
+
+@pytest.mark.integration
+def test_find_when_several_match_then_the_one_with_most_words_is_first(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, ["Workflow", "Other", "GitHub Workflow"])
+
+    response = data_schema("find", schema_name="github actions workflow")
+
+    assert [(schema["name"], schema["url"]) for schema in response["schemas"]] == [
+        ("GitHub Workflow", "https://a.example/2"),
+        ("Workflow", "https://a.example/0"),
+    ]
+    assert "not_searched" not in response
+
+
+@pytest.mark.integration
+def test_find_when_many_match_then_lists_only_some(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, [f"tool {n}" for n in range(500)])
+
+    response = data_schema("find", schema_name="tool")
+
+    assert len(response["schemas"]) == 10
+    assert response["not_listed"] == 490
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("github ci", ["GitHub Workflow", "CI"]),
+        ("argocd", ["Argo CD"]),
+        ('"Argo CD"', ["Argo CD"]),
+        ("actions", []),
+        ("argo cd 2.1", ["Argo CD"]),
+    ],
+)
+def test_find_when_words_are_written_differently_then_finds_the_tool(
+    tmp_path: Path, mocker: MockerFixture, text: str, names: list[str]
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(
+        tmp_path,
+        mocker,
+        ["CI", "ProActions", "GitHub Workflow", "Argo CD", "sarif-2.1.0"],
+    )
+
+    response = data_schema("find", schema_name=text)
+
+    assert [schema["name"] for schema in response["schemas"]] == names
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_find_when_a_catalog_cannot_be_loaded_then_names_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    add_catalog_of(tmp_path, mocker, ["acme"])
+
+    response = data_schema("find", schema_name="acme")
+
+    assert [schema["name"] for schema in response["schemas"]] == ["acme"]
+    assert "schemastore.org" in response["not_searched"]
+
+
+@pytest.mark.integration
+def test_validate_when_no_schema_matches_then_says_how_to_find_one(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, ["acme"])
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+
+    message = data_schema("validate", str(config))["schema_message"]
+
+    assert "not checked" in message
+    assert 'action="find"' in message
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("schemas_unavailable")
 @pytest.mark.parametrize(
@@ -470,7 +566,7 @@ def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
 
     manager.add_custom_catalog("acme", catalog.as_uri())
 
-    assert manager.get_schema_for_file(config) == {"required": ["port"]}
+    assert get_schema(config, manager).schema_ == {"required": ["port"]}
     assert manager.get_schema_path(manager.find_schemas(config)[0]) == schema
 
 
@@ -537,10 +633,9 @@ def check_with_schema(
         ("a.json", '{"$ref": "#"}', "references itself"),
         ("a.json", "[]", "is not a schema"),
         ("a.json", "{", "a.json"),
-        ("a.jsonschema", "{}", ".jsonschema"),
         (f"{'a' * 300}.json", None, "Failed to load schema"),
     ],
-    ids=["regex", "dead-ref", "endless-ref", "list", "not-json", "extension", "file"],
+    ids=["regex", "dead-ref", "endless-ref", "list", "not-json", "file"],
 )
 def test_validate_when_schema_cannot_be_used_then_says_why(
     tmp_path: Path, mocker: MockerFixture, name: str, schema: str | None, reason: str
@@ -724,6 +819,43 @@ def test_data_when_the_file_names_a_missing_schema_then_does_not_blame_the_catal
 
     assert "schemastore.org" not in message
     assert requested == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("schema", ["gone.json", "broken.json", "whole.json#/part"])
+def test_data_when_the_schema_cannot_be_used_then_gives_the_same_reason_as_validate(
+    tmp_path: Path, schema: str
+) -> None:
+    (tmp_path / "broken.json").write_text("{broken", encoding="utf-8")
+    (tmp_path / "whole.json").write_text("{}", encoding="utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text(f"# yaml-language-server: $schema=./{schema}\na: 1\n", "utf-8")
+
+    message = data(str(config), data_type="schema")["message"]
+
+    assert "could not be used" in message
+    assert message == data_schema("validate", str(config))["schema_message"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "schema"),
+    [
+        ("rules.yaml", "required: [port]"),
+        ("rules.jsonschema", '{"required": ["port"]}'),
+        ("rules", '{"required": ["port"]}'),
+    ],
+)
+def test_data_and_validate_when_schema_is_no_json_file_by_name_then_use_it(
+    tmp_path: Path, name: str, schema: str
+) -> None:
+    (tmp_path / name).write_text(schema, encoding="utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text(f"# yaml-language-server: $schema=./{name}\na: 1\n", "utf-8")
+
+    assert data(str(config), data_type="schema")["schema"] == {"required": ["port"]}
+    message = data_schema("validate", str(config))["schema_message"]
+    assert "'port' is a required property" in message
 
 
 @pytest.mark.integration

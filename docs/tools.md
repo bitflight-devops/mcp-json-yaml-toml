@@ -164,7 +164,7 @@ Manage and validate against JSON schemas.
 | `file_path`    | string  | No\*     | Path to file (for validate/associate/disassociate) |
 | `schema_path`  | string  | No       | Path to schema file                                |
 | `schema_url`   | string  | No       | Schema URL (for validate/associate)                |
-| `schema_name`  | string  | No       | Schema name from catalog                           |
+| `schema_name`  | string  | No       | Schema name (for associate), or what to find       |
 | `path`         | string  | No       | Directory path (for add_dir)                       |
 | `name`         | string  | No       | Catalog name (for add_catalog)                     |
 | `uri`          | string  | No       | Catalog URI (for add_catalog)                      |
@@ -240,6 +240,19 @@ Bind file to schema:
   "schema_name": "gitlab-ci"
 }
 ```
+
+#### `find`
+
+Search the known schemas for a tool or format, when no schema matches a file's name:
+
+```json
+{
+  "action": "find",
+  "schema_name": "docker compose"
+}
+```
+
+It lists at most 10 schemas with their URL, and `not_listed` says how many more match. A file can pass the check of a wrong schema, so read the description and files of each. Pass the right one as `schema_url` to `validate` or `associate`.
 
 #### `disassociate`
 

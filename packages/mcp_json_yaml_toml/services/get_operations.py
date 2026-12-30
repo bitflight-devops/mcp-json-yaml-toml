@@ -24,11 +24,14 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
+    read_schema,
     several_schemas_message,
+    unchecked_schema_message,
 )
 from mcp_json_yaml_toml.version import __version__
 
@@ -60,26 +63,28 @@ def get_server_info() -> ServerInfoResponse:
 
 def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     """Handle GET operation with data_type='schema'."""
-    schema_data = schema_manager.get_schema_for_file(path)
-
-    if schema_data:
-        return SchemaResponse(
-            success=True,
-            file=str(path),
-            schema=schema_data,
-            message="Schema found via Schema Store",
-            schema_info=schema_manager.get_schema_info_for_file(path),
-        )
-
     schemas = schema_manager.find_schemas(path)
-    if len(schemas) > 1:
+    if len(schemas) != 1:
+        message = (
+            several_schemas_message(schemas)
+            if schemas
+            else no_schema_message(schema_manager.catalog_problems)
+        )
+        return SchemaResponse(success=False, file=str(path), message=message)
+
+    [schema] = schemas
+    try:
+        content = read_schema(schema_manager.get_schema_path(schema))
+    except UnusableSchemaError as e:
         return SchemaResponse(
-            success=False, file=str(path), message=several_schemas_message(schemas)
+            success=False, file=str(path), message=unchecked_schema_message(schema, e)
         )
     return SchemaResponse(
-        success=False,
+        success=True,
         file=str(path),
-        message=no_schema_message({} if schemas else schema_manager.catalog_problems),
+        schema=content,
+        message="Schema found",
+        schema_info=schema,
     )
 
 

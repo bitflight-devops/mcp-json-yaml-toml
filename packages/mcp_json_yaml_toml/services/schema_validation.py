@@ -103,7 +103,14 @@ def no_schema_message(unavailable: dict[str, str]) -> str:
         unavailable: Why each catalog that could not be loaded is missing, by its URL.
     """
     if not unavailable:
-        return "No schema found for this file"
+        return (
+            "No schema matches this file's name, so its keys and values were not "
+            "checked. Decide from its content which tool or format it is for. If that "
+            "is a published one, such as ESLint or Docker Compose, call data_schema "
+            'with action="find" and its name as schema_name, which searches the public '
+            f"schemas. {CHOOSE_SCHEMA}. If it is this project's own format, there is no "
+            "public schema: tell the user that its keys and values were not checked"
+        )
     problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
     return (
         "The file was not checked, and it can have a schema that was not found, because "
@@ -209,13 +216,19 @@ def retrieve_linked_schema(uri: str) -> Resource:
 def load_schema(schema_path: Path) -> dict[str, Any]:
     """Load a JSON, YAML, or TOML schema file.
 
+    Any other extension, such as ".jsonschema", is read as JSON.
+
     Raises:
         TypeError: If the file does not hold a schema.
     """
+    try:
+        schema_format = detect_file_format(schema_path)
+    except ToolError:
+        schema_format = FormatType.JSON
     schema = execute_yq(
         ".",
         input_file=schema_path,
-        input_format=detect_file_format(schema_path),
+        input_format=schema_format,
         output_format=FormatType.JSON,
     ).data
     if isinstance(schema, bool):
@@ -324,6 +337,21 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return problem
 
 
+def read_schema(schema_path: Path) -> dict[str, Any]:
+    """Load a schema file, and say why if that is not possible.
+
+    Raises:
+        UnusableSchemaError: If the file cannot be read or does not hold a schema.
+        YQBinaryNotFoundError: If there is no yq to read the schema with.
+    """
+    try:
+        return load_schema(schema_path)
+    except YQBinaryNotFoundError:
+        raise
+    except SCHEMA_ERRORS as e:
+        raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+
+
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
@@ -370,6 +398,7 @@ __all__ = [
     "guess_note",
     "no_schema_message",
     "parse_content_for_validation",
+    "read_schema",
     "several_schemas_message",
     "unchecked_schema_message",
     "validate_against_schema",

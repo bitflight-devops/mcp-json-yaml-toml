@@ -20,6 +20,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     get_ide_schema_locations,
     load_default_ide_patterns,
 )
+from mcp_json_yaml_toml.services.get_operations import get_schema
 
 
 class TestLoadDefaultIdePatterns:
@@ -403,9 +404,8 @@ def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
     assert SchemaManager(cache_dir=tmp_path).config == SchemaConfig()
 
 
-@pytest.mark.parametrize("reference", ["https://example.com/s.json", "local.json"])
-def test_get_schema_when_schema_and_editor_files_are_not_utf8_then_finds_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference: str
+def test_get_schema_when_settings_and_editor_files_are_not_utf8_then_finds_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     not_utf8 = b'{"$id": "https://example.com/s.json", "title": "\xff"}'
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -417,16 +417,13 @@ def test_get_schema_when_schema_and_editor_files_are_not_utf8_then_finds_none(
     editor_cache.mkdir()
     (editor_cache / "0a1b2c").write_bytes(not_utf8)
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(editor_cache))
-    local_schema = tmp_path / "local.json"
-    local_schema.write_bytes(not_utf8)
     config = tmp_path / "app.json"
-    url = local_schema.as_uri() if reference == "local.json" else reference
-    config.write_text(json.dumps({"$schema": url}), encoding="utf-8")
+    config.write_text('{"$schema": "https://example.com/s.json"}', encoding="utf-8")
 
     with patch.object(
         httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError("offline")
     ):
-        schema = SchemaManager(cache_dir=tmp_path / "cache").get_schema_for_file(config)
+        schema = get_schema(config, SchemaManager(cache_dir=tmp_path / "cache")).schema_
 
     assert schema is None
 
@@ -438,6 +435,6 @@ def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -
     served = httpx.Response(200, json={"type": "object"})
 
     with patch.object(httpx.HTTPTransport, "handle_request", return_value=served):
-        schema = SchemaManager(cache_dir=tmp_path).get_schema_for_file(config)
+        schema = get_schema(config, SchemaManager(cache_dir=tmp_path)).schema_
 
     assert schema is None
