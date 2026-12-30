@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any, Literal
@@ -37,7 +38,11 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
-from mcp_json_yaml_toml.services.first_check import find_first_check, meets_metaschema
+from mcp_json_yaml_toml.services.first_check import (
+    find_first_check,
+    is_panic,
+    meets_metaschema,
+)
 from mcp_json_yaml_toml.services.uncertain_check import (
     TEXT_WANTED,
     UncertainCheck,
@@ -47,7 +52,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Generator, Iterable, Iterator
     from pathlib import Path
 
     from jsonschema.protocols import Validator
@@ -620,6 +625,21 @@ def read_validator(schema_path: Path) -> SchemaValidator:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
+@contextmanager
+def recursion_errors() -> Generator[None, None, None]:
+    """Raise RecursionError also where the limit is reached inside rpds.
+
+    jsonschema finds schemas with rpds, a library in Rust. If Python's limit is reached
+    while rpds compares keys, it raises an error that would end the server.
+    """
+    try:
+        yield
+    except BaseException as e:
+        if is_panic(e) and "RecursionError" in str(e):
+            raise RecursionError from e
+        raise
+
+
 def find_problems(
     validator: SchemaValidator, data: Any, schema_path: Path
 ) -> tuple[list[ValidationError], list[UndecidedError]]:
@@ -641,11 +661,12 @@ def find_problems(
     if any(uncertain_in(data)):
         explainer = UncertainCheck().adapt(explainer)
     try:
-        for error in explainer.iter_errors(data):
-            if isinstance(error, UndecidedError):
-                undecided.setdefault(tuple(error.absolute_path), error)
-            else:
-                errors.append(error)
+        with recursion_errors():
+            for error in explainer.iter_errors(data):
+                if isinstance(error, UndecidedError):
+                    undecided.setdefault(tuple(error.absolute_path), error)
+                else:
+                    errors.append(error)
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e

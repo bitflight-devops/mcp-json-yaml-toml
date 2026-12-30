@@ -125,13 +125,17 @@ class StoppedRule(local):
 STOPPED_RULE = StoppedRule()
 
 
+def is_panic(error: BaseException) -> bool:
+    """Tell whether code in Rust gave up. That error is no Exception, and has no import."""
+    return type(error).__name__ == "PanicException"
+
+
 def ask_rust(ask: Callable[..., Any], *args: Any, **options: Any) -> Any:
     """Call jsonschema-rs. If that goes wrong in any way, the answer is None."""
     try:
         return ask(*args, **options)
     except BaseException as e:
-        # What a bug in Rust raises is no Exception
-        if not isinstance(e, Exception) and type(e).__name__ != "PanicException":
+        if not isinstance(e, Exception) and not is_panic(e):
             raise
         return None
 
