@@ -19,13 +19,19 @@ The check after each edit makes these requests too. Once the server runs, a chec
 
 - The computer has a version of yq that fits.
 - The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
-- That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
+- That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema, or of the part that holds the link, is one.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
 ## What uv downloads
 
-The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). It downloads the server and the Python packages that it needs from [PyPI](https://pypi.org), and it can download Python. With `mcp-json-yaml-toml@latest`, it can contact PyPI at each start of the server to look for a new version. In Pi and OMP, the check after each edit has a server of its own. It starts with the session, even if you edit no file.
+The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). In Pi and OMP, the check after each edit has a server of its own. It starts with the session, even if you edit no file.
+
+uv makes these requests:
+
+- It downloads the server and the Python packages that the server needs from [PyPI](https://pypi.org).
+- At later starts, it can ask PyPI about these packages again. With `mcp-json-yaml-toml@latest`, it does so at each start.
+- If it finds no Python that fits, it downloads one from Astral, the company behind uv, or from GitHub.
 
 ## What the server keeps
 

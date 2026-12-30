@@ -85,7 +85,7 @@ A path or URL must name a whole schema. If it names a part, such as `s.json#/$de
 If a schema has a URL, the server looks for a local copy before it downloads the schema. It looks at the files in these directories, and not in their subdirectories:
 
 - The directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas).
-- The directories that the last [`scan`](tools.md#scan) found.
+- The directories that the last [`scan`](tools.md#scan) found, except the cache of the server.
 - The directory of each extension of VS Code, Cursor, and similar editors. These directories need no setup.
 
 Many schemas share a file name, so the server uses a local copy only if one of these is true:
