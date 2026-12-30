@@ -69,6 +69,8 @@ def query(tmp_path: Path) -> Any:
         (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", "sort | .[1]", -ID),
         (f"[{2**53 + 1}, {10**16 - 1}]", ".[] | . + 0", [2**53 + 1, 10**16 - 1]),
         (f'// {ID}\n{{"id": {ID}, /* {ID}: */}}', ".id", ID),
+        (f'{{"id": {ID}, /* {ID}: */}}', ".id + 1", ID + 1),
+        (str(ID), 'select(strenv(PATH) != "") | . + 1', ID + 1),
         (f'{{"id": {ID} // the id: it is long\n}}', ".id", ID),
     ],
 )
@@ -124,6 +126,14 @@ def test_query_when_plain_path_leads_to_more_than_64_bits_then_result_is_exact(
         (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value + 1", ID, ID),
         (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value | tag", ID, "!!int"),
         (f'{{"a": {ID}, /* 1 */ "a": 5}}', "to_entries | length", ID, 2),
+        (f'[{{"a": {{"b": {ID}, "b": 5}}}}, {{}}]', ".[0].a.b | . + 0", ID, 5),
+        # yq reads both keys as U+FFFD
+        (
+            rf'{{"\ud83d": {ID}, "\ude00": 5}}',
+            "to_entries | .[0].value | tag",
+            ID,
+            "!!int",
+        ),
         (f"[{ID}]", f".[0] | . + 0 #{'x' * 40_000}", ID, ID - 1),
     ],
 )

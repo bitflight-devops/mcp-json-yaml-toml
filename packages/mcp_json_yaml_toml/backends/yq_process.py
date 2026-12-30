@@ -6,6 +6,7 @@ import contextlib
 import functools
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -116,13 +117,20 @@ def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> li
     return values
 
 
+# yq reads each of them as U+FFFD, so two different keys can become the same
+LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
 def can_repeat_a_key(text: str) -> bool:
     """Tell whether an object in JSON text has a key twice, or if that is unknown."""
     is_repeated = False
 
     def look(pairs: list[tuple[str, Any]]) -> None:
         nonlocal is_repeated
-        is_repeated = is_repeated or len(dict(pairs)) < len(pairs)
+        keys = {
+            LONE_SURROGATE.sub("\N{REPLACEMENT CHARACTER}", key) for key, _ in pairs
+        }
+        is_repeated = is_repeated or len(keys) < len(pairs)
 
     decoder = json.JSONDecoder(object_pairs_hook=look, parse_int=str)
     try:
