@@ -19,8 +19,7 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
 )
 from mcp_json_yaml_toml.config import require_format_enabled
-from mcp_json_yaml_toml.json_text import without_comments
-from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -56,13 +55,7 @@ def parse_content(content: str, fmt: FormatType) -> Any | None:
     """
     match fmt:
         case FormatType.JSON:
-            try:
-                return load_json(content)
-            except ValueError:
-                plain = without_comments(content)
-                if plain == content:
-                    raise
-                return load_json(plain)
+            return load_json_with_comments(content)
         case FormatType.YAML:
             documents = load_yaml_documents(content)
             if len(documents) > 1:

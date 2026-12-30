@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from mcp_json_yaml_toml import runtime
+from mcp_json_yaml_toml.schemas.models import SchemaInfo
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -47,6 +48,14 @@ def config(tmp_path: Path, schema_url: str) -> Path:
 
 def save(path: Path, schema_url: str, **values: Any) -> None:
     path.write_text(json.dumps({"$schema": schema_url, **values}), encoding="utf-8")
+
+
+def write_map(folder: Path, schema_url: str) -> None:
+    entry = {"name": "app", "url": schema_url, "fileMatch": ["app.json"]}
+    (folder / ".schemas").mkdir()
+    (folder / ".schemas" / "catalog.json").write_text(
+        json.dumps({"schemas": [entry]}), "utf-8"
+    )
 
 
 def now() -> str:
@@ -174,11 +183,89 @@ def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
 ) -> None:
     schema_map = tmp_path / ".schemas" / "catalog.json"
     schema_map.parent.mkdir()
-    schema_map.write_text('{"schemas": [],}', "utf-8")
+    schema_map.write_text('{"schemas": [', "utf-8")
 
     result = report(check_changed_files(str(tmp_path), file_path=str(schema_map)))
 
     assert schema_map.as_uri() in result
+
+
+@pytest.mark.parametrize("chosen_in", ["file", "association", "map"])
+@pytest.mark.parametrize(
+    ("schema", "problem"),
+    [
+        (None, "no such file"),
+        ("{", "Failed to load schema"),
+        ("[]", "is not a schema"),
+        ('{"mode": "fast"}', "it is not a schema"),
+        ('{"type": "txt"}', "Invalid schema"),
+    ],
+)
+def test_check_when_the_chosen_schema_is_missing_or_broken_then_reports_it(
+    tmp_path: Path, chosen_in: str, schema: str | None, problem: str
+) -> None:
+    config = tmp_path / "app.json"
+    config.write_text('{"mode": "turbo"}', "utf-8")
+    schema_file = tmp_path / "rules" / "app.schema.json"
+    schema_file.parent.mkdir()
+    if schema is not None:
+        schema_file.write_text(schema, "utf-8")
+    if chosen_in == "file":
+        save(config, "./rules/app.schema.json", mode="turbo")
+    elif chosen_in == "association":
+        runtime.schema_manager.add_file_association(config, "rules/app.schema.json")
+    else:
+        write_map(tmp_path, "../rules/app.schema.json")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(config)))
+
+    assert f"{config} was not checked" in result
+    assert "rules/app.schema.json" in result
+    assert problem in result
+
+
+def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
+    config: Path, schema_url: str
+) -> None:
+    schema = config.with_name("app.schema.json")
+    moved = schema.rename(config.with_name("moved.json"))
+
+    def check() -> str:
+        return check_changed_files(str(config.parent), file_path=str(config))
+
+    assert "was not checked" in report(check())
+    assert check() == "{}"
+    moved.rename(schema)
+    assert "turbo" in report(check())
+
+
+@pytest.mark.parametrize("chosen_in", ["file", "map"])
+def test_check_when_the_chosen_schema_cannot_be_downloaded_then_says_nothing(
+    tmp_path: Path, chosen_in: str
+) -> None:
+    url = "https://schemas.invalid/app.json"
+    config = tmp_path / "app.json"
+    save(config, url, mode="turbo")
+    if chosen_in == "map":
+        config.write_text('{"mode": "turbo"}', "utf-8")
+        write_map(tmp_path, url)
+
+    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
+
+
+def test_check_when_a_guessed_schema_is_broken_then_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text("[]", "utf-8")
+    guess = SchemaInfo("widget", schema.as_uri(), "catalog", guessed=True)
+    monkeypatch.setattr(
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
+    )
+    config = tmp_path / "app.json"
+    config.write_text('{"mode": "turbo"}', "utf-8")
+
+    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(

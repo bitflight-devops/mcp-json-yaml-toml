@@ -171,7 +171,7 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
         encoding="utf-8",
     )
     original = (
-        "# yaml-language-server: $schema=https://schemas.invalid/services.schema.json\n"
+        "# yaml-language-server: $schema=services.schema.json\n"
         "services:\n"
         + "".join(f"  - name: api-{n}\n    port: {8000 + n}\n" for n in range(800))
     )

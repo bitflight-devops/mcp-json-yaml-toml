@@ -31,6 +31,10 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.loading import (
+    extract_schema_url_from_content,
+    turns_schema_off,
+)
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
@@ -101,12 +105,18 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     )
 
 
-def no_schema_message(unavailable: dict[str, str]) -> str:
-    """Say that a file has no schema, or that one could not be looked for.
+def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
+    """Say why a file has no schema.
 
     Args:
+        path: The file.
         unavailable: Why each catalog that could not be loaded is missing, by its URL.
     """
+    if turns_schema_off(extract_schema_url_from_content(path)):
+        return (
+            "The file turns its schema off with $schema=none, so its keys and values "
+            "were not checked"
+        )
     if not unavailable:
         return (
             "No schema matches this file's name, so its keys and values were not "
@@ -197,7 +207,7 @@ def check_documents(
 
 
 def find_line_errors(
-    records: list[Record], schema_path: Path
+    records: list[Record], validator: Validator, schema_path: Path
 ) -> Iterator[tuple[int, list[ValidationError]]]:
     """Find what breaks a schema in each JSON line, one after the other.
 
@@ -207,7 +217,6 @@ def find_line_errors(
     Raises:
         UnusableSchemaError: At the first line that the schema cannot check.
     """
-    validator = open_validator(schema_path)
     for record in records:
         yield record.line, find_errors_with(validator, record.value, schema_path)
 
@@ -257,7 +266,8 @@ def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
     stopped = ""
     deadline = time.monotonic() + CHECK_SECONDS
     try:
-        for line, errors in find_line_errors(data.records, schema_path):
+        validator = read_validator(schema_path)
+        for line, errors in find_line_errors(data.records, validator, schema_path):
             found.add(line, errors)
             if time.monotonic() > deadline and found.checked < len(data.records):
                 stopped = f"the check stops after {CHECK_SECONDS} seconds"
@@ -460,42 +470,43 @@ def read_schema(schema_path: Path) -> dict[str, Any]:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
-def open_validator(schema_path: Path) -> Validator:
-    """Load a schema file, ready to check data.
+def read_validator(schema_path: Path) -> Validator:
+    """Load a schema file to check data with.
 
     Raises:
-        UnusableSchemaError: If the file cannot be read or does not hold a schema.
+        UnusableSchemaError: If the file cannot be read or is not a valid schema.
         YQBinaryNotFoundError: If there is no yq to read the schema with.
     """
+    schema = read_schema(schema_path)
     try:
-        return build_validator(load_schema(schema_path))
-    except YQBinaryNotFoundError:
-        raise
+        return build_validator(schema)
     except SCHEMA_ERRORS as e:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
-    """Find everything in the data that breaks a JSON schema, sorted by path.
+    """Find everything in the data that breaks a schema file.
 
     Raises:
-        UnusableSchemaError: If the schema cannot check all of the data, and the part
-            that it did check has no errors.
+        UnusableSchemaError: As ``read_validator`` and ``find_errors_with``.
         YQBinaryNotFoundError: If there is no yq to read the schema with.
     """
-    return find_errors_with(open_validator(schema_path), data, schema_path)
+    return find_errors_with(read_validator(schema_path), data, schema_path)
 
 
 def find_errors_with(
     validator: Validator, data: Any, schema_path: Path
 ) -> list[ValidationError]:
-    """Find the same as ``find_errors``, with a schema that is already loaded."""
+    """Find everything in the data that breaks a JSON schema, sorted by path.
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check all of the data, and the part
+            that it did check has no errors.
+    """
     errors: list[ValidationError] = []
     try:
         for error in validator.iter_errors(data):
             insort(errors, error, key=lambda e: e.json_path)
-    except YQBinaryNotFoundError:
-        raise
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
@@ -508,12 +519,14 @@ __all__ = [
     "check_documents",
     "check_lines",
     "find_errors",
+    "find_errors_with",
     "find_line_errors",
     "format_errors",
     "guess_note",
     "no_schema_message",
     "parse_content_for_validation",
     "read_schema",
+    "read_validator",
     "several_schemas_message",
     "unchecked_schema_message",
 ]

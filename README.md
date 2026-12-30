@@ -51,7 +51,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas.
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a [schema map](docs/tools.md#the-projects-map).
 >
 > **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
 

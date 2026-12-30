@@ -12,8 +12,7 @@ import tomlkit
 from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
-from mcp_json_yaml_toml.json_text import without_comments
-from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
@@ -25,12 +24,9 @@ if TYPE_CHECKING:
 def extract_from_json(content: str) -> str | None:
     """Extract $schema from JSON/JSONC content."""
     try:
-        data = load_json(content)
+        data = load_json_with_comments(content)
     except ValueError:
-        try:
-            data = load_json(without_comments(content))
-        except ValueError:
-            return None
+        return None
 
     url = data.get("$schema") if isinstance(data, dict) else None
     return url if isinstance(url, str) else None
@@ -105,6 +101,11 @@ def schema_url_in(content: str, filename: str) -> str | None:
             return extract_from_toml(content)
         case _:
             return None
+
+
+def turns_schema_off(url: str | None) -> bool:
+    """Tell whether a file says "none", which YAML editors take as no schema at all."""
+    return url is not None and url.lower() == "none"
 
 
 def match_glob_pattern(file_path: Path, pattern: str) -> bool:

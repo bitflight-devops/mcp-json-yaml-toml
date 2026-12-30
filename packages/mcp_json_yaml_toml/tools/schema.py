@@ -96,7 +96,7 @@ def handle_schema_validate(
     message = (
         several_schemas_message(schemas)
         if schemas
-        else no_schema_message(schema_manager.catalog_problems)
+        else no_schema_message(path, schema_manager.catalog_problems)
     )
     return response | check_fields(SchemaCheck("not checked", message))
 

@@ -72,7 +72,7 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
         message = (
             several_schemas_message(schemas)
             if schemas
-            else no_schema_message(schema_manager.catalog_problems)
+            else no_schema_message(path, schema_manager.catalog_problems)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
 

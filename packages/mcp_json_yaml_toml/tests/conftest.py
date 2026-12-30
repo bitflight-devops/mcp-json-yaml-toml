@@ -381,14 +381,15 @@ def home(tmp_path: Path) -> Path:
 def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
     clients: list[MCPClient] = []
 
-    def start(**env: str) -> MCPClient:
-        client = MCPClient({
+    def start(*args: str, **env: str) -> MCPClient:
+        variables = {
             **os.environ,
             "HOME": str(home),
             "USERPROFILE": str(home),
             "YQ_BINARY_PATH": str(get_yq_binary_path()),
             **env,
-        })
+        }
+        client = MCPClient(variables, list(args))
         clients.append(client)
         client.start()
         return client

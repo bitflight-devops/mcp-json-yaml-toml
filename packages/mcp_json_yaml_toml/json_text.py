@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
-__all__ = ["without_comments"]
+from mcp_json_yaml_toml.json_utils import load_json
+
+__all__ = ["load_json_with_comments", "without_comments"]
 
 # An unterminated string or comment is matched to the end, so it is scanned only once
 STRING = r'"(?:\\.|[^"\\])*+"?'
@@ -41,3 +44,20 @@ def without_byte_order_mark(text: str) -> str:
 def without_comments(text: str) -> str:
     """Turn JSON with comments and trailing commas into JSON of the same length."""
     return blank(TRAILING_COMMA, blank(COMMENT, without_byte_order_mark(text)))
+
+
+def load_json_with_comments(source: str | bytes) -> Any:
+    """Parse JSON text, or UTF-8 bytes, that can have comments and trailing commas.
+
+    Raises:
+        ValueError: If the source is not valid JSON apart from those.
+    """
+    text = source if isinstance(source, str) else source.decode()
+    try:
+        return load_json(text)
+    except ValueError:
+        # Only now, because looking for comments in a large file takes long
+        plain = without_comments(text)
+        if plain == text:
+            raise
+        return load_json(plain)
