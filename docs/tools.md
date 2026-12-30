@@ -184,9 +184,9 @@ The server uses the first of these that gives a schema:
 | Where the schema comes from                                                                                     | Kind   |
 | --------------------------------------------------------------------------------------------------------------- | ------ |
 | 1. `schema_url` in the call                                                                                     | Chosen |
-| 2. An association saved with `associate`                                                                        | Chosen |
+| 2. A user schema association, saved with `associate`                                                            | Chosen |
 | 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Chosen |
-| 4. The project's map, `.schemas/catalog.json`                                                                   | Chosen |
+| 4. A project schema association, in `.schemas/catalog.json`                                                     | Chosen |
 | 5. A catalog that you added with `add_catalog`, by the file's name                                              | Chosen |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name                                    | Guess  |
 
@@ -199,11 +199,11 @@ A YAML file with the comment `# yaml-language-server: $schema=none` or `# $schem
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
 - Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.
-- Save it for the file with the action `associate`.
+- Save it for the file as a user schema association, with the action `associate`.
 
-#### The project's map
+#### Project schema associations
 
-A project can map its files to schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:
+A project can give its files schemas in `.schemas/catalog.json`, a catalog in the format of SchemaStore.org:
 
 ```json
 {
@@ -217,12 +217,12 @@ A project can map its files to schemas in `.schemas/catalog.json`, in the format
 }
 ```
 
-The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have a map, the closest one that fits the file is used.
+The server finds the catalog by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have one, the closest catalog that fits the file is used.
 
 - `url` is a web address or a path that starts in the `.schemas` folder.
 - `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**` stands for any number of folders, so `**/app.json` matches in every folder. `!(old|new).json` matches any JSON file except `old.json` and `new.json`.
 
-If the map cannot be read, `validate` does not check the project's files that name no schema themselves and have no saved association, and `schema_message` says so.
+If the catalog cannot be read, `validate` does not check the project's files that name no schema themselves and have no user schema association, and `schema_message` says so.
 
 #### Local copies of schemas
 
@@ -278,7 +278,7 @@ To check against another schema once, pass its URL as `schema_url`, or its path 
 
 #### `associate`
 
-Bind file to schema:
+Save a user schema association:
 
 ```json
 {
@@ -288,7 +288,7 @@ Bind file to schema:
 }
 ```
 
-Running servers share what `associate`, `add_dir`, `add_catalog` and `scan` save. A server that is already running uses it from its next check on. If the file with the saved choices is broken, nothing more is saved. `validate` then checks a file only against a schema that the call names. The message says which file to correct or delete.
+Running servers share what `associate`, `add_dir`, `add_catalog` and `scan` save. A server that is already running uses it from its next check on. If the file with the saved settings is broken, nothing more is saved. `validate` then checks a file only against a schema that the call names. The message says which file to correct or delete.
 
 #### `find`
 
@@ -305,7 +305,7 @@ It lists at most 10 schemas with their URL, and `not_listed` says how many more 
 
 #### `disassociate`
 
-Remove file-to-schema binding:
+Remove a file's user schema association:
 
 ```json
 {
@@ -349,7 +349,7 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. A pattern is a glob as in the project's map, but it can start in any folder: `deploy/*.json` also matches `services/deploy/app.json`. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and so does `validate` for a file without a schema. Other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. A pattern is a glob as in `.schemas/catalog.json`, but it can start in any folder: `deploy/*.json` also matches `services/deploy/app.json`. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and so does `validate` for a file without a schema. Other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
 
 #### `list`
 
@@ -515,7 +515,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. On
 - If some lines are not JSON, such as a last line that is cut off, `data` and `data_query` use the others, and the `advisory` names the lines that they left out.
 - `validate` checks each line against the one schema of the file. It says how many lines do not fit, and shows the first line with each kind of error, for up to 8 kinds. Line numbers are those of the file, from 1, and blank lines count. If some lines are not JSON, `parses` is `false`, `parse_error` names them, and the other lines are still checked.
 - After 40 seconds, `validate` stops and says how many lines it checked.
-- A `$schema` key in a line belongs to that line's data, so it does not choose the schema of the file. Use [another way](#how-a-schema-is-chosen), such as the project's map with `logs/*.jsonl`.
+- A `$schema` key in a line belongs to that line's data, so it does not choose the schema of the file. Use [another way](#how-a-schema-is-chosen), such as a project schema association with `logs/*.jsonl`.
 - `document_index`, `data_convert`, `data_merge`, and `data_diff` do not work with these files.
 
 If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
@@ -843,7 +843,7 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and writes the schema associations after your yes.
 
 | Resource URI                       | Content                                               |
 | ---------------------------------- | ----------------------------------------------------- |

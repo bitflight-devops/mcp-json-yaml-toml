@@ -37,7 +37,7 @@ The table counts final results. Agents often noticed a wrong answer from the ser
 
 The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong without quotes, because YAML 1.2 reads it as a number and PyYAML does not.
 
-- **Agents did not choose merge or the constraint tools.** With a free choice, they used `data_merge` in 0 of 20 jobs, `data_convert` in 0 of 16, the constraint tools in 0 of 8, and `data_diff` in 5 of 16.
+- **Agents did not choose merge or the constraint tools.** With a free choice, they used `data_merge` in 0 of 20 jobs and the constraint tools in 0 of 8. They used `data_convert` in 0 of 16 and `data_diff` in 5 of 16.
 - **The constraint check gives wrong answers.** `yq`'s own documentation has 349 expressions that run without an input file. The check accepts 38 of them. It also accepts 9 of 15 that we broke on purpose. To run the expression gives the real answer.
 - **`data_diff` was wrong in two of the four comparison jobs.** In all 4 runs with 19-digit ids it missed 2 of 3 changes. In all 4 runs that ignored the order of a list, it said "Files are identical" for files that differ. The agents caught all 8 wrong answers with their own Python. These are the two faults to repair.
 - **Merge loses comments.** `yq` keeps them. The server's tool was better in one job. It kept 19-digit ids in JSON, which `yq` rounds and `jq` 1.7 does not.
@@ -55,7 +55,7 @@ The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong 
 
 - The test used one model and small jobs. Nearly every job ended right, so small differences do not show.
 - Agents called the server through a command-line wrapper and saw one line about it. That probably lowers how often they choose it. In two sessions with the real server that were stopped early, agents chose `data_convert` in 4 of 4 jobs and `data_diff` in 3 of 3.
-- By the rule that we wrote down first, `data_convert` just reached "keep and repair". That rests on the one git hash. We remove it because `data_query` does the same job.
+- By the rule that we wrote down first, `data_convert` barely reached "keep and repair". That rests on the one git hash. We remove it because `data_query` does the same job.
 - `data_diff` did not make the answers better. All 16 comparisons were right without it. We keep it because agents choose it, it cannot damage a file, and the repair is small.
 - No second reader reran these numbers.
 
