@@ -27,6 +27,7 @@ __all__ = ["configure_logging"]
 
 DEFAULT_LOG_DIR = Path.home() / ".local" / "share" / "mcp-json-yaml-toml" / "logs"
 DEFAULT_LOG_LEVEL = "WARNING"
+LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
 
 
 def is_testing() -> bool:
@@ -52,16 +53,22 @@ def configure_logging() -> None:
     Idempotent -- safe to call multiple times.
 
     Raises:
-        SystemExit: If the log file cannot be written.
+        SystemExit: If the level is unknown or the log file cannot be written.
     """
     # Remove loguru's default stderr handler
     logger.remove()
 
-    level = os.environ.get("MCP_JYT_LOG_LEVEL", DEFAULT_LOG_LEVEL).upper()
+    named_level = os.environ.get("MCP_JYT_LOG_LEVEL", DEFAULT_LOG_LEVEL)
+    level = named_level.upper()
+    if level not in LOG_LEVELS:
+        sys.exit(
+            f"The server did not start, because MCP_JYT_LOG_LEVEL is {named_level!r}. "
+            f"Start it with one of these levels: {', '.join(LOG_LEVELS)}"
+        )
 
     log_file_override = os.environ.get("MCP_JYT_LOG_FILE", "").strip()
     log_file = (
-        Path(log_file_override)
+        Path(log_file_override).expanduser()
         if log_file_override
         else DEFAULT_LOG_DIR / "server.jsonl"
     )
