@@ -31,6 +31,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     match_from_top,
     normalize_schema_url,
+    turns_schema_off,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -503,21 +504,21 @@ class SchemaManager:
 
         Returns:
             One schema if it is clear which one to use. Several if they fit equally,
-            and then none of them may be used.
+            and then none of them may be used. None if nothing fits, or if the file
+            turns its schema off.
         """
-        if schema_url:
-            url = resolve_reference(schema_url, file_path)
-            return [SchemaInfo("Chosen in this call", url, "call", False)]
-
-        association = self.config.file_associations.get(str(file_path.resolve()))
-        if association:
-            url = resolve_reference(association.schema_url, file_path)
-            return [SchemaInfo("User Association", url, "user", False)]
-
-        content_url = extract_schema_url_from_content(file_path)
-        if content_url:
-            url = resolve_reference(content_url, file_path)
-            return [SchemaInfo("In-file $schema", url, "content", False)]
+        associated = self.config.file_associations.get(str(file_path.resolve()))
+        named = (
+            ("Chosen in this call", schema_url, "call"),
+            ("User Association", associated.schema_url if associated else None, "user"),
+            ("In-file $schema", extract_schema_url_from_content(file_path), "content"),
+        )
+        for name, reference, source in named:
+            if turns_schema_off(reference):
+                return []
+            if reference:
+                url = resolve_reference(reference, file_path)
+                return [SchemaInfo(name, url, source, False)]
 
         mapped = self.match_project_map(file_path)
         if mapped:

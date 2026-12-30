@@ -29,6 +29,10 @@ from mcp_json_yaml_toml.formats.base import (
     parse_content_for_validation,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.loading import (
+    extract_schema_url_from_content,
+    turns_schema_off,
+)
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
@@ -90,12 +94,18 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     )
 
 
-def no_schema_message(unavailable: dict[str, str]) -> str:
-    """Say that a file has no schema, or that one could not be looked for.
+def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
+    """Say why a file has no schema.
 
     Args:
+        path: The file.
         unavailable: Why each catalog that could not be loaded is missing, by its URL.
     """
+    if turns_schema_off(extract_schema_url_from_content(path)):
+        return (
+            "The file turns its schema off with $schema=none, so its keys and values "
+            "were not checked"
+        )
     if not unavailable:
         return (
             "No schema matches this file's name, so its keys and values were not "
@@ -348,14 +358,24 @@ def read_validator(schema_path: Path) -> Validator:
 
 
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
+    """Find everything in the data that breaks a schema file.
+
+    Raises:
+        UnusableSchemaError: As ``read_validator`` and ``find_errors_with``.
+        YQBinaryNotFoundError: If there is no yq to read the schema with.
+    """
+    return find_errors_with(read_validator(schema_path), data, schema_path)
+
+
+def find_errors_with(
+    validator: Validator, data: Any, schema_path: Path
+) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
     Raises:
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
-        YQBinaryNotFoundError: If there is no yq to read the schema with.
     """
-    validator = read_validator(schema_path)
     errors: list[ValidationError] = []
     try:
         for error in validator.iter_errors(data):
@@ -371,6 +391,7 @@ __all__ = [
     "check_document",
     "check_documents",
     "find_errors",
+    "find_errors_with",
     "format_errors",
     "guess_note",
     "no_schema_message",

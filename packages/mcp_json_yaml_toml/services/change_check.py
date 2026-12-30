@@ -25,7 +25,7 @@ from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
-    find_errors,
+    find_errors_with,
     format_errors,
     guess_note,
     read_validator,
@@ -34,6 +34,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
 
 if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
+    from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
@@ -169,22 +170,27 @@ def committed_content(path: Path, before: float) -> str | None:
         return None
 
 
-def document_errors(document: Any, schema_path: Path) -> list[ValidationError]:
+def document_errors(
+    document: Any, schema: tuple[Validator, Path]
+) -> list[ValidationError]:
     """Find what breaks the schema in a document. Nothing if it cannot be checked."""
     try:
-        return [] if document is None else find_errors(document, schema_path)
+        validator, schema_path = schema
+        if document is None:
+            return []
+        return find_errors_with(validator, document, schema_path)
     except UnusableSchemaError:
         return []
 
 
 def content_errors(
-    path: Path, content: str, schema_path: Path
+    path: Path, content: str, schema: tuple[Validator, Path]
 ) -> list[list[ValidationError]]:
     """Find what breaks the schema in each document of a file's content."""
     try:
         data = parse_content_for_validation(content, detect_file_format(path))
         documents = data if isinstance(data, MultiDocumentYaml) else [data]
-        return [document_errors(document, schema_path) for document in documents]
+        return [document_errors(document, schema) for document in documents]
     except (ToolError, YQError):
         # Content that cannot be parsed can be right, such as JSON with comments or a
         # YAML template
@@ -216,10 +222,10 @@ def new_errors(
     return found
 
 
-def usable_schema_path(
+def open_schema(
     schema: SchemaInfo, schema_manager: SchemaManager
-) -> Path | None:
-    """Get the path of a file's schema, or None if it may only be unavailable now.
+) -> tuple[Validator, Path] | None:
+    """Load a file's schema, or return None if it may only be unavailable now.
 
     A download can fail because of the network, and a guess can be wrong. A schema
     on this machine that somebody chose is certain.
@@ -228,18 +234,15 @@ def usable_schema_path(
         UnusableSchemaError: If the schema is certain, but missing or broken.
     """
     local = schema.url.startswith("file://") or not is_url(schema.url)
-    certain = local and not schema.guessed
     try:
         schema_path = schema_manager.get_schema_path(schema)
-        if certain:
-            read_validator(schema_path)
+        return read_validator(schema_path), schema_path
     except (OSError, YQBinaryNotFoundError):
         return None
     except UnusableSchemaError:
-        if certain:
+        if local and not schema.guessed:
             raise
         return None
-    return schema_path
 
 
 def schema_errors(
@@ -269,29 +272,29 @@ def schema_errors(
         return f"{path} was not checked. {several_schemas_message(schemas)}"
     [schema] = schemas
     try:
-        schema_path = usable_schema_path(schema, schema_manager)
+        opened = open_schema(schema, schema_manager)
     except UnusableSchemaError as e:
         return (
             f"{path} was not checked. Its schema could not be used: "
             f"{schema.name} ({schema.url}): {e}"
         )
-    errors = schema_path and describe_new_errors(path, content, schema_path, started)
+    errors = opened and describe_new_errors(path, content, opened, started)
     if not errors:
         return None
     return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {errors}"
 
 
 def describe_new_errors(
-    path: Path, content: str, schema_path: Path, started: float
+    path: Path, content: str, schema: tuple[Validator, Path], started: float
 ) -> str:
     """Describe the errors that a change brought into a file. Empty if there are none."""
-    documents = content_errors(path, content, schema_path)
+    documents = content_errors(path, content, schema)
     committed = committed_content(path, started) if any(documents) else None
     # Under another schema, the old content may have been right
     if committed and (
         schema_url_in(committed, path.name) == schema_url_in(content, path.name)
     ):
-        documents = new_errors(documents, content_errors(path, committed, schema_path))
+        documents = new_errors(documents, content_errors(path, committed, schema))
     return "; ".join(
         (f"document {index}: " if len(documents) > 1 else "") + format_errors(errors)
         for index, errors in enumerate(documents)

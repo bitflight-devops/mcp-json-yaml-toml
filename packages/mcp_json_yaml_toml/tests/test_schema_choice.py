@@ -360,3 +360,20 @@ def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_us
 
     assert result["schema_check"] == "not checked"
     assert "/project/.schemas/catalog.json" in result["schema_message"]
+
+
+@pytest.mark.parametrize("none", ["none", "None"])
+def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
+    tmp_path: Path, none: str
+) -> None:
+    write_map(tmp_path, "*.yaml", "missing.json")
+    path = write(
+        tmp_path / "app.yaml", f"# yaml-language-server: $schema={none}\nv: x\n"
+    )
+
+    result = data_schema("validate", path)
+
+    assert result["schema_check"] == "not checked"
+    assert "turns its schema off" in result["schema_message"]
+    assert "associate" not in result["schema_message"]
+    assert hook_report(path) == ""

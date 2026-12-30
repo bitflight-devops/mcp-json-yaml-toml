@@ -103,6 +103,11 @@ def schema_url_in(content: str, filename: str) -> str | None:
             return None
 
 
+def turns_schema_off(url: str | None) -> bool:
+    """Tell whether a file says "none", which YAML editors take as no schema at all."""
+    return url is not None and url.lower() == "none"
+
+
 def match_glob_pattern(file_path: Path, pattern: str) -> bool:
     """Match a file path against a SchemaStore glob pattern.
 
