@@ -24,7 +24,7 @@ We chose rule D, with these additions:
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
 - Apply the rule to files without a schema too.
-- When a reported file has marks, add a short note that it may be a template.
+- When a reported file has marks, add in a few words that it may be a template.
 
 ## The evidence
 
@@ -57,7 +57,23 @@ We chose this rule:
 - On each later edit of the file that leaves it unchanged, send one reminder of at most 300 characters. It names the first error and the number of errors.
 - When the schema is only a guess, report once and then stay silent. Call it a "guessed schema".
 
-The reminder names the error because the agent may never have seen the first report. Another agent may have received it, or it may have left the agent's memory. We did not measure whether reminders help agents. The trial that should have shown it is one of the dropped experiments.
+The reminder names the error because the agent may never have seen the first report. Another agent may have received it, or it may have left the agent's memory. [One trial](#does-the-check-help-agents) could not show whether reminders help agents.
+
+## Does the check help agents?
+
+We ran 24 Claude Code sessions on a made-up project of a parcel depot, with the rules frozen before the first run. The request had ten changes and did not mention schemas or a check. After each run, a script counted the data files that did not parse or broke their schema. Each number is the mean of 4 runs:
+
+| Model  | No plugin | Check that reports an error once | Check with reminders |
+| ------ | --------- | -------------------------------- | -------------------- |
+| Haiku  | 2.75      | 1.75                             | 1.50                 |
+| Sonnet | 3.00      | 2.00                             | 2.50                 |
+
+- **The check helps.** Both versions of it left fewer bad files than no plugin.
+- **The gain is one file.** Without the check, `vans.json` was bad in 8 of 8 runs. With it, the file was bad in 3 of 16. An agent could not see that mistake in another way, because the schemas were not in the project.
+- **The check did not cure everything.** `runs/wed.yml` and `parcels.ndjson` stayed bad in 28 of 32 cases with the check, and in 15 of 16 without it.
+- **The trial says nothing about reminders.** Only 1 of the 8 runs with reminders got one. The rules asked for a third of the runs.
+
+The trial is small, and it covers one project and one client. The rules, the project, and the scripts are in the [agent-check folder](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/87f6d0da9fb430c76f7c7f9b9465300a84b70804/research-evidence/agent-check).
 
 ## Comments and trailing commas
 
