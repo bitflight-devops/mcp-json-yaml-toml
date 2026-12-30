@@ -263,8 +263,8 @@ def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
 
     assert (
         "to record that the comments are intended, add "
-        "`web/app.json linguist-language=JSON-with-Comments` to `.gitattributes`, "
-        "which turns this note off; or rename the file to `.jsonc`; "
+        "`web/app.json linguist-language=JSON-with-Comments` to `.gitattributes` "
+        "at the top of the repository, which turns this note off; or rename the file to `.jsonc`; "
         "or take the comments out." in note
     )
 
@@ -322,7 +322,10 @@ def test_validate_when_gitattributes_gives_it_another_language_then_says_so(
     write(tmp_path, ".gitattributes", text)
     path = write(tmp_path, "web/app.json", COMMENTS)
 
-    assert "has comments" in validate(path)["note"]
+    assert (
+        "change the `linguist-language` that `.gitattributes` gives the file to "
+        "`JSON-with-Comments`, which turns this note off" in validate(path)["note"]
+    )
 
 
 def test_check_when_an_edit_brought_the_first_comment_then_reports_it(
@@ -517,6 +520,35 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
 
     assert "has comments" in edit(link, COMMENTS)
     assert not edit(path, COMMENTS)
+
+
+def test_check_when_a_command_names_a_file_and_a_link_to_it_then_reports_once(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    path.write_text('{"mode": ', encoding="utf-8")
+    command = f"cat {path.name} {link.name}"
+
+    first = report(check_changed_files(str(tmp_path), command=command))
+
+    assert path.name in first
+    assert link.name in first
+    assert check_changed_files(str(tmp_path), command=command) == "{}"
+
+
+def test_check_when_a_link_replaced_the_file_then_old_errors_are_not_blamed(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    rules = write(tmp_path, "rules.json", json.dumps(SCHEMA))
+    text = json.dumps({"$schema": rules.as_uri(), "mode": "turbo"})
+    path = committed(text)
+    moved = tmp_path / "shared.json"
+    path.rename(moved)
+    link_to(path, moved)
+
+    assert not edit(path, text.replace("}", ', "port": 1}'))
 
 
 def test_check_when_the_file_behind_a_link_had_comments_then_says_nothing(
