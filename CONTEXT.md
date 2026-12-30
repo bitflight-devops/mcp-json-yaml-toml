@@ -1,7 +1,7 @@
 # MCP JSON/YAML/TOML
 
-The server reads, changes and checks data files against JSON schemas. These words keep
-apart the things that decide which schema a file has, and what a check of it found.
+The server reads data files and checks them against JSON schemas. These words keep apart
+the things that decide which schema a file has, and what a check of it found.
 
 ## Language
 
@@ -34,5 +34,5 @@ A schema checked the whole data file, and nothing in it breaks the schema.
 A schema checked the data file, and something in it breaks the schema.
 
 **Not checked**:
-No schema checked the data file: it has none, several fit it equally, or its schema
-could not be used.
+No schema checked the data file: it cannot be parsed, it has no schema, several fit it
+equally, or its schema could not be used.

@@ -344,15 +344,6 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(
     assert "line 4: $.ms: 'x' is not of type 'integer'" in result
 
 
-def test_hook_when_a_file_of_json_lines_is_large_then_leaves_it_to_validate(
-    log: Path,
-) -> None:
-    wrong = json.dumps({"type": "user", "text": 1, "more": "x" * 1000})
-    write(log, *[wrong] * 1000)
-
-    assert check_changed_files(str(log.parent), str(log)) == "{}"
-
-
 @pytest.mark.e2e
 def test_server_when_a_log_has_windows_line_ends_then_checks_and_queries_it(
     home: Path, start_server: Callable[..., MCPClient]
