@@ -46,7 +46,6 @@ AI coding tools often destroy structured data files:
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
-- **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
 - **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
 
@@ -125,34 +124,17 @@ Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a r
 
 ---
 
-## LMQL & Guided Generation
-
-This server provides constraints in the style of **LMQL (Language Model Query Language)** to enable **Guided Generation**. This allows AI agents to validate partial inputs (e.g., path expressions) incrementally before execution.
-
-- **Incremental Validation**: Check partial inputs (e.g., `.data.us`) and get the remaining pattern needed.
-- **Improved Reliability**: Eliminate syntax errors by guiding the LLM toward valid tool inputs.
-- **Rich Feedback**: Get suggestions and detailed error messages for common mistakes.
-
-> [!TIP]
-> See the [Deep Dive: LMQL Constraints](docs/tools.md#deep-dive-lmql-constraints) for detailed usage examples.
-
----
-
 ## Available Tools
 
-| Tool                  | Description                                    |
-| --------------------- | ---------------------------------------------- |
-| `data`                | Get one value, or an outline of a large file   |
-| `data_query`          | Advanced yq/jq expressions for transformations |
-| `data_schema`         | Manage schemas and validate files              |
-| `data_convert`        | Convert between JSON, YAML, and TOML           |
-| `data_merge`          | Deep merge structured data files               |
-| `data_diff`           | Compare two structured data files              |
-| `constraint_validate` | Validate inputs against LMQL constraints       |
-| `constraint_list`     | List available generation constraints          |
+| Tool          | Description                                                          |
+| ------------- | -------------------------------------------------------------------- |
+| `data`        | Get one value, or an outline of a large file                         |
+| `data_query`  | Read values with a yq expression, or return a file in another format |
+| `data_schema` | Manage schemas and validate files                                    |
+| `data_diff`   | Compare two structured data files                                    |
 
 > [!NOTE]
-> TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location.
+> No tool writes to your data files. See [what changes when you convert a file](docs/tools.md#convert-a-file), and [how to merge two files](docs/tools.md#merge-two-files).
 
 ---
 
@@ -219,8 +201,7 @@ graph TD
     subgraph "Core Logic"
         Packages --> Server[server.py<br/>MCP Server]
         Packages --> Schemas[schemas/<br/>Schema Discovery]
-        Packages --> Constraints[lmql_constraints.py<br/>LMQL Constraints]
-        Packages --> Tools[tools/<br/>Tools, Resources & Prompts]
+        Packages --> Tools[tools/<br/>Tools & Prompts]
         Packages --> Services[services/<br/>Operations]
         Packages --> YQ[backends/<br/>yq Binary & Execution]
         Packages --> YAML[yaml_utils.py<br/>YAML Utils]
@@ -288,5 +269,5 @@ The `Read` tool loads the entire file into context. `~/.claude.json` is a large 
 ---
 
 <p align="center">
-  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>, with constraints inspired by <a href="https://github.com/eth-sri/lmql">LMQL</a>
+  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>
 </p>

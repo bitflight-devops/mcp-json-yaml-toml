@@ -21,7 +21,6 @@ QUOTED = (
 INDEX = "-?[0-9]+"
 BRACKET = rf"\[({INDEX}|{QUOTED})\]"
 
-# The KEY_PATH constraint uses this, so it needs syntax that regex_prefix supports.
 KEY_PATH_PATTERN = (
     rf"\.?({BARE}|{QUOTED}|{BRACKET})(\.({BARE}|{QUOTED}|{BRACKET})|{BRACKET})*"
 )
