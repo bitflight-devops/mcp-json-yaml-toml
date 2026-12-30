@@ -30,7 +30,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when an edit broke a file, and what breaks its schema. See [the check after each edit](docs/after-edit-check.md).
-- **Shows what a large file holds.** An outline lists every path, type, and count on one page.
+- **Shows what a large file holds.** An outline shows paths, types, and counts on one page, and says if it leaves out the deepest ones.
 - **Returns only what you ask for.** A yq expression gets one value out of a file, so the agent does not read the rest.
 
 The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).

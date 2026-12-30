@@ -90,7 +90,7 @@ The same rules apply to JSON, YAML, and TOML:
 | `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- A path that matches nothing gives `null`, as text unless the output is JSON.
+- A path that matches nothing gives `null`, as text unless the output is JSON. In YAML and TOML, a quoted key with `*` or `?` that matches nothing gives an empty text.
 - A key path is not a yq expression. To use one, call [`data_query`](#data_query).
 
 ### Reply
@@ -107,15 +107,15 @@ This call gets one value:
 
 The reply has these fields:
 
-| Field         | Meaning                                                                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                        |
-| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                            |
-| `file`        | The full path of the file                                                                                            |
-| `paginated`   | `true` if the result comes in pages, also on the last one                                                            |
-| `nextCursor`  | The value for the next page                                                                                          |
-| `advisory`    | What to know about the result, such as lines that were left out                                                      |
-| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md) |
+| Field         | Meaning                                                                                                                                                                    |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                              |
+| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                  |
+| `file`        | The full path of the file                                                                                                                                                  |
+| `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                  |
+| `nextCursor`  | The value for the next page                                                                                                                                                |
+| `advisory`    | What to know about the result, such as lines that were left out                                                                                                            |
+| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). A result that has several pages does not include it. |
 
 ### Outlines
 
@@ -138,7 +138,7 @@ The result is text with one line for each path:
 
 `[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`.
 
-An outline always fits on one page. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide for a page, the outline has as many of its keys as fit.
+An outline always fits on one page. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide for a page, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
 
 ## `data_query`
 
@@ -203,12 +203,12 @@ Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` sav
 
 These parameters change what is checked:
 
-| Parameter        | Type    | Meaning                                                                          |
-| ---------------- | ------- | -------------------------------------------------------------------------------- |
-| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.        |
-| `schema_path`    | string  | Checks against this schema file, for this call only                              |
-| `schema_paths`   | array   | For a YAML file with several documents, one schema file for each document        |
-| `document_index` | integer | Checks one YAML document. The result for the file is then `not checked` at best. |
+| Parameter        | Type    | Meaning                                                                                                   |
+| ---------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.                                 |
+| `schema_path`    | string  | Checks against this schema file, for this call only                                                       |
+| `schema_paths`   | array   | For a YAML file with several documents, one schema file for each document                                 |
+| `document_index` | integer | Checks one YAML document. If the file has several, the result for the file is then `not checked` at best. |
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
@@ -230,7 +230,7 @@ The reply keeps two results apart:
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
 
-Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. That reader knows TOML 1.1 from Python 3.15 on. On an older Python, a file in TOML 1.1 still parses. The server then misses a key or a table that is filled twice after the first 1.1 syntax.
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. That reader knows TOML 1.1 from Python 3.15 on. On an older Python, a file in TOML 1.1 still parses. The server can then miss a key or a table that is filled twice after the first 1.1 syntax.
 
 #### Dates without quotes
 
@@ -344,11 +344,11 @@ Compares the data of two files. The files can have different formats. Comments, 
 
 ### Parameters
 
-| Parameter      | Type    | Default  | Meaning                         |
-| -------------- | ------- | -------- | ------------------------------- |
-| `file_path1`   | string  | Required | The old file                    |
-| `file_path2`   | string  | Required | The new file                    |
-| `ignore_order` | boolean | `false`  | Ignores the order of list items |
+| Parameter      | Type    | Default  | Meaning                                                        |
+| -------------- | ------- | -------- | -------------------------------------------------------------- |
+| `file_path1`   | string  | Required | The old file                                                   |
+| `file_path2`   | string  | Required | The new file                                                   |
+| `ignore_order` | boolean | `false`  | Ignores the order of list items, and how often each one occurs |
 
 ### Reply of a comparison
 
@@ -418,12 +418,12 @@ If the lines have several shapes, give each shape a constant in its option of `o
 
 yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON without yq where it can, so that the integer stays exact:
 
-| Call                                                                                 | Integers above 2^53 in JSON or JSON Lines              |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| `data` and `data_query` with a plain path, such as `.items[].id`, and output in JSON | Exact                                                  |
-| `data` and `data_query` with a plain path to an object, and output in TOML           | Exact                                                  |
-| `data` and `data_query` with any other expression or output format                   | yq may round them. The `advisory` names the first one. |
-| `data_diff` and `validate`                                                           | Exact                                                  |
+| Call                                                                                               | Integers above 2^53 in JSON or JSON Lines              |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `data` and `data_query` with a plain path, such as `.items[].id`, and output in JSON or JSON Lines | Exact                                                  |
+| `data` and `data_query` with a plain path to an object, and output in TOML                         | Exact                                                  |
+| `data` and `data_query` with any other expression or output format                                 | yq may round them. The `advisory` names the first one. |
+| `data_diff` and `validate`                                                                         | Exact                                                  |
 
 A plain path has only keys, quoted keys without `*` or `?`, indexes, and `[]`.
 
@@ -433,9 +433,9 @@ These rules complete the table:
 - yq reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
-- yq reads a named pipe. No `advisory` names an integer in it.
+- `data_query` can read a named pipe, with yq. No `advisory` names an integer in it.
 
-In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can then report such an integer as different from the same integer in JSON. The `advisory` names it if it lost digits.
+In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report the first kind as different from the same integer in JSON, and its `advisory` names the integer if it lost digits. For the second kind, `data_diff` gives an error.
 
 ## Prompts and the skill
 

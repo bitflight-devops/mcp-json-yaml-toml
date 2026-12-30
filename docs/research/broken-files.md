@@ -61,7 +61,7 @@ The reminder names the error because the agent may never have seen the first rep
 
 ## Does the check help agents?
 
-We ran 24 Claude Code sessions on a made-up project of a parcel depot, with the rules frozen before the first run. The request had ten changes and did not mention schemas or a check. After each run, a script counted the data files that did not parse or broke their schema. Each number is the mean of 4 runs:
+We ran 24 Claude Code sessions on a made-up project of a parcel depot. The rules were frozen after three pilot runs and before these 24. The request had ten changes and did not mention schemas or a check. After each run, a script counted the data files that did not parse or broke their schema. Each number is the mean of 4 runs:
 
 | Model  | No plugin | Check that reports an error once | Check with reminders |
 | ------ | --------- | -------------------------------- | -------------------- |
