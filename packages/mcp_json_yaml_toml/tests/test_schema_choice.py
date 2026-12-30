@@ -132,6 +132,19 @@ def in_an_added_catalog(tmp_path: Path, _schema: str) -> None:
     data_schema("add_catalog", name="mine", uri=str(catalog))
 
 
+def test_validate_when_a_guessed_schema_checked_a_part_then_does_not_call_it_a_fit(
+    tmp_path: Path, store: Path
+) -> None:
+    path = write(tmp_path / "one.yaml", "v: a\n---\nv: 1\n")
+
+    validated = data_schema("validate", path, document_index=0)
+
+    assert validated["schema_check"] == "not checked"
+    assert "Only document 0 was checked" in validated["schema_message"]
+    assert "only a guess" in validated["schema_message"]
+    assert "fits" not in validated["schema_message"]
+
+
 def test_validate_when_a_file_fits_a_guessed_schema_then_still_calls_it_a_guess(
     tmp_path: Path, store: Path
 ) -> None:

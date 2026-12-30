@@ -374,15 +374,22 @@ def test_check_when_a_log_already_had_a_line_that_is_not_utf_8_then_reports_a_ne
     assert "line 2" not in result
 
 
-def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
+def test_check_when_yq_does_not_work_then_says_once_why_the_file_was_not_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     not_a_program = tmp_path / "yq"
     not_a_program.touch(mode=0o644)
     monkeypatch.setenv("YQ_BINARY_PATH", str(not_a_program))
-    (tmp_path / "a.yaml").write_text(FINE, "utf-8")
+    path = tmp_path / "a.yaml"
+    path.write_text(FINE, "utf-8")
 
-    assert check_changed_files(str(tmp_path), file_path="a.yaml") == "{}"
+    first = report(check_changed_files(str(tmp_path), file_path="a.yaml"))
+    path.touch()
+    second = check_changed_files(str(tmp_path), file_path="a.yaml")
+
+    assert first.startswith(f"{path} was not checked. ")
+    assert str(not_a_program) in first
+    assert second == "{}"
 
 
 @pytest.mark.parametrize(
@@ -848,11 +855,10 @@ def test_check_when_edits_alternate_between_two_files_then_reminds_of_each(
 def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     schema_url: str, edit: Callable[..., str]
 ) -> None:
-    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 9}"
-    end = f"{', a' * 11}]\n"
+    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 20}"
 
-    first = edit("app.yaml", f"{head}b{end}")
-    changed = edit("app.yaml", f"{head}c{end}")
+    first = edit("app.yaml", f"{head}b]\n")
+    changed = edit("app.yaml", f"{head}c]\n")
 
     assert "and 1 more" in first
     assert "'b'" not in first

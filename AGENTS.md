@@ -19,6 +19,7 @@ AI agents working in this repository follow these instructions for consistency, 
 - `schemas/` - Schema discovery
 - `formats/` - Format detection and parsing
 - `key_paths.py` - Key path rules for JSON, YAML, and TOML
+- `uncertain_values.py` - Values that a schema can only partly check: TOML dates and tagged YAML values
 
 **Design Principles**:
 

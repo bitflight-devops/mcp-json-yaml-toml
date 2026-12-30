@@ -300,10 +300,8 @@ def check_file(
     may_be_broken = now.faults or now.is_blank
     broken = find_break(path, now, change.before) if may_be_broken else None
     found = [broken]
-    if now.size_limit:
-        size = f"It is over {now.size_limit} MB"
-        call = 'Check it with data_schema action="validate"'
-        found.append(not_checked(path, f"{size}. {call}"))
+    if now.unread:
+        found.append(not_checked(path, now.unread))
     elif not broken or isinstance(now.data, JsonLines):
         found.append(check_schema(change, schema_manager))
     return CheckedFile(edited, tuple(filter(None, found)))

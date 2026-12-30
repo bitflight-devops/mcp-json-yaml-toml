@@ -14,12 +14,12 @@ TOML has date types. The YAML 1.2.2 core schema has none, so an unquoted date is
 
 ## The choice
 
-| File | The schema wants                                  | Answer                                                                        |
-| ---- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| TOML | plain text, or an `enum` of texts                 | not checked, with the advice to put quotes around it                          |
-| TOML | text with `format` `date`, `date-time`, or `time` | accepted, if the kind of date fits the format                                 |
-| YAML | text                                              | accepted. `pattern`, `enum`, `const`, and length apply to the text as written |
-| both | a number, object, list, or boolean                | invalid                                                                       |
+| File | The schema wants                                  | Answer                                                                                                                                                                 |
+| ---- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TOML | plain text, or an `enum` of texts                 | not checked. Quotes are advised where the content fits with every date as text                                                                                         |
+| TOML | text with `format` `date`, `date-time`, or `time` | accepted, if the kind of date fits the format. If a rule such as `not`, `oneOf`, or `maxContains` then refuses the file because the date fits, the date is not checked |
+| YAML | text                                              | accepted. `pattern`, `enum`, `const`, and length apply to the text as written                                                                                          |
+| both | a number, object, list, or boolean                | invalid                                                                                                                                                                |
 
 The check after an edit reports only real errors. It says nothing about a TOML date that was not checked.
 
