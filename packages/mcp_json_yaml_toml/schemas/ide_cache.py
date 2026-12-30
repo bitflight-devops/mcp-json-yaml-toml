@@ -228,8 +228,10 @@ class IDESchemaProvider:
         except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError):
             return None
 
-        # Rebuild when an extension was added, removed, or updated
-        if index.extension_mtimes != get_extension_mtimes(expand_ide_patterns()):
+        # Rebuild when an extension was added, removed, or updated. The order says which
+        # version of an extension counts.
+        installed = get_extension_mtimes(expand_ide_patterns())
+        if list(index.extension_mtimes.items()) != list(installed.items()):
             return None
 
         return index
