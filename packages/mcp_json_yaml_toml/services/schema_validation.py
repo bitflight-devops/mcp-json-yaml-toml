@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from bisect import insort
+from collections import defaultdict
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+MAX_ERROR_CHARS = 300
+MAX_VALUE_CHARS = 100
+UNEVALUATED = {"unevaluatedProperties", "unevaluatedItems"}
 MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -234,11 +238,69 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def cut_middle(text: str, limit: int) -> str:
+    """Cut the middle out of a long text."""
+    half = limit // 2
+    return text if len(text) <= limit else f"{text[:half]} [...] {text[-half:]}"
+
+
+def causes(error: ValidationError) -> list[ValidationError]:
+    """Find the errors in a value that fits none of its options.
+
+    Only if a single option allows the type of the value, such as an object where an
+    object or null is allowed. Among several, nothing says which one was meant, and
+    the errors of another one would blame values that are right.
+    """
+    if error.validator not in {"anyOf", "oneOf"}:
+        return [error]
+    options: defaultdict[Any, list[ValidationError]] = defaultdict(list)
+    for inner in error.context:
+        # The error of an option that is `false` has no path
+        if inner.schema_path:
+            options[inner.schema_path[0]].append(inner)
+    fitting = [
+        errors
+        for errors in options.values()
+        if not any(e.validator in {"type", None} and not e.path for e in errors)
+    ]
+    if len(fitting) != 1:
+        return [error]
+    return [cause for inner in fitting[0] for cause in causes(inner)]
+
+
+def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
+    """Leave out values that jsonschema calls unexpected because of another error.
+
+    A part of a schema that a value fails does not count as having checked its keys
+    or items, so the correct ones are reported too.
+    """
+    explained: set[tuple[Any, ...]] = set()
+    for error in errors:
+        path = tuple(error.absolute_path)
+        explained.update(path[:length] for length in range(len(path)))
+        if error.validator not in UNEVALUATED:
+            explained.add(path)
+    return [
+        error
+        for error in errors
+        if error.validator not in UNEVALUATED
+        or tuple(error.absolute_path) not in explained
+    ]
+
+
+def describe_error(error: ValidationError) -> str:
+    """Say what is wrong with a value. Long values and lists of options are cut."""
+    value = repr(error.instance)
+    message = error.message.replace(value, cut_middle(value, MAX_VALUE_CHARS))
+    return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
+
+
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    shown = [f"{error.json_path}: {error.message}" for error in errors[:MAX_ERRORS]]
-    if len(errors) > MAX_ERRORS:
-        shown.append(f"and {len(errors) - MAX_ERRORS} more")
+    found = without_side_effects([c for error in errors for c in causes(error)])
+    shown = [describe_error(error) for error in found[:MAX_ERRORS]]
+    if len(found) > MAX_ERRORS:
+        shown.append(f"and {len(found) - MAX_ERRORS} more")
     return "; ".join(shown)
 
 

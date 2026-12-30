@@ -259,19 +259,35 @@ def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
 def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_later(
     tmp_path: Path, schema_url: str
 ) -> None:
-    paths = [tmp_path / f"{name}.json" for name in "abcde"]
+    paths = [tmp_path / f"{number}.json" for number in range(40)]
     for path in paths:
         save(path, schema_url, mode="x" * 5000)
-    command = "touch a.json b.json c.json d.json e.json"
+    command = f"touch {' '.join(path.name for path in paths)}"
 
     result = report(check_changed_files(str(tmp_path), command=command))
 
     assert len(result) < 10_000
     assert "more files need a look:" in result
-    assert "b.json breaks its schema" in result
-    assert "e.json" in result.splitlines()[-1]
+    assert "1.json breaks its schema" in result
+    assert "39.json" in result.splitlines()[-1]
     later = check_changed_files(str(tmp_path), file_path=str(paths[-1]))
-    assert "e.json breaks its schema" in report(later)
+    assert "39.json breaks its schema" in report(later)
+
+
+def test_check_when_one_file_has_many_errors_then_its_report_is_cut(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text(
+        json.dumps({"properties": {"ids": {"items": {"pattern": "a" * 500}}}}), "utf-8"
+    )
+    path = tmp_path / "app.json"
+    save(path, schema.as_uri(), ids=[f"id{number}" for number in range(20)])
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result.endswith("(cut)")
+    assert len(result) < 3100
 
 
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(

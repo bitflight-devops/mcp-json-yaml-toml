@@ -1311,3 +1311,114 @@ def test_find_errors_when_yq_is_missing_then_does_not_blame_the_schema(
 
     with pytest.raises(YQBinaryNotFoundError):
         find_errors({}, schema)
+
+
+@pytest.mark.integration
+def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
+    tmp_path: Path,
+) -> None:
+    lint = {"type": "object", "properties": {"fix": {"type": "boolean"}}}
+    schema = {"properties": {"lint": {"anyOf": [lint, {"type": "null"}]}}}
+    content = {"lint": {"fix": "yes", "select": ["rule"] * 1000}}
+
+    message = validate(tmp_path, content, schema)["schema_message"]
+
+    assert "$.lint.fix: 'yes' is not of type 'boolean'" in message
+    assert "rule" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_several_options_could_be_meant_then_blames_no_correct_value(
+    tmp_path: Path,
+) -> None:
+    circle = {"kind": {"const": "circle"}, "size": {"type": "integer"}}
+    square = {"kind": {"const": "square"}, "side": {"type": "integer"}}
+    schema = {"items": {"anyOf": [{"properties": circle}, {"properties": square}]}}
+
+    message = validate(tmp_path, [{"kind": "circle", "size": "big"}], schema)[
+        "schema_message"
+    ]
+
+    assert "$[0]: {'kind': 'circle', 'size': 'big'} is not valid under any" in message
+    assert "$[0].kind" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_one_option_has_several_errors_then_names_each(
+    tmp_path: Path,
+) -> None:
+    numbers = {"type": "object", "additionalProperties": {"type": "integer"}}
+    schema = {"properties": {"limits": {"oneOf": [{"type": "string"}, numbers]}}}
+
+    message = validate(tmp_path, {"limits": {"cpu": "a", "ram": "b"}}, schema)[
+        "schema_message"
+    ]
+
+    assert "$.limits.cpu: 'a' is not of type 'integer'" in message
+    assert "$.limits.ram: 'b' is not of type 'integer'" in message
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("optional", [True, False])
+@pytest.mark.parametrize(
+    ("port", "problem"),
+    [
+        ("80", "$.app.port: '80' is not of type 'integer'"),
+        (80, "$.app: Unevaluated properties are not allowed ('extra' was unexpected)"),
+    ],
+)
+def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
+    tmp_path: Path, port: object, problem: str, optional: bool
+) -> None:
+    app: dict[str, Any] = {
+        "type": "object",
+        "allOf": [
+            {"properties": {"image": {"type": "string"}, "port": {"type": "integer"}}}
+        ],
+        "unevaluatedProperties": False,
+    }
+    if optional:
+        app = {"anyOf": [app, {"type": "null"}]}
+    config = {"image": "web", "port": port} | ({"extra": 1} if port == 80 else {})
+
+    message = validate(tmp_path, {"app": config}, {"properties": {"app": app}})[
+        "schema_message"
+    ]
+
+    assert message == f"Schema validation failed: {problem}"
+
+
+@pytest.mark.integration
+def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
+    tmp_path: Path,
+) -> None:
+    schema = {"items": {"anyOf": [False, {"items": {"type": "string"}}]}}
+
+    message = validate(tmp_path, [[42]], schema)["schema_message"]
+
+    assert message == "Schema validation failed: $[0][0]: 42 is not of type 'string'"
+
+
+@pytest.mark.integration
+def test_validate_when_a_value_is_long_then_still_names_the_broken_rule(
+    tmp_path: Path,
+) -> None:
+    options = "|".join(f"option{number}" for number in range(100))
+    schema = {"items": {"pattern": f"^({options})$"}}
+
+    message = validate(tmp_path, ["x" * 400], schema)["schema_message"]
+
+    assert "does not match '^(option0|" in message
+    assert len(message) < 1000
+
+
+@pytest.mark.integration
+def test_validate_when_the_allowed_values_are_many_then_the_message_stays_short(
+    tmp_path: Path,
+) -> None:
+    schema = {"items": {"enum": [f"R{number}" for number in range(5000)]}}
+
+    message = validate(tmp_path, ["R1", "TCH"], schema)["schema_message"]
+
+    assert "$[1]: 'TCH' is not one of ['R0', 'R1'" in message
+    assert len(message) < 1000
