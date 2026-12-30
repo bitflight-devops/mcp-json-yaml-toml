@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Set up schemas
 
-Data files are all JSON, JSON Lines, YAML and TOML files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
+Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
 
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
 
@@ -21,7 +21,7 @@ Data files are all JSON, JSON Lines, YAML and TOML files: content, records, test
    - TOML, first line: `#:schema <schema>`
    - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. A schema named in a file comes before the map:
+   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. The map has no effect on a file that names a schema itself, even one that cannot be used:
 
    ```json
    {
