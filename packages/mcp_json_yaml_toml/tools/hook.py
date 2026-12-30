@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastmcp.tools import tool
 
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.change_check import (
@@ -27,9 +30,24 @@ MAX_NAMES_CHARS = 500
 # The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
 CHECK_SECONDS = 6
 
-# When each file was edited and a hash of what was wrong with it, from its last check,
-# unless that report was left out. Only a hash, because every line can have a fault.
-last_checks: dict[Path, tuple[int, int]] = {}
+
+@dataclass(frozen=True, slots=True)
+class LastCheck:
+    """What the next check of a file has to know about the one before.
+
+    Attributes:
+        edited: When the file was last written, in nanoseconds.
+        findings: A hash of what was wrong. Only that, as every line can have a fault.
+        settled: The comments and trailing commas that the next check need not name.
+    """
+
+    edited: int
+    findings: int
+    settled: OutsideJson
+
+
+# The last check of each file, by its path without links, unless its report was left out
+last_checks: dict[str, LastCheck] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -49,16 +67,22 @@ def check_changed_files(
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
-        checked = check_file(path, schema_manager, started)
-        report = news(checked, last_checks.get(path))
-        if report:
-            text = shorten(report, MAX_FILE_CHARS)
+        real_path = os.path.realpath(path)
+        last = last_checks.get(real_path)
+        settled = last.settled if last else OutsideJson()
+        checked = check_file(path, schema_manager, started, settled)
+        # The note is said only once, so it is never cut
+        report = shorten(news(checked, last), MAX_FILE_CHARS)
+        text = "\n".join(filter(None, (report, checked.note)))
+        if text:
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
                 # Not remembered, so that the next check of the file reports it
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_checks[path] = (checked.edited, hash(checked.findings))
+        last_checks[real_path] = LastCheck(
+            checked.edited, hash(checked.findings), checked.settled
+        )
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -74,15 +98,12 @@ def check_changed_files(
     })
 
 
-def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
+def news(checked: CheckedFile, last: LastCheck | None) -> str:
     """Say what is wrong with a file, or only remind of it if that was said before."""
-    if last is None:
-        return full_report(checked.findings)
-    edited, findings = last
-    if hash(checked.findings) != findings:
+    if last is None or hash(checked.findings) != last.findings:
         return full_report(checked.findings)
     # A command can name a file that it only reads
-    return "" if checked.edited == edited else reminder(checked.findings)
+    return "" if checked.edited == last.edited else reminder(checked.findings)
 
 
 def shorten(text: str, limit: int) -> str:

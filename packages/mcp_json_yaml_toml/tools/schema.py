@@ -110,9 +110,7 @@ def note_fields(
 ) -> dict[str, str]:
     """Say what a ``.json`` file holds that JSON has not, if there is a note to make."""
     note = json_note(path, outside, Path(schema_file) if schema_file else None)
-    if note is None:
-        return {}
-    return {"note": f"`{path}` {note.has}. {note.advice}"}
+    return {"note": f"`{path}` {note}"} if note else {}
 
 
 def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
@@ -17,7 +16,7 @@ from mcp_json_yaml_toml.services.schema_validation import read_schema
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["JsonNote", "json_note", "may_hold_more"]
+__all__ = ["json_note", "may_hold_more"]
 
 # What GitHub's linguist takes for the JSON with Comments language. Git keeps the value
 # of an attribute as it stands, and whitespace ends it, so a name with spaces in it
@@ -28,14 +27,6 @@ JSONC_LANGUAGES = frozenset({"json-with-comments", "jsonc"})
 # It takes the first answer it finds, so a later allOf cannot overrule an earlier one.
 COMMENT_KEYS = ("allowComments",)
 COMMA_KEYS = ("allowTrailingCommas", "allowsTrailingCommas")
-
-
-@dataclass(frozen=True, slots=True)
-class JsonNote:
-    """What to say about a ``.json`` file that holds more than JSON."""
-
-    has: str
-    advice: str
 
 
 def may_hold_more(path: Path, outside: OutsideJson) -> bool:
@@ -90,7 +81,7 @@ def attribute_pattern(path: Path) -> str | None:
     try:
         printed = run_git(path.parent, "rev-parse", "--show-toplevel")
         top = printed.decode().strip()
-        relative = path.resolve().relative_to(top).as_posix()
+        relative = path.relative_to(top).as_posix()
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
@@ -114,22 +105,29 @@ def found_in(outside: OutsideJson) -> list[tuple[str, int]]:
     return [(name, line) for name, line in lines if line is not None]
 
 
-def json_note(
-    path: Path, outside: OutsideJson, schema_file: Path | None
-) -> JsonNote | None:
-    """Say what a ``.json`` file holds beyond JSON, and name the choices about it."""
+def json_note(path: Path, outside: OutsideJson, schema_file: Path | None) -> str:
+    """Say what a ``.json`` file holds beyond JSON, and name the choices about it.
+
+    Args:
+        path: The file, not a link to it, because Git goes by the name of the file.
+        outside: What to name.
+        schema_file: The schema of the file, which can allow it, or None.
+
+    Returns:
+        Words that follow the path, or nothing if there is no choice to make.
+    """
     if not may_hold_more(path, outside):
-        return None
+        return ""
     language = language_attribute(path)
     if language is not None and language.lower() in JSONC_LANGUAGES:
-        return None
+        return ""
     found = found_in(not_allowed(outside, read_quietly(schema_file)))
     if not found:
-        return None
+        return ""
     has = " and ".join(f"{name} (first on line {line})" for name, line in found)
     named = " and ".join(name for name, _ in found)
     pattern = attribute_pattern(path) if language is not None else None
-    return JsonNote(f"has {has}", advice(pattern, named))
+    return f"has {has}. {advice(pattern, named)}"
 
 
 def advice(pattern: str | None, named: str) -> str:

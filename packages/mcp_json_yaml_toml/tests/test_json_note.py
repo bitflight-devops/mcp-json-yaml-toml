@@ -381,6 +381,20 @@ def test_check_when_another_fault_comes_and_goes_then_the_note_is_not_sent_again
         assert "has comments" not in edit(path, text.replace('"fast"', changed))
 
 
+def test_check_when_the_faults_fill_the_report_then_the_note_is_still_whole(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    names = {f"{'long' * 100}{number}": {"type": "string"} for number in range(20)}
+    schema = write(tmp_path, "rules.json", json.dumps({"properties": names})).as_uri()
+    values = json.dumps({"$schema": schema} | dict.fromkeys(names, 1))
+    path = committed('{"mode": "fast"}\n')
+
+    found = edit(path, f"// why\n{values}\n")
+
+    assert "... (cut)" in found
+    assert found.endswith("or take the comments out.")
+
+
 def test_check_when_a_later_edit_brings_commas_then_names_only_those(
     committed: Callable[[str], Path],
 ) -> None:

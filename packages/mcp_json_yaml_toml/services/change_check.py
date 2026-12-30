@@ -17,7 +17,11 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
 from mcp_json_yaml_toml.formats.json_lines import JsonLines
-from mcp_json_yaml_toml.json_text import OutsideJson
+from mcp_json_yaml_toml.json_text import (
+    OutsideJson,
+    holds_comment,
+    holds_trailing_comma,
+)
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
@@ -132,6 +136,9 @@ def committed_content(path: Path, before: float) -> bytes | None:
     Returns:
         None if there is no such version, or if Git cannot read it.
     """
+    if path.is_symlink():
+        # A commit has only the path that the link leads to
+        path = path.resolve()
     try:
         commit = run_git(
             path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
@@ -160,10 +167,16 @@ class Change:
     started: float
 
     @cached_property
+    def committed(self) -> bytes | None:
+        """The file in the last commit from before the call, if Git has it."""
+        return committed_content(self.path, self.started)
+
+    @cached_property
     def before(self) -> Version | None:
-        """What the file held in the last commit from before the call, if Git has it."""
-        content = committed_content(self.path, self.started)
-        return None if content is None else read_version(self.path, content)
+        """What the file held in that commit."""
+        if self.committed is None:
+            return None
+        return read_version(self.path, self.committed)
 
 
 def document_errors(
@@ -254,7 +267,7 @@ def open_schema(
 
 
 def check_file(
-    path: Path, schema_manager: SchemaManager, started: float
+    path: Path, schema_manager: SchemaManager, started: float, settled: OutsideJson
 ) -> CheckedFile:
     """Find what is wrong with a changed file: its syntax, or else its schema.
 
@@ -264,59 +277,86 @@ def check_file(
         path: The file.
         schema_manager: Finds its schema.
         started: When the change began.
+        settled: The comments and trailing commas that need not be named again.
     """
     try:
         edited = path.stat().st_mtime_ns
         now = read_version(path, path.read_bytes())
     except OSError:
-        return CheckedFile(0, ())
+        return CheckedFile(0, (), settled=settled)
     change = Change(path, now, started)
     # Git is only asked if there is something to compare
     may_be_broken = now.faults or now.is_blank
     broken = find_break(path, now, change.before) if may_be_broken else None
     found = [broken]
+    note = ""
     if now.size_limit:
         size = f"It is over {now.size_limit} MB"
         call = 'Check it with data_schema action="validate"'
         found.append(not_checked(path, f"{size}. {call}"))
     elif not broken or isinstance(now.data, JsonLines):
-        found.append(check_schema(change, schema_manager))
-    found.append(check_json_text(change, schema_manager))
-    return CheckedFile(edited, tuple(filter(None, found)))
+        schemas = schemas_of(path, schema_manager)
+        found.append(check_schema(change, schemas, schema_manager))
+        note = check_json_text(change, settled, schemas, schema_manager)
+    # Nobody was told about the comments of a version that was not parsed
+    if now.is_read and not now.faults:
+        settled = now.outside_json
+    return CheckedFile(edited, tuple(filter(None, found)), note, settled)
 
 
-def new_outside(now: OutsideJson, before: Version | None) -> OutsideJson:
-    """Leave out what a file held in the last commit from before the change."""
-    if before is None or not before.is_read:
-        return now
-    held = before.outside_json
-    return OutsideJson(
-        now.comment_line if held.comment_line is None else None,
-        now.comma_line if held.comma_line is None else None,
-    )
+def new_outside(change: Change, settled: OutsideJson) -> OutsideJson:
+    """Leave out what a file held at its last check or in the last commit before."""
+    now = change.now.outside_json
+    comment_line = now.comment_line if settled.comment_line is None else None
+    comma_line = now.comma_line if settled.comma_line is None else None
+    if (comment_line or comma_line) and change.committed:
+        # As text, because the old version may not parse
+        text = change.committed.decode(errors="replace")
+        if comment_line and holds_comment(text):
+            comment_line = None
+        if comma_line and holds_trailing_comma(text):
+            comma_line = None
+    return OutsideJson(comment_line, comma_line)
 
 
-def check_json_text(change: Change, schema_manager: SchemaManager) -> Finding | None:
+def check_json_text(
+    change: Change,
+    settled: OutsideJson,
+    schemas: list[SchemaInfo],
+    schema_manager: SchemaManager,
+) -> str:
     """Say that a change brought the first comment or trailing comma into a file."""
-    if not may_hold_more(change.path, change.now.outside_json):
-        return None
-    outside = new_outside(change.now.outside_json, change.before)
-    note = json_note(change.path, outside, file_schema(change.path, schema_manager))
-    if note is None:
-        return None
-    return Finding(change.path, note.has, note=f" {note.advice}", is_repeated=False)
+    path = change.path.resolve()
+    if not may_hold_more(path, change.now.outside_json):
+        return ""
+    outside = new_outside(change, settled)
+    if not outside:
+        return ""
+    note = json_note(path, outside, schema_file(schemas, schema_manager))
+    return f"{path} {note}" if note else ""
 
 
-def file_schema(path: Path, schema_manager: SchemaManager) -> Path | None:
-    """Get the one schema of a file on this machine, if it has one that can be read."""
-    with contextlib.suppress(OSError, UnicodeDecodeError, UnusableSchemaError):
-        schemas = schema_manager.find_schemas(path)
-        if len(schemas) == 1:
+def schema_file(
+    schemas: list[SchemaInfo], schema_manager: SchemaManager
+) -> Path | None:
+    """Get the schema on this machine, if a single one fits and it is not missing."""
+    if len(schemas) == 1:
+        with contextlib.suppress(OSError, UnusableSchemaError):
             return schema_manager.get_schema_path(schemas[0])
     return None
 
 
-def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | None:
+def schemas_of(path: Path, schema_manager: SchemaManager) -> list[SchemaInfo]:
+    """Find the schemas that a file could have. Empty if the search does not work."""
+    try:
+        return schema_manager.find_schemas(path)
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def check_schema(
+    change: Change, schemas: list[SchemaInfo], schema_manager: SchemaManager
+) -> Finding | None:
     """Find how a changed file breaks its schema, or why it was not checked.
 
     Returns:
@@ -324,10 +364,6 @@ def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | Non
         before the change, and if nobody can help it that it was not checked.
     """
     path = change.path
-    try:
-        schemas = schema_manager.find_schemas(path)
-    except (OSError, UnicodeDecodeError):
-        return None
     if not schemas:
         return None
     if len(schemas) > 1:
