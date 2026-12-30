@@ -551,16 +551,21 @@ def alias_bomb() -> str:
 
 
 @pytest.mark.e2e
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no RLIMIT_AS")
 def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
     tmp_path: Path,
 ) -> None:
-    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte."""
+    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte.
+
+    The limit is set only on Linux. Elsewhere, the answer alone shows the refusal.
+    """
     source = tmp_path / "bomb.yaml"
     source.write_text(alias_bomb(), encoding="utf-8")
-    script = (
+    limit = (
         "import resource\n"
         f"resource.setrlimit(resource.RLIMIT_AS, ({MEMORY_LIMIT}, {MEMORY_LIMIT}))\n"
+    )
+    script = (
+        f"{limit if sys.platform == 'linux' else ''}"
         "from fastmcp.exceptions import ToolError\n"
         "from mcp_json_yaml_toml.server import data_query\n"
         "try:\n"
@@ -573,11 +578,11 @@ def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         timeout=300,
     )
 
-    assert "The aliases expand to too many values" in done.stdout
+    assert "The aliases expand to too many values" in done.stdout, done.stderr
 
 
 BROKEN_ALIASES = {

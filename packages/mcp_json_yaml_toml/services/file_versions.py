@@ -64,15 +64,13 @@ class Version:
         text: Its text, or None if it is not UTF-8 or was not read.
         data: The parsed value: JsonLines, MultiDocumentYaml, or a single document.
         faults: What cannot be parsed. Without any, the version can still be unread.
-        is_read: Whether it was parsed. False if it is too large or yq did not work.
-        size_limit: The number of MB that it is too large for, or 0.
+        unread: Why it was not parsed, if it is too large or yq did not work.
     """
 
     text: str | None
     data: Any = None
     faults: tuple[Fault, ...] = ()
-    is_read: bool = True
-    size_limit: int = 0
+    unread: str = ""
 
     @property
     def is_blank(self) -> bool:
@@ -100,7 +98,9 @@ def read_version(path: Path, content: bytes) -> Version:
     """
     file_format = detect_file_format(path)
     if len(content) > MAX_MB[file_format] * 1_000_000:
-        return Version(None, is_read=False, size_limit=MAX_MB[file_format])
+        size = f"It is over {MAX_MB[file_format]} MB"
+        call = 'Check it with data_schema action="validate"'
+        return Version(None, unread=f"{size}. {call}")
     if file_format == FormatType.JSONL:
         return read_lines(content)
     try:
@@ -122,9 +122,9 @@ def read_documents(text: str, file_format: FormatType) -> Version:
         if isinstance(cause, YQExecutionError)
         else isinstance(cause, (ValueError, TOMLKitError))
     )
-    if not is_fault:
-        return Version(text, is_read=False)
     why = " ".join(str(cause).removeprefix(YQ_PREFIX).split())
+    if not is_fault:
+        return Version(text, unread=why)
     return Version(text, faults=(Fault(why, has_template_marks(text)),))
 
 
@@ -159,7 +159,7 @@ def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
         now: What it holds now.
         before: What it held in the last commit, or None if it was not there.
     """
-    if before is None or not before.is_read:
+    if before is None or before.unread:
         return [fault for fault in now.faults if not fault.has_marks]
     if not before.faults:
         is_template = in_template_folder(path)

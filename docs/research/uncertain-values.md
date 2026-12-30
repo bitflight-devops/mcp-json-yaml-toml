@@ -80,5 +80,8 @@ the prototype of the other way, were measured at the commit that added this page
 Loading one YAML file of 2 MB with a single tag, two runs each: 9.2 s and 11.3 s
 without the marking of tagged values, 16.5 s and 17.0 s when it took two walks of the
 file, and 10.4 s and 10.6 s when it takes one. At 4 MB the two walks passed yq's limit
-of 30 seconds and the one walk did not. Marking the tagged values in the same walk that
-marks the other tags therefore costs nothing.
+of 30 seconds and the one walk did not.
+
+Many tags cost more, because yq copies each tagged value. The later fix for a repeated key
+inside a tagged value adds another copy. With that fix, a check of a file of 1 MB with many
+tags takes 1.1 to 1.7 times as long as before this change.
