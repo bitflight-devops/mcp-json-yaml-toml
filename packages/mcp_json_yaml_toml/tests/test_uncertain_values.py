@@ -360,3 +360,16 @@ def test_validate_when_a_list_with_a_toml_date_has_true_where_one_fits_then_is_i
 
     assert result == "invalid"
     assert "is not one of" in message
+
+
+def test_validate_when_a_rule_for_unchecked_keys_is_inside_one_then_blames_no_date(
+    tmp_path: Path,
+) -> None:
+    """The item before the date goes through the same rule, which must not end it."""
+    inner = {"unevaluatedProperties": False, "type": "string"}
+    schema = with_key({"unevaluatedItems": inner})
+
+    result, message = check(tmp_path, "a.toml", "v = ['a', 2024-01-02]\n", schema)
+
+    assert result == "not checked"
+    assert "unexpected" not in message
