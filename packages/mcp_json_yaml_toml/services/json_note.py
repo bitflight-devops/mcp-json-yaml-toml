@@ -94,8 +94,9 @@ def attribute_pattern(path: Path) -> str | None:
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
-    if "/" not in pattern:
-        # Without a slash, the pattern names the files of that name in every folder
+    if "/" not in pattern or pattern.startswith(("#", "!", '"')):
+        # A pattern without a slash names the files of that name in every folder, and
+        # Git takes each of these marks at the start for something else than a name
         pattern = f"/{pattern}"
     return (
         json.dumps(pattern, ensure_ascii=False)
