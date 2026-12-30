@@ -255,11 +255,13 @@ def causes(error: ValidationError) -> list[ValidationError]:
         return [error]
     options: defaultdict[Any, list[ValidationError]] = defaultdict(list)
     for inner in error.context:
-        options[inner.schema_path[0]].append(inner)
+        # The error of an option that is `false` has no path
+        if inner.schema_path:
+            options[inner.schema_path[0]].append(inner)
     fitting = [
         errors
         for errors in options.values()
-        if not any(e.validator == "type" and not e.path for e in errors)
+        if not any(e.validator in {"type", None} and not e.path for e in errors)
     ]
     if len(fitting) != 1:
         return [error]

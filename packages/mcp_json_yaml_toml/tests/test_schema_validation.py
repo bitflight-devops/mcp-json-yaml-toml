@@ -1389,6 +1389,17 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
 
 
 @pytest.mark.integration
+def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
+    tmp_path: Path,
+) -> None:
+    schema = {"items": {"anyOf": [False, {"items": {"type": "string"}}]}}
+
+    message = validate(tmp_path, [[42]], schema)["schema_message"]
+
+    assert message == "Schema validation failed: $[0][0]: 42 is not of type 'string'"
+
+
+@pytest.mark.integration
 def test_validate_when_a_value_is_long_then_still_names_the_broken_rule(
     tmp_path: Path,
 ) -> None:
