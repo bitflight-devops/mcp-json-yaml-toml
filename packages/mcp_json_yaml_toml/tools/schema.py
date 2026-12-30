@@ -10,7 +10,11 @@ from fastmcp.prompts import prompt
 from fastmcp.tools import tool
 from pydantic import Field
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import (
+    FormatType,
+    YQBinaryNotFoundError,
+    YQExecutionError,
+)
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
@@ -109,6 +113,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
     Raises:
         ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
         YQExecutionError: If yq cannot parse it.
+        YQBinaryNotFoundError: If there is no yq to parse it.
     """
     if input_format == FormatType.JSONL:
         lines = read_json_lines(path)
@@ -116,15 +121,21 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
             raise ToolError(lines.problem)
         return lines
     text = text_to_check(path.read_bytes(), input_format)
-    # yq can need over 30 seconds for 0.2 MB of TOML, and refuses inf, nan and 0b11
-    if input_format != FormatType.TOML:
+    # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
+    # JSON refuses inf and nan, which YAML and TOML have, and is slow on large TOML.
+    if input_format == FormatType.JSON:
         execute_yq(
             ".",
             input_file=path,
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-    return parse_content_for_validation(text, input_format)
+    try:
+        return parse_content_for_validation(text, input_format)
+    except ToolError as e:
+        if isinstance(e.__cause__, YQBinaryNotFoundError):
+            raise e.__cause__ from None
+        raise
 
 
 def check_with_schema_paths(
@@ -160,6 +171,9 @@ def check_with_found_schema(
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.guessed and check.result == "invalid":
         check.message += f".{guess_note(schema)}"
+    elif schema.guessed and check.valid_part:
+        # Part of the content was left out, so it does not fit the schema yet
+        check.message = guess_note(schema).strip()
     elif schema.guessed:
         check.message = (
             f"The content fits {schema.name}, but this schema is only a guess from the "
@@ -178,17 +192,11 @@ def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaChe
 
 
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
-    """Describe a check of a file in the fields of the response.
-
-    A file with parts that were left out is not valid, even if the rest is.
-    """
-    result, message = check.result, check.message
-    if result == "valid" and check.valid_part:
-        result = "not checked"
-        message = f"{check.valid_part} {message}"
-    fields: dict[str, Any] = {"schema_check": result}
+    """Describe a check of a file in the fields of the response."""
+    message = f"{check.valid_part} {check.message}".strip()
+    fields: dict[str, Any] = {"schema_check": check.whole_result}
     if message:
-        fields["schema_message"] = message.rstrip()
+        fields["schema_message"] = message
     if check.document_results is not None:
         fields["document_results"] = check.document_results
     return fields

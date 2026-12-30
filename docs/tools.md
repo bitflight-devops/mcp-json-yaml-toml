@@ -321,6 +321,19 @@ For a YAML file with several documents, `document_results` gives the `schema_che
 
 The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. `schema_info` shows which schema was used and whether it is a guess.
 
+A schema cannot say everything about a date without quotes, such as `released = 2024-01-02`:
+
+| File | The schema wants                                      | `schema_check`                                                                                      |
+| ---- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| TOML | Text                                                  | `not checked`. If the file would fit with quotes around its dates, the message says to add quotes   |
+| TOML | Text with the `format` `date`, `date-time`, or `time` | `valid` if the value is of that kind, and otherwise `not checked`                                   |
+| YAML | Text                                                  | YAML 1.2 has no date type, so rules such as `pattern` and `enum` apply to the text as it is written |
+| Both | A number, object, list, or boolean                    | `invalid`                                                                                           |
+
+A YAML value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything. `validate` skips it with everything in it, and checks the rest. The file is `valid` if it fits whatever the skipped values stand for, and otherwise `not checked`. The message then gives their number and their tags. So a mistake in a tagged value is not found, such as `!Ref` where the schema wants an object. The tags that YAML itself defines, such as `!!binary`, `!!set`, and `!!omap`, stand for data that a schema can check, so they are checked. A tag on a key is dropped, and the key is the text in the file.
+
+If the rest of the file has an error, the file is `invalid`, and the message also names the values that were not checked. A key or item that no part of the schema checks, whatever a skipped value next to it stands for, is such an error. Where the file is `not checked`, the message says that no other problem was found, which is not the same as fitting the schema.
+
 To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
 
 #### `associate`

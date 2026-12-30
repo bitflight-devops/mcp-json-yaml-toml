@@ -83,6 +83,45 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
+    ("name", "content"),
+    [("app.yaml", "num: .inf\n"), ("app.toml", "num = inf\n")],
+    ids=["yaml", "toml"],
+)
+def test_validate_when_a_number_is_infinite_then_the_file_parses(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    """YAML and TOML have an infinite number, and yq as JSON has not."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+    schema = tmp_path / "rules.json"
+    schema.write_text(json.dumps({"properties": {"num": {"type": "number"}}}), "utf-8")
+
+    result = data_schema("validate", str(source), schema_path=str(schema))
+
+    assert result["parses"] is True
+    assert result["schema_check"] == "valid"
+
+
+@pytest.mark.integration
+def test_validate_when_a_long_list_has_errors_then_reports_them_in_its_order(
+    tmp_path: Path,
+) -> None:
+    """Item 2 comes before item 10, so a cut list keeps the first errors of the file."""
+    items: list[Any] = ["ok"] * 12
+    items[2], items[10] = 2, 10
+
+    result = validate(
+        tmp_path, {"v": items}, {"properties": {"v": {"items": {"type": "string"}}}}
+    )
+
+    assert result["schema_check"] == "invalid"
+    assert result["schema_message"] == (
+        "$.v[2]: 2 is not of type 'string'; $.v[10]: 10 is not of type 'string'"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
     ("schema", "message"),
     [
         ({"$ref": "#"}, "references itself"),
@@ -1569,6 +1608,25 @@ def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_val
 
 
 @pytest.mark.integration
+def test_validate_when_a_document_is_invalid_then_still_names_an_unchecked_one(
+    tmp_path: Path,
+) -> None:
+    """An invalid document must not hide that no schema checked another one."""
+    schema = tmp_path / "text.json"
+    schema.write_text(json.dumps({"properties": {"a": {"type": "string"}}}), "utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text("a: 1\n---\na: 2\n", encoding="utf-8")
+
+    validated = data_schema("validate", str(config), schema_paths=[str(schema)])
+
+    assert validated["schema_check"] == "invalid"
+    assert validated["schema_message"] == (
+        "Document 0: $.a: 1 is not of type 'string'; "
+        "Document 1: No schema path was given for it"
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("wanted", "result"),
     [(["integer", "string"], "valid"), (["integer"], "not checked")],
@@ -1603,6 +1661,21 @@ def test_read_validator_when_yq_is_missing_then_does_not_blame_the_schema(
 
     with pytest.raises(YQBinaryNotFoundError):
         read_validator(schema)
+
+
+@pytest.mark.integration
+def test_validate_when_yq_is_missing_then_does_not_blame_the_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    file = tmp_path / "a.yaml"
+    file.write_text("v: 1\n", encoding="utf-8")
+    mocker.patch(
+        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
+        side_effect=YQBinaryNotFoundError("yq binary not found"),
+    )
+
+    with pytest.raises(YQBinaryNotFoundError):
+        data_schema("validate", str(file))
 
 
 @pytest.mark.integration
