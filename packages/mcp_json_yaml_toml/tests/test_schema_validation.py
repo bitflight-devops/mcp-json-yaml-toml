@@ -1295,6 +1295,7 @@ def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
         ("1.7976931348623157e308", "1e308", "invalid"),
         # Next to it is a multiple that a division of floats takes it for
         ("90071992547409930", "20", "invalid"),
+        ("90071992547409920", "7", "invalid"),
         ("90071992547409930", "0.1", "valid"),
         # The file says more digits than a float keeps
         ("1999999999999999.75", "0.25", "valid"),
