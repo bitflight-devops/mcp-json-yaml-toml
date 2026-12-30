@@ -268,9 +268,9 @@ A project can map its files to schemas in `.schemas/catalog.json`, in the format
 {
   "schemas": [
     {
-      "name": "Service settings",
-      "url": "../contracts/settings.schema.json",
-      "fileMatch": ["services/*/settings.json"]
+      "name": "Product",
+      "url": "../contracts/product.schema.json",
+      "fileMatch": ["shop/*/product.json"]
     }
   ]
 }
@@ -613,7 +613,7 @@ Configure server behavior:
 
 ## MCP Skills
 
-The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add config files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
 
 | Resource URI                       | Content                                               |
 | ---------------------------------- | ----------------------------------------------------- |

@@ -1,4 +1,4 @@
-"""Check the config files that a coding agent just changed, for a hook."""
+"""Check the data files that a coding agent just changed, for a hook."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ PATCHED = re.compile(
 # The arguments of cd, which decide what the names after it mean
 FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
-CONFIG_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
+DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
 
 # A hook has to answer in seconds, and a slow schema takes a second for 1,000 lines
 MAX_JSON_LINES_BYTES = 1_000_000
@@ -69,14 +69,14 @@ GIT_ARGS = ("-c", "safe.bareRepository=explicit")
 GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
-def config_paths(command: str) -> list[str]:
-    """Find the names of config files in a shell command or a patch."""
+def data_paths(command: str) -> list[str]:
+    """Find the names of data files in a shell command or a patch."""
     names = [
         *(quoted for _, quoted in QUOTED.findall(command)),
         *PATCHED.findall(command),
         *WORD.findall(command),
     ]
-    found = [match[0] for name in names if (match := CONFIG_PATH.match(name))]
+    found = [match[0] for name in names if (match := DATA_PATH.match(name))]
     return list(dict.fromkeys(found))
 
 
@@ -104,7 +104,7 @@ def command_folders(cwd: Path, command: str) -> list[Path]:
 def changed_files(
     cwd: Path, file_path: str, command: str, started: float
 ) -> list[Path]:
-    """Find the config files that a tool call changed.
+    """Find the data files that a tool call changed.
 
     A file that a shell command changes without naming it is missed.
 
@@ -115,12 +115,12 @@ def changed_files(
         started: When the tool began.
     """
     if file_path:
-        if not CONFIG_PATH.fullmatch(file_path):
+        if not DATA_PATH.fullmatch(file_path):
             return []
         return [cwd / Path(file_path).expanduser()]
     changed = []
     folders = command_folders(cwd, command)
-    for name, folder in itertools.product(config_paths(command), folders):
+    for name, folder in itertools.product(data_paths(command), folders):
         try:
             path = folder / Path(name).expanduser()
             if (

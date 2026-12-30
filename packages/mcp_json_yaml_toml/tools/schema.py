@@ -451,7 +451,7 @@ def data_schema(
 
 @prompt
 def set_up_schemas() -> str:
-    """Give each config file of this project its schema, once or as a refresh."""
+    """Give each data file of this project its schema, once or as a refresh."""
     skill = SET_UP_SKILL.read_text(encoding="utf-8")
     without_frontmatter = skill.split("---\n", 2)[2]
     return without_frontmatter.strip()
