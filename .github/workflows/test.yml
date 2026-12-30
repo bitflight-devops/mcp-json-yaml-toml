@@ -269,8 +269,6 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: true
 
       - name: Bump version and push tag
         id: tag_version
@@ -292,13 +290,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_TAG: ${{ steps.tag_version.outputs.previous_tag }}
-          # The tag action pushes the new tag without creating it in this checkout, so
-          # the range ends at the commit the tag names.
-          HEAD_COMMIT: ${{ github.sha }}
-        run: |
-          uv run --script .github/scripts/release_notes.py \
-            --notes release-notes.md --base "$BASE_TAG" --head "$HEAD_COMMIT"
+        run: uv run --script .github/scripts/release_notes.py release-notes.md
 
       - name: Create a GitHub release
         if: steps.tag_version.outputs.new_tag
