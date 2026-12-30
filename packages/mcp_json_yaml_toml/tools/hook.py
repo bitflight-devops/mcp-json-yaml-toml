@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
 from fastmcp.tools import tool
 
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.change_check import (
@@ -27,9 +29,14 @@ MAX_NAMES_CHARS = 500
 # The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
 CHECK_SECONDS = 6
 
+
 # When each file was edited and a hash of what was wrong with it, from its last check,
 # unless that report was left out. Only a hash, because every line can have a fault.
 last_checks: dict[Path, tuple[int, int]] = {}
+
+# The comments and trailing commas that the next check of a file need not name, by its
+# path without links
+settled: dict[str, OutsideJson] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -49,16 +56,20 @@ def check_changed_files(
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
-        checked = check_file(path, schema_manager, started)
-        report = news(checked, last_checks.get(path))
-        if report:
-            text = shorten(report, MAX_FILE_CHARS)
+        real_path = os.path.realpath(path)
+        known = settled.get(real_path, OutsideJson())
+        checked = check_file(path, schema_manager, started, known)
+        # The note is said only once, so it is never cut
+        report = shorten(news(checked, last_checks.get(path)), MAX_FILE_CHARS)
+        text = "\n".join(filter(None, (report, checked.note)))
+        if text:
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
                 # Not remembered, so that the next check of the file reports it
                 unread.append(path.name)
                 continue
             found.append(text)
         last_checks[path] = (checked.edited, hash(checked.findings))
+        settled[real_path] = checked.settled
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""

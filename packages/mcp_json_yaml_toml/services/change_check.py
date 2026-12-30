@@ -6,7 +6,6 @@ import contextlib
 import itertools
 import os
 import re
-import shutil
 import subprocess
 import time
 from collections import Counter
@@ -15,14 +14,26 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
 from mcp_json_yaml_toml.formats.json_lines import JsonLines
+from mcp_json_yaml_toml.json_text import (
+    OutsideJson,
+    holds_comment,
+    holds_trailing_comma,
+)
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.file_versions import Version, find_break, read_version
+from mcp_json_yaml_toml.services.file_versions import (
+    Version,
+    find_break,
+    is_too_large,
+    read_version,
+)
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
+from mcp_json_yaml_toml.services.git_reads import run_git
+from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
     blamed,
@@ -53,15 +64,11 @@ DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
 # Covers the time between the end of the command and this check
 MTIME_MARGIN_SECONDS = 2.0
 
+# How the mode of a file starts that is no link, in what git ls-tree prints
+REGULAR_FILE = b"100"
+
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
-
-GIT_SECONDS = 5
-
-# A repository can hold a folder that Git takes for another repository, whose settings
-# name a program to fetch missing objects with. These keep Git from running it.
-GIT_ARGS = ("-c", "safe.bareRepository=explicit")
-GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def data_paths(command: str) -> list[str]:
@@ -129,24 +136,12 @@ def changed_files(
     return changed
 
 
-def run_git(folder: Path, *args: str) -> bytes:
-    """Run a Git command that only reads, and return what it prints.
-
-    Raises:
-        OSError: If there is no Git.
-        subprocess.SubprocessError: If Git fails or takes too long.
-    """
-    git = shutil.which("git")
-    if git is None:
-        raise FileNotFoundError("git")
-    return subprocess.run(
-        [git, *GIT_ARGS, *args],
-        cwd=folder,
-        env={**os.environ, **GIT_ENV},
-        capture_output=True,
-        check=True,
-        timeout=GIT_SECONDS,
-    ).stdout
+def read_git(folder: Path, *args: str) -> bytes | None:
+    """Run a Git command that only reads, and return what it prints, or None."""
+    try:
+        return run_git(folder, *args)
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def committed_content(path: Path, before: float) -> bytes | None:
@@ -157,17 +152,18 @@ def committed_content(path: Path, before: float) -> bytes | None:
     Returns:
         None if there is no such version, or if Git cannot read it.
     """
-    try:
-        commit = run_git(
-            path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
-        )
-        # Without a commit, Git would read the file that is staged
-        if not commit:
-            return None
-        file = f"{commit.decode().strip()}:./{path.name}"
-        return run_git(path.parent, "cat-file", "blob", file)
-    except (OSError, subprocess.SubprocessError):
+    folder = path.parent
+    printed = read_git(folder, "rev-list", "-1", f"--min-age={int(before)}", "HEAD")
+    commit = printed.decode().strip() if printed else ""
+    if path.is_symlink():
+        entry = read_git(folder, "ls-tree", commit, "--", path.name) if commit else None
+        if not entry or not entry.startswith(REGULAR_FILE):
+            # Of a link, a commit has only the path that it leads to
+            return committed_content(path.resolve(), before)
+    # Without a commit, Git would read the file that is staged
+    if not commit:
         return None
+    return read_git(folder, "cat-file", "blob", f"{commit}:./{path.name}")
 
 
 @dataclass(frozen=True)
@@ -185,10 +181,16 @@ class Change:
     started: float
 
     @cached_property
+    def committed(self) -> bytes | None:
+        """The file in the last commit from before the call, if Git has it."""
+        return committed_content(self.path, self.started)
+
+    @cached_property
     def before(self) -> Version | None:
-        """What the file held in the last commit from before the call, if Git has it."""
-        content = committed_content(self.path, self.started)
-        return None if content is None else read_version(self.path, content)
+        """What the file held in that commit."""
+        if self.committed is None:
+            return None
+        return read_version(self.path, self.committed)
 
 
 def document_errors(
@@ -279,7 +281,7 @@ def open_schema(
 
 
 def check_file(
-    path: Path, schema_manager: SchemaManager, started: float
+    path: Path, schema_manager: SchemaManager, started: float, settled: OutsideJson
 ) -> CheckedFile:
     """Find what is wrong with a changed file: its syntax, or else its schema.
 
@@ -289,25 +291,85 @@ def check_file(
         path: The file.
         schema_manager: Finds its schema.
         started: When the change began.
+        settled: The comments and trailing commas that need not be named again.
     """
     try:
         edited = path.stat().st_mtime_ns
         now = read_version(path, path.read_bytes())
     except OSError:
-        return CheckedFile(0, ())
+        return CheckedFile(0, (), settled=settled)
     change = Change(path, now, started)
     # Git is only asked if there is something to compare
     may_be_broken = now.faults or now.is_blank
     broken = find_break(path, now, change.before) if may_be_broken else None
     found = [broken]
+    note = ""
     if now.unread:
         found.append(not_checked(path, now.unread))
     elif not broken or isinstance(now.data, JsonLines):
-        found.append(check_schema(change, schema_manager))
-    return CheckedFile(edited, tuple(filter(None, found)))
+        schemas = schemas_of(path, schema_manager)
+        found.append(check_schema(change, schemas, schema_manager))
+        note = check_json_text(change, settled, schemas, schema_manager)
+    # Nobody was told about the comments of a version that was not parsed
+    if not now.unread and not now.faults:
+        settled = now.outside_json
+    return CheckedFile(edited, tuple(filter(None, found)), note, settled)
 
 
-def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | None:
+def new_outside(change: Change, settled: OutsideJson) -> OutsideJson:
+    """Leave out what a file held at its last check or in the last commit before."""
+    now = change.now.outside_json
+    comment_line = now.comment_line if settled.comment_line is None else None
+    comma_line = now.comma_line if settled.comma_line is None else None
+    old = change.committed if comment_line or comma_line else None
+    if old and not is_too_large(old, FormatType.JSON):
+        # As text, because the old version may not parse
+        text = old.decode(errors="replace")
+        if comment_line and holds_comment(text):
+            comment_line = None
+        if comma_line and holds_trailing_comma(text):
+            comma_line = None
+    return OutsideJson(comment_line, comma_line)
+
+
+def check_json_text(
+    change: Change,
+    settled: OutsideJson,
+    schemas: list[SchemaInfo],
+    schema_manager: SchemaManager,
+) -> str:
+    """Say that a change brought the first comment or trailing comma into a file."""
+    path = change.path.resolve()
+    if not may_hold_more(path, change.now.outside_json):
+        return ""
+    outside = new_outside(change, settled)
+    if not outside:
+        return ""
+    note = json_note(path, outside, schema_file(schemas, schema_manager))
+    return f"{path} {note}" if note else ""
+
+
+def schema_file(
+    schemas: list[SchemaInfo], schema_manager: SchemaManager
+) -> Path | None:
+    """Get the schema on this machine, if a single one fits and it is not missing."""
+    if len(schemas) == 1:
+        with contextlib.suppress(OSError, UnusableSchemaError):
+            return schema_manager.get_schema_path(schemas[0])
+    return None
+
+
+def schemas_of(path: Path, schema_manager: SchemaManager) -> list[SchemaInfo]:
+    """Find the schemas that a file could have. Empty if the search does not work."""
+    try:
+        return schema_manager.find_schemas(path)
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def check_schema(
+    change: Change, schemas: list[SchemaInfo], schema_manager: SchemaManager
+) -> Finding | None:
     """Find how a changed file breaks its schema, or why it was not checked.
 
     Returns:
@@ -315,10 +377,6 @@ def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | Non
         before the change, and if nobody can help it that it was not checked.
     """
     path = change.path
-    try:
-        schemas = schema_manager.find_schemas(path)
-    except (OSError, UnicodeDecodeError):
-        return None
     if not schemas:
         return None
     if len(schemas) > 1:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.schema_validation import MAX_ERRORS, cut_middle
 
 if TYPE_CHECKING:
@@ -47,10 +48,14 @@ class CheckedFile:
         edited: When the file was last written, in nanoseconds.
         findings: What is wrong with it. Broken lines and wrong values can stand
             together in a JSON Lines file.
+        note: What to say once about new comments or trailing commas. They are no fault.
+        settled: The comments and trailing commas that the next check need not name.
     """
 
     edited: int
     findings: tuple[Finding, ...]
+    note: str = ""
+    settled: OutsideJson = field(default_factory=OutsideJson)
 
 
 def full_report(findings: Sequence[Finding]) -> str:
