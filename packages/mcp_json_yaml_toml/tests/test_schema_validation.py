@@ -348,6 +348,8 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         ("**/forms/!(config).yml", "app/forms/config.yml", False),
         ("**/!(old|new)/a.json", "app/a.json", True),
         ("**/!(old|new)/a.json", "new/a.json", False),
+        ("", "a.json", False),
+        ("**/", "app/a.json", False),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(

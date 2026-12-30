@@ -128,7 +128,9 @@ def turns_schema_off(in_file: str | None) -> bool:
 def match_in_any_folder(path: PurePath, pattern: str) -> bool:
     """Match a path against a glob that can start in any folder, as in a catalog."""
     start = pattern.replace("\\", "/").removeprefix("./").removeprefix("/")
-    return match_from_top(path, f"**/{start.removeprefix('**/')}")
+    start = start.removeprefix("**/")
+    # An empty pattern names no file
+    return bool(start) and match_from_top(path, f"**/{start}")
 
 
 def match_from_top(path: PurePath, pattern: str) -> bool:
