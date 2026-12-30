@@ -20,6 +20,7 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -152,6 +153,9 @@ def check_with_found_schema(
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.guessed and check.result == "invalid":
         check.message += f".{guess_note(schema)}"
+    elif schema.guessed and check.valid_part:
+        # Part of the content was left out, so it does not fit the schema yet
+        check.message = guess_note(schema).strip()
     elif schema.guessed:
         check.message = (
             f"The content fits {schema.name}, but this schema is only a guess from the "
@@ -223,8 +227,7 @@ def handle_schema_add_catalog(
     """Handle add_catalog action."""
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
-    schema_manager.add_custom_catalog(name, uri)
-    saved_uri = schema_manager.config.custom_catalogs[name]
+    saved_uri = schema_manager.add_custom_catalog(name, uri)
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
@@ -326,7 +329,7 @@ def handle_schema_find(
 
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
-    config = schema_manager.config
+    config = load_config(schema_manager.config_path)
     return {"success": True, "action": "list", "config": config}
 
 

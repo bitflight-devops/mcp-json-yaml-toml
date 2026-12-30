@@ -12,7 +12,6 @@ import math
 import os
 import tempfile
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -21,10 +20,16 @@ from urllib.request import url2pathname
 
 import httpx
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
-from strong_typing.serialization import json_to_object, object_to_json
+from strong_typing.serialization import json_to_object
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.schemas.config_file import (
+    change_config,
+    file_exists,
+    load_config,
+    replace_file,
+)
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     best_matches,
@@ -36,7 +41,6 @@ from mcp_json_yaml_toml.schemas.loading import (
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
     SchemaCatalog,
-    SchemaConfig,
     SchemaEntry,
     SchemaInfo,
     UnusableSchemaError,
@@ -74,6 +78,15 @@ RETRY_SECONDS = 60
 # Where a project keeps the catalog that maps its files to schemas
 PROJECT_MAP = Path(".schemas/catalog.json")
 BROKEN_MAP = "broken map"
+BROKEN_CHOICES = "broken choices"
+
+# What to say in place of the schema that a broken file would have named
+BROKEN_SOURCES = {
+    BROKEN_MAP: "this map of the project's files to schemas is not a catalog in the "
+    "format of SchemaStore.org",
+    BROKEN_CHOICES: "this file holds the saved schema choices and cannot be read. "
+    "Correct it, or delete it to start without them",
+}
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
@@ -126,14 +139,6 @@ def local_path(uri: str) -> Path:
         path = Path(unquote(text))
     # A person can write a file URL without escapes
     return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
-
-
-def file_exists(path: Path) -> bool:
-    """Check whether a path leads to a file. One that cannot be checked does not."""
-    try:
-        return path.is_file()
-    except OSError:  # Such as a name that is too long
-        return False
 
 
 def resolve_reference(reference: str, file_path: Path) -> str:
@@ -247,18 +252,6 @@ def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
         return None
 
 
-def load_config(config_path: Path) -> SchemaConfig:
-    """Load schema configuration from file."""
-    if config_path.exists():
-        try:
-            raw_data = load_json(config_path.read_bytes())
-            return json_to_object(SchemaConfig, raw_data)
-        except (ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
-            logger.debug("Failed to load schema config: %s", e)
-
-    return SchemaConfig()
-
-
 def try_load_local_schema(schema_path: Path) -> Schema | None:
     """Attempt to load a local JSON schema file."""
     try:
@@ -365,7 +358,6 @@ def catalog_schemas(
 class SchemaManager:
     """Manages JSON schemas with local caching and Schema Store integration."""
 
-    config: SchemaConfig
     ide_provider: IDESchemaProvider
 
     def __init__(self, cache_dir: Path | None = None) -> None:
@@ -377,20 +369,12 @@ class SchemaManager:
         self.cache_dir = cache_dir or schema_cache_dir()
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
-        self.config = load_config(self.config_path)
         self.ide_provider = IDESchemaProvider()
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
         # Why each catalog that the last lookup needed was unavailable, by its URL
         self.catalog_problems: dict[str, str] = {}
-
-    def save_config(self) -> None:
-        """Save schema configuration to file."""
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_bytes(
-            dump_json(object_to_json(self.config), indent=2).encode()
-        )
 
     def load_catalog(self, uri: str) -> SchemaCatalog | None:
         """Load a schema catalog from a URL, a file URL, or a file path.
@@ -412,7 +396,8 @@ class SchemaManager:
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
-        uris = dict.fromkeys(self.config.custom_catalogs.values())
+        config = load_config(self.config_path)
+        uris = dict.fromkeys(config.custom_catalogs.values())
         if not uris:
             return []
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
@@ -468,15 +453,12 @@ class SchemaManager:
             Path to the schema file. A missing file that the user named is returned.
 
         Raises:
-            UnusableSchemaError: If the project's map is broken, the schema cannot be
-                downloaded, a catalog names a file that is missing, or the URL names
-                only a part of a schema.
+            UnusableSchemaError: If the saved choices or the project's map are broken,
+                the schema cannot be downloaded, a catalog names a file that is
+                missing, or the URL names only a part of a schema.
         """
-        if schema.source == BROKEN_MAP:
-            raise UnusableSchemaError(
-                "this map of the project's files to schemas is not a catalog in the "
-                "format of SchemaStore.org"
-            )
+        if problem := BROKEN_SOURCES.get(schema.source):
+            raise UnusableSchemaError(problem)
         if names_part(schema.url):
             raise UnusableSchemaError(
                 "it names a part of a schema, and only a whole schema can be used"
@@ -488,6 +470,21 @@ class SchemaManager:
             return path
 
         return self.fetch_schema_to_cache(schema.url)
+
+    def saved_choice(self, file_path: Path) -> tuple[str, str | None, str]:
+        """Get the name, URL and source of the schema that is saved for a file.
+
+        Returns:
+            No URL if none is saved. If the saved choices cannot be read, the URL of
+            their file, so that no other schema takes over.
+        """
+        try:
+            config = load_config(self.config_path)
+        except UnusableSchemaError:
+            uri = self.config_path.as_uri()
+            return "The saved schema choices", uri, BROKEN_CHOICES
+        saved = config.file_associations.get(str(file_path.resolve()))
+        return "User Association", saved.schema_url if saved else None, "user"
 
     def find_schemas(
         self, file_path: Path, schema_url: str | None = None
@@ -507,10 +504,9 @@ class SchemaManager:
             and then none of them may be used. None if nothing fits, or if the file
             turns its schema off.
         """
-        associated = self.config.file_associations.get(str(file_path.resolve()))
         named = (
             ("Chosen in this call", schema_url, "call"),
-            ("User Association", associated.schema_url if associated else None, "user"),
+            self.saved_choice(file_path),
             ("In-file $schema", extract_schema_url_from_content(file_path), "content"),
         )
         for name, reference, source in named:
@@ -556,10 +552,10 @@ class SchemaManager:
             schema_name: Optional name of the schema (stored in source field).
         """
         file_str = str(file_path.resolve())
-        self.config.file_associations[file_str] = FileAssociation(
-            schema_url=schema_url, source=schema_name or "user"
-        )
-        self.save_config()
+        with change_config(self.config_path) as config:
+            config.file_associations[file_str] = FileAssociation(
+                schema_url=schema_url, source=schema_name or "user"
+            )
 
     def remove_file_association(self, file_path: Path) -> bool:
         """Remove file-to-schema association.
@@ -571,11 +567,8 @@ class SchemaManager:
             True if association was removed, False if it didn't exist.
         """
         file_str = str(file_path.resolve())
-        if file_str in self.config.file_associations:
-            del self.config.file_associations[file_str]
-            self.save_config()
-            return True
-        return False
+        with change_config(self.config_path) as config:
+            return config.file_associations.pop(file_str, None) is not None
 
     def get_raw_catalog(self, uri: str) -> Schema | None:
         """Get a catalog, using the cache if it was downloaded before.
@@ -627,15 +620,11 @@ class SchemaManager:
 
     def write_cache(self, path: Path, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
-        part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            part.write_bytes(dump_json(content).encode())
-            part.replace(path)
+            replace_file(path, dump_json(content).encode())
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
-            with contextlib.suppress(OSError):
-                part.unlink()
 
     def fetch_schema_to_cache(self, url: str) -> Path:
         """Fetch a schema and return the cache path.
@@ -752,9 +741,9 @@ class SchemaManager:
                 if is_schema_dir and dir_path not in discovered:
                     discovered.append(dir_path)
 
-        self.config.discovered_dirs = [str(p) for p in discovered]
-        self.config.last_scan = datetime.datetime.now(datetime.UTC).isoformat()
-        self.save_config()
+        with change_config(self.config_path) as config:
+            config.discovered_dirs = [str(p) for p in discovered]
+            config.last_scan = datetime.datetime.now(datetime.UTC).isoformat()
 
         return discovered
 
@@ -765,22 +754,26 @@ class SchemaManager:
             directory: Path to schema directory.
         """
         dir_str = str(directory.expanduser().resolve())
-        if dir_str not in self.config.custom_cache_dirs:
-            self.config.custom_cache_dirs.append(dir_str)
-            self.save_config()
+        with change_config(self.config_path) as config:
+            if dir_str not in config.custom_cache_dirs:
+                config.custom_cache_dirs.append(dir_str)
 
-    def add_custom_catalog(self, name: str, uri: str) -> None:
+    def add_custom_catalog(self, name: str, uri: str) -> str:
         """Add a custom schema catalog, and forget any copy that was downloaded before.
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
             uri: URL or file path to catalog.json.
+
+        Returns:
+            The URI that was saved, with the full path of a file.
         """
         if "://" not in uri:
             uri = str(Path(uri).expanduser().resolve())
-        self.config.custom_catalogs[name] = uri
-        self.save_config()
+        with change_config(self.config_path) as config:
+            config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
         with contextlib.suppress(OSError):
             self.catalog_cache_path(uri).unlink(missing_ok=True)
+        return uri

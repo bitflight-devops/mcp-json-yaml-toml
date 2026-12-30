@@ -19,6 +19,8 @@ DRAFT_7 = "http://json-schema.org/draft-07/schema#"
 TEXT = {"type": "string"}
 INTEGER = {"type": "integer"}
 DAY = {"type": "string", "format": "date"}
+DRAFT_3 = "http://json-schema.org/draft-03/schema#"
+MAP_WITH_TEXT = {"type": "object", "properties": {"a": TEXT}}
 
 
 def check(
@@ -45,15 +47,9 @@ def with_key(rules: Any) -> dict[str, Any]:
     [
         TEXT,
         {"enum": ["2024-01-02"]},
-        {"enum": ["january", "february"]},
         {"const": "2024-01-02"},
-        {"pattern": "^v"},
-        {"minLength": 11},
-        {"type": ["string", "null"], "maxLength": 3},
         {"anyOf": [TEXT, INTEGER]},
         {"oneOf": [TEXT, INTEGER]},
-        {"not": TEXT},
-        {"if": TEXT, "then": False},
         {"$ref": "#/$defs/draft7"},
     ],
     ids=json.dumps,
@@ -68,6 +64,33 @@ def test_validate_when_toml_date_stands_for_text_then_advises_quotes(
     assert result == "not checked"
     assert "1 date or time without quotes was not checked ($.v)" in message
     assert "put quotes around it" in message
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"enum": ["january", "february"]},
+        {"const": "january"},
+        {"pattern": "^v"},
+        {"minLength": 11},
+        {"type": ["string", "null"], "maxLength": 3},
+        {"not": TEXT},
+        {"if": TEXT, "then": False},
+        {"oneOf": [TEXT, {"enum": ["2024-01-02"]}]},
+        {"oneOf": [DAY, {"enum": ["latest"]}]},
+    ],
+    ids=json.dumps,
+)
+def test_validate_when_quotes_would_not_help_a_toml_date_then_advises_nothing(
+    tmp_path: Path, rules: Any
+) -> None:
+    result, message = check(tmp_path, "a.toml", "v = 2024-01-02\n", with_key(rules))
+
+    assert result == "not checked"
+    assert message == (
+        "No other problem was found. 1 date or time without quotes was not "
+        "checked ($.v)."
+    )
 
 
 @pytest.mark.parametrize(
@@ -247,6 +270,100 @@ def test_hook_when_a_toml_date_stands_for_text_then_reports_only_real_errors(
     assert "$.v" not in report
 
 
+def test_validate_when_a_key_next_to_a_toml_date_fits_no_part_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    schema = {"allOf": [{"properties": {"note": TEXT}}], "unevaluatedProperties": False}
+
+    result, message = check(tmp_path, "a.toml", "note = 2024-01-03\nx = 1\n", schema)
+
+    assert result == "invalid"
+    assert "'x' was unexpected" in message
+    assert "1 date or time without quotes was not checked ($.note)" in message
+
+
+def test_validate_when_a_value_next_to_a_toml_date_fits_no_part_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    result, message = check(
+        tmp_path, "a.toml", "v = 2024-01-02\nn = 1\n", {"unevaluatedProperties": TEXT}
+    )
+
+    assert result == "invalid"
+    assert "'n' was unevaluated and invalid" in message
+
+
+def test_validate_when_an_item_next_to_a_toml_date_fits_no_part_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    schema = with_key({"allOf": [{"prefixItems": [TEXT]}], "unevaluatedItems": False})
+
+    result, message = check(tmp_path, "a.toml", "v = [2024-01-02, 1]\n", schema)
+
+    assert result == "invalid"
+    assert "Unevaluated items are not allowed (1 was unexpected)" in message
+
+
+def test_validate_when_a_toml_date_decides_which_keys_are_checked_then_blames_none(
+    tmp_path: Path,
+) -> None:
+    """The date decides whether "then" applies, and so whether "x" is checked."""
+    schema = {
+        "if": {"properties": {"a": TEXT}},
+        "then": {"properties": {"x": {}}},
+        "unevaluatedProperties": False,
+    }
+
+    result, message = check(tmp_path, "a.toml", "a = 2024-01-02\nx = 1\n", schema)
+
+    assert result == "not checked"
+    assert "unexpected" not in message
+
+
+@pytest.mark.parametrize(
+    "rules", [{"disallow": [MAP_WITH_TEXT]}, {"type": [MAP_WITH_TEXT, "integer"]}]
+)
+def test_validate_when_draft_3_names_a_schema_that_a_toml_date_decides_then_waits(
+    tmp_path: Path, rules: Any
+) -> None:
+    schema = {"$schema": DRAFT_3, "properties": {"v": rules}}
+
+    result, message = check(tmp_path, "a.toml", "[v]\na = 2024-01-02\n", schema)
+
+    assert result == "not checked"
+    assert "1 date or time without quotes was not checked ($.v.a)" in message
+
+
+@pytest.mark.parametrize(
+    ("content", "rules", "error"),
+    [
+        ("[v]\na = 'x'\n", {"disallow": [MAP_WITH_TEXT]}, "is disallowed for"),
+        ("[v]\na = 1\n", {"type": [MAP_WITH_TEXT, "integer"]}, "is not of type"),
+    ],
+)
+def test_validate_when_draft_3_names_a_schema_and_no_date_decides_it_then_reports(
+    tmp_path: Path, content: str, rules: Any, error: str
+) -> None:
+    schema = {"$schema": DRAFT_3, "properties": {"v": rules}}
+
+    result, message = check(tmp_path, "a.toml", content, schema)
+
+    assert result == "invalid"
+    assert error in message
+
+
+def test_validate_when_a_list_with_a_toml_date_has_true_where_one_fits_then_is_invalid(
+    tmp_path: Path,
+) -> None:
+    """``true`` and ``1`` are different values, whatever the date next to them means."""
+    schema = with_key({"enum": [[1, "2024-01-02"]]})
+
+    result, message = check(tmp_path, "a.toml", "v = [true, 2024-01-02]\n", schema)
+
+    assert result == "invalid"
+    assert "is not one of" in message
+
+
 @pytest.mark.parametrize(
     ("content", "rules", "note"),
     [
@@ -281,7 +398,7 @@ def test_validate_when_the_result_depends_on_a_tagged_value_then_says_so(
     result, message = check(tmp_path, "a.yaml", content, schema)
 
     assert result == "not checked"
-    assert message.startswith("Everything else fits the schema. ")
+    assert message.startswith("No other problem was found. ")
     assert message.endswith(f"{note}.")
 
 
@@ -367,8 +484,8 @@ def test_validate_when_the_whole_file_is_a_tagged_value_then_is_not_checked(
             None,
             ["valid", "not checked", "not checked"],
             (
-                "Document 1: Everything else fits the schema. 1 value with a tag was not "
-                "checked (!Ref); Document 2: Everything else fits the schema. 1 value with "
+                "Document 1: No other problem was found. 1 value with a tag was not "
+                "checked (!Ref); Document 2: No other problem was found. 1 value with "
                 "a tag was not checked (!Sub)."
             ),
         ),
@@ -383,7 +500,7 @@ def test_validate_when_the_whole_file_is_a_tagged_value_then_is_not_checked(
             0,
             ["not checked"],
             (
-                "Only document 0 was checked. Document 0: Everything else fits the schema. "
+                "Only document 0 was checked. Document 0: No other problem was found. "
                 "1 value with a tag was not checked (!Ref)."
             ),
         ),

@@ -7,8 +7,9 @@ import platform
 import re
 import shutil
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -253,6 +254,37 @@ def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_n
     assert check(other) == "not checked"
 
 
+def test_validate_when_an_added_catalog_names_a_full_path_then_only_it_matches(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """A path on Windows starts with a drive, and its folders end in a backslash."""
+    schema = home / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = home / "deploy" / "app.json"
+    copy = home / "copy" / "deploy" / "app.json"
+    for file in (config, copy):
+        file.parent.mkdir(parents=True)
+        file.write_text('{"port": 80}', encoding="utf-8")
+    entry = {
+        "name": "app",
+        "url": schema.as_uri(),
+        "fileMatch": [str(home / "deploy" / "*.json")],
+    }
+    catalog = home / "catalog.json"
+    catalog.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    server = start_server()
+    server.call_tool(
+        "data_schema", {"action": "add_catalog", "name": "app", "uri": str(catalog)}
+    )
+
+    def check(path: Path) -> str:
+        arguments = {"action": "validate", "file_path": str(path)}
+        return server.call_tool("data_schema", arguments)["schema_check"]
+
+    assert check(config) == "invalid"
+    assert check(copy) == "not checked"
+
+
 def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_back(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
@@ -281,3 +313,89 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
 
     schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
     assert "80 is not of type 'string'" in check()
+
+
+def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    schema = home / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    files = [home / f"{number}.json" for number in range(16)]
+    for file in files:
+        file.write_text('{"port": 80}', encoding="utf-8")
+    first, second = start_server(), start_server()
+
+    def call(server: MCPClient, action: str, file: Path) -> dict[str, Any]:
+        named = {"schema_url": schema.as_uri()} if action == "associate" else {}
+        arguments = {"action": action, "file_path": str(file), **named}
+        return server.call_tool("data_schema", arguments)
+
+    for server in (first, second):
+        assert call(server, "validate", files[0])["schema_check"] == "not checked"
+    call(second, "associate", files[0])
+
+    def save_half(server: MCPClient, half: list[Path]) -> None:
+        for file in half:
+            call(server, "associate", file)
+
+    with ThreadPoolExecutor() as pool:
+        # A removal by one server while the other one saves
+        saving = pool.submit(save_half, second, files[1:8])
+        assert call(first, "disassociate", files[0])["removed"]
+        save_half(first, files[8:])
+        saving.result()
+
+    for server in (first, second):
+        results = [call(server, "validate", file)["schema_check"] for file in files]
+        assert results == ["not checked"] + ["invalid"] * 15
+
+
+def test_save_when_another_program_reads_the_choices_then_waits_for_it(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """Windows refuses to replace a file while a program has it open."""
+    schema = home / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    file = home / "app.json"
+    file.write_text('{"port": 80}', encoding="utf-8")
+    server = start_server()
+    folder = {"action": "add_dir", "path": str(home)}
+    server.call_tool("data_schema", folder)
+    saved = home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
+
+    with saved.open("rb") as reader:
+        closing = threading.Timer(1, reader.close)
+        closing.start()
+        server.call_tool(
+            "data_schema",
+            {
+                "action": "associate",
+                "file_path": str(file),
+                "schema_url": schema.as_uri(),
+            },
+        )
+        closing.join()
+
+    result = server.call_tool(
+        "data_schema", {"action": "validate", "file_path": str(file)}
+    )
+    assert result["schema_check"] == "invalid"
+
+
+def test_save_when_the_choices_are_a_link_then_the_file_behind_it_gets_them(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """A home that is kept in a repository links to its files."""
+    shared = home / "shared.json"
+    shared.write_text("{}", encoding="utf-8")
+    shared.chmod(0o600)
+    permissions = shared.stat().st_mode
+    saved = home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.symlink_to(shared)
+
+    start_server().call_tool("data_schema", {"action": "add_dir", "path": str(home)})
+
+    assert saved.is_symlink()
+    assert json.loads(shared.read_text("utf-8")) != {}
+    assert shared.stat().st_mode == permissions

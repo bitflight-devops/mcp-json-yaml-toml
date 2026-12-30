@@ -220,7 +220,7 @@ A project can map its files to schemas in `.schemas/catalog.json`, in the format
 The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have a map, the closest one that fits the file is used.
 
 - `url` is a web address or a path that starts in the `.schemas` folder.
-- `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**/app.json` matches in every folder.
+- `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**` stands for any number of folders, so `**/app.json` matches in every folder. `!(old|new).json` matches any JSON file except `old.json` and `new.json`.
 
 If the map cannot be read, `validate` does not check the project's files that name no schema themselves and have no saved association, and `schema_message` says so.
 
@@ -265,14 +265,14 @@ A schema cannot say everything about a date without quotes, such as `released = 
 
 | File | The schema wants                                      | `schema_check`                                                                                      |
 | ---- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| TOML | Text                                                  | `not checked`. Many programs accept only text there, so the message says to put quotes around it    |
+| TOML | Text                                                  | `not checked`. If quotes around the value would let it fit, the message says to put them there      |
 | TOML | Text with the `format` `date`, `date-time`, or `time` | `valid` if the value is of that kind, and otherwise `not checked`                                   |
 | YAML | Text                                                  | YAML 1.2 has no date type, so rules such as `pattern` and `enum` apply to the text as it is written |
 | Both | A number, object, list, or boolean                    | `invalid`                                                                                           |
 
 A YAML value with a tag that YAML does not define, such as `!Ref Name`, `!include x.yaml`, or `!!binary`, can stand for anything. `validate` skips it with everything in it, and checks the rest. A mapping with such a tag on one of its keys is skipped too. The file is `valid` if it fits whatever the skipped values stand for, and otherwise `not checked`. The message then gives their number and their tags. So a mistake in a tagged value is not found, such as `!Ref` where the schema wants an object.
 
-If the rest of the file has an error, the file is `invalid`, and the message also names the values that were not checked.
+If the rest of the file has an error, the file is `invalid`, and the message also names the values that were not checked. A key or item that no part of the schema checks, whatever a skipped value next to it stands for, is such an error. Where the file is `not checked`, the message says that no other problem was found, which is not the same as fitting the schema.
 
 To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
 
@@ -287,6 +287,8 @@ Bind file to schema:
   "schema_name": "gitlab-ci"
 }
 ```
+
+Running servers share what `associate`, `add_dir`, `add_catalog` and `scan` save. A server that is already running uses it from its next check on. If the file with the saved choices is broken, nothing more is saved. `validate` then checks a file only against a schema that the call names. The message says which file to correct or delete.
 
 #### `find`
 
@@ -347,7 +349,7 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and so does `validate` for a file without a schema. Other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
+A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. A pattern is a glob as in the project's map, but it can start in any folder: `deploy/*.json` also matches `services/deploy/app.json`. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and so does `validate` for a file without a schema. Other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
 
 #### `list`
 
