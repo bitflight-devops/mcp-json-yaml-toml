@@ -31,7 +31,7 @@ Run them on the oldest and the newest Python. Before Python 3.14, `\B` does not 
 
 `keys.py 5 1500000` compares Python and `jsonschema-rs` on random patterns for keys. No pattern that the first check lets through finds different keys, out of 406,717 on Python 3.11. With seed 6 on Python 3.15, it is none out of 407,255. `uniq.py head` checks that the first check never takes two equal items for different ones, and times a list of 2,000 objects.
 
-With `rust` in place of `after`, `jsonschema-rs` decides alone. That shows that the cases can find a difference: 169 of the official test suite then have another result.
+With `rust` in place of `after`, `jsonschema-rs` decides alone. That shows that the cases can find a difference: 159 of the official test suite then have another result.
 
 ## Measure the time
 
