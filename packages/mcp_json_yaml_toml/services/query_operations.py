@@ -22,6 +22,7 @@ from mcp_json_yaml_toml.services.pagination import (
     get_pagination_hint,
     paginate_result,
 )
+from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -167,4 +168,25 @@ def query_file(
     )
     if left_out:
         response.advisory = f"{left_out} {response.advisory or ''}".rstrip()
+    faults = yaml_key_faults(path, input_format, cursor)
+    if faults:
+        response.advisory = f"{faults} {response.advisory or ''}".rstrip()
     return response
+
+
+def yaml_key_faults(
+    path: Path, input_format: FormatType, cursor: str | None
+) -> str | None:
+    """Say how yq read the keys of a YAML file differently from the file itself.
+
+    The check runs yq again, which costs about as much as the query on a large
+    file, so it only runs for the first page. A later page of the same result says
+    nothing about the keys.
+    """
+    if input_format != FormatType.YAML or cursor is not None:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return describe_key_faults(text)
+    except (YQExecutionError, OSError) as e:
+        return f"The keys of the file could not be checked: {e}"

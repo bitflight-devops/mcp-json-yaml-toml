@@ -164,17 +164,17 @@ The tool returns the result and does not write a file. A result over 10KB comes 
 
 These things change or stop a conversion:
 
-| From                                 | To             | What happens                                                                                                                                                                         |
-| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                  |
-| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                           |
-| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
-| YAML                                 | JSON           | Bad YAML gives no error: the last value of a repeated key wins, a list used as a key becomes `""`, and an alias that contains itself is cut off.                                     |
-| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
-| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
-| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
-| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
-| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                       |
+| From                                 | To             | What happens                                                                                                                                                                                                            |
+| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                                                     |
+| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                                                              |
+| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                                                   |
+| YAML                                 | Any            | A repeated key, or a list used as a key, gives a result with an `advisory` that says what the result holds in its place. An alias that no anchor in the same document matches, or that contains itself, gives an error. |
+| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                                                     |
+| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                                                          |
+| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                                                    |
+| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text.                                    |
+| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                                                          |
 
 ### Merge two files
 
@@ -187,9 +187,18 @@ yq's `load` reads a second file, and `*c` merges it into the first one. Values o
 }
 ```
 
-The result keeps the tags and most comments of a YAML file, and replaces aliases by their values. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. `load` refuses JSON that writes an emoji as `\ud83d\ude00`. Use an absolute path, because a relative one starts in the server's working directory.
+The result keeps most comments of a YAML file, and replaces aliases by their values. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. `load` refuses JSON that writes an emoji as `\ud83d\ude00`. Use an absolute path, because a relative one starts in the server's working directory.
 
-JSON files with whole numbers above 2^53 need another program, because yq rounds these numbers. jq 1.7 keeps them:
+The expression runs on every document of a YAML file with several documents, and on every line of a JSON Lines file. To merge one document, pass its `document_index`: the result is then that document alone. A JSON Lines file has no `document_index`.
+
+No operator is right about the tags of both files, so read the result of a merge of tagged YAML:
+
+| In the first file                                 | `*c`                                                                               | `*`                                                                                                        |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| A mapping that the second file only adds a key to | loses its tag: `!Policy {x: 1}` becomes `!!map`                                    | keeps `!Policy`, and hides a tag that the second file gives the mapping                                    |
+| A tagged value that the second file replaces      | takes the tag of the second file, or an explicit `!!str` or `!!int` if it has none | keeps the old tag: `!Ref my-bucket` and `other-bucket` give `!Ref other-bucket`, which is another resource |
+
+Two JSON files need another program when a number matters. JSON output writes `1.0` as `1` and `2.50` as `2.5`, in every value of the result and not only in the merged ones, and it rounds whole numbers above 2^53. jq 1.7 keeps all of them:
 
 ```bash
 jq -s '.[0] * .[1]' base.json override.json

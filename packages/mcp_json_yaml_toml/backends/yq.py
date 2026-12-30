@@ -26,7 +26,7 @@ from mcp_json_yaml_toml.backends.yq_process import (
 )
 from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import check_aliases, dump_yaml, load_yaml_documents
 
 
 def validate_execute_args(
@@ -48,6 +48,19 @@ def read_input(input_data: str | None, input_file: Path | str | None) -> str:
     """Return the input text from whichever source was given."""
     if input_file is not None:
         return Path(input_file).read_text(encoding="utf-8")
+    return input_data or ""
+
+
+def read_input_for_a_check(
+    input_data: str | None, input_file: Path | str | None
+) -> str:
+    """Return the input text for a check, with every byte that is not UTF-8 replaced.
+
+    yq rejects such a file itself, and its error names the byte, so a check before
+    it must not raise its own error for one.
+    """
+    if input_file is not None:
+        return Path(input_file).read_text(encoding="utf-8", errors="replace")
     return input_data or ""
 
 
@@ -224,6 +237,10 @@ def execute_yq(
                 input_file=input_file,
                 input_format=input_format,
             )
+        if input_format == FormatType.YAML and not null_input:
+            # yq needs gigabytes of memory for aliases that multiply, and invents
+            # data for an alias that it cannot resolve
+            check_aliases(read_input_for_a_check(input_data, input_file))
         result = run_yq(
             expression,
             input_data=input_data,

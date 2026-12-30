@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import subprocess
+import sys
 import tomllib
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
@@ -340,6 +343,202 @@ web:
     for old, new in changes.items():
         text = text.replace(old, new)
     assert result == text
+
+
+BAD_KEYS = {
+    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in '.'"),
+    "repeated-in-a-merged-mapping": (
+        "base: &b\n  x: 1\n  x: 2\nm:\n  <<: *b\nok: 9\n",
+        "The key 'x' is twice in '.base'",
+    ),
+    "two-merge-keys": (
+        "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
+        "The mapping '.m' has two merge keys",
+    ),
+    "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("content", "problem"), BAD_KEYS.values(), ids=BAD_KEYS)
+def test_query_when_yaml_keys_are_not_valid_then_the_advisory_says_so(
+    tmp_path: Path, content: str, problem: str
+) -> None:
+    """yq reads such a file without an error, and its result is not the file."""
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    whole = data_query(str(source), ".", output_format=FormatType.JSON)
+    one_value = data_query(str(source), ".ok", output_format=FormatType.JSON)
+
+    assert problem in str(whole.advisory)
+    assert problem in str(one_value.advisory)
+    assert one_value.result == 9
+
+
+@pytest.mark.integration
+def test_query_when_yaml_is_not_utf8_then_the_error_names_the_file(
+    tmp_path: Path,
+) -> None:
+    """A check before yq reads the same bytes, and only yq's error helps here."""
+    source = tmp_path / "source.yaml"
+    source.write_bytes(b"name: caf\xe9\nok: 9\n")
+
+    with pytest.raises(ToolError, match=r"Query failed.*source\.yaml"):
+        data_query(str(source), ".ok", output_format=FormatType.JSON)
+
+
+ALIAS_BOMB_NAMES = "abcdefg"
+MEMORY_LIMIT = 1 << 30
+
+
+def alias_bomb() -> str:
+    """Write YAML of 254 bytes whose aliases stand for 9 ** 7 values."""
+    first = ALIAS_BOMB_NAMES[0]
+    lines: list[str] = [f"{first}: &{first} [" + ",".join(['"x"'] * 9) + "]"]
+    lines += [
+        f"{name}: &{name} [" + ",".join([f"*{earlier}"] * 9) + "]"
+        for earlier, name in itertools.pairwise(ALIAS_BOMB_NAMES)
+    ]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no RLIMIT_AS")
+def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
+    tmp_path: Path,
+) -> None:
+    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte."""
+    source = tmp_path / "bomb.yaml"
+    source.write_text(alias_bomb(), encoding="utf-8")
+    script = (
+        "import resource\n"
+        f"resource.setrlimit(resource.RLIMIT_AS, ({MEMORY_LIMIT}, {MEMORY_LIMIT}))\n"
+        "from fastmcp.exceptions import ToolError\n"
+        "from mcp_json_yaml_toml.server import data_query\n"
+        "try:\n"
+        f"    print(data_query({str(source)!r}, '.', output_format='json').result)\n"
+        "except ToolError as error:\n"
+        "    print(error)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=300,
+    )
+
+    assert "The aliases expand to too many values" in done.stdout
+
+
+BROKEN_ALIASES = {
+    "an-alias-that-contains-itself": (
+        "a: &x\n  self: *x\n",
+        "refers to a value that contains it",
+    ),
+    "an-anchor-of-an-earlier-document": (
+        "one: &anc\n  k: v\n---\ntwo: *anc\n",
+        "unknown anchor 'anc' referenced",
+    ),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "problem"), BROKEN_ALIASES.values(), ids=BROKEN_ALIASES
+)
+def test_query_when_an_alias_cannot_be_resolved_then_refuses(
+    tmp_path: Path, content: str, problem: str
+) -> None:
+    """No part of the result can be trusted, because yq invents the missing value."""
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ToolError, match=problem):
+        data_query(str(source), ".", output_format=FormatType.JSON)
+
+
+TAGGED_BASE = "policy: !Policy\n  retain: true\nname: !Ref my-bucket\n"
+TAGGED_OVERLAY = "policy:\n  retain: false\nname: other-bucket\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("operator", "expected"),
+    [
+        ("*c", "policy: !!map\n  retain: false\nname: !!str other-bucket\n"),
+        ("*", "policy: !Policy\n  retain: false\nname: !Ref other-bucket\n"),
+    ],
+)
+def test_merge_when_both_files_have_tags_then_one_file_wins_everywhere(
+    tmp_path: Path, operator: str, expected: str
+) -> None:
+    """Neither operator is right for both shapes, so docs/tools.md says what each does.
+
+    ``*c`` takes the tags of the second file, and drops ``!Policy`` from a mapping
+    that the second file only adds a key to. ``*`` keeps the tags of the first file,
+    and leaves ``!Ref`` on a value that the second file replaces.
+    """
+    base = tmp_path / "base.yaml"
+    base.write_text(TAGGED_BASE, encoding="utf-8")
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(TAGGED_OVERLAY, encoding="utf-8")
+
+    expression = MERGE.format(overlay.as_posix()).replace("*c", operator)
+
+    result = data_query(str(base), expression).result
+
+    assert result == expected
+
+
+@pytest.mark.integration
+def test_merge_when_the_file_has_several_documents_then_each_one_is_merged(
+    tmp_path: Path,
+) -> None:
+    """The expression runs on every document, and document_index picks one."""
+    base = tmp_path / "base.yaml"
+    base.write_text("name: first\nkeep: 1\n---\nname: second\nkeep: 2\n", "utf-8")
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text("name: patched\n", encoding="utf-8")
+    expression = MERGE.format(overlay.as_posix())
+
+    every = data_query(str(base), expression).result
+    second = data_query(str(base), expression, document_index=1).result
+
+    assert every == "name: patched\nkeep: 1\n---\nname: patched\nkeep: 2\n"
+    assert second == "name: patched\nkeep: 2\n"
+
+
+@pytest.mark.integration
+def test_merge_when_the_file_is_json_lines_then_every_line_is_merged(
+    tmp_path: Path,
+) -> None:
+    """A JSON Lines file has no document_index, so the merge reaches every line."""
+    base = tmp_path / "base.jsonl"
+    base.write_text('{"name":"a","k":1}\n{"name":"b","k":2}\n', encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text('{"name":"patched"}', encoding="utf-8")
+
+    result = data_query(str(base), MERGE.format(overlay.as_posix())).result
+
+    assert result == '{"name":"patched","k":1}\n{"name":"patched","k":2}\n'
+
+
+@pytest.mark.integration
+def test_merge_when_both_files_are_json_then_whole_numbers_lose_the_decimal(
+    tmp_path: Path,
+) -> None:
+    """JSON output writes 1.0 as 1, in values that the second file never touches."""
+    base = tmp_path / "base.json"
+    base.write_text('{"ratio": 1.0, "nested": {"kept": 2.50}}', encoding="utf-8")
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text('{"nested": {"added": 3.0}}', encoding="utf-8")
+
+    result = data_query(str(base), MERGE.format(overlay.as_posix())).result
+
+    assert json.dumps(result) == '{"ratio": 1, "nested": {"kept": 2.5, "added": 3.0}}'
 
 
 @pytest.mark.integration

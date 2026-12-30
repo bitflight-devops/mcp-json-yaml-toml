@@ -213,6 +213,56 @@ def check_merge_keys(text: str) -> None:
         raise invalid_yaml("duplicate key '<<'")
 
 
+LIST_KEY = "list-key"
+REPEATED_KEY = "repeated-key"
+
+# Each result is a tab-separated kind, path, and key. yq leaves out a result of a
+# selection that matched nothing, because a path cannot be added to text.
+KEY_FAULTS = (
+    f'[(... | select(is_key and kind != "scalar") | ("{LIST_KEY}\\t"'
+    ' + (path | .[:-1] | map(to_string) | join(".")) + "\\t")),'
+    ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
+    f' | ("{REPEATED_KEY}\\t" + (path | map(to_string) | join(".")) + "\\t"'
+    " + (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)))]"
+)
+
+
+def key_fault_message(kind: str, place: str, key: str) -> str:
+    """Say what yq makes of a key that YAML does not allow."""
+    where = f"'.{place}'"
+    if kind == LIST_KEY:
+        return f'A list or mapping is a key in {where}, and the result has "" for it.'
+    if key == "<<":
+        return f"The mapping {where} has two merge keys, and the result merges both."
+    return f"The key '{key}' is twice in {where}, and the result keeps the last one."
+
+
+def describe_key_faults(text: str) -> str | None:
+    """Say how yq reads the keys of YAML text differently from the file.
+
+    A repeated key, or a list or mapping as a key, is not valid YAML. yq reads such
+    a file without an error and keeps one value for each key, so a result can hold
+    other data than the file. An alias used as a key is not looked at.
+
+    Returns:
+        A description of the first fault, or None if the keys are sound.
+
+    Raises:
+        YQExecutionError: If the text is not valid YAML.
+    """
+    faults = [
+        fault.split("\t", 2)
+        for document in query_json(text, KEY_FAULTS)
+        for fault in document
+    ]
+    if not faults:
+        return None
+    message = f"The file is not valid YAML. {key_fault_message(*faults[0])}"
+    if len(faults) > 1:
+        message += f" {len(faults)} places in the file are like this."
+    return message
+
+
 def with_ascii_anchor_names(text: str) -> str:
     """Rename anchors that have non-ASCII letters, which yq rejects.
 
@@ -514,7 +564,9 @@ def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
 
 __all__ = [
     "AnchorUse",
+    "check_aliases",
     "count_yaml_documents",
+    "describe_key_faults",
     "dump_yaml",
     "find_anchor_uses",
     "load_yaml_documents",
