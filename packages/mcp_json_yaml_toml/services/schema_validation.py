@@ -103,7 +103,14 @@ def no_schema_message(unavailable: dict[str, str]) -> str:
         unavailable: Why each catalog that could not be loaded is missing, by its URL.
     """
     if not unavailable:
-        return "No schema found for this file"
+        return (
+            "No schema matches this file's name, so its keys and values were not "
+            "checked. Decide from its content which tool or format it is for. If that "
+            "is a published one, such as ESLint or Docker Compose, call data_schema "
+            'with action="find" and its name as schema_name, which searches the public '
+            f"schemas. {CHOOSE_SCHEMA}. If it is this project's own format, there is no "
+            "public schema: tell the user that its keys and values were not checked"
+        )
     problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
     return (
         "The file was not checked, and it can have a schema that was not found, because "

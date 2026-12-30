@@ -417,6 +417,70 @@ def test_associate_when_schema_is_in_custom_catalog_then_finds_it_by_name(
     assert data_schema("validate", file_path=str(config))["overall_valid"] is False
 
 
+def add_catalog_of(tmp_path: Path, mocker: MockerFixture, names: list[str]) -> None:
+    """Make a catalog with these schema names the only one that can be loaded."""
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    catalog = tmp_path / "names.json"
+    schemas = [{"name": name, "url": f"https://a.example/{name}"} for name in names]
+    catalog.write_text(json.dumps({"schemas": schemas}), encoding="utf-8")
+    data_schema("add_catalog", name="mine", uri=str(catalog))
+
+
+@pytest.mark.integration
+def test_find_when_several_match_then_the_name_with_most_words_is_first(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, ["Workflow", "Other", "GitHub Workflow"])
+
+    response = data_schema("find", schema_name="github actions workflow")
+
+    assert [schema["name"] for schema in response["schemas"]] == [
+        "GitHub Workflow",
+        "Workflow",
+    ]
+    assert "not_searched" not in response
+
+
+@pytest.mark.integration
+def test_find_when_many_match_then_lists_only_some(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, [f"tool {n}" for n in range(500)])
+
+    assert len(data_schema("find", schema_name="tool")["schemas"]) == 10
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_find_when_a_catalog_cannot_be_loaded_then_names_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    add_catalog_of(tmp_path, mocker, ["acme"])
+
+    response = data_schema("find", schema_name="acme")
+
+    assert [schema["name"] for schema in response["schemas"]] == ["acme"]
+    assert "schemastore.org" in response["not_searched"]
+
+
+@pytest.mark.integration
+def test_validate_when_no_schema_matches_then_says_how_to_find_one(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    add_catalog_of(tmp_path, mocker, ["acme"])
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+
+    message = data_schema("validate", str(config))["schema_message"]
+
+    assert "not checked" in message
+    assert 'action="find"' in message
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("schemas_unavailable")
 @pytest.mark.parametrize(

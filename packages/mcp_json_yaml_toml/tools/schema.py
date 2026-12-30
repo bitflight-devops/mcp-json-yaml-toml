@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.formats.base import (
     resolve_file_path,
 )
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
     guess_note,
@@ -32,6 +33,9 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
+
+MAX_FOUND_SCHEMAS = 10
+MAX_FOUND_PATTERNS = 5
 
 
 def handle_schema_validate(
@@ -339,6 +343,32 @@ def handle_schema_disassociate(
     }
 
 
+def handle_schema_find(
+    schema_name: str | None, schema_manager: SchemaManager
+) -> dict[str, Any]:
+    """Handle find action."""
+    if not schema_name or not schema_name.strip():
+        raise ToolError("schema_name required for find action")
+    found = search_entries(schema_manager.catalog_entries(), schema_name)
+    result: dict[str, Any] = {
+        "success": True,
+        "action": "find",
+        "schemas": [
+            {
+                "name": entry.name,
+                "description": entry.description,
+                "url": entry.url,
+                "files": entry.fileMatch[:MAX_FOUND_PATTERNS],
+            }
+            for entry in found[:MAX_FOUND_SCHEMAS]
+        ],
+    }
+    if schema_manager.catalog_problems:
+        problems = schema_manager.catalog_problems.items()
+        result["not_searched"] = "; ".join(f"{uri}: {why}" for uri, why in problems)
+    return result
+
+
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = schema_manager.config
@@ -364,9 +394,10 @@ def data_schema(
             "associate",
             "disassociate",
             "list",
+            "find",
         ],
         Field(
-            description="Action: validate, scan, add_dir, add_catalog, associate, disassociate, or list"
+            description="Action: validate, scan, add_dir, add_catalog, associate, disassociate, list, or find"
         ),
     ],
     file_path: Annotated[
@@ -395,7 +426,10 @@ def data_schema(
         ),
     ] = None,
     schema_name: Annotated[
-        str | None, Field(description="Schema name from catalog (for associate action)")
+        str | None,
+        Field(
+            description="Schema name from catalog (for associate action), or the name of a tool or format (for find action)"
+        ),
     ] = None,
     search_paths: Annotated[
         list[str] | None, Field(description="Paths to scan (for scan action)")
@@ -423,11 +457,13 @@ def data_schema(
     - associate: Bind file to schema URL or name
     - disassociate: Remove file-to-schema association
     - list: Show current schema configuration
+    - find: Search the known schemas for a tool or format
 
     Example calls:
       - action="validate", file_path="config.json"
       - action="associate", file_path=".gitlab-ci.yml", schema_name="gitlab-ci"
       - action="disassociate", file_path=".gitlab-ci.yml"
+      - action="find", schema_name="docker compose"
       - action="list"
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
@@ -447,5 +483,6 @@ def data_schema(
         ),
         "disassociate": lambda: handle_schema_disassociate(file_path, schema_manager),
         "list": lambda: handle_schema_list(schema_manager),
+        "find": lambda: handle_schema_find(schema_name, schema_manager),
     }
     return handlers[action]()

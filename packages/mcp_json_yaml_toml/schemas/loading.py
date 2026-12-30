@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ from mcp_json_yaml_toml.yaml_utils import query_first_document
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
 
 
 def extract_from_json(content: str) -> str | None:
@@ -174,3 +175,23 @@ def best_matches(
                 found = by_folder if names_folder(pattern) else by_name
                 found.setdefault(normalize_schema_url(schema.url), schema)
     return list((by_folder or by_name).values())
+
+
+def search_entries(entries: Iterable[SchemaEntry], text: str) -> list[SchemaEntry]:
+    """Find the schemas that match any word of a text.
+
+    Returns:
+        The schemas with the most words in their name first, then those with the most
+        words anywhere.
+    """
+    words = text.lower().split()
+    ranked = []
+    for entry in entries:
+        name = entry.name.lower()
+        parts = [name, entry.description, entry.url, *entry.fileMatch]
+        everything = " ".join(parts).lower()
+        matches = sum(word in everything for word in words)
+        if matches:
+            in_name = sum(word in name for word in words)
+            ranked.append(((-in_name, -matches, len(name)), entry))
+    return [entry for _, entry in sorted(ranked, key=itemgetter(0))]
