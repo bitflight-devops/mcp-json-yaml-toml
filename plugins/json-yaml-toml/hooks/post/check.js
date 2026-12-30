@@ -11,7 +11,7 @@ const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 const START_MS = 8_000;
 // The server can take 10 seconds to download a schema
 const CHECK_MS = 12_000;
-const CONFIG_FILE = /\.(jsonc?|ya?ml|toml)\b/;
+const CONFIG_FILE = /\.(json[cl]?|ndjson|ya?ml|toml)\b/;
 const TOO_SLOW =
   "The schema check of JSON, YAML and TOML files took too long. " +
   "This change was not checked, and the check is off until the session ends.";

@@ -14,6 +14,7 @@ from mcp_json_yaml_toml.formats.base import (
     should_fallback_toml_to_json,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.formats.json_lines import read_json_lines
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.backends.base import YQResult
 
-__all__ = ["build_data_response", "query_file"]
+__all__ = ["build_data_response", "execute_on_file", "query_file"]
 
 
 def build_data_response(
@@ -68,32 +69,60 @@ def build_data_response(
     )
 
 
+def execute_on_file(
+    path: Path, expression: str, input_format: FormatType, output_format: FormatType
+) -> tuple[YQResult, str]:
+    """Evaluate a yq expression on a file, without any JSON Lines that are not JSON.
+
+    Returns:
+        The result, and a note on the lines that were left out, if any.
+
+    Raises:
+        YQExecutionError: If the expression fails.
+    """
+    if input_format == FormatType.JSONL:
+        # yq also accepts two values on one line, or a value on two lines
+        content = read_json_lines(path)
+        if content.bad_lines:
+            result = execute_yq(
+                expression,
+                input_data="\n".join(dump_json(r.value) for r in content.records),
+                input_format=input_format,
+                output_format=output_format,
+            )
+            return result, content.left_out
+    result = execute_yq(
+        expression,
+        input_file=path,
+        input_format=input_format,
+        output_format=output_format,
+    )
+    return result, ""
+
+
 def evaluate(
     path: Path,
     expression: str,
     input_format: FormatType,
     output_format: FormatType | None,
-) -> tuple[YQResult, FormatType]:
+) -> tuple[YQResult, FormatType, str]:
     """Evaluate a yq expression, and return the result with the format it is in.
+
+    The last item is the note on lines that were left out.
 
     Raises:
         YQExecutionError: If the expression fails.
     """
     used_format = output_format or input_format
     try:
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=used_format,
-        )
+        result, left_out = execute_on_file(path, expression, input_format, used_format)
     except YQExecutionError as e:
         if not should_fallback_toml_to_json(
             e, output_format_explicit=output_format is not None
         ):
             raise
         return evaluate(path, expression, input_format, FormatType.JSON)
-    return result, used_format
+    return result, used_format, left_out
 
 
 def query_file(
@@ -114,7 +143,7 @@ def query_file(
     """
     input_format, document_index = check_input_file(path, document_index)
     try:
-        result, used_format = evaluate(
+        result, used_format, left_out = evaluate(
             path,
             wrap_expression_for_document(expression, document_index),
             input_format,
@@ -123,10 +152,19 @@ def query_file(
     except YQExecutionError as e:
         raise ToolError(f"Query failed: {e}") from e
 
-    return build_data_response(
+    hint = get_pagination_hint(result.data)
+    if used_format == FormatType.JSONL:
+        count = result.stdout.count("\n")
+        hint = f"There are {count:,} results, one on each line."
+    elif input_format == FormatType.JSONL:
+        hint = "The expression runs on each line of the file by itself."
+    response = build_data_response(
         result.data if used_format == FormatType.JSON else result.stdout,
         used_format,
         path,
         cursor,
-        get_pagination_hint(result.data),
+        hint,
     )
+    if left_out:
+        response.advisory = f"{left_out} {response.advisory or ''}".rstrip()
+    return response

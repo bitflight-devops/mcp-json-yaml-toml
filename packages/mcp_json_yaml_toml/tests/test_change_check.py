@@ -746,3 +746,21 @@ def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
         False,
         True,
     ]
+
+
+def test_check_when_a_log_had_wrong_lines_then_reports_only_the_new_one(
+    tmp_path: Path, schema_url: str
+) -> None:
+    folder = tmp_path / ".schemas"
+    folder.mkdir()
+    entry = {"name": "Log", "url": schema_url, "fileMatch": ["log.jsonl"]}
+    (folder / "catalog.json").write_text(json.dumps({"schemas": [entry]}), "utf-8")
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"mode": "turbo"}\n', "utf-8")
+    commit(tmp_path)
+    log.write_text('{"mode": "fast"}\n{"mode": "turbo"}\n{"mode": "warp"}\n', "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(log)))
+
+    assert "line 3: $.mode: 'warp'" in result
+    assert "turbo" not in result

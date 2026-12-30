@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.formats.base import (
     parse_content_for_validation,
     resolve_file_path,
 )
+from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
@@ -25,6 +26,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     SchemaCheck,
     check_document,
     check_documents,
+    check_lines,
     guess_note,
     no_schema_message,
     several_schemas_message,
@@ -68,15 +70,7 @@ def handle_schema_validate(
 
     response: dict[str, Any] = {"file": str(path), "format": input_format}
     try:
-        execute_yq(
-            ".",
-            input_file=path,
-            input_format=input_format,
-            output_format=FormatType.JSON,
-        )
-        data = parse_content_for_validation(
-            path.read_text(encoding="utf-8"), input_format
-        )
+        data = parse_file(path, input_format)
     except (YQExecutionError, ToolError) as e:
         return response | {
             "parses": False,
@@ -84,6 +78,8 @@ def handle_schema_validate(
             "schema_check": "not checked",
         }
     response["parses"] = True
+    if isinstance(data, JsonLines) and data.problem:
+        response |= {"parses": False, "parse_error": data.problem}
 
     if schema_paths:
         return response | check_with_schema_paths(data, schema_paths, document_index)
@@ -103,6 +99,24 @@ def handle_schema_validate(
         else no_schema_message(path, schema_manager.catalog_problems)
     )
     return response | check_fields(SchemaCheck("not checked", message))
+
+
+def parse_file(path: Path, input_format: FormatType) -> Any:
+    """Parse a file for the check of its content.
+
+    Raises:
+        ToolError: If the file cannot be parsed, or none of its JSON lines.
+        YQExecutionError: If yq cannot parse it.
+    """
+    if input_format == FormatType.JSONL:
+        lines = read_json_lines(path)
+        if lines.bad_lines and not lines.records:
+            raise ToolError(lines.problem)
+        return lines
+    execute_yq(
+        ".", input_file=path, input_format=input_format, output_format=FormatType.JSON
+    )
+    return parse_content_for_validation(path.read_text(encoding="utf-8"), input_format)
 
 
 def check_with_schema_paths(
@@ -148,6 +162,8 @@ def check_with_found_schema(
 
 def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:
     """Check all documents of a file, or one of them, against the same schema."""
+    if isinstance(data, JsonLines):
+        return check_lines(data, schema)
     if isinstance(data, MultiDocumentYaml):
         return check_documents(data, [schema] * len(data), document_index)
     return check_document(data, schema)
@@ -156,12 +172,12 @@ def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaChe
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
     """Describe a check of a file in the fields of the response.
 
-    A file with documents that were left out is not valid, even if the rest is.
+    A file with parts that were left out is not valid, even if the rest is.
     """
     result, message = check.result, check.message
-    if result == "valid" and check.only_document is not None:
+    if result == "valid" and check.valid_part:
         result = "not checked"
-        message = f"Only document {check.only_document} was checked, and it is valid. {message}"
+        message = f"{check.valid_part} {message}"
     fields: dict[str, Any] = {"schema_check": result}
     if message:
         fields["schema_message"] = message.rstrip()

@@ -65,6 +65,7 @@ class FormatType(StrEnum):
     """Supported file format types for yq operations."""
 
     JSON = "json"
+    JSONL = "jsonl"
     YAML = "yaml"
     TOML = "toml"
     XML = "xml"

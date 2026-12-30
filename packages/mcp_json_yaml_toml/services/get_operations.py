@@ -7,16 +7,16 @@ schema, and the server information.
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     wrap_expression_for_document,
 )
+from mcp_json_yaml_toml.formats.json_lines import read_json_lines
 from mcp_json_yaml_toml.key_paths import KeyPath, parse_key_path, read_expression
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
@@ -26,7 +26,11 @@ from mcp_json_yaml_toml.models.responses import (
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import outline
-from mcp_json_yaml_toml.services.query_operations import build_data_response, query_file
+from mcp_json_yaml_toml.services.query_operations import (
+    build_data_response,
+    execute_on_file,
+    query_file,
+)
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
     read_schema,
@@ -102,6 +106,36 @@ def parsed_key_path(key_path: str) -> KeyPath:
         raise ToolError(str(e)) from e
 
 
+def read_documents(
+    path: Path, key: KeyPath, document_index: int | None
+) -> tuple[list[Any], str]:
+    """Read the value at a key path in each document or JSON line of a file.
+
+    Returns:
+        The values, and a note on JSON lines that were left out, if any.
+
+    Raises:
+        ToolError: If query fails
+    """
+    input_format, document_index = check_input_file(path, document_index)
+    if input_format == FormatType.JSONL and not key.parts:
+        # Half the time that yq takes, because it writes the whole log again
+        content = read_json_lines(path)
+        return [record.value for record in content.records], content.left_out
+    # A list in a list for each document or JSON line. A single result comes without its list.
+    selected = wrap_expression_for_document(read_expression(key), document_index)
+    expression = f"[[{selected}]]"
+    try:
+        result, left_out = execute_on_file(
+            path, expression, input_format, FormatType.JSON
+        )
+    except YQExecutionError as e:
+        raise ToolError(f"Query failed: {e}") from e
+
+    found = [result.data] if len(result.data) == 1 else result.data
+    return [value for [in_document] in found for value in in_document], left_out
+
+
 def get_structure(
     path: Path, key_path: str | None, cursor: str | None, document_index: int | None
 ) -> DataResponse:
@@ -110,23 +144,8 @@ def get_structure(
     Raises:
         ToolError: If query fails
     """
-    input_format, document_index = check_input_file(path, document_index)
     key = parsed_key_path(key_path or ".")
-    # A list in a list for each YAML document. A single result comes without its list.
-    selected = wrap_expression_for_document(read_expression(key), document_index)
-    expression = f"[[{selected}]]"
-    try:
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=FormatType.JSON,
-        )
-    except YQExecutionError as e:
-        raise ToolError(f"Query failed: {e}") from e
-
-    found = [result.data] if len(result.data) == 1 else result.data
-    documents = [value for [in_document] in found for value in in_document]
+    documents, left_out = read_documents(path, key, document_index)
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
@@ -134,15 +153,19 @@ def get_structure(
             format=FormatType.JSON,
             file=str(path),
             structure_summary="Empty or invalid data",
+            advisory=left_out or None,
         )
 
     text, deeper = outline(documents, key.parts)
     response = build_data_response(text, None, path, cursor)
+    notes = [left_out] if left_out else []
     if deeper:
-        response.advisory = (
+        notes.append(
             "The deepest parts are left out. To see more, pass the key_path of one "
             f"value whose keys are named, such as {deeper}"
         )
+    if notes:
+        response.advisory = " ".join(notes)
     return response
 
 
