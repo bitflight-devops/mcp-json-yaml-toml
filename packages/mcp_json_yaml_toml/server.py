@@ -30,7 +30,7 @@ from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.diff import data_diff
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 from mcp_json_yaml_toml.tools.query import data_query
-from mcp_json_yaml_toml.tools.schema import data_schema
+from mcp_json_yaml_toml.tools.schema import data_schema, set_up_schemas
 from mcp_json_yaml_toml.version import __version__
 
 mcp = FastMCP(
@@ -64,7 +64,7 @@ mcp = FastMCP(
 )
 for resource in (list_all_constraints, get_constraint_definition):
     mcp.add_resource(resource)
-for prompt in (explain_config, suggest_improvements, convert_to_schema):
+for prompt in (explain_config, suggest_improvements, convert_to_schema, set_up_schemas):
     mcp.add_prompt(prompt)
 mcp.completion(complete_argument)
 mcp.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "skills"))
@@ -87,6 +87,7 @@ __all__ = [
     "main",
     "mcp",
     "schema_manager",
+    "set_up_schemas",
     "suggest_improvements",
 ]
 

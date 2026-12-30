@@ -98,6 +98,10 @@ Add this to your client's MCP configuration:
 
 ---
 
+## Set Up Your Schemas
+
+Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project. In Claude Code, it is the command `/mcp__json-yaml-toml__set_up_schemas`. The agent finds the files without a schema, and names the right one in each file or in a map for several files. From then on, a check finds it.
+
 ## Schema Discovery & Recognition
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:

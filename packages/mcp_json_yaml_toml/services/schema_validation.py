@@ -67,20 +67,13 @@ def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -
     return (
         f"The schema for this file could not be used ({schema.url}): "
         f"{str(problem).rstrip('.')}. "
-        "To have the file checked, save a working schema in the project, or in a "
-        "folder that several projects share. Then call data_schema with "
-        'action="associate", this file_path, and the file:// URL of the schema as '
-        "schema_url. This server's MCP resource "
-        "skill://schema-checks/playbooks/unusable-schema.md has the steps for each cause"
+        f"The file was not checked. {CHOOSE_SCHEMA}"
     )
 
 
 CHOOSE_SCHEMA = (
-    "To choose the schema, pass its URL as schema_url to "
-    'data_schema with action="validate". To save the choice for this file, call '
-    'data_schema with action="associate", this file_path, and the URL as schema_url. '
-    'Without these tools, name the schema in the file: with "$schema" in JSON, with a '
-    'first line "# yaml-language-server: $schema=URL" in YAML, or "#:schema URL" in TOML'
+    "To use another schema, pass its URL as schema_url to data_schema with "
+    'action="validate", or save it for this file with action="associate"'
 )
 
 
@@ -105,11 +98,8 @@ def no_schema_message(unavailable: dict[str, str]) -> str:
     if not unavailable:
         return (
             "No schema matches this file's name, so its keys and values were not "
-            "checked. Decide from its content which tool or format it is for. If that "
-            "is a published one, such as ESLint or Docker Compose, call data_schema "
-            'with action="find" and its name as schema_name, which searches the public '
-            f"schemas. {CHOOSE_SCHEMA}. If it is this project's own format, there is no "
-            "public schema: tell the user that its keys and values were not checked"
+            'checked. Search the public schemas: data_schema with action="find" and the '
+            f"tool or format as schema_name. {CHOOSE_SCHEMA}"
         )
     problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
     return (

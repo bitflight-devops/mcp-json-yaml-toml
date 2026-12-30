@@ -210,21 +210,16 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
     return response["result"]["contents"][0]["text"]
 
 
-def test_validate_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
-    mcp_client_module: MCPClient, tmp_path: Path
+def test_set_up_prompt_when_requested_then_gives_the_guide_of_the_skill(
+    mcp_client_module: MCPClient,
 ) -> None:
-    """The playbook's file must reach users in the installed package."""
-    config = tmp_path / "app.json"
-    schema = (tmp_path / "missing.json").as_uri()
-    config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
+    """The guide's file must reach users in the installed package."""
+    response = mcp_client_module.send_request("prompts/get", {"name": "set_up_schemas"})
 
-    result = mcp_client_module.call_tool(
-        "data_schema", {"action": "validate", "file_path": str(config)}
+    text = response["result"]["messages"][0]["content"]["text"]
+    assert text == read_skill_file(
+        mcp_client_module, "skill://schema-checks/playbooks/set-up.md"
     )
-
-    uri = re.search(r"skill://\S+", result["schema_message"])
-    assert uri is not None
-    assert read_skill_file(mcp_client_module, uri[0]).startswith("# Unusable schema")
 
 
 def test_skill_when_read_then_server_has_every_file_it_links_to(
