@@ -1,0 +1,7 @@
+const fs=require("fs"), r=p=>require("WORK_ROOT/n/node_modules/"+p);
+const Ajv=r("ajv"), A=Ajv.default||Ajv, {TextDocument}=r("vscode-languageserver-textdocument");
+const s=JSON.parse(fs.readFileSync("closed.json"));
+(async()=>{const vs=await import("WORK_ROOT/n/node_modules/vscode-json-languageservice/lib/esm/jsonLanguageService.js");for(const f of ["inst.json","inst-ok.json"]){const t=fs.readFileSync(f,"utf8");
+ const v=new A({allErrors:true}).compile(s); const ok=v(JSON.parse(t)); console.log("ajv",JSON.parse(fs.readFileSync("n/node_modules/ajv/package.json")).version,f,ok,JSON.stringify((v.errors||[]).map(e=>[e.message,e.params])));
+ const ls=vs.getLanguageService({}); const doc=TextDocument.create("file:///"+f,"json",1,t); const j=ls.parseJSONDocument(doc);
+ const ds=await ls.doValidation(doc,j,{validate:true},s); console.log("vscode-json-languageservice",JSON.parse(fs.readFileSync("n/node_modules/vscode-json-languageservice/package.json")).version,f,JSON.stringify(ds.map(d=>d.message)));}})();

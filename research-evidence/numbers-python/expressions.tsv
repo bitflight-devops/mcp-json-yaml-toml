@@ -1,0 +1,61 @@
+wide	.
+wide	..
+wide	.total
+wide	.small
+wide	.ratio
+wide	.label
+wide	.items
+wide	.items[0].id
+wide	.items[].id
+wide	.items[-1].id
+wide	.["total"]
+wide	.nested.deep.id
+wide	[.items[].id]
+wide	.items[0]
+wide	.items[] | .id
+wide	.items | .[0] | .id
+wide	. | .total
+wide	.items[] | .name
+wide	.nested | .deep | .id
+wide	.items[1] | .id
+wide	.items[] | select(.name == "alice") | .id
+wide	.items[] | select(.name != "alice") | .id
+wide	[.items[] | select(.name == "bob")]
+wide	.items[] | select(.name == "zzz") | .id
+wide	.items[] | select(.name == "carol")
+wide	.items[] | select(.id == "9007199254740993") | .name
+wide	.items[] | select(.name == "a*") | .id
+wide	.items[] | select(.qty > 4) | .id
+wide	.total + 1
+wide	.total + 0
+wide	[.items[].id] | max
+wide	[.items[].id] | min
+wide	[.items[].id] | sort | .[0]
+wide	.items | sort_by(.id) | .[0].id
+wide	.items | map(.id)
+wide	.items | length
+wide	.total | tostring
+wide	.total | type
+wide	.total > 1
+wide	keys
+wide	to_entries | .[0].key
+wide	.items | group_by(.name) | .[0][0].id
+wide	with_entries(select(.key == "total"))
+wide	.total as $t | $t
+wide	.items[].id |= . + 0
+wide	del(.items[0]) | .items[0].id
+wide	.small = 1 | .total
+wide	filename
+wide	eval(".total")
+huge	.big
+huge	.list[0]
+huge	.list | .[0]
+huge	.big + 1
+huge	.big | tostring
+wide	.items[] | select(.name ==
+wide	.items[] | .id
+wide	.items | .[0] | .id
+wide	[[.items[0].id]]
+wide	[[.nested.deep.id]]
+wide	[.items[].id][0]
+wide	.items[0]["id"]

@@ -1,0 +1,84 @@
+"""Compare yq's JSON writer with Python's on a corpus of tricky values."""
+
+import json
+import pathlib
+import subprocess
+
+YQ = pathlib.Path.home() / ".local/bin/yq-linux-amd64-v4.55.1"
+
+CORPUS = [
+    "{}",
+    "[]",
+    "null",
+    "true",
+    "0",
+    "-0",
+    "1.10",
+    "1e3",
+    "1E400",
+    "-1.5e-7",
+    "3.0",
+    "9007199254740993",
+    "12345678901234567890",
+    '"plain"',
+    '""',
+    '"a/b"',
+    '"<&>"',
+    '"tab\\there"',
+    '"new\\nline"',
+    '"\\u0000"',
+    '"\\u001f"',
+    '"caf\\u00e9"',
+    '"\\ud83d\\ude00"',
+    '"\\ud800"',
+    '"quote\\" and \\\\"',
+    '{"a": {}}',
+    '{"a": []}',
+    '{"a": [1, {"b": null}]}',
+    '[[], {}, [[]]]',
+    '{"a": 1, "b": 2}',
+    '{"b": 1, "a": 2}',
+    '{"": 1}',
+    '{"a b": 1}',
+    '{"\\u00e9": 1}',
+    '[1.0, 2.5, 100.0]',
+    '{"n": 1e3, "m": 0.1}',
+    '[" leading", "trailing "]',
+    '{"a": "yes", "b": "no", "c": "null", "d": "123"}',
+]
+
+
+def yq_json(text: str, indent: str) -> str:
+    run = subprocess.run(
+        [str(YQ), "-p", "json", "-o", "json", "--indent", indent, "--expression", "."],
+        input=text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return run.stdout if run.returncode == 0 else f"<error {run.stderr.strip()}>"
+
+
+def python_json(text: str, indent: int | None) -> str:
+    try:
+        value = json.loads(text)
+    except ValueError as e:
+        return f"<python error {e}>"
+    return json.dumps(value, indent=indent, ensure_ascii=False) + "\n"
+
+
+def main() -> None:
+    bad = 0
+    for text in CORPUS:
+        for indent, py in (("2", 2), ("0", None)):
+            theirs = yq_json(text, indent)
+            mine = python_json(text, py)
+            if theirs != mine:
+                bad += 1
+                print(f"indent {indent}  input {text}")
+                print(f"  yq:     {theirs!r}")
+                print(f"  python: {mine!r}")
+    print(f"{bad} differences over {len(CORPUS) * 2} cases")
+
+
+main()

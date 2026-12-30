@@ -1,0 +1,9 @@
+import yaml, asdf, asdf.schema as s
+from asdf import yamlutil
+print("asdf", asdf.__version__)
+for src in ("a: !Ref myParam\n","a: myParam\n"):
+	doc=yaml.load(src, Loader=yamlutil.AsdfLoader)
+	for sub in ({"tag":"!Ref"},{"tag":"!Sub"},{"type":"string"},{"type":"integer"},{"enum":["other"]}):
+		try: s.validate(doc, schema={"type":"object","properties":{"a":sub}}); r="valid"
+		except Exception as e: r="invalid: "+str(e).split("\n")[0]
+		print(src.strip(), sub, "->", r)

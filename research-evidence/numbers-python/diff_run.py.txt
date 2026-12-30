@@ -1,0 +1,123 @@
+"""Run a matrix of paths, files, and output formats against whatever is on sys.path."""
+
+import json
+import pathlib
+import sys
+
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
+
+HERE = pathlib.Path(__file__).parent / "cases"
+
+FILES = {
+    "base.json": '{"a": {"b": [1, 2, 3]}, "s": "text", "n": null,'
+    ' "big": 9007199254740993, "huge": 12345678901234567890, "a-b": 4}',
+    "scalar.json": "5",
+    "arr.json": "[1, 2, 3]",
+    "repeat.json": '{"k": 1, "k": 2}',
+    "comments.json": '{"a": 1, // note\n "b": 2}',
+    "trailing.json": '{"a": 1,}',
+    "numbers.json": '{"a": 1.10, "b": 1e3, "c": -0, "d": 1E400, "e": 3.0,'
+    ' "f": 1e19, "g": 0.1, "h": 9.2e18}',
+    "surrogate.json": '{"s": "\\ud800", "t": "ok"}',
+    "empty.json": "",
+    "broken.json": '{"a": }',
+    "stream.json": '{"a": 1}\n{"a": 9007199254740993}\n',
+    "nullroot.json": "null",
+    "emptylist.json": "[]",
+    "lines.jsonl": '{"id": 9007199254740993}\n{"id": 2}\n',
+    "onelines.jsonl": '{"a": {"b": [7, 8]}}\n',
+    "deep.json": "[" * 400 + "]" * 400,
+    "nested.json": '{"a": ' * 30 + '{"b": 9007199254740993}' + "}" * 30,
+}
+
+PATHS = [
+    ".",
+    ".a",
+    ".a.b",
+    ".a.b[0]",
+    ".a.b[-1]",
+    ".a.b[-9]",
+    ".a.b[9]",
+    ".a.b[]",
+    ".[]",
+    ".[0]",
+    ".[-1]",
+    ".[2]",
+    '.["a"]',
+    '.["a"]["b"][0]',
+    '.a["b"]',
+    ".missing",
+    ".missing.x",
+    ".missing[0]",
+    ".missing[]",
+    ".s.x",
+    ".s[]",
+    ".n.x",
+    ".n[]",
+    ".n[0]",
+    ".n[-1]",
+    ".k",
+    ".big",
+    ".huge",
+    ".id",
+    "[[.a]]",
+    "[[.missing]]",
+    "[[.a.b]]",
+    "[.a.b[]]",
+    ".a-b",
+    '.["a-b"]',
+    '.["0"]',
+    '.["-1"]',
+    ".b",
+    ".c",
+    ".d",
+    ".e",
+    ".f",
+    ".g",
+    ".h",
+    ".t",
+    # not plain paths, so yq answers them
+    ".a | .b",
+    "keys",
+    ".big + 1",
+]
+
+OTHER_FORMATS = [
+    FormatType.YAML,
+    FormatType.TOML,
+    FormatType.XML,
+    FormatType.CSV,
+    FormatType.TSV,
+    FormatType.PROPS,
+]
+OTHER_PATHS = [".", ".a", ".a.b", ".big", ".missing", "[[.a]]"]
+
+
+def one(path: pathlib.Path, expression: str, fmt: FormatType, out: FormatType) -> str:
+    try:
+        return "OUT:" + execute_yq(
+            expression, input_file=path, input_format=fmt, output_format=out
+        ).stdout
+    except Exception as e:  # noqa: BLE001
+        return f"ERR:{type(e).__name__}: {e}"
+
+
+def main() -> None:
+    HERE.mkdir(exist_ok=True)
+    for name, text in FILES.items():
+        (HERE / name).write_text(text)
+    answers = {}
+    for name in FILES:
+        path = HERE / name
+        fmt = FormatType.JSONL if name.endswith(".jsonl") else FormatType.JSON
+        for expression in PATHS:
+            for out in (FormatType.JSON, FormatType.JSONL):
+                answers[f"{name}|{expression}|{out}"] = one(path, expression, fmt, out)
+        for expression in OTHER_PATHS:
+            for out in OTHER_FORMATS:
+                answers[f"{name}|{expression}|{out}"] = one(path, expression, fmt, out)
+    json.dump(answers, sys.stdout, indent=1, sort_keys=True)
+
+
+main()

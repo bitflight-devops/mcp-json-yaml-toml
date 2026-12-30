@@ -1,0 +1,368 @@
+[
+  {
+    "fixture": "wide",
+    "expression": ".",
+    "expected": "{\n  \"items\": [\n    {\n      \"id\": 9007199254740993,\n      \"name\": \"alice\",\n      \"qty\": 7\n    },\n    {\n      \"id\": 9223372036854775807,\n      \"name\": \"bob\",\n      \"qty\": 3\n    },\n    {\n      \"id\": 9007199254740995,\n      \"name\": \"carol\",\n      \"qty\": 5\n    }\n  ],\n  \"total\": 9007199254740993,\n  \"small\": 42,\n  \"ratio\": 1.5,\n  \"label\": \"9007199254740993\",\n  \"nested\": {\n    \"deep\": {\n      \"id\": 9007199254740999\n    }\n  }\n}",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "..",
+    "expected": "{\n  \"items\": [\n    {\n      \"id\": 9007199254740993,\n      \"name\": \"alice\",\n      \"qty\": 7\n    },\n    {\n      \"id\": 9223372036854775807,\n      \"name\": \"bob\",\n      \"qty\": 3\n    },\n    {\n      \"id\": 9007199254740995,\n      \"name\": \"carol\",\n      \"qty\": 5\n    }\n  ],\n  \"total\": 9007199254740993,\n  \"small\": 42,\n  \"ratio\": 1.5,\n  \"label\": \"9007199254740993\",\n  \"nested\": {\n    \"deep\": {\n      \"id\": 9007199254740999\n    }\n  }\n}\n[\n  {\n    \"id\": 9007199254740993,\n    \"name\": \"alice\",\n    \"qty\": 7\n  },\n  {\n    \"id\": 9223372036854775807,\n    \"name\": \"bob\",\n    \"qty\": 3\n  },\n  {\n    \"id\": 9007199254740995,\n    \"name\": \"carol\",\n    \"qty\": 5\n  }\n]\n{\n  \"id\": 9007199254740993,\n  \"name\": \"alice\",\n  \"qty\": 7\n}\n9007199254740993\n\"alice\"\n7\n{\n  \"id\": 9223372036854775807,\n  \"name\": \"bob\",\n  \"qty\": 3\n}\n9223372036854775807\n\"bob\"\n3\n{\n  \"id\": 9007199254740995,\n  \"name\": \"carol\",\n  \"qty\": 5\n}\n9007199254740995\n\"carol\"\n5\n9007199254740993\n42\n1.5\n\"9007199254740993\"\n{\n  \"deep\": {\n    \"id\": 9007199254740999\n  }\n}\n{\n  \"id\": 9007199254740999\n}\n9007199254740999",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".small",
+    "expected": "42",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".ratio",
+    "expected": "1.5",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".label",
+    "expected": "\"9007199254740993\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items",
+    "expected": "[\n  {\n    \"id\": 9007199254740993,\n    \"name\": \"alice\",\n    \"qty\": 7\n  },\n  {\n    \"id\": 9223372036854775807,\n    \"name\": \"bob\",\n    \"qty\": 3\n  },\n  {\n    \"id\": 9007199254740995,\n    \"name\": \"carol\",\n    \"qty\": 5\n  }\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[0].id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[].id",
+    "expected": "9007199254740993\n9223372036854775807\n9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[-1].id",
+    "expected": "9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".[\"total\"]",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".nested.deep.id",
+    "expected": "9007199254740999",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[].id]",
+    "expected": "[\n  9007199254740993,\n  9223372036854775807,\n  9007199254740995\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[0]",
+    "expected": "{\n  \"id\": 9007199254740993,\n  \"name\": \"alice\",\n  \"qty\": 7\n}",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | .id",
+    "expected": "9007199254740993\n9223372036854775807\n9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | .[0] | .id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ". | .total",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | .name",
+    "expected": "\"alice\"\n\"bob\"\n\"carol\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".nested | .deep | .id",
+    "expected": "9007199254740999",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[1] | .id",
+    "expected": "9223372036854775807",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name == \"alice\") | .id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name != \"alice\") | .id",
+    "expected": "9223372036854775807\n9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[] | select(.name == \"bob\")]",
+    "expected": "[\n  {\n    \"id\": 9223372036854775807,\n    \"name\": \"bob\",\n    \"qty\": 3\n  }\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name == \"zzz\") | .id",
+    "expected": "",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name == \"carol\")",
+    "expected": "{\n  \"id\": 9007199254740995,\n  \"name\": \"carol\",\n  \"qty\": 5\n}",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.id == \"9007199254740993\") | .name",
+    "expected": "\"alice\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name == \"a*\") | .id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.qty > 4) | .id",
+    "expected": "9007199254740993\n9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total + 1",
+    "expected": "9007199254740994",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total + 0",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[].id] | max",
+    "expected": "9223372036854775807",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[].id] | min",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[].id] | sort | .[0]",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | sort_by(.id) | .[0].id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | map(.id)",
+    "expected": "[\n  9007199254740993,\n  9223372036854775807,\n  9007199254740995\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | length",
+    "expected": "3",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total | tostring",
+    "expected": "\"9007199254740993\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total | type",
+    "expected": "\"!!int\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total > 1",
+    "expected": "true",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "keys",
+    "expected": "[\n  \"items\",\n  \"total\",\n  \"small\",\n  \"ratio\",\n  \"label\",\n  \"nested\"\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "to_entries | .[0].key",
+    "expected": "\"items\"",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | group_by(.name) | .[0][0].id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "with_entries(select(.key == \"total\"))",
+    "expected": "{\n  \"total\": 9007199254740993\n}",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".total as $t | $t",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[].id |= . + 0",
+    "expected": "{\n  \"items\": [\n    {\n      \"id\": 9007199254740993,\n      \"name\": \"alice\",\n      \"qty\": 7\n    },\n    {\n      \"id\": 9223372036854775807,\n      \"name\": \"bob\",\n      \"qty\": 3\n    },\n    {\n      \"id\": 9007199254740995,\n      \"name\": \"carol\",\n      \"qty\": 5\n    }\n  ],\n  \"total\": 9007199254740993,\n  \"small\": 42,\n  \"ratio\": 1.5,\n  \"label\": \"9007199254740993\",\n  \"nested\": {\n    \"deep\": {\n      \"id\": 9007199254740999\n    }\n  }\n}",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "del(.items[0]) | .items[0].id",
+    "expected": "9223372036854775807",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".small = 1 | .total",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "filename",
+    "expected": "\"/tmp/claude-0/s/912681108742/scratchpad/numbers/wide.json\"",
+    "source": "the path yq is given"
+  },
+  {
+    "fixture": "wide",
+    "expression": "eval(\".total\")",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "huge",
+    "expression": ".big",
+    "expected": "12345678901234567890",
+    "source": "jq 1.7"
+  },
+  {
+    "fixture": "huge",
+    "expression": ".list[0]",
+    "expected": "12345678901234567890",
+    "source": "jq 1.7"
+  },
+  {
+    "fixture": "huge",
+    "expression": ".list | .[0]",
+    "expected": "12345678901234567890",
+    "source": "jq 1.7"
+  },
+  {
+    "fixture": "huge",
+    "expression": ".big + 1",
+    "expected": "12345678901234567891",
+    "source": "arithmetic"
+  },
+  {
+    "fixture": "huge",
+    "expression": ".big | tostring",
+    "expected": "\"12345678901234567890\"",
+    "source": "jq 1.7"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | select(.name ==",
+    "expected": "<error>",
+    "source": "yq on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[] | .id",
+    "expected": "9007199254740993\n9223372036854775807\n9007199254740995",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items | .[0] | .id",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[[.items[0].id]]",
+    "expected": "[\n  [\n    9007199254740993\n  ]\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[[.nested.deep.id]]",
+    "expected": "[\n  [\n    9007199254740999\n  ]\n]",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": "[.items[].id][0]",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  },
+  {
+    "fixture": "wide",
+    "expression": ".items[0][\"id\"]",
+    "expected": "9007199254740993",
+    "source": "yq v4.55.1 on wide.yaml"
+  }
+]

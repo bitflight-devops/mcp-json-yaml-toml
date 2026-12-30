@@ -1,0 +1,28 @@
+"""Time and peak memory of one lookup in a large JSON file."""
+
+import pathlib
+import resource
+import sys
+import time
+
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.services.query_operations import execute_on_file
+
+PATH = pathlib.Path(__file__).parent / "big45.json"
+
+
+def main() -> None:
+    expression = sys.argv[1]
+    start = time.monotonic()
+    result, note = execute_on_file(PATH, expression, FormatType.JSON, FormatType.JSON)
+    seconds = time.monotonic() - start
+    memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    child = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
+    print(
+        f"{expression!r}: {seconds:.2f} s, {memory:.0f} MB here,"
+        f" {child:.0f} MB in yq, {len(result.stdout)} chars out,"
+        f" note: {note[:60]!r}"
+    )
+
+
+main()

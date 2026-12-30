@@ -1,0 +1,7 @@
+import json, jsonschema, jsonschema_rs
+from importlib.metadata import version
+s=json.load(open("closed.json"))
+for f in ("inst.json","inst-ok.json"):
+	d=json.load(open(f))
+	print(f"jsonschema {version('jsonschema')} {f}:", [e.message for e in jsonschema.Draft7Validator(s).iter_errors(d)])
+	print(f"jsonschema-rs {version('jsonschema_rs')} {f}:", [e.message for e in jsonschema_rs.Draft7Validator(s).iter_errors(d)])

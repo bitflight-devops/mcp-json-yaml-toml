@@ -1,0 +1,134 @@
+# Exact long integers: evidence
+
+## Frozen table of 61 expressions
+
+Expected output frozen before the change, from yq v4.55.1 reading the same data as
+YAML (where its integers are exact to 64 bits) and from jq 1.7 for the value above
+64 bits. Files: `numbers/expressions.tsv`, `numbers/expected.json`, `numbers/freeze.py`,
+`numbers/run_table.py`.
+
+| expression | main (28d48d2) | 83d989c | this branch |
+| --- | --- | --- | --- |
+| `.` | rounded in silence | exact | exact |
+| `..` | rounded in silence | exact | rounded, with a note |
+| `.total` | rounded in silence | exact | exact |
+| `.small` | exact | exact | exact |
+| `.ratio` | exact | exact | exact |
+| `.label` | exact | exact | exact |
+| `.items` | rounded in silence | exact | exact |
+| `.items[0].id` | rounded in silence | exact | exact |
+| `.items[].id` | rounded in silence | exact | exact |
+| `.items[-1].id` | rounded in silence | exact | exact |
+| `.["total"]` | rounded in silence | exact | exact |
+| `.nested.deep.id` | rounded in silence | exact | exact |
+| `[.items[].id]` | rounded in silence | exact | exact |
+| `.items[0]` | rounded in silence | exact | exact |
+| `.items[] \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items \| .[0] \| .id` | rounded in silence | exact | rounded, with a note |
+| `. \| .total` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| .name` | exact | exact | exact, with a note |
+| `.nested \| .deep \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items[1] \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.name == "alice") \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.name != "alice") \| .id` | rounded in silence | exact | rounded, with a note |
+| `[.items[] \| select(.name == "bob")]` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.name == "zzz") \| .id` | exact | exact | exact, with a note |
+| `.items[] \| select(.name == "carol")` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.id == "9007199254740993") \| .name` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.name == "a*") \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items[] \| select(.qty > 4) \| .id` | rounded in silence | exact | rounded, with a note |
+| `.total + 1` | rounded in silence | exact | rounded, with a note |
+| `.total + 0` | rounded in silence | exact | rounded, with a note |
+| `[.items[].id] \| max` | rounded in silence | exact | rounded, with a note |
+| `[.items[].id] \| min` | rounded in silence | exact | rounded, with a note |
+| `[.items[].id] \| sort \| .[0]` | rounded in silence | exact | rounded, with a note |
+| `.items \| sort_by(.id) \| .[0].id` | rounded in silence | exact | rounded, with a note |
+| `.items \| map(.id)` | rounded in silence | exact | rounded, with a note |
+| `.items \| length` | exact | exact | exact, with a note |
+| `.total \| tostring` | rounded in silence | exact | rounded, with a note |
+| `.total \| type` | exact | exact | exact, with a note |
+| `.total > 1` | exact | exact | exact, with a note |
+| `keys` | exact | exact | exact, with a note |
+| `to_entries \| .[0].key` | exact | exact | exact, with a note |
+| `.items \| group_by(.name) \| .[0][0].id` | rounded in silence | exact | rounded, with a note |
+| `with_entries(select(.key == "total"))` | rounded in silence | exact | rounded, with a note |
+| `.total as $t \| $t` | rounded in silence | exact | rounded, with a note |
+| `.items[].id \|= . + 0` | rounded in silence | exact | rounded, with a note |
+| `del(.items[0]) \| .items[0].id` | rounded in silence | exact | rounded, with a note |
+| `.small = 1 \| .total` | rounded in silence | exact | rounded, with a note |
+| `filename` | exact | exact, with a note | exact, with a note |
+| `eval(".total")` | rounded in silence | rounded, with a note | rounded, with a note |
+| `.big` | rounded in silence | exact | exact |
+| `.list[0]` | rounded in silence | exact | exact |
+| `.list \| .[0]` | rounded in silence | rounded, with a note | rounded, with a note |
+| `.big + 1` | rounded in silence | rounded, with a note | rounded, with a note |
+| `.big \| tostring` | rounded in silence | rounded, with a note | rounded, with a note |
+| `.items[] \| select(.name ==` | error | error | error |
+| `.items[] \| .id` | rounded in silence | exact | rounded, with a note |
+| `.items \| .[0] \| .id` | rounded in silence | exact | rounded, with a note |
+| `[[.items[0].id]]` | rounded in silence | exact | exact |
+| `[[.nested.deep.id]]` | rounded in silence | exact | exact |
+| `[.items[].id][0]` | rounded in silence | exact | rounded, with a note |
+| `.items[0]["id"]` | rounded in silence | exact | exact |
+
+main: error 1, exact 11, rounded in silence 49
+
+83d989c: error 1, exact 55, exact, with a note 1, rounded, with a note 4
+
+this branch: error 1, exact 18, exact, with a note 8, rounded, with a note 34
+
+## Differential run against main
+
+2244 cases (17 files, 48 expressions, 8 output formats), 35 differences.
+Each difference is only a rounded integer becoming the exact one. File: `numbers/diff_run.py`.
+
+| case | main | this branch |
+| --- | --- | --- |
+| `base.json` `.[]` -> json | `'OUT:{\n  "b": [\n    1,\n    2,\n    3\n  ]\n}\n"text"\nnull\n9007199254740992\n'` | `'OUT:{\n  "b": [\n    1,\n    2,\n    3\n  ]\n}\n"text"\nnull\n9007199254740993\n'` |
+| `base.json` `.[]` -> jsonl | `'OUT:{"b":[1,2,3]}\n"text"\nnull\n9007199254740992\n1.2345678901234567e+19\n'` | `'OUT:{"b":[1,2,3]}\n"text"\nnull\n9007199254740993\n12345678901234567890\n4\n'` |
+| `base.json` `.big` -> json | `'OUT:9007199254740992\n'` | `'OUT:9007199254740993\n'` |
+| `base.json` `.big` -> jsonl | `'OUT:9007199254740992\n'` | `'OUT:9007199254740993\n'` |
+| `base.json` `.huge` -> json | `'OUT:1.2345678901234567e+19\n'` | `'OUT:12345678901234567890\n'` |
+| `base.json` `.huge` -> jsonl | `'OUT:1.2345678901234567e+19\n'` | `'OUT:12345678901234567890\n'` |
+| `base.json` `.` -> json | `'OUT:{\n  "a": {\n    "b": [\n      1,\n      2,\n      3\n    ]\n  },\n  "s": '` | `'OUT:{\n  "a": {\n    "b": [\n      1,\n      2,\n      3\n    ]\n  },\n  "s": '` |
+| `base.json` `.` -> jsonl | `'OUT:{"a":{"b":[1,2,3]},"s":"text","n":null,"big":9007199254740992,"hug'` | `'OUT:{"a":{"b":[1,2,3]},"s":"text","n":null,"big":9007199254740993,"hug'` |
+| `lines.jsonl` `.[]` -> json | `'OUT:9007199254740992\n2\n'` | `'OUT:9007199254740993\n2\n'` |
+| `lines.jsonl` `.[]` -> jsonl | `'OUT:9007199254740992\n2\n'` | `'OUT:9007199254740993\n2\n'` |
+| `lines.jsonl` `.id` -> json | `'OUT:9007199254740992\n2\n'` | `'OUT:9007199254740993\n2\n'` |
+| `lines.jsonl` `.id` -> jsonl | `'OUT:9007199254740992\n2\n'` | `'OUT:9007199254740993\n2\n'` |
+| `lines.jsonl` `.` -> json | `'OUT:{\n  "id": 9007199254740992\n}\n{\n  "id": 2\n}\n'` | `'OUT:{\n  "id": 9007199254740993\n}\n{\n  "id": 2\n}\n'` |
+| `lines.jsonl` `.` -> jsonl | `'OUT:{"id":9007199254740992}\n{"id":2}\n'` | `'OUT:{"id":9007199254740993}\n{"id":2}\n'` |
+| `nested.json` `.["a"]` -> json | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` |
+| `nested.json` `.["a"]` -> jsonl | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` |
+| `nested.json` `.[]` -> json | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` |
+| `nested.json` `.[]` -> jsonl | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` |
+| `nested.json` `.a` -> json | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` |
+| `nested.json` `.a` -> jsonl | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` |
+| `nested.json` `.a` -> toml | `'OUT:[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a]\nb = 90'` | `'OUT:[a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a]\nb = 90'` |
+| `nested.json` `.` -> json | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` | `'OUT:{\n  "a": {\n    "a": {\n      "a": {\n        "a": {\n          "a": {'` |
+| `nested.json` `.` -> jsonl | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` | `'OUT:{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{'` |
+| `nested.json` `[[.a]]` -> json | `'OUT:[\n  [\n    {\n      "a": {\n        "a": {\n          "a": {\n         '` | `'OUT:[\n  [\n    {\n      "a": {\n        "a": {\n          "a": {\n         '` |
+| `nested.json` `[[.a]]` -> jsonl | `'OUT:[[{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a"'` | `'OUT:[[{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a"'` |
+| `stream.json` `.["a"]` -> json | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.["a"]` -> jsonl | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.[]` -> json | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.[]` -> jsonl | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.a` -> json | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.a` -> jsonl | `'OUT:1\n9007199254740992\n'` | `'OUT:1\n9007199254740993\n'` |
+| `stream.json` `.` -> json | `'OUT:{\n  "a": 1\n}\n{\n  "a": 9007199254740992\n}\n'` | `'OUT:{\n  "a": 1\n}\n{\n  "a": 9007199254740993\n}\n'` |
+| `stream.json` `.` -> jsonl | `'OUT:{"a":1}\n{"a":9007199254740992}\n'` | `'OUT:{"a":1}\n{"a":9007199254740993}\n'` |
+| `stream.json` `[[.a]]` -> json | `'OUT:[\n  [\n    1\n  ]\n]\n[\n  [\n    9007199254740992\n  ]\n]\n'` | `'OUT:[\n  [\n    1\n  ]\n]\n[\n  [\n    9007199254740993\n  ]\n]\n'` |
+| `stream.json` `[[.a]]` -> jsonl | `'OUT:[[1]]\n[[9007199254740992]]\n'` | `'OUT:[[1]]\n[[9007199254740993]]\n'` |
+
+## Time and peak memory
+
+One lookup in a JSON file of 45,148,901 bytes with about 365,000 long integers. Median of
+three runs on a machine with other work. Memory is the peak of Python plus the peak of yq.
+File: `measure.py`.
+
+| expression | main (28d48d2) | this branch |
+| --- | --- | --- |
+| `.items[1000].id` | 2.6 s, 1.8 GB | 0.8 s, 0.3 GB |
+| `.items[].id` | 14.3 s, 2.8 GB | 3.8 s, 0.4 GB |
+| `.` | 13.8 s, 3.4 GB | 2.2 s, 0.5 GB |
+| `keys`, not a path | 4.7 s, 1.8 GB | 4.7 s, 1.9 GB |

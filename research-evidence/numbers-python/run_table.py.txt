@@ -1,0 +1,50 @@
+"""Run the frozen table against whatever mcp_json_yaml_toml is on sys.path."""
+
+import json
+import pathlib
+import sys
+
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.services.query_operations import execute_on_file
+
+HERE = pathlib.Path(__file__).parent
+
+
+def status(expected: str, got: str, note: str, failed: bool) -> str:
+    noted = "rounded the integer" in note
+    if failed:
+        return "error with a note" if noted else "error"
+    if expected == "<error>":
+        return "wrong, no error"
+    if got == expected:
+        return "exact with a note" if noted else "exact"
+    return "rounded with a note" if noted else "rounded in silence"
+
+
+def main() -> None:
+    out = []
+    for row in json.loads((HERE / "expected.json").read_text()):
+        path = HERE / f"{row['fixture']}.json"
+        got = note = ""
+        failed = False
+        try:
+            result, note = execute_on_file(
+                path, row["expression"], FormatType.JSON, FormatType.JSON
+            )
+            got = result.stdout.strip()
+        except Exception as e:  # noqa: BLE001
+            failed = True
+            note = f"{type(e).__name__}: {e}"
+        out.append(
+            {
+                "fixture": row["fixture"],
+                "expression": row["expression"],
+                "status": status(row["expected"], got, note, failed),
+                "got": got,
+                "note": note,
+            }
+        )
+    print(json.dumps(out, indent=2))
+
+
+main()

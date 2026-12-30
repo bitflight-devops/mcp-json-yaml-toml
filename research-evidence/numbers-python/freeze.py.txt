@@ -1,0 +1,60 @@
+"""Freeze the expected output of every expression in expressions.tsv.
+
+The oracle for wide.json is yq v4.55.1 reading the same data as YAML, where yq keeps
+integers up to 64 bits exact. So the expected output is yq's own meaning of the
+expression with exact integers. huge.json holds an integer above 64 bits, whose rows
+are written by hand from jq 1.7 or from arithmetic.
+"""
+
+import json
+import pathlib
+import subprocess
+
+HERE = pathlib.Path(__file__).parent
+YQ = pathlib.Path.home() / ".local/bin/yq-linux-amd64-v4.55.1"
+
+HUGE = {
+    ".big": ("12345678901234567890", "jq 1.7"),
+    ".list[0]": ("12345678901234567890", "jq 1.7"),
+    ".list | .[0]": ("12345678901234567890", "jq 1.7"),
+    ".big + 1": ("12345678901234567891", "arithmetic"),
+    ".big | tostring": ('"12345678901234567890"', "jq 1.7"),
+}
+
+
+def oracle(expression: str) -> tuple[str, str]:
+    if expression == "filename":
+        return json.dumps(str(HERE / "wide.json")), "the path yq is given"
+    run = subprocess.run(
+        [str(YQ), "-p", "yaml", "-o", "json", "--expression", expression, "wide.yaml"],
+        cwd=HERE,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if run.returncode != 0:
+        return "<error>", "yq on wide.yaml"
+    return run.stdout.strip(), "yq v4.55.1 on wide.yaml"
+
+
+def main() -> None:
+    rows = []
+    for line in (HERE / "expressions.tsv").read_text().splitlines():
+        fixture, expression = line.split("\t")
+        if fixture == "huge":
+            expected, source = HUGE[expression]
+        else:
+            expected, source = oracle(expression)
+        rows.append(
+            {
+                "fixture": fixture,
+                "expression": expression,
+                "expected": expected,
+                "source": source,
+            }
+        )
+    (HERE / "expected.json").write_text(json.dumps(rows, indent=2) + "\n")
+    print(f"{len(rows)} rows")
+
+
+main()
