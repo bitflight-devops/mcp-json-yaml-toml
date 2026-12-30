@@ -25,6 +25,13 @@ if TYPE_CHECKING:
 # argument to 128 KiB.
 MAX_ARGUMENT_CHARS = 16_000
 
+# The exact run and the run on the original file fit in the 60 seconds of a tool
+RUN_SECONDS = 30
+EXACT_RUN_SECONDS = 20
+
+# yq does not know the name of a file whose text it gets
+FILENAME = re.compile(r"(?<![.\w\"-])filename\b(?!\s*:)")
+
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
 
@@ -63,7 +70,10 @@ def parse_yq_error(stderr: str) -> str:
 
 
 def run_yq_subprocess(
-    cmd: list[str], input_data: str | None, variables: dict[str, str]
+    cmd: list[str],
+    input_data: str | None,
+    variables: dict[str, str],
+    seconds: int = RUN_SECONDS,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
 
@@ -71,6 +81,7 @@ def run_yq_subprocess(
         cmd: The command.
         input_data: What yq reads.
         variables: Environment variables to add.
+        seconds: How long yq can take.
 
     Raises:
         YQExecutionError: If execution fails
@@ -81,12 +92,14 @@ def run_yq_subprocess(
             input=input_data.encode("utf-8") if input_data is not None else None,
             capture_output=True,
             check=False,
-            timeout=30,
+            timeout=seconds,
             env={**os.environ, **variables},
         )
     except subprocess.TimeoutExpired as e:
         raise YQExecutionError(
-            "yq command timed out after 30 seconds", stderr=str(e), returncode=-1
+            f"yq command timed out after {seconds} seconds",
+            stderr=str(e),
+            returncode=-1,
         ) from e
     except OSError as e:
         raise YQExecutionError(
@@ -222,18 +235,23 @@ def run_yq(
     failure = None
     # An expression can reach the first of two values with the same key, but yq cannot
     # turn it back into a number
-    if marked.is_path or (is_argument(expression) and not can_repeat_a_key(text)):
+    if marked.is_path or (
+        is_argument(expression)
+        and not FILENAME.search(expression)
+        and not can_repeat_a_key(text)
+    ):
         try:
             result = run(
                 marked.expression,
                 input_data=marked.text,
                 input_file=None,
                 variables=marked.variables,
+                seconds=RUN_SECONDS if marked.is_path else EXACT_RUN_SECONDS,
             )
         except YQExecutionError as e:
             failure = e
         else:
-            result.stdout = marked.restore(result.stdout)
+            result.stdout = marked.restore(result.stdout, output_format)
             result.rounded = marked.rounded
             return result
     # If the file or the expression is wrong, this raises the error that names it
@@ -255,6 +273,7 @@ def run_yq_once(
     output_format: FormatType,
     options: tuple[str, ...] = (),
     variables: dict[str, str] | None = None,
+    seconds: int = RUN_SECONDS,
 ) -> YQResult:
     """Run yq once and return its raw output.
 
@@ -279,7 +298,7 @@ def run_yq_once(
         command.extend(expression_args)
         if input_file is not None:
             command.append(str(input_file))
-        result = run_yq_subprocess(command, input_data, variables or {})
+        result = run_yq_subprocess(command, input_data, variables or {}, seconds)
         if result.returncode != 0 and input_format == FormatType.JSON and not options:
             # Only now, because looking for comments in a large file takes long
             text = input_data or ""
@@ -289,7 +308,7 @@ def run_yq_once(
             plain = without_comments(text)
             if plain != text:
                 command = command[:-1] if input_file is not None else command
-                result = run_yq_subprocess(command, plain, variables or {})
+                result = run_yq_subprocess(command, plain, variables or {}, seconds)
 
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")

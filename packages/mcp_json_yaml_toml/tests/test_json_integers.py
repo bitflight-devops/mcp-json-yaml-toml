@@ -154,6 +154,38 @@ def test_query_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
         query(f"[{ID}, {OTHER_ID}]", expression)
 
 
+@pytest.mark.parametrize("expression", [".", "select(true)"])
+def test_query_when_output_is_xml_then_long_attribute_keeps_its_quotes(
+    query: Any, expression: str
+) -> None:
+    content = f'{{"a": {{"+@id": {ID}, "b": {ID}}}}}'
+
+    result = query(content, expression, output_format=FormatType.XML)["result"]
+
+    assert result == f'<a id="{ID}">\n  <b>{ID}</b>\n</a>\n'
+
+
+def test_query_when_expression_reads_the_filename_then_result_has_it(
+    query: Any, tmp_path: Path
+) -> None:
+    response = query(f'{{"id": {ID}}}', "[filename, .id | to_string]")
+
+    assert response["result"][0] == str(tmp_path / "a.json")
+    assert f"rounded the integer {ID} here" in response["advisory"]
+
+
+def test_query_when_exact_run_takes_too_long_then_only_a_path_waits_for_it(
+    query: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(yq_process, "EXACT_RUN_SECONDS", 0)
+
+    response = query(f'{{"id": {ID}}}', ".id | . + 0")
+
+    assert response["result"] == ID - 1
+    assert f"rounded the integer {ID} here" in response["advisory"]
+    assert query(f'{{"id": {ID}}}', ".id")["result"] == ID
+
+
 def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
     query: Any,
 ) -> None:
@@ -281,11 +313,11 @@ def test_diff_when_system_stops_yq_then_files_are_not_called_identical(
     run = yq_process.run_yq_subprocess
 
     def stop_first_run(
-        command: list[str], input_data: str | None, variables: dict[str, str]
+        command: list[str], input_data: str | None, *options: Any
     ) -> subprocess.CompletedProcess[bytes]:
         if input_data is not None:
             return subprocess.CompletedProcess(command, -9, b"", b"")
-        return run(command, input_data, variables)
+        return run(command, input_data, *options)
 
     monkeypatch.setattr(yq_process, "run_yq_subprocess", stop_first_run)
 

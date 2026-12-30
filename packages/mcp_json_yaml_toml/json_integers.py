@@ -10,6 +10,7 @@ import re
 import secrets
 from dataclasses import dataclass
 
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
 
 __all__ = ["MarkedJson", "mark_integers"]
@@ -57,9 +58,11 @@ class MarkedJson:
     rounded: str | None
     is_path: bool
 
-    def restore(self, output: str) -> str:
+    def restore(self, output: str, output_format: FormatType) -> str:
         """Turn the marked strings that a path found into integers."""
-        return re.sub(rf'"?{self.mark}(-?[0-9]+)"?', r"\1", output)
+        # In XML, the quotes belong to an attribute
+        quote = "" if output_format == FormatType.XML else '"?'
+        return re.sub(rf"{quote}{self.mark}(-?[0-9]+){quote}", r"\1", output)
 
 
 def mark_integers(text: str, expression: str) -> MarkedJson | None:
