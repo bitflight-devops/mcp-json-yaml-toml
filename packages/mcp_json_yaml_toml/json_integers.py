@@ -1,0 +1,97 @@
+"""Keep integers above 2^53 exact in JSON that yq reads.
+
+yq's JSON reader turns every number into a 64-bit float. So these integers are given to
+yq as marked strings, and are turned back into numbers afterwards.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from dataclasses import dataclass
+
+from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
+
+__all__ = ["MarkedJson", "mark_integers"]
+
+MAX_FLOAT_INTEGER = 2**53
+# From 16 digits that start with 9. A fraction, an exponent, or quotes make it no integer.
+LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,999})(?![\w.+-])'
+# Quick to find, so that only a file that can have such an integer is read in full
+LONG_NUMBER = re.compile(LONG)
+# A number used as a key is left as it is, so that yq still refuses the file
+LONG_INTEGER = re.compile(
+    rf"{STRING}|{LINE_COMMENT}|{BLOCK_COMMENT}"
+    rf"|(?P<integer>{LONG})(?!(?:\s|{LINE_COMMENT}|/\*.*?\*/)*+:)",
+    re.DOTALL,
+)
+
+NAME = r'"[^"\\*?]*"'
+PATH = re.compile(
+    rf"\[*(?:\.(?:[A-Za-z_][\w-]*|{NAME})?(?:\[(?:-?[0-9]+|{NAME})?\])*)+\]*"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MarkedJson:
+    """JSON text in which the integers above 2^53 are marked strings.
+
+    Attributes:
+        text: The text for yq.
+        expression: The expression for that text.
+        mark: What each marked string starts with.
+        first: The first integer above 2^53.
+        rounded: The first integer that is not marked, because yq has to round it.
+        is_path: Whether the expression only finds values.
+    """
+
+    text: str
+    expression: str
+    mark: str
+    first: str
+    rounded: str | None
+    is_path: bool
+
+    def restore(self, output: str) -> str | None:
+        """Turn the marked strings in yq's output into integers.
+
+        Returns:
+            The output, or None if the expression used a marked string as text. yq's
+            ``..`` skips a value whose key occurs again in the same object.
+        """
+        if self.is_path:
+            return re.sub(rf'"?{self.mark}(-?[0-9]+)"?', r"\1", output)
+        return None if self.mark in output else output
+
+
+def mark_integers(text: str, expression: str) -> MarkedJson | None:
+    """Mark the integers above 2^53, or return None if there are none.
+
+    A path only finds values, so they can stay marked until yq is done, whatever their
+    size. Any other expression needs numbers, and yq has exact ones up to 64 bits.
+    """
+    if not LONG_NUMBER.search(text):
+        return None
+    # Random, because the text can have any fixed mark, also in escaped form
+    mark = f"i{secrets.token_hex(4)}:"
+    is_path = PATH.fullmatch(expression) is not None
+    first = rounded = None
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal first, rounded
+        digits = match["integer"]
+        if digits is None or abs(int(digits)) <= MAX_FLOAT_INTEGER:
+            return match[0]
+        first = first or digits
+        if not is_path and not -(2**63) <= int(digits) < 2**63:
+            rounded = rounded or digits
+            return digits
+        return f'"{mark}{digits}"'
+
+    marked = LONG_INTEGER.sub(replace, text)
+    if first is None:
+        return None
+    if not is_path:
+        restore = f'(.. | select(. == "{mark}*")) |= (sub("^{mark}", "") | to_number)'
+        expression = f"{restore} | ({expression.strip() or '.'}\n)"
+    return MarkedJson(marked, expression, mark, first, rounded, is_path)

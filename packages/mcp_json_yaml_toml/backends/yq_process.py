@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.json_integers import mark_integers
 from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
 
@@ -148,6 +150,59 @@ def expression_arguments(expression: str) -> Generator[list[str]]:
 
 
 def run_yq(
+    expression: str,
+    *,
+    input_data: str | None,
+    input_file: Path | str | None,
+    input_format: FormatType,
+    output_format: FormatType,
+    options: tuple[str, ...] = (),
+) -> YQResult:
+    """Run yq and return its raw output, with exact integers from JSON.
+
+    If an expression cannot use them, the result names one that yq rounded. A path
+    never gives a rounded one.
+
+    Raises:
+        YQBinaryNotFoundError: If yq binary cannot be found
+        YQExecutionError: If yq execution fails
+    """
+    run = functools.partial(
+        run_yq_once,
+        input_format=input_format,
+        output_format=output_format,
+        options=options,
+    )
+    marked = None
+    if input_format in {FormatType.JSON, FormatType.JSONL}:
+        text = input_data or ""
+        if input_file is not None:
+            with contextlib.suppress(OSError):
+                text = Path(input_file).read_text("utf-8", errors="replace")
+        marked = mark_integers(text, expression)
+    if marked is None:
+        return run(expression, input_data=input_data, input_file=input_file)
+    failure = None
+    try:
+        result = run(marked.expression, input_data=marked.text, input_file=None)
+        stdout = marked.restore(result.stdout)
+        if stdout is not None:
+            result.stdout = stdout
+            result.rounded = marked.rounded
+            return result
+    except YQExecutionError as e:
+        failure = e
+    # If the file or the expression is wrong, this raises the error that names it
+    result = run(expression, input_data=input_data, input_file=input_file)
+    if failure is not None and marked.is_path:
+        # A path rounds nothing, so yq was stopped. data_diff has no place for a note.
+        raise failure
+    # An expression can fail only because its integers are exact, such as max + 1
+    result.rounded = marked.first
+    return result
+
+
+def run_yq_once(
     expression: str,
     *,
     input_data: str | None,

@@ -83,8 +83,10 @@ def evaluate_to_python(
     input_data: str | None,
     input_file: Path | str | None,
     input_format: FormatType,
-) -> list[Any]:
+) -> tuple[list[Any], str | None]:
     """Evaluate an expression and return each result as typed Python data.
+
+    The second item is an integer that yq rounded, if it did.
 
     Raises:
         YQExecutionError: If yq fails or its output cannot be parsed.
@@ -94,13 +96,14 @@ def evaluate_to_python(
         FormatType.TOML,
         FormatType.YAML,
     }:
-        return parse_whole_input(read_input(input_data, input_file), input_format)
+        text = read_input(input_data, input_file)
+        return parse_whole_input(text, input_format), None
 
     if input_format in {FormatType.YAML, FormatType.TOML}:
         text = read_input(input_data, input_file)
         if input_format == FormatType.TOML:
             text = toml_as_yaml(text, tag_times=True)
-        return load_yaml_documents(text, expression)
+        return load_yaml_documents(text, expression), None
     result = run_yq(
         expression,
         input_data=input_data,
@@ -108,7 +111,7 @@ def evaluate_to_python(
         input_format=input_format,
         output_format=FormatType.JSON,
     )
-    return decode_json_values(result.stdout)
+    return decode_json_values(result.stdout), result.rounded
 
 
 def load_documents(path: Path, input_format: FormatType) -> list[Any]:
@@ -117,9 +120,10 @@ def load_documents(path: Path, input_format: FormatType) -> list[Any]:
     Raises:
         YQExecutionError: If the file cannot be parsed.
     """
-    return evaluate_to_python(
+    documents, _ = evaluate_to_python(
         ".", input_data=None, input_file=path, input_format=input_format
     )
+    return documents
 
 
 def is_unsupported_toml_date(error: YQExecutionError, input_format: FormatType) -> bool:
@@ -165,7 +169,7 @@ def query_as_toml(
         parse_whole_input(text, input_format)
         return YQResult(stdout=text)
 
-    values = evaluate_to_python(
+    values, rounded = evaluate_to_python(
         expression,
         input_data=input_data,
         input_file=input_file,
@@ -179,7 +183,7 @@ def query_as_toml(
         except (TypeError, ValueError) as e:
             raise TOMLOutputError(str(e)) from e
         if input_format != FormatType.TOML:
-            return YQResult(stdout=content)
+            return YQResult(stdout=content, rounded=rounded)
 
     native = run_yq(
         expression,

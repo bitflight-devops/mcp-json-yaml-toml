@@ -505,6 +505,14 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. On
 
 If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
 
+### Long integers in JSON
+
+yq alone rounds JSON integers above 2^53, such as an ID with 19 digits. This server keeps them exact in JSON and JSON Lines files.
+
+- `data`, `data_diff`, and `validate` use the exact integers. So does `data_query` with a plain path, such as `.items[].id`. An integer can have up to 1,000 digits.
+- Any other expression has exact integers up to 64 bits. If the file has a longer one, or if yq cannot use the exact integers, the `advisory` names an integer that may be rounded. This also applies to `data` when the `key_path` has a key with `*` or `?`.
+- A division, or a calculation with a fraction, gives a 64-bit float, which is exact to about 16 digits. A number that is written with a fraction or an exponent is such a float too. The `advisory` does not mention these.
+
 ### Error Handling
 
 All tools return structured responses:

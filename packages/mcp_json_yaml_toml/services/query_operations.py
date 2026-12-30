@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 __all__ = ["build_data_response", "execute_on_file", "query_file"]
 
+MAX_DIGITS = 40
+
 
 def build_data_response(
     result: Any,
@@ -75,29 +77,35 @@ def execute_on_file(
     """Evaluate a yq expression on a file, without any JSON Lines that are not JSON.
 
     Returns:
-        The result, and a note on the lines that were left out, if any.
+        The result, and a note on lines that were left out and on a rounded integer.
 
     Raises:
         YQExecutionError: If the expression fails.
     """
+    note = ""
+    records = None
     if input_format == FormatType.JSONL:
         # yq also accepts two values on one line, or a value on two lines
         content = read_json_lines(path)
         if content.bad_lines:
-            result = execute_yq(
-                expression,
-                input_data="\n".join(dump_json(r.value) for r in content.records),
-                input_format=input_format,
-                output_format=output_format,
-            )
-            return result, content.left_out
+            note = content.left_out
+            records = "\n".join(dump_json(r.value) for r in content.records)
     result = execute_yq(
         expression,
-        input_file=path,
+        input_data=records,
+        input_file=path if records is None else None,
         input_format=input_format,
         output_format=output_format,
     )
-    return result, ""
+    if result.rounded:
+        digits = result.rounded
+        if len(digits) > MAX_DIGITS:
+            digits = f"{digits[:MAX_DIGITS]}..."
+        note += (
+            f" yq may have rounded the integer {digits} here. Only a plain path, such"
+            " as .items[].id, returns it exactly."
+        )
+    return result, note.strip()
 
 
 def evaluate(
