@@ -93,7 +93,14 @@ Many schemas share a file name, so the server uses a local copy only if one of t
 - The `$id` of the copy, or its `id` in Draft 4, is the URL or URN of the schema.
 - VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. To use such a cache, add its directory with `add_dir`.
 
-If several files in a directory have the `$id` of the schema, the server uses the one with the file name from the URL.
+If several files in a directory have the `$id` of the schema, the server uses the one with the file name from the URL. If no file has that name, it uses the first one in the order of their names.
+
+If several directories have a copy, the server chooses in this order:
+
+1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
+2. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
+
+The server uses its choice for 24 hours before it looks again. A directory that you add, or a copy that you change, can therefore have no effect until then ([#230](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/230)). An `associate` with the `file://` URL of the copy takes effect at once.
 
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy.
 
