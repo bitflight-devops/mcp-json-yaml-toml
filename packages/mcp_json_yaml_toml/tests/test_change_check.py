@@ -169,6 +169,18 @@ def test_check_when_the_file_is_fine_or_unreadable_then_says_nothing(
     assert check_changed_files(str(config.parent), file_path=str(config)) == "{}"
 
 
+def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    schema_map = tmp_path / ".schemas" / "catalog.json"
+    schema_map.parent.mkdir()
+    schema_map.write_text('{"schemas": [],}', "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(schema_map)))
+
+    assert schema_map.as_uri() in result
+
+
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
     config: Path, schema_url: str
 ) -> None:

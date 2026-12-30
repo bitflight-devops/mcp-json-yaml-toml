@@ -22,6 +22,7 @@ from mcp_json_yaml_toml.formats.base import (
     parse_content_for_validation,
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
+from mcp_json_yaml_toml.schemas.manager import BROKEN_MAP
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
     find_errors,
@@ -227,7 +228,7 @@ def schema_errors(
     Returns:
         None if the file is fine, cannot be checked, or already had the same errors
         in the last commit before the change. If several schemas fit equally, the text
-        lists them.
+        lists them. If the project's map is broken, it says so.
     """
     try:
         content = path.read_text(encoding="utf-8")
@@ -235,8 +236,11 @@ def schema_errors(
         schema_path = (
             schema_manager.get_schema_path(schemas[0]) if len(schemas) == 1 else None
         )
-    except (OSError, UnicodeDecodeError, UnusableSchemaError):
+    except (OSError, UnicodeDecodeError):
         return None
+    except UnusableSchemaError as e:
+        broken_map = schemas[0].source == BROKEN_MAP
+        return f"{path} was not checked. {schemas[0].url}: {e}." if broken_map else None
     if len(schemas) > 1:
         return f"{path} was not checked. {several_schemas_message(schemas)}"
     if schema_path is None:

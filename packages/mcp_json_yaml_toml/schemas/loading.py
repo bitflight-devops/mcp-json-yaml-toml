@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 from operator import itemgetter
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 import tomlkit
@@ -17,7 +17,7 @@ from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
     from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
 
@@ -120,6 +120,8 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
         file_path: Absolute or relative path to match.
         pattern: Glob pattern from SchemaStore (e.g., '**/.github/workflows/*.yml').
     """
+    if file_path.name == pattern:
+        return True
     if "!(" in pattern:
         return False
 
@@ -133,6 +135,29 @@ def match_glob_pattern(file_path: Path, pattern: str) -> bool:
 
     suffix = pattern.split("**/", 1)[-1].removeprefix("/")
     return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
+
+
+def match_from_top(path: PurePath, pattern: str) -> bool:
+    """Match a path in a project against a glob that starts in its top folder.
+
+    A star stays within one folder, and ** stands for any number of folders.
+    """
+    folders = pattern.replace("\\", "/").removeprefix("./").strip("/").split("/")
+    return parts_match(path.parts, folders)
+
+
+def parts_match(names: Sequence[str], patterns: Sequence[str]) -> bool:
+    """Match each name of a path against its part of a glob."""
+    if not patterns:
+        return not names
+    first, *rest = patterns
+    if first == "**":
+        return any(parts_match(names[i:], rest) for i in range(len(names) + 1))
+    return (
+        bool(names)
+        and fnmatch.fnmatch(names[0], first)
+        and parts_match(names[1:], rest)
+    )
 
 
 def normalize_schema_url(url: str) -> str:
@@ -155,13 +180,16 @@ def names_folder(pattern: str) -> bool:
 
 
 def best_matches(
-    file_path: Path, schemas: Iterable[tuple[SchemaInfo, list[str]]]
+    file_path: Path,
+    schemas: Iterable[tuple[SchemaInfo, list[str]]],
+    fits: Callable[[Path, str], bool] = match_glob_pattern,
 ) -> list[SchemaInfo]:
     """Find the schemas whose patterns fit a file.
 
     Args:
         file_path: File to find schemas for.
         schemas: Each schema with its file patterns.
+        fits: Whether a pattern fits the file.
 
     Returns:
         Each schema once. If the pattern of one also names the folder, those that fit
@@ -171,7 +199,7 @@ def best_matches(
     by_name: dict[str, SchemaInfo] = {}
     for schema, patterns in schemas:
         for pattern in patterns:
-            if file_path.name == pattern or match_glob_pattern(file_path, pattern):
+            if fits(file_path, pattern):
                 found = by_folder if names_folder(pattern) else by_name
                 found.setdefault(normalize_schema_url(schema.url), schema)
     return list((by_folder or by_name).values())

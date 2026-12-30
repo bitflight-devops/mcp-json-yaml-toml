@@ -100,7 +100,7 @@ Add this to your client's MCP configuration:
 
 ## Set Up Your Schemas
 
-Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project. The agent finds the files without a schema, and names the right one in each file, or in a map for several files. Commit the changes, and the files are checked for everyone who works on the project.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add config files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for several files. Commit the changes, and the files are checked for everyone who works on the project.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 

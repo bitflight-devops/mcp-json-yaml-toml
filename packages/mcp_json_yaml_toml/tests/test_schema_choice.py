@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -15,7 +16,6 @@ from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -278,25 +278,72 @@ def test_file_when_two_projects_hold_it_then_the_closest_map_wins(
     tmp_path: Path,
 ) -> None:
     inner = tmp_path / "outer" / "inner"
-    write_map(inner.parent, "*.yaml", "outer.json")
+    write_map(inner.parent, "**/*.yaml", "outer.json")
     write_map(inner, "app.yaml", "inner.json")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    def schema(path: Path) -> str:
-        return manager.find_schemas(path)[0].url
+    def schemas(path: Path) -> list[str]:
+        return [schema.url for schema in manager.find_schemas(path)]
 
-    assert schema(inner / "app.yaml") == "inner.json"
-    assert schema(inner / "other.yaml") == "outer.json"
+    assert schemas(inner / "app.yaml") == ["inner.json"]
+    assert schemas(inner / "other.yaml") == ["outer.json"]
+    (inner / ".git").mkdir()
+    assert schemas(inner / "other.yaml") == []
 
 
-def test_validate_when_the_map_of_a_project_is_broken_then_only_its_files_say_so(
+@pytest.mark.parametrize(
+    ("pattern", "file", "applies"),
+    [
+        ("app.yaml", "app.yaml", True),
+        ("app.yaml", "web/app.yaml", False),
+        ("config/app.yaml", "web/config/app.yaml", False),
+        ("project/app.yaml", "app.yaml", False),
+        ("./config/app.yaml", "config/app.yaml", True),
+        ("/config/app.yaml", "config/app.yaml", True),
+        ("services/*/app.yaml", "services/a/app.yaml", True),
+        ("services/*/app.yaml", "services/a/b/app.yaml", False),
+        ("**/app.yaml", "app.yaml", True),
+        ("services/**/app.yaml", "services/a/b/app.yaml", True),
+        ("services/**", "services/a/app.yaml", True),
+    ],
+)
+def test_project_map_when_a_pattern_names_a_path_then_it_starts_in_the_top_folder(
+    tmp_path: Path, pattern: str, file: str, applies: bool
+) -> None:
+    project = tmp_path / "project"
+    write_map(project, pattern, "mine.json")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    assert bool(manager.find_schemas(project / file)) is applies
+
+
+def test_file_when_it_or_the_user_names_other_schemas_then_the_map_is_in_between(
     tmp_path: Path,
 ) -> None:
-    write(tmp_path / "broken" / ".schemas" / "catalog.json", "{")
+    write_map(tmp_path, "*.yaml", "mapped.json")
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    added = write_catalog(folder, {"added": (["*.yaml"], "integer")})
+    manager.add_custom_catalog("mine", str(added))
+    plain = write(tmp_path / "plain.yaml", "v: 1\n")
+    named = write(
+        tmp_path / "named.yaml", "# yaml-language-server: $schema=named.json\nv: 1\n"
+    )
 
-    def message(folder: str) -> str:
-        path = write(tmp_path / folder / "app.yaml", "v: 1\n")
-        return data_schema("validate", path)["schema_message"]
+    assert manager.find_schemas(Path(plain))[0].url == "mapped.json"
+    assert manager.find_schemas(Path(named))[0].url == "named.json"
 
-    assert "catalog.json" in message("broken")
-    assert "catalog.json" not in message("fine")
+
+def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_used(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "outer" / "project"
+    write_map(project.parent, "**/*.json", "outer.json")
+    write(project / ".schemas" / "catalog.json", '{"schemas": [],}')
+    path = write(project / "one.json", '{"v": 5}')
+
+    result = data_schema("validate", path)
+
+    assert result["schema_check"] == "not checked"
+    assert "/project/.schemas/catalog.json" in result["schema_message"]

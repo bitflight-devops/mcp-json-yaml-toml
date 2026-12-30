@@ -213,7 +213,12 @@ A project can map its files to schemas in `.schemas/catalog.json`, in the format
 }
 ```
 
-The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it. `url` is a web address or a path that starts in the `.schemas` folder. `fileMatch` starts in the folder that holds `.schemas`, or in any folder below it. If several folders above a file have a map, the closest one that fits the file is used.
+The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have a map, the closest one that fits the file is used.
+
+- `url` is a web address or a path that starts in the `.schemas` folder.
+- `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**/app.json` matches in every folder.
+
+If the map cannot be read, `validate` does not check the project's files that name no schema themselves, and `schema_message` says so.
 
 #### Local copies of schemas
 
@@ -805,7 +810,7 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `set-up-schemas`. An agent that follows it assigns a schema to each config file of a project that has none. The prompt `set_up_schemas` gives the same steps.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add config files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
 
 | Resource URI                       | Content                                               |
 | ---------------------------------- | ----------------------------------------------------- |
