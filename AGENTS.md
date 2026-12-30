@@ -160,6 +160,14 @@ uv run pytest -k <pattern>          # Specific tests
 uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature verification
 ```
 
+**Benchmarks**: `tests/test_benchmarks.py` holds the benchmarks that CodSpeed tracks. A plain test run calls each one once. To time them on your machine:
+
+```bash
+uv run pytest packages/mcp_json_yaml_toml/tests/test_benchmarks.py --codspeed --no-cov -n 0
+```
+
+CodSpeed keeps the history of a benchmark under its file and name, so renaming one starts a new history.
+
 **Coverage**: Minimum 60% required for new features (CI reports the current value). Configuration in `pyproject.toml` applies automatically.
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
