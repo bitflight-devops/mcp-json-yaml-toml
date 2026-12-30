@@ -256,10 +256,9 @@ class TestData:
 
         # Manual registration required now that implicit adjacency is removed
         from mcp_json_yaml_toml import server
-        from mcp_json_yaml_toml.schemas import FileAssociation
 
-        server.schema_manager.config.file_associations[str(file_path.resolve())] = (
-            FileAssociation(schema_url=str(schema_path.resolve()), source="user")
+        server.schema_manager.add_file_association(
+            file_path, str(schema_path.resolve())
         )
 
         # Mock fetch_schema to handle our local path "URL"
