@@ -14,7 +14,7 @@ Make the schema check part of each read and edit of a JSON, YAML or TOML file. A
 
 ## Is it checked?
 
-- After `validate`: yes, if `schema_validated` is `true`, or `schema_message` lists errors in the file. Fix those and `validate` again, since they can hide others. For several YAML documents, read each message in `document_results`. `overall_valid` is also `true` for a file that nothing checked.
+- After `validate`: yes, if `schema_check` is `valid` or `invalid`. Fix the errors in `schema_message` and `validate` again, since they can hide others. If it is `not checked`, the message says why. `parses` says only that the syntax is right.
 - `message` or `schema_message` says that the schema is `only a guess`: decide whether it is right for this file, from its content and folder. If it is, fix the errors. If not, choose another one.
 - `schemas fit this file equally`: nothing checked the file. If one of the listed schemas is right, choose it. If none is, say so to the user.
 - `No schema matches this file's name`: decide from its content which tool or format it is for. If that is a published one, call `data_schema` with the action `find` and its name as `schema_name`, and choose the schema that is for this kind of file. If it is the project's own format, or `find` lists no schema for it, tell the user that the file is not checked.

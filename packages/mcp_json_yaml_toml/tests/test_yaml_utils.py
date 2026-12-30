@@ -432,6 +432,6 @@ def test_validate_when_string_looks_like_a_large_integer_then_schema_accepts_it(
         encoding="utf-8",
     )
 
-    assert data_schema("validate", str(config))["schema_validated"]
+    assert data_schema("validate", str(config))["schema_check"] == "valid"
     converted = data_convert(str(config), "toml").result or ""
     assert tomllib.loads(converted) == {"addr": ADDRESS, "port": 1}

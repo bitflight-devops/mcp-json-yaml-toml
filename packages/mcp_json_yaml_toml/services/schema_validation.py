@@ -9,8 +9,9 @@ from __future__ import annotations
 import re
 from bisect import insort
 from collections import defaultdict
+from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
@@ -62,11 +63,11 @@ SCHEMA_ERRORS = (
 )
 
 
-def unchecked_schema_message(schema: SchemaInfo, problem: UnusableSchemaError) -> str:
+def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
         f"The schema for this file could not be used ({schema.url}): "
-        f"{str(problem).rstrip('.')}. "
+        f"{problem.rstrip('.')}. "
         "To have the file checked, save a working schema in the project, or in a "
         "folder that several projects share. Then call data_schema with "
         'action="associate", this file_path, and the file:// URL of the schema as '
@@ -128,78 +129,60 @@ def guess_note(schema: SchemaInfo) -> str:
     )
 
 
-def validate_against_schema_documents(
-    data: Any, schema_path: Path, document_index: int | None = None
-) -> tuple[bool, str, list[dict[str, Any]] | None]:
-    """Validate data against schema, including YAML multi-document content.
+SchemaResult = Literal["valid", "invalid", "not checked"]
 
-    Returns:
-        Tuple of (is_valid, message, per_document_results).
 
-    Raises:
-        UnusableSchemaError: If the schema cannot check the data. A document that breaks
-            the schema is reported first.
+@dataclass
+class SchemaCheck:
+    """What the check of a file, or of one YAML document, against a schema found.
+
+    Attributes:
+        message: The errors, or why the schema could not check. Empty if valid.
+        document_results: The result for each YAML document, if there are several.
     """
-    if not isinstance(data, MultiDocumentYaml):
-        if document_index is not None and document_index != 0:
-            return (
-                False,
-                f"Document index {document_index} out of range for single document",
-                None,
-            )
-        is_valid, message = validate_against_schema(data, schema_path)
-        return is_valid, message, None
 
-    if document_index is None:
-        documents_to_validate = list(enumerate(data))
-    else:
-        if document_index < 0:
-            return False, "document_index must be >= 0", None
-        if document_index >= len(data):
-            return (
-                False,
-                f"Document index {document_index} out of range (found {len(data)} documents)",
-                None,
-            )
-        documents_to_validate = [(document_index, data[document_index])]
+    result: SchemaResult
+    message: str = ""
+    document_results: list[dict[str, Any]] | None = None
 
-    per_document_results: list[dict[str, Any]] = []
-    all_valid = True
-    problem = None
-    for idx, document_data in documents_to_validate:
-        try:
-            is_valid, message = validate_against_schema(document_data, schema_path)
-        except UnusableSchemaError as e:
-            problem = e
-            is_valid, message = False, str(e)
+
+def check_document(data: Any, schema_path: Path) -> SchemaCheck:
+    """Check one document against a schema."""
+    try:
+        errors = find_errors(data, schema_path)
+    except UnusableSchemaError as e:
+        return SchemaCheck("not checked", str(e))
+    if errors:
+        return SchemaCheck("invalid", format_errors(errors))
+    return SchemaCheck("valid")
+
+
+def check_documents(
+    data: MultiDocumentYaml, schema_paths: list[Path], document_index: int | None
+) -> SchemaCheck:
+    """Check each YAML document, or only one, against the schema at its position.
+
+    One invalid document makes the result invalid. Otherwise one document that was not
+    checked makes it not checked.
+    """
+    indexes = range(len(data)) if document_index is None else [document_index]
+    results: list[dict[str, Any]] = []
+    messages: dict[SchemaResult, list[str]] = defaultdict(list)
+    for index in indexes:
+        if index < len(schema_paths):
+            check = check_document(data[index], schema_paths[index])
         else:
-            all_valid = all_valid and is_valid
-        per_document_results.append({
-            "document_index": idx,
-            "valid": is_valid,
-            "message": message,
+            check = SchemaCheck("not checked", "No schema path was given for it")
+        messages[check.result].append(f"Document {index}: {check.message}")
+        results.append({
+            "document_index": index,
+            "schema_check": check.result,
+            "message": check.message,
         })
-
-    if all_valid and problem:
-        problem.document_results = per_document_results
-        raise problem
-    if all_valid:
-        return (
-            True,
-            "Schema validation passed for all checked documents",
-            per_document_results,
-        )
-
-    failed_indexes = [
-        str(result["document_index"])
-        for result in per_document_results
-        if not result["valid"]
-    ]
-    return (
-        False,
-        f"Schema validation failed for document(s): {', '.join(failed_indexes)}",
-        per_document_results,
-    )
+    for result in ("invalid", "not checked"):
+        if result in messages:
+            return SchemaCheck(result, "; ".join(messages[result]), results)
+    return SchemaCheck("valid", document_results=results)
 
 
 def retrieve_linked_schema(uri: str) -> Resource:
@@ -367,26 +350,10 @@ def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     return errors
 
 
-def validate_against_schema(data: Any, schema_path: Path) -> tuple[bool, str]:
-    """Validate data against JSON schema.
-
-    Returns:
-        Tuple of (is_valid, message). The message lists every error with its path.
-
-    Raises:
-        UnusableSchemaError: If the schema cannot check all of the data, and the part
-            that it did check has no errors.
-    """
-    try:
-        errors = find_errors(data, schema_path)
-    except YQBinaryNotFoundError as e:
-        return False, f"Failed to load schema: {e}"
-    if errors:
-        return False, f"Schema validation failed: {format_errors(errors)}"
-    return True, "Schema validation passed"
-
-
 __all__ = [
+    "SchemaCheck",
+    "check_document",
+    "check_documents",
     "find_errors",
     "format_errors",
     "guess_note",
@@ -395,6 +362,4 @@ __all__ = [
     "read_schema",
     "several_schemas_message",
     "unchecked_schema_message",
-    "validate_against_schema",
-    "validate_against_schema_documents",
 ]

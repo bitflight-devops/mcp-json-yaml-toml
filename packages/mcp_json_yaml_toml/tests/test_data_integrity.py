@@ -359,7 +359,7 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
         str(tagged_yaml), ".args[1]", output_format=FormatType.JSON, document_index=0
     )
 
-    assert validation["overall_valid"] is True
+    assert validation["schema_check"] == "valid"
     assert selected.result == "part"
 
 

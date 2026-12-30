@@ -189,7 +189,7 @@ The server uses the first of these that gives a schema:
 | 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
 | 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
 
-Different products use the same file names, so a guess can be wrong. When a file breaks a guessed schema, the message names the schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
+Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
 If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
@@ -216,7 +216,7 @@ To use a copy with another `$id`, `associate` the file with the copy's `file://`
 
 #### `validate`
 
-Validate file syntax and optionally against schema:
+Check that a file parses, and check its content against its schema:
 
 ```json
 {
@@ -225,7 +225,14 @@ Validate file syntax and optionally against schema:
 }
 ```
 
-The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. If the file has a schema that cannot be loaded, `schema_validated` is `false` and the message names the schema. `schema_info` shows which schema was used and whether it is a guess. `overall_valid` is also `false` when the file breaks a guess.
+The reply keeps the two results apart:
+
+- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason.
+- `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
+
+For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not.
+
+The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. `schema_info` shows which schema was used and whether it is a guess.
 
 To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
 
