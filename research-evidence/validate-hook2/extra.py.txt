@@ -1,0 +1,25 @@
+import sys,io,contextlib; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook2")
+import final2 as f, collections as C, json
+rep,bad=f.rep,f.bad
+u={}; [u.setdefault((h["c"],h["p"]),h) for h in rep]; ub={(h["c"],h["p"]):h for h in bad}
+print("same commit in two forks:",len(rep)-len(u)); f.table("shared fork commits once",list(u.values()),list(ub.values()))
+b="landoop/kafka-helm-charts"; f.table("shared fork commits once, without "+b,[h for h in u.values() if h["repo"]!=b],[h for h in ub.values() if h["repo"]!=b])
+sv={id(h):h["lab"] for h in rep}
+for h in rep:
+    if h["sure"]=="unsure": h["lab"]="other"
+f.table("every unsure label counted as wrong",rep,bad)
+for h in rep: h["lab"]=sv[id(h)]
+for h in rep:
+    if "AppVeyor" in h["note"]: h["lab"]="other"
+f.table("only the \\' cases counted as wrong",rep,bad)
+for h in rep: h["lab"]=sv[id(h)]
+sil=[h for h in bad if not any(h["v"].values())]; nm=[h for h in sil if not h["m"]]
+print("\nsilent",len(sil),"with marks",len(sil)-len(nm),"without",len(nm),"repos",C.Counter(h["repo"] for h in nm),"commits",f.com(nm),"files",f.fil(nm)); print("cases",C.Counter(h["case"] for h in nm),"dup only",sum("duplicate key" in h["why"] for h in nm))
+F={(h["repo"],h["p"]) for h in rep}; print("silent without marks whose file some rule reported in another version:",sum((h["repo"],h["p"]) in F for h in nm))
+print("silent, marks, by template path",C.Counter((h["case"],h["tp"]) for h in sil if h["m"]))
+print("second parser on reports (accepts?)",C.Counter((h["lab"],"dup" if "duplicate" in h["why"] else "syntax",h["alt"]) for h in rep))
+print("formats",C.Counter((h["p"].rsplit(".",1)[1],h["lab"]) for h in rep))
+D9=[h for h in rep if h["v"]["C"] and not h["v"]["D"]]; print("C but not D:",len(D9),f.com(D9),len({h["repo"] for h in D9})); A9=[h for h in rep if h["v"]["A"] and not h["v"]["B"]]; print("A but not B:",len(A9),f.com(A9),len({h["repo"] for h in A9})); X=[h for h in rep if h["v"]["C"] and not h["v"]["B"]]; print("C but not B:",len(X),f.com(X),len({h["repo"] for h in X}),"distinct commits",len({h["c"] for h in X}))
+P=[h for h in rep if h["v"]["B"] and h["v"]["D"]]; print("idea, D without the parent-broken clause:",len(P),C.Counter(h["lab"] for h in P))
+W=[h for h in rep if h["v"]["D"] and h["lab"]!="real"]; T=[h for h in W if any(x in("test","tests","testdata","fixtures") for x in h["p"].split("/"))]; print("D wrong",len(W),"in a test folder",len(T)); R=[h for h in rep if h["v"]["D"] and h["lab"]=="real" and any(x in("test","tests","testdata","fixtures") for x in h["p"].split("/"))]; print("D real in a test folder",len(R),[(h["repo"],h["p"],h["sure"]) for h in R])
+A=[json.loads(l) for l in open(f.W/"attempts.jsonl")]; print("attempts",len(A),"ok",sum(a["s"].startswith("ok") for a in A),"skipped versions",sum(a.get("skipped",0) for a in A),C.Counter(a["s"].split()[0] for a in A)); print("measured but over the cap",[(a["repo"],a["versions"]) for a in A if a.get("versions",0)>2500])

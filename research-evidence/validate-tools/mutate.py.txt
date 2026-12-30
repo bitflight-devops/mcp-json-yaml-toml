@@ -1,0 +1,48 @@
+"""Does the Q7 scorer fail when the result is wrong, and pass when it is right in another form?"""
+import json,sys,copy,tempfile,io
+from pathlib import Path
+sys.path.insert(0,"EVIDENCE_ROOT/tools"); sys.dont_write_bytecode=True
+import tasks as t, tomlkit
+from ruamel.yaml import YAML
+def ydump(o,flow=False,q=False):
+    y=YAML(); y.version=(1,1) if False else None; s=io.StringIO()
+    y.default_flow_style=flow
+    if q: return json.dumps(o)            # JSON is YAML: every string quoted
+    y.dump(o,s); return s.getvalue()
+def rev(o): return {k:rev(v) for k,v in reversed(o.items())} if isinstance(o,dict) else [rev(x) for x in o] if isinstance(o,list) else o
+OUT={"M1":"merged.yaml","M2":"shop-eu.yaml","M3":"merged.json","M4":"template.yaml","M5":"merged.toml","C1":"jobs.json","C2":"site.yaml","C3":"proxy.toml","C4":"channels.json","K1":"expr.txt"}
+def run(k,name,text,want,extra=None):
+    d=Path(tempfile.mkdtemp())
+    for n,c in t.T[k][1].items(): (d/n).write_text(c)
+    for n,c in (extra or {}).items(): (d/n).write_text(c)
+    (d/OUT.get(k,"answer.json")).write_text(text)
+    ok,why,*_=t.score(k,d); flag="ok " if ok==want else "BAD"
+    print(flag,k,f"{name:44}","passes" if ok else "fails ",why[:110])
+J=json.dumps
+for k,E in(("M1",t.M1E),("M2",t.M2E),("C2",t.C2E)):
+    run(k,"right, all strings quoted",ydump(E,q=True),True); run(k,"right, keys in another order",J(rev(E)) if k!="C2" else J({x:E[x] for x in reversed(E)}),True)
+    b=copy.deepcopy(E); x=next(iter(b)); del b[x]; run(k,f"wrong, key {x} lost",J(b),False)
+b=copy.deepcopy(t.M2E); b["workers"]["count"]=4; run("M2","wrong, base wins",J(b),False)
+run("M2","wrong, NO without quotes",J(t.M2E).replace('"NO"','NO'),False)
+run("M2","wrong, 0644 becomes 420",J(t.M2E).replace('"0644"','420'),False)
+run("M2","right data, comments gone",J(t.M2E),True)
+for k,E in(("M3",t.M3E),("C1",t.C1E),("C4",t.C4E)):
+    run(k,"right, keys in another order",J(rev(E) if k!="C1" else {x:E[x] for x in reversed(E)}),True); run(k,"right, on one line",J(E),True)
+run("M3","wrong, ids rounded",J(json.loads(J(t.M3E),parse_int=lambda s:int(float(s)))),False)
+run("M3","wrong, ids as text",J(json.loads(J(t.M3E),parse_int=str)),False)
+run("C4","wrong, ids rounded",J(json.loads(J(t.C4E),parse_int=lambda s:int(float(s)))),False)
+for k,E in(("M5",t.M5E),("C3",t.C3E)):
+    run(k,"right, written by tomlkit",tomlkit.dumps(E),True)
+    b=copy.deepcopy(E); b["extra"]=1; run(k,"wrong, one key too many",tomlkit.dumps(b),False)
+run("M4","right, reference solution",t.M4E,True)
+run("M4","right, !Ref written as !Ref \"Env\"",t.M4E.replace("!Ref Env","!Ref \"Env\""),True)
+run("M4","right, AWS long form for one !Ref",t.M4E.replace("{Value: !Ref Jobs}","{Value: {Ref: Jobs}}"),True)
+run("M4","wrong, tags dropped",t.M4E.replace("!Ref ","").replace("!Sub ","").replace("!GetAtt ",""),False)
+run("M4","wrong, timeout not merged",t.M4E.replace("120","30"),False)
+for k,E in(("D1",t.D1E),("D2",t.D2E),("D3",t.D3E)):
+    run(k,"right",J({"changed":sorted(E)}),True); run(k,"right, $ and ['x'] style",J({"changed":["$."+x for x in E]}),True)
+    run(k,"right, .0 for [0]",J({"changed":[x.replace("[",".").replace("]","") for x in E]}),True)
+    run(k,"wrong, one missed",J({"changed":sorted(E)[1:]}),False); run(k,"wrong, one too many",J({"changed":sorted(E)+["app.name"]}),False)
+run("D1","right, a removed key and its parent named",J({"changed":sorted(t.D1E)}),True)
+run("D4","right",J({"same":False}),True); run("D4","wrong",J({"same":True}),False)
+for n,x,w in(("right, select first",'.servers[] | select(.environment == "production" and .address.port > 8000) | .address.host',True),("right, as list",'[.servers[] | select(.environment == "production" and .address.port > 8000) | .address.host]',True),("right, two selects",'.servers[] | select(.address.port > 8000) | select(.environment == "production") | .address.host',True),("wrong, >=",'.servers[] | select(.environment == "production" and .address.port >= 8000) | .address.host',False),("wrong, no port",'.servers[] | select(.environment == "production") | .address.host',False)): run("K1",n,x,w)

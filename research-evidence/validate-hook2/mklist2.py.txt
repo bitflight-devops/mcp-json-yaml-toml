@@ -1,0 +1,32 @@
+"""Pool of versions to label, mixed and shuffled by commit; shows path, diff, parser error only."""
+import sys; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook2/s"); import pv
+import json,random,re,hashlib,difflib
+from pathlib import Path
+from rules2 import verdicts
+W=Path(pv.W); txt=lambda h:(W/"texts"/h).read_text(newline="")
+ONE=set((W/"wave1.txt").read_text().split()); H=[json.loads(l) for f in sorted((W/"data").glob("*.jsonl")) if f.name not in ONE for l in open(f)]
+bad=[h for h in H if not h["ok"]]
+for h in bad: h["any"]=any(verdicts(h["p"],txt(h["n"]),False,h["why"],h["st"],h["old_ok"]).values())
+sil=sorted((h for h in bad if not h["any"]),key=lambda h:(h["repo"],h["c"],h["p"])); samp=random.Random(41).sample(sil,min(40,len(sil)))
+L=[h for h in bad if h["any"]]+samp
+L.sort(key=lambda h:(hashlib.sha256(("lab2"+h["repo"]+h["c"]).encode()).hexdigest(),hashlib.sha256(h["p"].encode()).hexdigest()))
+print("versions",len(H),"do not parse",len(bad),"to label",len(L),"commits",len({(h["repo"],h["c"]) for h in L}),file=sys.stderr)
+with open(W/"tolabel2.jsonl","w") as f:
+    for i,h in enumerate(L,1): f.write(json.dumps(dict(i=i,repo=h["repo"],c=h["c"],p=h["p"],n=h["n"],o=h["o"],st=h["st"]))+"\n")
+json.dump(dict(pool=len(sil),sample=[[h["repo"],h["c"],h["p"]] for h in samp],pool_commits=len({(h["repo"],h["c"]) for h in sil})),open(W/"silent2.json","w"))
+last=None
+with open(W/"tolabel2.txt","w") as f:
+    for i,h in enumerate(L,1):
+        w=h["why"].replace("Failed to parse content for validation: ","").replace("\n"," "); n=txt(h["n"]); N=n.splitlines()
+        if (h["repo"],h["c"])!=last: f.write(f"\n######## commit {h['c'][:8]} in {h['repo']}\n"); last=(h["repo"],h["c"])
+        m=re.search(r"at L(\d+)|line (\d+)|Line (\d+)",w); k=int(next((x for x in m.groups() if x),1)) if m else 0
+        f.write(f"\n#### {i} [{'new file' if h['st']=='A' else 'changed'}] {h['p']}\n  ERROR {w[:200]}\n")
+        if not k:
+            d=re.search(r"duplicate key '(.*?)'",w)
+            if d:
+                q=[j+1 for j,l in enumerate(N) if re.match(r"\s*(?:- )?[\"']?"+re.escape(d[1])+r"[\"']?\s*:",l)]; f.write("  key at lines "+str(q[:8])+"\n"); k=q[1] if len(q)>1 else 0
+        a,b=max(0,k-7),min(len(N),k+4)
+        f.write("".join(f"  {j+1}: {N[j][:130]}\n" for j in range(a,b)))
+        if h["st"]=="M":
+            d=list(difflib.unified_diff(txt(h["o"]).splitlines(),N,lineterm="",n=0))[2:]
+            f.write("  DIFF\n"+"".join("  "+x[:120]+"\n" for x in d[:14])+(f"  ... {len(d)-14} more diff lines\n" if len(d)>14 else ""))

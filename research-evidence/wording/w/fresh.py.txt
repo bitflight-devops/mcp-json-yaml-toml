@@ -1,0 +1,60 @@
+"""Third set: schemas and example files from projects outside SchemaStore."""
+import json, random, signal, sys
+from pathlib import Path
+from collections import Counter
+import corpus as C, jsonschema
+from jsonschema.validators import validator_for
+from referencing import Registry, Resource
+F = Path("../fresh"); random_ = random.Random(5)
+C.USED = set()
+CDX = F / "cdx/schema"
+def loader(uri):
+    n = uri.rstrip("#").split("/")[-1]
+    if (CDX / n).is_file(): return Resource.from_contents(json.loads((CDX / n).read_text()))
+    raise LookupError(uri)
+SETS = {"vega-lite": (F / "vl/build/vega-lite-schema.json", sorted((F / "vl/examples/specs").glob("*.json"))),
+ "cyclonedx-1.6": (CDX / "bom-1.6.schema.json", sorted((F / "cdx/tools").rglob("*.json"))),
+ "citation-cff": (F / "cff/schema.json", sorted((F / "cff/examples").rglob("*.cff"))),
+ "asyncapi-3": (next((F / "aa/schemas").glob("3.0.0*")), sorted((F / "aas/examples").rglob("*.y*ml"))),
+ "woodpecker": (next((F / "wp").rglob("schema.json")), sorted((F / "wp").rglob("*.y*ml")))}
+_v = {}
+def validator(name):
+    if name not in _v:
+        sc = json.loads(SETS[name][0].read_text()); _v[name] = validator_for(sc, default=jsonschema.Draft7Validator)(sc, registry=Registry(retrieve=loader))
+    return _v[name]
+C.validator = validator; C.S = F
+def main():
+    signal.signal(signal.SIGALRM, C.alarm); out = []; st = {}
+    for name, (sp, files) in SETS.items():
+        consts = C.words(json.loads(sp.read_text()), set()); kept = Counter(); used = 0; bad = Counter(); random_.shuffle(files)
+        for f in files:
+            if used >= 25 or sum(kept.values()) >= 175: break
+            try:
+                doc = C.load(f if f.suffix != ".cff" else f) if f.suffix != ".toml" else None
+                if not isinstance(doc, dict) or not validator(name).is_valid(doc): bad["invalid"] += 1; continue
+            except Exception as e: bad[type(e).__name__] += 1; continue
+            used += 1; ps = [p for p, _ in C.nodes(doc)]
+            signal.alarm(12)
+            try:
+                for kind in C.KINDS:
+                    got = 0
+                    for _ in range(8):
+                        if got or kept[kind] >= 25: break
+                        nd = json.loads(json.dumps(doc)); p = random_.choice(ps)
+                        try:
+                            if kind == "double":
+                                a, b = random_.sample(C.KINDS[:5], 2); truth = C.mutate(nd, a, p, random_, consts)
+                                if not truth: continue
+                                q = (*p[:-1], *random_.choice([q for q, _ in C.nodes(C.at(nd, p[:-1]))][:12])); t2 = C.mutate(nd, b, q, random_, consts)
+                                if not t2 or any(x[:len(y)] == y or y[:len(x)] == x for x in truth for y in t2): continue
+                                truth += t2
+                            else: truth = C.mutate(nd, kind, p, random_, consts)
+                        except (KeyError, IndexError, TypeError): continue
+                        if not truth: continue
+                        if any(e.validator in ("anyOf", "oneOf") and e.context for e in validator(name).iter_errors(nd)):
+                            got = 1; kept[kind] += 1; out.append({"id": len(out), "schema": name, "file": f.name, "kind": kind, "truth": truth, "good": doc, "doc": nd, "set": "fresh"})
+            except C.Slow: bad["slow"] += 1
+            finally: signal.alarm(0)
+        st[name] = (used, dict(bad), dict(kept))
+    Path("fresh.json").write_text(json.dumps(out)); print(len(out), st)
+if __name__ == "__main__": main()

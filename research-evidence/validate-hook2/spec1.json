@@ -1,0 +1,50 @@
+[
+  ["real", "sure", [1], "\\. is not an escape in a TOML string"],
+  [
+    "real",
+    "unsure",
+    [6, 21, 66],
+    "\\' is not an escape in a YAML string; AppVeyor's own reader may accept it"
+  ],
+  [
+    "real",
+    "sure",
+    [9],
+    "allow-insecure repeated by accident, stays after rendering"
+  ],
+  [
+    "real",
+    "sure",
+    [12, 63],
+    "sudo repeated by accident, stays after rendering"
+  ],
+  ["real", "sure", [13], "initialDelaySeconds repeated with two values"],
+  ["real", "sure", [27], "unquoted colon in a description"],
+  ["other", "sure", [40], "linter fixture, broken on purpose"],
+  ["real", "sure", [41], "conflict markers committed"],
+  [
+    "other",
+    "sure",
+    [43, 44, 45],
+    "JSON Lines with // comments that the project's own test reader takes"
+  ],
+  [
+    "other",
+    "sure",
+    [47, 48],
+    "test data, broken on purpose or captured output"
+  ],
+  ["real", "sure", [50], "wrong indentation"],
+  [
+    "real",
+    "unsure",
+    [55],
+    "cookiecutter markup in the repository's own CI file, which is not rendered"
+  ],
+  [
+    "real",
+    "unsure",
+    [61],
+    "branches repeated, the first is lost; vendored file"
+  ]
+]

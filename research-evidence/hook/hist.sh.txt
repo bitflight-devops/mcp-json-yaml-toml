@@ -1,0 +1,4 @@
+# bash
+r=$1; n=$2; d=hist/${r//\//__}.git
+[ -d $d ] || timeout 150 git clone -q --bare --single-branch --depth $n https://github.com/$r $d 2>&1 | tail -1
+echo $r $(git --git-dir=$d rev-list --count --no-merges HEAD) $(du -sm $d | cut -f1)M

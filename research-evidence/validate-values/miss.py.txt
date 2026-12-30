@@ -1,0 +1,4 @@
+import json,random
+t=json.load(open('EVIDENCE_ROOT/validate-values/o/t.json')); m=sorted((x for x in t if x['before'][1] and x['after'][1]),key=lambda x:(x['file'],str(x['path']),x['how'])); random.Random(20261232).shuffle(m)
+print(len(m))
+for i,x in enumerate(m[:32]): print(i,x['kind'],x['file'].split('/')[-1],'|',x['how'],'|','/'.join(map(str,x['path'][-5:])),'| was',x['old'][:60])

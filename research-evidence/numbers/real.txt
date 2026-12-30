@@ -1,0 +1,84 @@
+2391 files, 1165 with marks
+('A', 'DIFFERENT') 1301
+('A', 'ROUTE ACCEPTS WHAT PLAIN REFUSES') 18
+('A', 'both fail') 1910
+('A', 'route fails: ') 37
+('A', 'same') 3829
+('A2', 'DIFFERENT') 191
+('A2', 'both fail') 1928
+('A2', 'route fails: ') 37
+('A2', 'same') 4939
+('F', 'both fail') 1930
+('F', 'same') 5191
+('A', 'DIFFERENT') corpus/schemastore/src/test/sarif/minimal.sarif.json '.' yaml
+   P b'sarif.json\nruns:\n  - columnKind: utf16CodeUnits\n    results: []\n    tool:\n      driver:\n        name: CodeScanner\n        semanticVersion: 2.1.0\nversion: 2.1.0\n'
+   R b'.json", "runs": [{"columnKind": "utf16CodeUnits", "results": [], "tool": {"driver": {"name": "CodeScanner", "semanticVersion": "2.1.0"}}}], "version": "2.1.0"}\n'
+('A', 'DIFFERENT') corpus/schemastore/src/negative_test/xs-app/error-page-no-target.json '.' yaml
+   P b'errorPage:\n  - status: 404\n'
+   R b'{"errorPage": [{"status": 404}]}\n'
+('A', 'DIFFERENT') corpus/grafana/apps/dashboard/pkg/migration/conversion/testdata/input/migrated_dev_dashboards/transforms/v1beta1.filter.v42.json 'to_yaml' json
+   P b'form\\ntemplating:\\n  list: []\\ntime:\\n  from: now-6h\\n  to: now\\ntimepicker: {}\\ntimezone: \\"\\"\\ntitle: Transforms - Filters\\nuid: fGWBVW4k\\nweekStart: \\"\\"\\n"\n'
+   R b'om\\": \\"now-6h\\", \\"to\\": \\"now\\"}, \\"timepicker\\": {}, \\"timezone\\": \\"\\", \\"title\\": \\"Transforms - Filters\\", \\"uid\\": \\"fGWBVW4k\\", \\"weekStart\\": \\"\\"}\\n"\n'
+('A', 'DIFFERENT') corpus/grafana/devenv/dev-dashboards/panel-geomap/panel-geomap.json '.' yaml
+   P b'5m\n      - 15m\n      - 30m\n      - 1h\n      - 2h\n      - 1d\n    hideTimepicker: false\n    fiscalYearStartMonth: 0\n  title: Panel Tests - Geomap\n  variables: []\n'
+   R b's", "30s", "1m", "5m", "15m", "30m", "1h", "2h", "1d"], "hideTimepicker": false, "fiscalYearStartMonth": 0}, "title": "Panel Tests - Geomap", "variables": []}}\n'
+('A', 'route fails: ') corpus/simdjson-data/jsonchecker/pass22.json '.' json
+   P b'1.8446744073709552e+19\n'
+   R b'' Error: json: error calling MarshalJSON for type *yqlib.CandidateNode: strconv.ParseInt: parsing "18446744073709551615": value out of range
+
+('A', 'route fails: ') corpus/simdjson-data/jsonchecker/pass22.json 'to_json(0)' toml
+   P b'1.8446744073709552e+19\n'
+   R b'' Error: json: error calling MarshalJSON for type *yqlib.CandidateNode: strconv.ParseInt: parsing "18446744073709551615": value out of range
+
+('A', 'route fails: ') corpus/JSONTestSuite/test_parsing/i_string_1st_valid_surrogate_2nd_invalid.json '.' jsonl
+   P b'["\xef\xbf\xbd\xe1\x88\xb4"]\n'
+   R b'' Error: bad file '-': go-yaml load error in reader at <unknown position>: invalid Unicode character (value: 55432)
+
+('A', 'route fails: ') corpus/JSONTestSuite/test_parsing/i_string_1st_valid_surrogate_2nd_invalid.json 'to_yaml' toml
+   P b'- \xef\xbf\xbd\xe1\x88\xb4\n\n'
+   R b'' Error: bad file '-': go-yaml load error in reader at <unknown position>: invalid Unicode character (value: 55432)
+
+('A2', 'route fails: ') corpus/simdjson-data/jsonchecker/pass22.json '.' json
+   P b'1.8446744073709552e+19\n'
+   R b'' Error: json: error calling MarshalJSON for type *yqlib.CandidateNode: strconv.ParseInt: parsing "18446744073709551615": value out of range
+
+('A2', 'route fails: ') corpus/simdjson-data/jsonchecker/pass22.json 'to_json(0)' toml
+   P b'1.8446744073709552e+19\n'
+   R b'' Error: json: error calling MarshalJSON for type *yqlib.CandidateNode: strconv.ParseInt: parsing "18446744073709551615": value out of range
+
+('A2', 'route fails: ') corpus/JSONTestSuite/test_parsing/i_string_1st_valid_surrogate_2nd_invalid.json '.' jsonl
+   P b'["\xef\xbf\xbd\xe1\x88\xb4"]\n'
+   R b'' Error: bad file '-': go-yaml load error in reader at <unknown position>: invalid Unicode character (value: 55432)
+
+('A2', 'route fails: ') corpus/JSONTestSuite/test_parsing/i_string_1st_valid_surrogate_2nd_invalid.json 'to_yaml' toml
+   P b'- \xef\xbf\xbd\xe1\x88\xb4\n\n'
+   R b'' Error: bad file '-': go-yaml load error in reader at <unknown position>: invalid Unicode character (value: 55432)
+
+('A2', 'DIFFERENT') corpus/simdjson-data/jsonchecker/pass22.json '[.. | select(kind == "scalar")] | sort' yaml
+   P b'- 1.8446744073709552e+19\n'
+   R b'- 18446744073709551615\n'
+('A2', 'DIFFERENT') corpus/schemastore/src/test/package.manifest/minimal.json '[.. | line]' json
+   P b'[\n  0,\n  0,\n  0,\n  0,\n  0\n]\n'
+   R b'[\n  1,\n  1,\n  1,\n  1,\n  1\n]\n'
+('A2', 'DIFFERENT') corpus/schemastore/src/schemas/json/enonic-xp-macro-8.0.0.json '.' jsonl
+   P b'efs/localizedTextDef"},"form":{"$ref":"#/$defs/formDef"},"config":{"$ref":"#/$defs/genericValueDef"}},"required":["kind","title"],"additionalProperties":false}\n'
+   R b'efs/localizedTextDef"},"form":{"$ref":"#/$defs/formDef"},"config":{"$ref":"#/$defs/genericValueDef"}},"required":["kind","title"],"additionalProperties":false}\n'
+('A2', 'DIFFERENT') corpus/schemastore/src/schemas/json/enonic-xp-macro-8.0.0.json 'to_json(0)' jsonl
+   P b'},\\"form\\":{\\"$ref\\":\\"#/$defs/formDef\\"},\\"config\\":{\\"$ref\\":\\"#/$defs/genericValueDef\\"}},\\"required\\":[\\"kind\\",\\"title\\"],\\"additionalProperties\\":false}"\n'
+   R b'},\\"form\\":{\\"$ref\\":\\"#/$defs/formDef\\"},\\"config\\":{\\"$ref\\":\\"#/$defs/genericValueDef\\"}},\\"required\\":[\\"kind\\",\\"title\\"],\\"additionalProperties\\":false}"\n'
+('A', 'ROUTE ACCEPTS WHAT PLAIN REFUSES') corpus/grafana/pkg/tsdb/graphite/testdata/render/captures/graphite-web-1.1.7-ninf.json '.' jsonl
+   P b'' Error: bad file '-': invalid character 'I' in numeric literal
+
+   R b'ity",1794794920],["-Infinity",1794794930],["-Infinity",1794794940],[null,1794794950],[null,1794794960],[null,1794794970],[null,1794794980],[null,1794794990]]}]\n'
+('A', 'ROUTE ACCEPTS WHAT PLAIN REFUSES') corpus/grafana/pkg/tsdb/graphite/testdata/render/captures/graphite-web-1.1.7-ninf.json '.. | select(tag == "!!int")' json
+   P b'' Error: bad file '-': invalid character 'I' in numeric literal
+
+   R b'94850\n1794794860\n1794794870\n1794794880\n1794794890\n1794794900\n1794794910\n1794794920\n1794794930\n1794794940\n1794794950\n1794794960\n1794794970\n1794794980\n1794794990\n'
+('A', 'ROUTE ACCEPTS WHAT PLAIN REFUSES') corpus/grafana/pkg/tsdb/graphite/testdata/render/captures/graphite-web-1.1.7-ninf.json '.. |= select(. != null)' jsonl
+   P b'' Error: bad file '-': invalid character 'I' in numeric literal
+
+   R b'ity",1794794920],["-Infinity",1794794930],["-Infinity",1794794940],[null,1794794950],[null,1794794960],[null,1794794970],[null,1794794980],[null,1794794990]]}]\n'
+('A', 'ROUTE ACCEPTS WHAT PLAIN REFUSES') corpus/simdjson-data/jsonchecker/minefield/n_number_minus_infinity.json '[.. | select(kind == "scalar")] | sort' jsonl
+   P b'' Error: bad file '-': invalid character 'I' in numeric literal
+
+   R b'["-Infinity"]\n'

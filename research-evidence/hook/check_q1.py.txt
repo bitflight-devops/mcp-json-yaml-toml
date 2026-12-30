@@ -1,0 +1,16 @@
+import json,re,collections as C
+H=[json.loads(l) for l in open('hist.jsonl')]
+M=[h for h in H if 'old_ok' in h]; A=[h for h in H if 'old_ok' not in h]
+print('edits',len(M),C.Counter((h['old_ok'],h['ok']) for h in M),'marks and parse',sum(h['mark'] and h['ok'] for h in M))
+print('added',len(A),'bad',sum(not h['ok'] for h in A))
+tpl=lambda p: bool(re.search(r'(^|/)templates(/|$)|\{\{',p))
+bad=[h for h in M if h['old_ok'] and not h['ok']]
+print('broke:'); [print('  ',h['repo'],h['p'],'mark',h['mark'],'bare',h['bare'],h['why'][40:130].replace('\n',' ')) for h in bad]
+na=[h for h in A if not h['ok']]
+print('new bad, reported by rule 3:'); rep=[h for h in na if not (h['bare'] and tpl(h['p']))]
+print(len(rep)); [print('  ',h['repo'],h['p'],'bare',h['bare'],h['why'][40:130].replace('\n',' ')) for h in rep[:15]]
+print('old rule reports edits',sum(h['old_ok'] and not h['ok'] and not h['mark'] for h in M),'new',sum(not h['mark'] for h in na))
+S=[json.loads(l) for l in open('scan.jsonl')]
+print('scan',len(S),'bad',sum(not s['ok'] for s in S))
+B=[json.loads(l) for l in open('broken.jsonl')]; X=[b for b in B if not b['parses']]
+print('broken',len(B),len(X),'marks rule misses',sum(b['mark'] for b in X),'json/toml misses',sum(b['fmt']=='yaml' for b in X),'new-file misses',sum(b['bare'] and tpl(b['p']) for b in X))

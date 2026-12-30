@@ -1,0 +1,42 @@
+"""Edit one file and print what the after-edit check says. argv: run id, then replace|write|append args."""
+import sys, os, json, time
+from pathlib import Path
+KIT=Path(__file__).parent; ROOT=KIT.parent
+run, op, *a = sys.argv[1:]
+proj=ROOT/"runs"/run/"project"; arm=json.loads((KIT/"arms.json").read_text())[run]
+stf=ROOT/"state"/f"{run}.json"; st=json.loads(stf.read_text()) if stf.exists() else {"last":{}, "log":[]}
+if op not in("replace","write") or len(a)!=(3 if op=="replace" else 2):
+    sys.exit("usage: ./edit replace FILE OLD NEW   |   ./edit write FILE CONTENT")
+path=(proj/a[0]).resolve()
+if not path.is_relative_to(proj): sys.exit("file is outside the project")
+if op=="replace":
+    if not path.is_file(): sys.exit(f"no such file: {a[0]}")
+    t=path.read_text(); n=t.count(a[1])
+    if n!=1: sys.exit(f"OLD was found {n} times. It has to be there exactly once. Nothing was changed.")
+    path.write_text(t.replace(a[1],a[2]))
+else:
+    path.parent.mkdir(parents=True,exist_ok=True); path.write_text(a[1] if a[1].endswith("\n") else a[1]+"\n")
+print(f"{a[0]} was changed.")
+from mcp_json_yaml_toml.services import change_check as cc
+from mcp_json_yaml_toml.services.schema_validation import guess_note, read_validator
+from mcp_json_yaml_toml.schemas import SchemaInfo
+SCH={"deploy/services.yaml":("services.json","Platform services","https://schemas.brightkelp.example/platform/services.json",False),
+     "deploy/pipeline.yaml":("pipeline.json","Platform pipeline","https://schemas.brightkelp.example/platform/pipeline.json",False),
+     "service.yaml":("guess.json","Service manifest","https://www.schemastore.org/service-manifest.json",True)}
+rel=str(path.relative_to(proj)); report=None
+if rel in SCH:
+    f,name,url,g=SCH[rel]; info=SchemaInfo(name=name,url=url,source="x",guessed=g)
+    errs=cc.describe_new_errors(path,path.read_text(),(read_validator(KIT/f),KIT/f),time.time()+5)
+    if errs: report=f"{path} breaks its schema ({url}).{guess_note(info)} {errs}"
+    else:
+        try: cc.parse_content_for_validation(path.read_text(), "yaml")
+        except Exception as e: report=f"{path} does not parse: {e}"
+same= report is not None and report==st["last"].get(rel)
+out=report
+if same:
+    if arm=="once": out=None
+    if arm=="reminder": out=f"{path} still has the schema errors that were reported before."
+st["last"][rel]=report
+if out: print(out)
+st["log"].append({"file":rel,"op":op,"report":report,"same":same,"shown":out,"content":path.read_text()})
+stf.write_text(json.dumps(st))

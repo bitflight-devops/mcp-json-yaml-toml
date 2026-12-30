@@ -1,0 +1,52 @@
+import sys; sys.dont_write_bytecode=True; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook"); import pv
+import subprocess as sp,json,re
+from pathlib import Path
+from multiprocessing import Pool
+from common_q import parses,other,bare
+EXT=(".json",".jsonc",".jsonl",".ndjson",".yaml",".yml",".toml"); CAP=2500
+AG=re.compile(r"co-authored-by:.*(claude|copilot|cursor|codex|devin|aider|gemini)|generated with \[?claude",re.I)
+MK=re.compile(r"\{\{|\{%|<%")
+import os; E={**os.environ,"GIT_NO_LAZY_FETCH":"1"}
+def g(d,*a,inp=None): return sp.run(["git","--git-dir",d,*a],capture_output=True,input=inp,env=E).stdout
+def blobs(d,hs):
+    have=set(g(d,"cat-file","--batch-check=%(objectname)","--batch-all-objects").decode().split()); out0={h:None for h in hs if h not in have}; hs=[h for h in hs if h in have]
+    p=sp.Popen(["git","--git-dir",d,"cat-file","--batch"],stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,env=E); out={}
+    for h in hs:
+        p.stdin.write((h+"\n").encode()); p.stdin.flush(); l=p.stdout.readline().split()
+        if len(l)<3 or l[1]==b"missing": out[h]=None
+        else: out[h]=p.stdout.read(int(l[2])); p.stdout.read(1)
+    p.stdin.close(); p.wait(); return out|out0
+def ev(d):
+    sh=set((Path(d)/"shallow").read_text().split()) if (Path(d)/"shallow").exists() else set()
+    out=[];cur=[];c=None;ag=False;sub=""
+    raw=g(d,"log","--no-merges","--no-renames","--raw","--no-abbrev","-z","--format=%x01%H%x02%s%x02%B%x03").decode(errors="replace")
+    for blk in raw.split("\x01")[1:]:
+        head,rest=blk.split("\x03",1); h,s,b=head.split("\x02",2); f=[x for x in rest.strip("\n\0").split("\0") if x]
+        cur=[]
+        i=0
+        while i+1<len(f):
+            m=f[i].strip().lstrip(":").split(); p=f[i+1]; i+=2
+            if len(m)==5 and m[4] in "AM" and p.lower().endswith(EXT) and m[1]!="120000": cur.append([p,m[4],m[2],m[3]])
+        if h not in sh and len(cur)<=100: out+=[dict(c=h,sub=s[:90],agent=bool(AG.search(b)),p=x[0],st=x[1],o=x[2],n=x[3]) for x in cur]
+    return out[:CAP],len(out)
+def one(a):
+    p,t=a
+    ok,why=parses(t,p); return ok,why,bool(MK.search(t)),bare(t),not t.strip(),None if ok else other(t,p)
+if __name__=="__main__":
+    with Pool(4) as P, open("held.jsonl","w") as f:
+        for d in sorted(Path("clones").glob("*.git")):
+            E_,n=ev(str(d)); Bl=blobs(str(d),{h for e in E_ for h in(e["o"],e["n"]) if set(h)!={"0"}})
+            tx={}
+            for h,b in Bl.items():
+                try: tx[h]=b.decode() if b is not None and len(b)<200000 else None
+                except UnicodeDecodeError: tx[h]=None
+            keys=sorted({(h,Path(e["p"]).suffix.lower()) for e in E_ for h in(e["o"],e["n"]) if tx.get(h) is not None})
+            R=dict(zip(keys,P.map(one,[("x"+k[1],tx[k[0]]) for k in keys],8)))
+            skip=0
+            for e in E_:
+                s=Path(e["p"]).suffix.lower(); a=R.get((e["o"],s)); b=R.get((e["n"],s))
+                if b is None or (e["st"]=="M" and a is None): skip+=1; continue
+                r=dict(repo=d.name[:-4],**e); r.update(ok=b[0],why=b[1],mark=b[2],bare=b[3],empty=b[4],alt=b[5])
+                if a: r.update(old_ok=a[0],old_mark=a[2])
+                f.write(json.dumps(r)+"\n")
+            print(d.name,n,len(E_),"skipped",skip,"parses",len(keys),flush=True)

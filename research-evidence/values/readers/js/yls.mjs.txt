@@ -1,0 +1,12 @@
+import {getLanguageService} from './node_modules/yaml-language-server/out/src/index.js';
+import {TextDocument} from 'vscode-languageserver-textdocument';
+const schema={type:'object',properties:{name:{type:'string'},port:{type:'integer'},cond:{type:'object'},list:{type:'array',items:{type:'string'}},when:{type:'string',format:'date'},v:{enum:['2010-09-09']}},additionalProperties:false};
+async function go(text,customTags){
+ const s=getLanguageService({schemaRequestService:async()=>JSON.stringify(schema),workspaceContext:{resolveRelativePath:(a,b)=>a}});
+ s.configure({validate:true,customTags,schemas:[{uri:'mem://s.json',fileMatch:['*.yaml'],schema}],yamlVersion:'1.2'});
+ const d=await s.doValidation(TextDocument.create('file:///a.yaml','yaml',0,text),false);
+ console.log(JSON.stringify(text),'customTags',JSON.stringify(customTags),'->',d.map(x=>x.message.split('\n')[0]+' (sev '+x.severity+')'));
+}
+for(const t of ['port: !Ref Port','name: !Sub "a"','cond: !Equals [a, b]','name: !Join [",", [a]]']) for(const c of [[],['!Ref','!Sub','!Equals sequence','!Join sequence'],['!Ref scalar:integer','!Sub','!Equals sequence:object','!Join sequence:string']]) await go(t,c);
+await go('when: 2024-01-02\nv: 2010-09-09\nname: 2024-01-02',[]);
+await go('port: !include x.yaml',[]);

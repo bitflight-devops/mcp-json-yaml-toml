@@ -1,0 +1,42 @@
+"""Soundness: if some value for the unknown makes data valid, optimistic mode must not report; if some value makes it invalid, pessimistic must."""
+import random, copy, json, sys
+from jsonschema import Draft202012Validator as V
+from tags3 import *
+R = random.Random(int(sys.argv[1])); O, P = modes(V)
+vals = [None, True, 1, 2, "a", "b", [], [1], ["a"], {}, {"a": 1}, {"b": "a"}, {"a": {"a": 1}}]
+def data(d=0):
+    r = R.random()
+    if d > 2 or r < .4: return copy.deepcopy(R.choice(vals))
+    return [data(d+1) for _ in range(R.randint(0, 3))] if r < .65 else {k: data(d+1) for k in R.sample("abc", R.randint(0, 3))}
+def sch(d=0):
+    s = {}
+    for k in R.sample(["type","enum","const","properties","required","additionalProperties","items","minItems","maxItems","oneOf","anyOf","allOf","not","if","contains","uniqueItems","unevaluatedProperties","minProperties"], R.randint(1, 3)):
+        if d > 2 and k in ("properties","items","oneOf","anyOf","allOf","not","if","contains","additionalProperties"): continue
+        s[k] = {"type": lambda: R.choice(["string","integer","array","object","boolean",["string","null"]]), "enum": lambda: [data(1) for _ in range(3)], "const": lambda: data(1),
+          "properties": lambda: {x: sch(d+1) for x in R.sample("abc", 2)}, "required": lambda: R.sample("abc", 1), "additionalProperties": lambda: R.choice([False, sch(d+1)]), "items": lambda: sch(d+1),
+          "minItems": lambda: R.randint(0,2), "maxItems": lambda: R.randint(0,2), "oneOf": lambda: [sch(d+1) for _ in range(2)], "anyOf": lambda: [sch(d+1) for _ in range(2)], "allOf": lambda: [sch(d+1)], "not": lambda: sch(d+1),
+          "if": lambda: sch(d+1), "contains": lambda: sch(d+1), "uniqueItems": lambda: True, "unevaluatedProperties": lambda: R.choice([False, sch(d+1)]), "minProperties": lambda: R.randint(0,2)}[k]()
+        if k == "if": s["then"] = sch(d+1); s["else"] = sch(d+1)
+        if k == "contains": s["maxContains"] = R.randint(1, 2)
+    return s
+def spots(v, p=()):
+    yield p
+    if isinstance(v, dict):
+        for k in v: yield from spots(v[k], p+(k,))
+    elif isinstance(v, list):
+        for i in range(len(v)): yield from spots(v[i], p+(i,))
+def put(v, p, x):
+    if not p: return x
+    v = copy.deepcopy(v); a = v
+    for k in p[:-1]: a = a[k]
+    a[p[-1]] = x; return v
+naive = V.TYPE_CHECKER
+n = blame = overclaim = opt_inv = pess_ok = undecided = 0
+for _ in range(int(sys.argv[2])):
+    s, d = sch(), data(); p = R.choice(list(spots(d))); n += 1
+    u = put(d, p, Unknown("!t")); o = O(s).is_valid(u); q = P(s).is_valid(u)
+    res = [V(s).is_valid(put(d, p, x)) for x in vals]
+    opt_inv += not o; pess_ok += q; undecided += o and not q
+    if not o and any(res): blame += 1; print("BLAMED", s, u) if blame < 4 else 0
+    if q and not all(res): overclaim += 1; print("OVERCLAIM", s, u) if overclaim < 4 else 0
+print("cases", n, "certain invalid", opt_inv, "certain valid", pess_ok, "undecided", undecided, "| wrong blames", blame, "wrong valid", overclaim)

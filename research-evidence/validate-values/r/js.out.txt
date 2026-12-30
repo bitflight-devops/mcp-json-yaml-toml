@@ -1,0 +1,30 @@
+js-yaml 2010-09-09 | String 2010-09-09 | yaml npm core: String 2010-09-09 | yaml npm 1.1: Date "2010-09-09T00:00:00.000Z"
+js-yaml 2024-01-02T03:04:05Z | String 2024-01-02T03:04:05Z | yaml npm core: String 2024-01-02T03:04:05Z | yaml npm 1.1: Date "2024-01-02T03:04:05.000Z"
+js-yaml 2024-1-2 | String 2024-1-2 | yaml npm core: String 2024-1-2 | yaml npm 1.1: Date "2024-01-02T00:00:00.000Z"
+js-yaml "2010-09-09" | String 2010-09-09 | yaml npm core: String 2010-09-09 | yaml npm 1.1: String 2010-09-09
+toml 2010-09-09 | smol TomlDate "2010-09-09" | iarna Date "2010-09-09"
+toml 2024-01-02T03:04:05Z | smol TomlDate "2024-01-02T03:04:05.000Z" | iarna Date "2024-01-02T03:04:05.000Z"
+toml 03:04:05 | smol TomlDate "03:04:05.000" | iarna Time "03:04:05.000"
+"port: !Ref Port" customTags [] -> [
+  'Unresolved tag: !Ref (sev 1)',
+  'Incorrect type. Expected "integer". (sev 2)'
+]
+"port: !Ref Port" customTags ["!Ref","!Sub","!Equals sequence","!Join sequence"] -> [ 'Incorrect type. Expected "integer". (sev 2)' ]
+"port: !Ref Port" customTags ["!Ref scalar:integer","!Sub","!Equals sequence:object","!Join sequence:string"] -> []
+"name: !Sub \"a\"" customTags [] -> [ 'Unresolved tag: !Sub (sev 1)' ]
+"name: !Sub \"a\"" customTags ["!Ref","!Sub","!Equals sequence","!Join sequence"] -> []
+"name: !Sub \"a\"" customTags ["!Ref scalar:integer","!Sub","!Equals sequence:object","!Join sequence:string"] -> []
+"cond: !Equals [a, b]" customTags [] -> [
+  'Unresolved tag: !Equals (sev 1)',
+  'Incorrect type. Expected "object". (sev 2)'
+]
+"cond: !Equals [a, b]" customTags ["!Ref","!Sub","!Equals sequence","!Join sequence"] -> [ 'Incorrect type. Expected "object". (sev 2)' ]
+"cond: !Equals [a, b]" customTags ["!Ref scalar:integer","!Sub","!Equals sequence:object","!Join sequence:string"] -> []
+"name: !Join [\",\", [a]]" customTags [] -> [
+  'Unresolved tag: !Join (sev 1)',
+  'Incorrect type. Expected "string". (sev 2)'
+]
+"name: !Join [\",\", [a]]" customTags ["!Ref","!Sub","!Equals sequence","!Join sequence"] -> [ 'Incorrect type. Expected "string". (sev 2)' ]
+"name: !Join [\",\", [a]]" customTags ["!Ref scalar:integer","!Sub","!Equals sequence:object","!Join sequence:string"] -> []
+"when: 2024-01-02\nv: 2010-09-09\nname: 2024-01-02" customTags [] -> []
+"port: !include x.yaml" customTags [] -> []

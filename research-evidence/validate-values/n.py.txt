@@ -1,0 +1,15 @@
+import json,glob,collections
+Q='EVIDENCE_ROOT/values/out/'
+rows=[json.loads(l) for p in glob.glob(Q+'run?.jsonl') for l in open(p)]
+print(len(rows),'rows')
+G=[r for r in rows if 'unparsed' not in r and r['tags']]
+print('tagged',len(G),'today',sum(bool(r['today']) for r in G),'skip',sum(bool(r['skip']) for r in G),'both',sum(bool(r.get('skip_both',r['skip'])) for r in G),'long',sum(bool(r.get('long')) for r in G),'of',sum('long' in r for r in G))
+for k in sorted({r['kind'] for r in rows}):
+    g=[r for r in G if r['kind']==k]; a=[r for r in rows if r['kind']==k]
+    print(k,'all',len(a),'unparsed',sum('unparsed' in r for r in a),'tagged',len(g),'today',sum(bool(r['today']) for r in g),'dates',sum(bool(r['dates']) for r in g),'skip',sum(bool(r['skip']) for r in g),'both',sum(bool(r.get('skip_both',r['skip'])) for r in g),'long',sum(bool(r.get('long')) for r in g),'sure',sum(r['sure'] for r in g))
+for name in 'mut','mutc':
+    m=[json.loads(l) for p in glob.glob(Q+name+'[0-9].jsonl') for l in open(p)]
+    print(name,len(m),collections.Counter(x['kind'] for x in m),collections.Counter(x['how'] for x in m), 'tagged',collections.Counter(x['tagged'] for x in m))
+    n=len(m[0]['before'])
+    for label,sel in ('all',m),('tagged',[x for x in m if x['tagged']]),('skip-before-ok',[x for x in m if x['before'][1 if name=='mut' else 0]]),('tagged&skipok',[x for x in m if x['tagged'] and x['before'][1 if name=='mut' else 0]]):
+        print(' ',label,len(sel),'before ok',[sum(bool(x['before'][i]) for x in sel) for i in range(n)],'found (ok->bad)',[sum(bool(x['before'][i]) and x['after'][i] is False for x in sel) for i in range(n)],'after bad',[sum(x['after'][i] is False for x in sel) for i in range(n)])

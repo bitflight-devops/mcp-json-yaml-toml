@@ -1,0 +1,8 @@
+from h import *
+v=1100000000000000001; w=9007199254740993
+t=json.dumps({"a":v,"b":w,"max":2**63-1,"u":2**64-1,"h":10**30+1,"g":[{"id":v,"n":1},{"id":v+1,"n":2},{"id":v,"n":3}],"txt":'{"z":%d}'%v,"f":3.14159265358979323846})
+t=t.replace('3.141592653589793','3.14159265358979323846')
+for e in ['.a + 1','.a - 1','.b * 2','.a % 10','.a / 1','.a / 1000','.a + 0.5','.a + .b','.max + 1','[.g[].id] | sort','.g | group_by(.id) | map(length)','.g[] | select(.id == %d) | .n'%v,'.g[] | select(.id > %d) | .n'%v,'.g[] | select(.id != %d) | .n'%v,'.txt | from_json','.txt|from_yaml','.u','.h','.u == 18446744073709551615','.h | tag','.u > .max','[.u,.max]|sort','.f','[.a,.b] | .[] as $i ireduce (0; . + $i)','[.a,.b]|max','.a as $x | .g | map(select(.id == $x)) | length','.a | from_unix','%d'%v,'.a | . style="double"','.a|tostring','.a = %d | .a'%(v+4),'.g[0] * .g[1]','.a|floor','.a != .g[1].id','[.g[].id]|unique','.a|to_string','.g|map(.id)|join(",")','.g|map(.id)|@csv']:
+    p,f=plain(t,e),F(t,e); j=subprocess.run(['jq','-c',e],input=t,capture_output=True,text=True)
+    fm=lambda x: re.sub(r'\s+',' ',x[1].decode()).strip() or x[2].strip()[:90]
+    print(f'{e:60} P {fm(p)} | F {fm(f)} | jq {j.stdout.strip()[:80] or "-"}')

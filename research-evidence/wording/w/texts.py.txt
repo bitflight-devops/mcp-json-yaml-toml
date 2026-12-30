@@ -1,0 +1,26 @@
+"""No agents: does each wording's text name the broken place, and does it say something untrue? Only values where nothing can be proved."""
+import json, sys
+from collections import Counter, defaultdict
+from pathlib import Path
+import measure as M, facts as F, pick, corpus as C, say
+from mcp_json_yaml_toml.services import schema_validation as ours
+T = defaultdict(Counter); cache = {}
+def near(q, truth): return any(list(q)[:len(t)] == t for t in truth)
+for cf in ("cases.json", "fresh.json"):
+    if cf == "fresh.json": import fresh; val = fresh.validator
+    else: val = C.validator
+    cache = {}
+    for m in json.loads(Path(cf).read_text()):
+        if m["set"] == "dev" or m["kind"] == "swap": continue
+        v = cache.get(m["schema"]) or cache.setdefault(m["schema"], val(m["schema"]))
+        for f in F.choose(list(v.iter_errors(m["doc"])), v.schema):
+            if f["tier"] == "fact": continue
+            e = f["error"]
+            if not any(t[:len(p := list(e.absolute_path))] == p for t in m["truth"]): continue
+            alts = say.alternatives(e, v.schema); shown = [a for i, a in enumerate(alts) if len(a) <= 4 or not i][:3]
+            left = pick.meant(e); one = {q for x in left[0] for q in F.items(x, v.schema)} if len(left) == 1 else set()
+            got = "vague" if not one else "names the broken place" if any(near(q, m["truth"]) for q in one) else "vague" if any("*inside*" in q for q in one) else "names only another place"
+            T["one option (fact or closest)"][got] += 1
+            T["list of options"]["vague" if not shown else "names the broken place" if any(near(q, m["truth"]) for a in shown for q in a) else "above the place" if any(d[0] == "union" and any(t[:len(q)] == list(q) for t in m["truth"]) for a in shown for q, d in a.items()) else "names only another place"] += 1
+            T["today"]["vague"] += 1; T["pair", got]["list names it" if shown and any(near(q, m["truth"]) for a in shown for q in a) else "list does not"] += 1
+for k, c in T.items(): print(k, sum(c.values()), dict(c))

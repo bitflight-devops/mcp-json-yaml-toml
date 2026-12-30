@@ -1,0 +1,22 @@
+import json, sys
+from collections import Counter, defaultdict
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R / "scripts"))
+from judge import verdict
+N = sys.argv[1] if len(sys.argv) > 1 else "mutants"
+ms = json.loads((R / f"cases/{N}.json").read_text()); tab = defaultdict(Counter); rows = []
+S = lambda p: [str(x) for x in p]
+for m, r in zip(ms, json.loads((R / f"out/eval_js_{N}.json").read_text())):
+    for n in ("vscode", "hyperjump"):
+        g = r.get(n)
+        v = "error" if g is None else verdict([(S(b[0]), False) for b in g], [S(t) for t in m["truth"]])
+        tab[n][v] += 1; rows.append((n, v, m["schema"], m["kind"], m["truth"], g))
+for n, c in tab.items(): print(n, dict(c))
+(R / f"out/eval_js_judged_{N}.json").write_text(json.dumps(rows))
+
+py = {r["id"]: r for r in json.loads((R / f"out/eval_py_{N}.json").read_text())}
+ok = {i for i, r in enumerate(rows[1::2]) if r[1] != "error"}
+print("only the", len(ok), "files that all tools can check:")
+for n in ("vscode", "hyperjump"): print(f"{n:24}", dict(Counter(r[1] for i, r in enumerate([x for x in rows if x[0] == n]) if i in ok)))
+for n in ("ours_main", "ours_jsonl", "combined"):
+    if n in py[0]: print(f"{n:24}", dict(Counter(py[i][n][0] for i in ok)))

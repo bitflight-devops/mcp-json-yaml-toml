@@ -1,0 +1,15 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+"""Does the recorded 'today' verdict equal the product's own check?"""
+import json,glob,random,pathlib
+import mcp_json_yaml_toml.yaml_utils as yu
+from mcp_json_yaml_toml.services.schema_validation import check_document
+from run import *
+V='EVIDENCE_ROOT/values/'; M={str(f).split('/data/')[1]:(k,f,s) for k,f,s in files()}
+rows=[json.loads(l) for p in sorted(glob.glob(V+'out/run?.jsonl')) for l in open(p)]; G=[r for r in rows if 'unparsed' not in r and r['tags']]
+part=int(sys.argv[1]); c=collections.Counter()
+for kind in('SAM','GitLab CI','authentik','mkdocs','CloudFormation'):
+    g=[r for r in G if r['kind']==kind]; random.Random(4).shuffle(g)
+    for r in g[:8][part::4]:
+        t0=time.time(); k,f,s=M[r['file']]; v=[check_document(d,s) for d in yu.load_yaml_documents(f.read_text()) if d is not None]
+        c[kind,'same' if any(getattr(x,'status',getattr(x,'result',None) or x[0] if isinstance(x,tuple) else x.__dict__ and list(x.__dict__.values())[0])=='invalid' for x in v)==bool(r['today']) else 'DIFFERENT']+=1; print(dict(c),round(time.time()-t0),flush=True)
+print(dict(c),flush=True)

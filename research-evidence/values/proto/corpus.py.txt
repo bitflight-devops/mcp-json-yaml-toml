@@ -1,0 +1,34 @@
+import json, pathlib, re, random
+Q = pathlib.Path("EVIDENCE_ROOT/values"); D = Q/"repos/data"; X = Q/"extschemas"; SS = Q/"repos/schemastore/src/schemas/json"
+SAM = D/"aws_serverless-application-model/samtranslator/schema/schema.json"
+CFN = next(X.glob("*cloudformation_schema_json.json"))
+A = lambda n: next(X.glob(f"*ansiblelint_schemas_{n}.json"))
+def files():
+    out = []
+    for r in ["awslabs_aws-cloudformation-templates","aws-samples_serverless-patterns","aws_aws-sam-cli-app-templates","aws_serverless-application-model","aws-cloudformation_cfn-lint"]:
+        for f in sorted((D/r).rglob("*.y*ml")):
+            t = f.read_text(errors="ignore"); rel = str(f.relative_to(D))
+            if not re.search(r"^Resources:", t, re.M) or "{{" in t and "cookiecutter" in t: continue
+            if r == "aws_serverless-application-model" and ("/translator/input/" not in rel or "/error_" in rel): continue
+            if r == "aws-cloudformation_cfn-lint" and "/good/" not in rel: continue
+            sam = re.search(r"AWS::Serverless-2016", t) or r == "aws_serverless-application-model"
+            out.append(("SAM" if sam else "CloudFormation", f, SAM if sam else CFN))
+    for f in sorted(D.glob("gl-*/**/*.y*ml")):
+        if f.name.endswith("gitlab-ci.yml") or "/.gitlab/ci/" in str(f): out.append(("GitLab CI", f, next(X.glob("*editor_schema_ci_json.json"))))
+    for f in sorted((D/"mkdocs").glob("*.yml")): out.append(("mkdocs", f, SS/"mkdocs-1.6.json"))
+    for f in sorted((D/"authentik/blueprints").rglob("*.yaml")): out.append(("authentik", f, D/"authentik/blueprints/schema.json"))
+    for r in ["ansible_ansible-examples","geerlingguy_ansible-for-devops","geerlingguy_mac-dev-playbook","ansible-lint/examples"]:
+        for f in sorted((D/r).rglob("*.y*ml")):
+            if not f.is_file(): continue
+            p = str(f)
+            s = "ansible_json_defs_tasks" if re.search(r"/(tasks|handlers)/", p) else "vars_json" if re.search(r"/(vars|host_vars|group_vars|defaults)/", p) else "ansible_json_defs_playbook" if re.search(r"^\s*-?\s*hosts:", f.read_text(errors="ignore"), re.M) else None
+            if r.startswith("ansible-lint") and not re.search(r"!(vault|unsafe)", f.read_text(errors="ignore")): continue
+            if s: out.append(("Ansible", f, A(s)))
+    return out
+TAG = re.compile(r"(^|[\s:\-\[,])![A-Za-z!]", re.M)
+def tagged(f): return bool(TAG.search(re.sub(r"#.*", "", f.read_text(errors="ignore"))))
+if __name__ == "__main__":
+    import collections
+    c = collections.Counter(); t = collections.Counter()
+    for k, f, s in files(): c[k] += 1; t[k] += bool(re.search(r"(^|[\s:\-\[,])![A-Za-z!]", re.sub(r"#.*", "", f.read_text(errors="ignore")), re.M))
+    print(c); print("with tags", t)

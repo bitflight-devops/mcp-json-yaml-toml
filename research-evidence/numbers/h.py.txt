@@ -1,0 +1,59 @@
+"""Harness: raw routes to yq. plain | F (marks) | A (python dump, YAML reader) | A2 (Go spelling + style reset)"""
+import json,re,subprocess,sys,os,math
+sys.path.insert(0,'REPO_ROOT/packages')
+from mcp_json_yaml_toml import json_integers as J
+Y='EVIDENCE_ROOT/numbers/home/.local/bin/yq-linux-amd64-v4.55.1'
+OUT={'json':['-o','json'],'yaml':['-o','yaml'],'jsonl':['-o','json','--indent','0'],'toml':['-o','toml']}
+def yq(text,expr,inp='json',out='json'):
+    r=subprocess.run([Y,'--yaml-fix-merge-anchor-to-spec','-p',inp,*OUT[out],'--expression',expr],input=text.encode('utf-8','surrogatepass'),capture_output=True,timeout=120)
+    return r.returncode,r.stdout,r.stderr.decode('utf-8','replace')
+def plain(t,e,out='json'): return yq(t,e,'json',out)
+def F(t,e,out='json'):
+    m=J.mark_integers(t,e)
+    if not m: return plain(t,e,out)
+    c,o,x=yq(m.text,m.expression,'json',out); return c,J.unmark_output(m.mark,o.decode()).encode(),x
+def goint(f):
+    if f==int(f) and -2**63<=f<2**63: return str(int(f))
+    r=repr(f); s='-' if r[0]=='-' else ''; r=r.lstrip('-')
+    m,_,x=r.partition('e'); a,_,b=m.partition('.'); b='' if b=='0' else b
+    x=int(x or 0); d=(a+b); p=len(a)+x; z=len(d)-len(d.lstrip('0')); d=d.lstrip('0'); p-=z; d=d.rstrip('0') or '0'
+    e=p-1
+    if e<-4 or e>=6: return f"{s}{d[0]}{'.'+d[1:] if d[1:] else ''}e{'-' if e<0 else '+'}{abs(e):02d}"
+    if p<=0: return s+'0.'+'0'*-p+d
+    return s+(d+'0'*(p-len(d)) if len(d)<=p else d[:p]+'.'+d[p:])
+def load(t):
+    dec=json.JSONDecoder(); vs=[]; i=0; t=t.rstrip()
+    while i<len(t):
+        if t[i].isspace(): i+=1; continue
+        v,i=dec.raw_decode(t,i); vs.append(v)
+    return vs
+def A(t,e,out='json'):
+    return yq('\n---\n'.join(json.dumps(v,ensure_ascii=False) for v in load(t)),e,'yaml',out)
+class Fl(float):
+    __repr__=lambda s: goint(float(s))
+def A2(t,e,out='json'):
+    def w(v):
+        if isinstance(v,dict): return '{'+', '.join(json.dumps(k,ensure_ascii=False)+': '+w(x) for k,x in v.items())+'}'
+        if isinstance(v,list): return '['+', '.join(map(w,v))+']'
+        if isinstance(v,float): return goint(v)
+        return json.dumps(v,ensure_ascii=False)
+    return yq('\n---\n'.join(w(v) for v in load(t)),f'... style="" | ({e}\n)','yaml',out)
+M=os.environ.get('MUT','')
+def mutate():
+    global F
+    from dataclasses import replace as rp
+    P=J.INTEGER.pattern; O=J.mark_integers
+    def ex(fn): J.mark_integers=lambda t,e:(lambda m: m and rp(m,expression=fn(m,e)))(O(t,e))
+    if M=='norestore': ex(lambda m,e:e)
+    if M=='leak': J.unmark_output=lambda m,t:t
+    if M=='instrings': J.INTEGER=re.compile(P[P.index('|(?<!')+1:],re.S)
+    if M=='from17': J.INTEGER=re.compile(P.replace('{15,999}','{16,999}'),re.S)
+    if M=='asstring': ex(lambda m,e:m.expression.replace(' | to_number',''))
+    if M=='anykey': J.INTEGER=re.compile(P.replace(r'(?!\s*:)',''),re.S)
+    if M=='widepath': J.PATH=re.compile(r'.*',re.S)
+    if M=='plain': F=plain
+    if M=='patchedyq':
+        def F(t,e,out='json'):
+            r=subprocess.run(['./yq_patched','--yaml-fix-merge-anchor-to-spec','-p','json',*OUT[out],'--expression',e],input=t.encode('utf-8','surrogatepass'),capture_output=True); return r.returncode,r.stdout,r.stderr.decode('utf-8','replace')
+    if M=='bytag': ex(lambda m,e: m.expression if '|=' not in m.expression else f'(.. | select(tag == "!!str" and test("^{m.mark}"))) |= (sub("^{m.mark}", "") | . tag = "!!int") | ({e.strip() or "."}\n)')
+mutate()

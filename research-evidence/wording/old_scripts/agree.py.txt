@@ -1,0 +1,47 @@
+"""Do jsonschema and jsonschema-rs agree? Same files, same schemas. Also odd schemas and links."""
+import json, sys, time
+from collections import Counter
+from pathlib import Path
+import jsonschema, jsonschema_rs as j
+from jsonschema.validators import validator_for
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+R = Path(__file__).resolve().parent.parent
+D = {jsonschema.Draft4Validator: 4, jsonschema.Draft6Validator: 6, jsonschema.Draft7Validator: 7, jsonschema.Draft201909Validator: 2019, jsonschema.Draft202012Validator: 2020}
+loads = []
+def fetch(uri):
+    loads.append(uri); f = R / "schemas" / uri.rsplit("/", 1)[-1].split("#")[0]
+    return json.loads(f.read_bytes()) if f.exists() else {}
+c = Counter(); diff = []; V = {}
+for f in ("mutants", "held_out"):
+    for m in json.loads((R / f"cases/{f}.json").read_text()):
+        s = m["schema"]
+        if s not in V:
+            sc = json.loads((R / f"schemas/{s}.json").read_bytes()); cls = validator_for(sc, default=jsonschema.Draft202012Validator)
+            reg = Registry(retrieve=lambda u: Resource.from_contents(fetch(u), default_specification=DRAFT202012))
+            try: r = j.validator_for(sc, retriever=fetch)
+            except Exception as e: r = None; diff.append(("compile " + s, f"{type(e).__name__}: {str(e)[:200]}"))
+            V[s] = cls(sc, registry=reg), r
+        p, r = V[s]
+        if r is None: c["rs could not load the schema"] += 1; continue
+        a = Counter((tuple(e.absolute_path), e.validator) for e in p.iter_errors(m["doc"]))
+        b = Counter((tuple(e.instance_path), e.kind.name) for e in r.iter_errors(m["doc"]))
+        if a == b: c["same places and keywords"] += 1
+        elif bool(a) == bool(b): c["both invalid, other places"] += 1; diff.append((s, m["truth"][0], sorted(map(str, (a - b).elements()))[:4], sorted(map(str, (b - a).elements()))[:4]))
+        else: c["one says valid"] += 1; diff.append(("VALIDITY", s, m["truth"][0], str(a)[:200], str(b)[:200]))
+miss = sorted({u for u in loads if not (R / "schemas" / u.rsplit("/", 1)[-1].split("#")[0]).exists()}); print(len(set(loads)), "links loaded,", len(miss), "answered with {}:", miss[:40])
+print(dict(c)); seen = Counter()
+for d in diff:
+    seen[str(d[0]) + str(d[-1])[:60]] += 1
+    if seen[str(d[0]) + str(d[-1])[:60]] < 2: print("  ", d)
+print("--- odd schemas: python check_schema | rs meta | rs build | same data 'x' / {'a': 1}")
+odd = [{"type": "txt"}, {"pattern": "("}, {"pattern": "^(?<n>a)\\k<n>$"}, {"pattern": "(?i)a"}, {"pattern": "\\p{L}"}, {"pattern": "a\\Z"}, {"$schema": "http://json-schema.org/draft-04/schema#", "type": "object", "required": True}, {"$schema": "http://json-schema.org/draft-07/schema", "type": "txt"}, {"$schema": "http://json-schema.org/schema#", "type": "txt"}, {"$schema": "https://x.test/unknown", "type": "string"}, {"$ref": "#"}, {"$ref": "#/$defs/none"}, {"properties": {"b": {"$ref": "https://schemas.invalid/a"}}, "required": ["c"]}, {"properties": {"a": {"$ref": "#/$defs/q"}}, "$defs": {"q": {"$ref": "#/$defs/q"}}}, {"minLength": -1}, {"$schema": "http://json-schema.org/draft-03/schema#", "type": "object", "properties": {"b": {"required": True}}}]
+def tr(f):
+    try: return str(f())[:110]
+    except RecursionError: return "RecursionError"
+    except BaseException as e: return f"{type(e).__name__}: {str(e).splitlines()[0][:100]}"
+def gone(u): raise ValueError("not found")
+for s in odd:
+    C = validator_for(s, default=jsonschema.Draft202012Validator)
+    print(json.dumps(s)[:120]); print("   py check:", tr(lambda: C.check_schema(s))); print("   rs meta :", tr(lambda: j.meta.validate(s))); print("   rs build:", tr(lambda: j.validator_for(s, retriever=gone) and "ok"))
+    for d in ("x", {"a": 1}): print("   ", d, "| py", tr(lambda: [e.message for e in C(s, registry=Registry()).iter_errors(d)]), "| rs", tr(lambda: [e.message for e in j.validator_for(s, retriever=gone).iter_errors(d)]))

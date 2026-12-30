@@ -1,0 +1,25 @@
+import json, sys, time
+MUT = sys.argv[1] if len(sys.argv) > 1 else "mutants"
+from collections import Counter, defaultdict
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R / "scripts"))
+import jsonschema; from jsonschema.validators import validator_for
+from pick import ALGOS
+if len(sys.argv) > 2: ALGOS = {k: v for k, v in ALGOS.items() if k in sys.argv[2:]}
+from judge import blames, verdict
+val, tab, rows, cost, chars = {}, defaultdict(Counter), [], Counter(), Counter()
+for m in json.loads((R / f"cases/{MUT}.json").read_text()):
+    s = m["schema"]
+    if s not in val:
+        sc = json.loads((R / f"schemas/{s}.json").read_text()); val[s] = validator_for(sc, default=jsonschema.Draft202012Validator)(sc)
+    es = sorted(val[s].iter_errors(m["doc"]), key=lambda e: e.json_path)
+    row = {"id": m["id"], "schema": s, "kind": m["kind"], "truth": m["truth"]}
+    for n, f in ALGOS.items():
+        es = sorted(val[s].iter_errors(m["doc"]), key=lambda e: e.json_path)
+        t = time.perf_counter(); got = f(es); cost[n] += time.perf_counter() - t
+        v = verdict([b for e in got for b in blames(e)], m["truth"]); tab[n][v] += 1; row[n] = (v, "; ".join(f"{e.json_path}: {e.message}" for e in got)[:400])
+        chars[n] += len("; ".join(f"{e.json_path}: {e.message}" for e in got))
+    rows.append(row)
+(R / f"out/eval_py_{MUT}.json").write_text(json.dumps(rows, indent=1))
+print(f"{'algorithm':24}" + "".join(f"{k:>8}" for k in ("right", "choice", "mixed", "vague", "wrong")) + "   ms/file")
+for n, c in tab.items(): print(f"{n:24}" + "".join(f"{c[k]:8}" for k in ("right", "choice", "mixed", "vague", "wrong")), f"{1000*cost[n]/len(rows):8.2f}", f"{chars[n]/len(rows):6.0f}ch")

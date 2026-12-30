@@ -1,0 +1,4 @@
+import sys,os
+W="EVIDENCE_ROOT/validate-hook"
+sys.path[:0]=[W+"/src/packages",W+"/../hook/scripts",W]
+sys.dont_write_bytecode=True

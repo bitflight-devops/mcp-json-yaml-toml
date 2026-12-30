@@ -1,0 +1,23 @@
+fresh guess other first 72
+fresh guess other in first 3 4
+fresh guess swap first 10
+fresh vague other first 33
+fresh vague other in first 3 6
+fresh vague other later 1
+fresh vague other no 1
+fresh vague swap in first 3 1
+test guess other first 165
+test guess other in first 3 44
+test guess other later 29
+test guess other no 14
+test guess swap first 6
+test guess swap in first 3 4
+test vague other first 55
+test vague other in first 3 29
+test vague other later 3
+test vague other no 16
+test vague swap first 10
+test vague swap in first 3 6
+test vague swap no 1
+options left [(0, 2), (1, 19), (2, 182), (3, 48), (4, 54), (5, 45), (6, 3), (7, 17), (8, 13), (9, 127)] changes listed in the first 3: median 4.0 p90 7
+hint [(('delete', 'none'), 426), (('delete', 'other'), 21), (('invent', 'none'), 301), (('invent', 'other'), 2), (('rename', 'meant'), 646), (('rename', 'none'), 8), (('swap', 'none'), 196), (('swap', 'other'), 3), (('word', 'meant'), 232), (('word', 'none'), 3)]

@@ -1,0 +1,26 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+import json,random
+from run import *
+D='EVIDENCE_ROOT/values/repos/data/'
+def n(v,inside=False):
+    a=b=0
+    if isinstance(v,dict):
+        for x in v.values(): p,q=n(x); a+=1+p; b+=q
+    elif isinstance(v,list):
+        for x in v: p,q=n(x); a+=p; b+=q
+    elif not isinstance(v,Unknown): b+=1
+    return a,b
+part=int(sys.argv[1]); T=collections.defaultdict(collections.Counter); tr=[]
+todo=collections.defaultdict(list)
+for x in files():
+    if is_tagged(x[1]): todo[x[0]].append(x)
+for k,v in todo.items(): random.Random(2).shuffle(v); todo[k]=v[:100]
+for k,v in todo.items():
+    for _,f,s in v[part::4]:
+        try: plain,skip,c,t=load(f.read_text())
+        except Exception: continue
+        for p,q,g in zip(plain,skip,t or [[]]*len(plain)):
+            a=n(p); b=n(q); T[k].update(files=1,keys=a[0],keys_seen=b[0],values=a[1],values_seen=b[1]); T[k].update({'tag '+kind:1 for _,_,kind in []})
+            for path,tag,kind in g: T[k][('coll ' if kind!='scalar' else 'scalar ')+tag]+=1
+        if k in('CloudFormation','SAM') and plain and isinstance(plain[0],dict): tr.append((str(f),json.dumps(translate(plain[0],t[0]),default=str)))
+json.dump([{k:dict(v) for k,v in T.items()},tr],open(f'EVIDENCE_ROOT/validate-values/o/hid{part}.json','w'))

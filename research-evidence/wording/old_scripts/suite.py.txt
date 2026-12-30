@@ -1,0 +1,25 @@
+"""The official test suite through both engines. Argument: the folder json/ of the jsonschema source release."""
+import json, sys
+from collections import Counter
+from pathlib import Path
+import jsonschema as J, jsonschema_rs as j
+from referencing import Registry, Resource
+from referencing.jsonschema import specification_with
+S = Path(sys.argv[1])
+def rem(u):
+    f = S / "remotes" / u.removeprefix("http://localhost:1234/")
+    if not f.is_file(): raise ValueError("no such remote " + u)
+    return json.loads(f.read_text())
+for d, P, Q, dflt in (("draft4", J.Draft4Validator, j.Draft4Validator, "http://json-schema.org/draft-04/schema#"), ("draft6", J.Draft6Validator, j.Draft6Validator, "http://json-schema.org/draft-06/schema#"), ("draft7", J.Draft7Validator, j.Draft7Validator, "http://json-schema.org/draft-07/schema#"), ("draft2019-09", J.Draft201909Validator, j.Draft201909Validator, "https://json-schema.org/draft/2019-09/schema"), ("draft2020-12", J.Draft202012Validator, j.Draft202012Validator, "https://json-schema.org/draft/2020-12/schema")):
+    c = Counter(); show = []
+    reg = Registry(retrieve=lambda u: Resource.from_contents(rem(u), default_specification=specification_with(dflt)))
+    for f in sorted((S / "tests" / d).glob("*.json")):
+        for g in json.loads(f.read_text()):
+            for t in g["tests"]:
+                r = []
+                for mk in (lambda: P(g["schema"], registry=reg).is_valid(t["data"]), lambda: Q(g["schema"], retriever=rem).is_valid(t["data"])):
+                    try: r.append(mk() == t["valid"])
+                    except Exception as e: r.append(type(e).__name__)
+                k = ("both right" if r == [True, True] else f"python {r[0]}, rs {r[1]}"); c[k] += 1
+                if k != "both right" and len(show) < 6: show.append((f.stem, g["description"][:50], t["description"][:50], k))
+    print(d, dict(c)); [print("    ", x) for x in show]

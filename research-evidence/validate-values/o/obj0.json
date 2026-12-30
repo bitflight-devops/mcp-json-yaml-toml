@@ -1,0 +1,20 @@
+[
+  ["CloudFormation", "unit already blamed", 9],
+  ["CloudFormation", "n", 8],
+  ["CloudFormation", "today finds", 4],
+  ["CloudFormation", "skip finds", 0],
+  ["SAM", "unit already blamed", 2],
+  ["SAM", "n", 11],
+  ["SAM", "today finds", 8],
+  ["SAM", "skip finds", 0],
+  ["GitLab CI", "n", 9],
+  ["GitLab CI", "today finds", 6],
+  ["GitLab CI", "skip finds", 0],
+  ["mkdocs", "n", 12],
+  ["mkdocs", "today finds", 2],
+  ["mkdocs", "skip finds", 0],
+  ["authentik", "n", 18],
+  ["authentik", "today finds", 18],
+  ["authentik", "skip finds", 0],
+  ["authentik", "unit already blamed", 1]
+]

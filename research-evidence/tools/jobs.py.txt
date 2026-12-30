@@ -1,0 +1,12 @@
+import json,collections,sys
+import tasks as t
+K=json.load(open(t.Q/"key.json")); n=collections.defaultdict(list)
+for r,v in K.items():
+    log=[json.loads(l) for l in open(t.Q/f"logs/{r}.jsonl")]
+    for j,k in enumerate(v["order"],1):
+        mine=[x for x in log if f"job{j:02}" in x["d"]+" ".join(x["a"])]; n[k,v["arm"]].append(len(mine))
+        if len(sys.argv)>1 and k in sys.argv[1].split(",") and v["arm"]!="tool":
+            print(f"-- {k} {v['arm']} {r} {t.score(k,t.Q/f'trial/runs/{r}/project/job{j:02}')[0]}")
+            for x in mine: print("    ",x["p"]," ".join(a[:int(sys.argv[2])] for a in x["a"]).replace("\n","\\n"))
+if len(sys.argv)==1:
+    for k in t.T: print(k,{a:(sum(n[k,a])/4,n[k,a]) for a in("without","tool","choice")})

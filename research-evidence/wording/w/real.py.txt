@@ -1,0 +1,25 @@
+"""SchemaStore's own invalid files (written by other people): how often is there a fact, a guess, nothing?"""
+import json, sys, signal
+from collections import Counter
+from pathlib import Path
+import corpus as C, facts as F, say
+from mcp_json_yaml_toml.services import schema_validation as ours
+T = Counter(); S = set(); signal.signal(signal.SIGALRM, C.alarm)
+for d in sorted((C.S / "src/negative_test").iterdir()):
+    if d.name in C.USED or not (C.S / f"src/schemas/json/{d.name}.json").is_file(): continue
+    signal.alarm(8)
+    try:
+        v = C.validator(d.name)
+        for f in sorted(d.iterdir()):
+            try: doc = C.load(f); es = list(v.iter_errors(doc))
+            except C.Slow: raise
+            except Exception: continue
+            T["files"] += bool(es)
+            if not any(e.validator in F.UNION and e.context for e in es): continue
+            T["with a value that fits no option"] += 1; S.add(d.name)
+            t = {f["tier"] for f in F.choose(es, v.schema)}; T["now: " + "+".join(sorted(t))] += 1
+            T["today says only 'not valid under any' for at least one value"] += any(e.validator in F.UNION and e.context for e in ours.blamed(list(v.iter_errors(doc)), v.schema))
+    except C.Slow: T["slow"] += 1
+    except Exception as e: T["error " + type(e).__name__] += 1
+    finally: signal.alarm(0)
+print(len(S), "schemas", dict(T))

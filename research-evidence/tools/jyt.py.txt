@@ -1,0 +1,24 @@
+"""jyt <tool> [--name value ...]: calls one tool of the MCP server over stdio."""
+import json,sys,os
+sys.path.insert(0,"EVIDENCE_ROOT/tools")
+from mcpc import server
+req=server(os.getcwd()); tools={x["name"]:x for x in req("tools/list",{})["result"]["tools"] if "hook" not in x["name"] and x["name"]!="check_changed_files"}
+a=sys.argv[1:]
+if not a or a[0] in("-h","--help","help"):
+    print("usage: jyt <tool> [--name value ...]\n       jyt <tool> --help\n"); [print(f"{n:20} {x['description'].strip().splitlines()[0]}") for n,x in tools.items()]; sys.exit()
+if a[0] not in tools: sys.exit(f"no such tool: {a[0]}. Tools: {', '.join(tools)}")
+t=tools[a[0]]; P=t["inputSchema"].get("properties",{})
+if "--help" in a or "-h" in a:
+    print(t["description"].strip(),"\n\nArguments:"); [print(f"  --{n}  {'(required) ' if n in t['inputSchema'].get('required',[]) else ''}{p.get('description','')} {p.get('enum') or [y['enum'] for y in p.get('anyOf',[]) if 'enum' in y] or ''}") for n,p in P.items()]; sys.exit()
+args={};i=1
+while i<len(a):
+    n,eq,v=a[i].removeprefix("--").partition("=")
+    if not a[i].startswith("--") or n not in P: sys.exit(f"unknown argument {a[i]}. Arguments: {', '.join('--'+x for x in P)}")
+    if not eq:
+        if i+1<len(a) and not a[i+1].startswith("--"): i+=1; v=a[i]
+        else: v="true"
+    kinds={P[n].get("type")}|{y.get("type") for y in P[n].get("anyOf",[])}
+    args[n]=v.lower()=="true" if "boolean" in kinds else int(v) if "integer" in kinds and v.lstrip("-").isdigit() else v; i+=1
+r=req("tools/call",{"name":a[0],"arguments":args});
+if "error" in r: sys.exit(r["error"]["message"])
+print(r["result"]["content"][0]["text"]); sys.exit(1 if r["result"].get("isError") else 0)

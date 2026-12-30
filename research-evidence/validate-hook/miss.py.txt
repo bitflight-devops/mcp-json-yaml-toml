@@ -1,0 +1,11 @@
+import io,contextlib,collections as C
+from importlib.machinery import SourceFileLoader as S
+with contextlib.redirect_stdout(io.StringIO()): m=S("an","an.py").load_module()
+H=m.H
+print("repaired (did not parse -> parses):")
+for h in H:
+    if h["st"]=="M" and not h["old_ok"] and h["ok"]: print("  ",h["repo"],h["p"],h["c"][:8],"marks before/after",h["old_mark"],h["mark"],h["sub"][:70],"agent",h["agent"])
+print("silent, not in a template path, not a feedstock recipe:")
+print(C.Counter((h["repo"],h["p"],h["v"]) for h in H if h["v"].startswith("silent") and not m.tpl(h["p"]) and "feedstock" not in h["repo"]).most_common())
+print("feedstock silent by file:",C.Counter((h["repo"],h["p"].split("/")[-1],h["mark"]) for h in H if h["v"].startswith("silent") and "feedstock" in h["repo"]).most_common(12))
+print("silent-new without marks impossible; silent-new:",C.Counter((h["repo"],h["bare"]) for h in H if h["v"]=="silent-new"))

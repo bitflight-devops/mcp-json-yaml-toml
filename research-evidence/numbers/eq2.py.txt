@@ -1,0 +1,51 @@
+"""Byte-for-byte: does each route equal the plain route when no integer is changed by it? argv: random N | real"""
+import sys,random,collections,re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from h import *; import gen
+J.MANY_DIGITS=re.compile('[0-9]')
+J.INTEGER=re.compile(J.INTEGER.pattern.replace('{15,999}','{0,14}(?![0-9])'),re.S)   # mark EVERY small integer
+EX=['.','.. | select(tag == "!!int")','[.. | select(kind == "scalar")] | sort','[.. | tag]','[.. | select(kind == "map")] | group_by(.id)','to_json(0)','to_yaml','[.. | select(tag == "!!int") | . + 1]','keys','has("id")','.. | select(. == 42)','sort_keys(..)','[..] | unique','[..] | length','.id','.. |= select(. != null)','[.. | line]','to_entries']
+OUTS=['json','yaml','jsonl','toml']
+def one(a):
+    name,t=a; rs=[]
+    r=random.Random(name); es=['.',r.choice(EX[1:]),r.choice(EX[1:])] if len(t)<300000 else ['.']
+    for e in es:
+        o=r.choice(OUTS);
+        try: p=plain(t,e,o)
+        except Exception as x: rs.append(('timeout',)); continue
+        for nm,f in (('F',F),):
+            if nm!='F' and len(t)>300000: continue
+            try: q=f(t,e,o)
+            except Exception as x: q=(9,b'',type(x).__name__)
+            if p[0]!=0: k='both fail' if q[0] else 'ROUTE ACCEPTS WHAT PLAIN REFUSES'
+            elif q[0]: k='route fails: '+q[2][:0]
+            else: k='same' if p[1]==q[1] else 'DIFFERENT'
+            rs.append((nm,k,name,e,o,p,q))
+    marked=J.mark_integers(t,'.') is not None
+    return marked,rs
+if sys.argv[1]=='dir':
+    items=[(str(p),p.read_bytes().decode('utf-8','replace')) for p in sorted(Path(sys.argv[2]).rglob('*.json')) if p.is_file() and p.stat().st_size<300000]
+elif sys.argv[1]=='random':
+    rr=random.Random(int(sys.argv[3])); items=[(f'r{i}',gen.val(rr,rr.randrange(1,6),False)) for i in range(int(sys.argv[2]))]
+else:
+    root=Path('corpus'); fs=sorted(p for p in root.rglob('*') if p.suffix in('.json','.jsonl','.ndjson','.geojson') and p.is_file() and '.git' not in p.parts and p.stat().st_size<5_000_000)
+    pick=[p for p in fs if p.parts[1] not in('integrations','browser-compat-data')]; rest=[p for p in fs if p not in set(pick)]
+    random.Random(1).shuffle(pick); random.Random(1).shuffle(rest); fs=pick[:int(sys.argv[2])]+rest[:int(sys.argv[2])//3]
+    items=[]
+    for p in fs:
+        try: t=p.read_text('utf-8')
+        except UnicodeDecodeError: continue
+        items.append((str(p),t))
+c=collections.Counter(); ex={}; m=0
+with ThreadPoolExecutor(4) as pool:
+    for mk,rs in pool.map(one,items):
+        m+=mk
+        for x in rs:
+            if len(x)==1: c[x]+=1; continue
+            c[x[:2]]+=1
+            if x[1] not in('same','both fail'): ex.setdefault(x[:2],[]).append(x)
+print(len(items),'files,',m,'with marks');
+for k,v in sorted(c.items()): print(k,v)
+for k,v in ex.items():
+    for x in v[:4]: print(k,x[2],repr(x[3]),x[4],'\n   P',x[5][1][-160:],x[5][2][-100:],'\n   R',x[6][1][-160:],x[6][2][-160:])

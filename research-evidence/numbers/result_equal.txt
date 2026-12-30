@@ -1,0 +1,15 @@
+Traceback (most recent call last):
+  File "EVIDENCE_ROOT/numbers/big.py", line 30, in <module>
+    print(dict(c)); print('fail reasons',collections.Counter(re.sub(r'\d+','N',x[6][2])[:60] for x in ex if 0), {k:v for k,v in why.items()})
+                    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+BrokenPipeError: [Errno 32] Broken pipe
+{('F', 'exact'): 3607, ('plain', 'WRONG'): 2628, ('plain', 'exact'): 979, ('F', 'both fail'): 689, ('plain', 'both fail'): 689}
+{('F', 'exact'): 3623, ('plain', 'WRONG'): 2679, ('plain', 'exact'): 944, ('F', 'both fail'): 737, ('plain', 'both fail'): 737}
+4000 files, 1208 with marks
+('F', 'both fail') 1756
+('F', 'same') 10244
+3977 files, 1968 with marks
+('F', 'both fail') 3144
+('F', 'same') 8703
+
+[exited with code 0]

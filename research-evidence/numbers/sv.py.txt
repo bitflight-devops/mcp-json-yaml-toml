@@ -1,0 +1,8 @@
+exec(open('WORK_ROOT/adv2/04_large_integers_changed_and_diff_says_identical.py').read().split('# --- the repro ---')[0])
+B=1100000000000000001
+s=write('s.schema.json','{"$schema":"http://json-schema.org/draft-07/schema#","properties":{"id":{"const":%d}}}'%B)
+a=write('a.json','{"$schema":"./s.schema.json","id":%d}'%B); b=write('b.json','{"$schema":"./s.schema.json","id":%d}'%(B-1)); u=write('u.json','{"id":18446744073709551615}'); u2=write('u2.json','{"id":18446744073709551614}')
+S=Server()
+for f in (a,b): print(S.call('data_schema',action='validate',file_path=f))
+print(S.call('data',file_path=s,data_type='data',key_path='properties.id.const')['result'], str(S.call('data',file_path=a,data_type='schema'))[:400])
+print(keep(S.call('data_diff',file_path1=a,file_path2=b),'summary'),keep(S.call('data_diff',file_path1=u,file_path2=u2),'summary'),S.call('data_convert',file_path=u,output_format='yaml')['result'],S.call('data',file_path=u,return_type='keys')['result'])

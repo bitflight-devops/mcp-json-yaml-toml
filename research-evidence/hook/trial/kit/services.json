@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["services"],
+  "additionalProperties": false,
+  "properties": {
+    "services": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "image", "replicas", "memory", "owner"],
+        "properties": {
+          "kind": {
+            "enum": ["web", "worker"]
+          },
+          "image": {
+            "type": "string"
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "memory": {
+            "type": "string",
+            "pattern": "^[0-9]+(Mi|Gi)$"
+          },
+          "owner": {
+            "type": "string",
+            "pattern": "^team-[a-z]+$"
+          },
+          "restart": {
+            "enum": ["always", "on-failure", "never"]
+          },
+          "port": {
+            "type": "integer"
+          },
+          "probe": {
+            "type": "string"
+          },
+          "spread": {
+            "enum": ["zone", "node"]
+          },
+          "env": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "value"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "web"
+                }
+              }
+            },
+            "then": {
+              "required": ["port", "probe"]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "replicas": {
+                  "minimum": 4
+                }
+              }
+            },
+            "then": {
+              "required": ["spread"]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

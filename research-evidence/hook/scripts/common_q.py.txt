@@ -1,0 +1,28 @@
+import re, os, json, tomllib
+from pathlib import Path
+from mcp_json_yaml_toml.formats.base import parse_content_for_validation, detect_file_format
+from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
+from mcp_json_yaml_toml.backends.base import FormatType
+import yaml
+L=getattr(yaml,"CSafeLoader",yaml.SafeLoader)
+def parses(text:str, name:str):
+    """(ok, why) as the server reads it"""
+    fmt=detect_file_format(name)
+    if fmt==FormatType.JSONL:
+        r=parse_json_lines(text.encode())
+        return (not r.bad_lines), r.problem[:300]
+    try: parse_content_for_validation(text,fmt); return True,""
+    except Exception as e: return False,str(e)[:300]
+def other(text,name):
+    """does a second parser accept the syntax?"""
+    fmt=detect_file_format(name)
+    try:
+        if fmt==FormatType.YAML: list(yaml.compose_all(text,Loader=L))
+        elif fmt==FormatType.TOML: tomllib.loads(text)
+        elif fmt==FormatType.JSON: json.loads(text)
+        else: return None
+        return True
+    except Exception: return False
+MARK=re.compile(r"\{\{|\{%")
+GH=re.compile(r"\$\{\{.*?\}\}",re.S); QS=re.compile(r'"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\''); CM=re.compile(r"^\s*#.*$",re.M)
+def bare(t): return bool(MARK.search(QS.sub("",CM.sub("",GH.sub("",t)))))

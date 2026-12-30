@@ -1,0 +1,116 @@
+"""Pick valid SchemaStore test files whose schema has unions and was not used to tune a prototype, break them, keep the place."""
+import json, random, re, sys, hashlib, tomllib, time, signal
+from pathlib import Path
+from collections import Counter, defaultdict
+from ruamel.yaml import YAML
+import jsonschema
+from jsonschema.validators import validator_for
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT7
+S = Path(sys.argv[1]); OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+USED = {"github-workflow","claude-code-settings","compose-spec","docker-compose","dependabot-2.0","package","pre-commit-config","eslintrc","tsconfig","pyproject","cloudformation","github-action","cargo","task","taskfile","travis","babelrc","semantic-release","mocharc","prettierrc","cloudbuild","stylelintrc","gitlab-ci","openapi-3.X","rustfmt","ava","ruff","uv","renovate","hatch","ty","tox","nodemon"}
+def retrieve(uri):
+    m = re.match(r"https?://(?:json|www)\.schemastore\.org/(.+?)(?:\.json)?$", uri)
+    if m and (p := S / f"src/schemas/json/{m[1]}.json").is_file():
+        return Resource.from_contents(json.loads(p.read_text()), default_specification=DRAFT7)
+    raise LookupError(uri)
+def validator(name):
+    sc = json.loads((S / f"src/schemas/json/{name}.json").read_text())
+    return validator_for(sc, default=jsonschema.Draft202012Validator)(sc, registry=Registry(retrieve=retrieve))
+def load(p):
+    t = p.read_text()
+    if p.suffix == ".json": return json.loads(t)
+    if p.suffix == ".toml": return json.loads(json.dumps(tomllib.loads(t)))
+    y = YAML(typ="safe", pure=True); y.version = (1, 2); return json.loads(json.dumps(y.load(t), default=str))
+def nodes(v, p=()):
+    yield p, v
+    for k, c in (v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ()): yield from nodes(c, (*p, k))
+def at(d, p):
+    for k in p: d = d[k]
+    return d
+def typo(k): return k[:-2] + k[-1] if len(k) > 3 else k + "x"
+INVENTED = ["timeoutSeconds", "extraOptions", "isEnabled", "customLabel"]
+def words(sc, acc):
+    if isinstance(sc, dict):
+        for k, v in sc.items():
+            if k == "const" and isinstance(v, str): acc.add(v)
+            elif k == "enum" and isinstance(v, list): acc.update(x for x in v if isinstance(x, str))
+            else: words(v, acc)
+    elif isinstance(sc, list):
+        for v in sc: words(v, acc)
+    return acc
+def mutate(d, kind, p, rng, consts):
+    """Change d in place. Returns the places of the mistake, or None if it does not apply."""
+    if kind == "invent":
+        o = at(d, p)
+        if not isinstance(o, dict): return None
+        k = rng.choice(INVENTED)
+        if k in o: return None
+        o[k] = 30 if k == "timeoutSeconds" else True; return [[*p, k]]
+    if not p: return None
+    par, k = at(d, p[:-1]), p[-1]; v = par[k]
+    if kind in ("rename", "delete"):
+        if not isinstance(k, str): return None
+        if kind == "delete": del par[k]; return [list(p)]
+        new = typo(k)
+        if new in par: return None
+        it = [(new if a == k else a, b) for a, b in par.items()]; par.clear(); par.update(it); return [[*p[:-1], new], list(p)]
+    if kind == "type":
+        if isinstance(v, (dict, list)): return None
+        par[k] = [v]; return [list(p)]
+    if not isinstance(v, str): return None
+    if kind == "word":
+        if v not in consts: return None
+        par[k] = typo(v)
+        return None if par[k] in consts else [list(p)]
+    if kind == "swap":
+        if v not in consts: return None
+        par[k] = rng.choice(sorted(consts)); return None if par[k] == v else [list(p)]
+KINDS = ["rename", "delete", "type", "word", "invent", "swap", "double"]
+class Slow(Exception): pass
+def alarm(*a): raise Slow
+def main():
+    signal.signal(signal.SIGALRM, alarm)
+    rng = random.Random(20261230); out, stat = [], Counter(); start = time.monotonic()
+    for d in sorted((S / "src/test").iterdir()):
+        name = d.name; sp = S / f"src/schemas/json/{name}.json"
+        if name in USED or name.startswith("partial-") or not sp.is_file(): stat["used, partial or no schema"] += 1; continue
+        t = sp.read_text()
+        if '"anyOf"' not in t and '"oneOf"' not in t: stat["no union"] += 1; continue
+        if len(t) > 1_500_000: stat["too large"] += 1; continue
+        signal.alarm(8); kept = Counter(); bases = 0
+        try:
+            val = validator(name); consts = words(json.loads(t), set())
+            files = sorted(p for p in d.iterdir() if p.suffix in (".json", ".yaml", ".yml", ".toml") and p.stat().st_size < 30000)
+            random.Random(name).shuffle(files)
+            for f in files[:4]:
+                try: doc = load(f)
+                except Slow: raise
+                except Exception: continue
+                if not isinstance(doc, dict) or not val.is_valid(doc): continue
+                bases += 1; ps = [p for p, _ in nodes(doc)]
+                for kind in KINDS:
+                    for _ in range(25):
+                        if kept[kind] >= 3: break
+                        nd = json.loads(json.dumps(doc)); p = rng.choice(ps)
+                        try:
+                            if kind == "double":
+                                a, b = rng.sample(KINDS[:5], 2); truth = mutate(nd, a, p, rng, consts)
+                                if not truth: continue
+                                sib = [q for q, _ in nodes(at(nd, p[:-1]))][:12] if p else ps[:12]
+                                q = (*p[:-1], *rng.choice(sib)); t2 = mutate(nd, b, q, rng, consts)
+                                if not t2 or any(tuple(x[:len(y)]) == tuple(y) or tuple(y[:len(x)]) == tuple(x) for x in truth for y in t2): continue
+                                truth += t2
+                            else: truth = mutate(nd, kind, p, rng, consts)
+                        except (KeyError, IndexError, TypeError): continue
+                        if not truth: continue
+                        es = list(val.iter_errors(nd))
+                        if not any(e.validator in ("anyOf", "oneOf") and e.context for e in es): continue
+                        kept[kind] += 1; out.append({"id": len(out), "schema": name, "file": f.name, "kind": kind, "truth": truth, "good": doc, "doc": nd})
+        except Slow: stat["slow, partly used"] += 1
+        except Exception as e: stat["schema fails: " + type(e).__name__] += 1
+        finally: signal.alarm(0)
+        stat["with cases" if kept else "no case"] += 1; stat["base files"] += bases
+    for m in out: m["set"] = "dev" if hashlib.sha256(m["schema"].encode()).digest()[0] % 4 == 0 else "test"
+    OUT.write_text(json.dumps(out)); print(dict(stat)); print(len(out), Counter(m["kind"] for m in out), Counter(m["set"] for m in out), len({m["schema"] for m in out}), "schemas", round(time.monotonic() - start), "s")
+if __name__ == "__main__": main()

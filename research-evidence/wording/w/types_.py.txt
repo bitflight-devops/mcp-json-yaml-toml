@@ -1,0 +1,20 @@
+"""How often does a fact rest on leaving out an option of another type (not null)?"""
+import json
+from collections import Counter
+from pathlib import Path
+import corpus as C, facts as F
+T = Counter(); cache = {}
+def walk(e, d=0):
+    """Unions met on the way to the finding: did a dropped option take another type than null?"""
+    if e.validator not in F.UNION or not e.context or d > 8: return False
+    o = F.grouped(e); fit = [es for es in o.values() if F.fits_type(es)]; drop = [es for es in o.values() if not F.fits_type(es)]
+    def null(es): return any(x.validator == "type" and not x.path and x.validator_value in ("null", ["null"]) for x in es)
+    if fit and any(not null(es) for es in drop): return True
+    return any(walk(x, d + 1) for es in fit for x in es)
+for m in json.loads(Path("cases.json").read_text()):
+    if m["set"] == "dev": continue
+    v = cache.get(m["schema"]) or cache.setdefault(m["schema"], C.validator(m["schema"])); es = list(v.iter_errors(m["doc"]))
+    fs = F.choose(es, v.schema); T["files"] += 1
+    if any(f["tier"] == "fact" and f["why"] not in ("plain", "type") for f in fs):
+        T["fact from a union"] += 1; T["an option of another type was left out"] += any(walk(e) for e in es)
+print(dict(T))

@@ -1,0 +1,121 @@
+"""Choose what to say about a value that fits no option. Each finding: tier fact|guess|vague, places it names, text."""
+import re, sys, difflib
+from pathlib import Path
+from collections import defaultdict
+sys.path.append("EVIDENCE_ROOT/wording/old_scripts")
+import pick
+UNION = ("anyOf", "oneOf")
+def pt(p): return "$" + "".join(f"[{k}]" if isinstance(k, int) else f".{k}" for k in p)
+def grouped(error):
+    o = defaultdict(list)
+    for e in error.context:
+        if e.schema_path: o[e.schema_path[0]].append(e)
+    return o
+def kind(v): return "number" if isinstance(v, (int, float)) and not isinstance(v, bool) else type(v).__name__
+def refuses_type(e):
+    """The option takes no value of this type at all: by its type, or as its list of allowed values has none of this type."""
+    if e.path: return False
+    if e.validator in ("type", None): return True
+    if e.validator == "enum" and not isinstance(e.validator_value, list): return {p: ("other", e.message)}  # made by the prototype
+    if e.validator in ("const", "enum"): return kind(e.instance) not in {kind(x) for x in ([e.validator_value] if e.validator == "const" else e.validator_value)}
+    if e.validator in UNION and e.context: return not any(fits_type(o) for o in grouped(e).values())
+    return False
+def fits_type(errs): return not any(refuses_type(e) for e in errs)
+def resolve(opt, root):
+    seen = set()
+    while isinstance(opt, dict) and isinstance(r := opt.get("$ref"), str):
+        if r in seen or not r.startswith("#"): return {}
+        seen.add(r); opt = root
+        for x in r[2:].split("/") if len(r) > 1 else []: opt = opt.get(x.replace("~1", "/").replace("~0", "~")) if isinstance(opt, dict) else None
+    return opt if isinstance(opt, dict) else {}
+def named(rule):
+    if not isinstance(rule, dict): return None
+    if "const" in rule: return [rule["const"]]
+    return rule["enum"] if isinstance(rule.get("enum"), list) else None
+def by_constant(error, opts, root):
+    """Options left when a key's value is one that some options name and all others refuse by their own list. And the key."""
+    v = error.instance
+    if not isinstance(v, dict): return None
+    refused = {i: {e.path[0] for e in es if e.validator in ("const", "enum") and len(e.path) == 1} for i, es in opts.items()}
+    best = None
+    for k in {k for r in refused.values() for k in r}:
+        left = [i for i in opts if k not in refused[i]]
+        if not left or len(left) == len(opts): continue
+        if all(isinstance(left[0], int) and (n := named(resolve(resolve(error.validator_value[i], root).get("properties", {}).get(k), root))) and v[k] in n for i in left):
+            if best is None or len(left) < len(best[0]): best = (left, k)
+    return best
+def items(e, root):
+    """Places of one error: path -> (kind, detail)."""
+    p = tuple(e.absolute_path)
+    if e.validator in ("additionalProperties", "unevaluatedProperties"):
+        ks = pick.extras(e) if e.validator == "additionalProperties" else [k for k in e.instance if repr(k) in e.message]
+        allowed = list(e.schema.get("properties", {})) if isinstance(e.schema, dict) else []
+        if e.validator_value is False and ks: return {(*p, k): ("unknown", allowed) for k in ks}
+    if e.validator == "required":
+        props = list(e.schema.get("properties", {})) if isinstance(e.schema, dict) else []
+        return {(*p, k): ("missing", props) for k in e.validator_value if k not in e.instance and e.message.startswith(repr(k))}
+    if e.validator in UNION and e.context:
+        return {q: d for f in facts(e, root) if f["tier"] == "fact" for q, d in f["items"].items()} or {(*p, "*inside*"): ("inside", None)}
+    if e.validator == "enum" and not isinstance(e.validator_value, list): return {p: ("other", e.message)}  # made by the prototype
+    if e.validator in ("const", "enum"): return {p: ("value", [e.validator_value] if e.validator == "const" else list(e.validator_value))}
+    return {p: ("other", e.message)}
+OTHERS = {}  # path of a constant that decided -> what else the schema has there
+def fact(its, why="", cond=()): return {"tier": "fact", "items": its, "places": [list(p) for p in its], "why": why, "cond": cond}
+def facts(error, root, cond=()):
+    """Only what every option that is left complains about."""
+    if error.validator not in UNION: return [fact(items(error, root), "plain", cond)]
+    p = tuple(error.absolute_path)
+    if not error.context: return [{"tier": "fact", "items": {p: ("many", error.message)}, "places": [list(p)], "why": "many", "cond": cond}]
+    opts = {i: es for i, es in grouped(error).items()}; fit = {i: es for i, es in opts.items() if fits_type(es)}
+    if not fit: return [fact({p: ("other", "no option takes a value of this type")}, "type", cond)]
+    why = "one option takes this type" if len(fit) < len(opts) else ""
+    if len(fit) > 1 and (c := by_constant(error, fit, root)):
+        OTHERS[(*p, c[1])] = list(dict.fromkeys(str(x) for i, es in fit.items() if i not in c[0] for e in es if e.validator in ("const", "enum") and list(e.path) == [c[1]] for x in ([e.validator_value] if e.validator == "const" else e.validator_value)))
+        fit = {i: fit[i] for i in c[0]}; cond = (*cond, (*p, c[1])); why = "constant"
+    if len(fit) == 1:
+        return [f | {"why": why or f["why"]} for e in next(iter(fit.values())) for f in facts(e, root, cond)]
+    sets = []
+    for es in fit.values():
+        d = {}
+        for e in es: d.update(items(e, root))
+        sets.append(d)
+    common = {q: [s[q] for s in sets] for q in sets[0] if all(q in s for s in sets) and "*inside*" not in q}
+    if p in common and len(common) > 1: del common[p]
+    if common:
+        its = {}
+        for q, ds in common.items():
+            kinds = {d[0] for d in ds}
+            if kinds == {"value"}: its[q] = ("value", list(dict.fromkeys(x if isinstance(x, (str, int, float, bool, type(None))) else str(x) for d in ds for x in d[1])))
+            elif "value" in kinds and kinds <= {"value", "unknown"}: its[q] = ("value", [x for d in ds if d[0] == "value" for x in d[1]])  # allowed where the key is
+            elif kinds == {"missing"}: its[q] = ("missing", list(dict.fromkeys(x for d in ds for x in d[1])))
+            elif kinds == {"unknown"}: its[q] = ("unknown", list(dict.fromkeys(x for d in ds for x in d[1])))
+            else: its[q] = ("other", next((d[1] for d in ds if d[0] == "other"), "no option allows this"))
+        return [fact(its, "common to all", cond)]
+    # each option lacks exactly one thing, and it is a key
+    if len(sets) > 1 and all(len(s) == 1 and next(iter(s.values()))[0] == "missing" for s in sets):
+        return [fact(dict.fromkeys((q for s in sets for q in s), ("choice", None)), "one key each", cond)]
+    # every option complains somewhere inside the same child
+    heads = [{q[: len(p) + 1] for q in s if len(q) > len(p) and q[len(p)] != "*inside*"} for s in sets]
+    inner = set.intersection(*heads)
+    return [{"tier": "vague", "items": {}, "places": [list(next(iter(inner)))] if len(inner) == 1 else [list(p)], "why": "narrowed" if len(inner) == 1 else "vague", "cond": cond, "error": error, "fit": fit}]
+def without(fs):
+    """No repeats, and no guess about a value that a fact already says something about."""
+    out, seen = [], set()
+    known = [q for f in fs if f["tier"] == "fact" for q in f["places"]]
+    for f in fs:
+        if f["tier"] != "fact" and any(q[: len(p := list(f["error"].absolute_path))] == p for q in known): continue
+        key = (f["tier"], repr(f["items"]))
+        if f["tier"] == "vague" or key not in seen: seen.add(key); out.append(f)
+    return out
+pick.root_type = lambda errs: not fits_type(errs)  # the guess uses the same rule
+def choose(errors, root, guess=pick.meant):
+    out = []
+    for e in errors:
+        for f in facts(e, root):
+            if f["tier"] == "fact": out.append(f); continue
+            g = f["error"]; left = guess(g)
+            if len(left) != 1: out.append(f); continue
+            for x in left[0]:
+                for h in facts(x, root, f["cond"]):
+                    out.append(h | {"tier": "guess" if h["tier"] == "fact" else "vague", "why": "closest", "error": h.get("error", g)})
+    return without(out)

@@ -1,0 +1,21 @@
+package main
+import ("fmt";"time";"encoding/json"
+ y2 "gopkg.in/yaml.v2"; y3 "gopkg.in/yaml.v3"; y4 "go.yaml.in/yaml/v4"; sy "sigs.k8s.io/yaml"
+ bs "github.com/BurntSushi/toml"; pt "github.com/pelletier/go-toml/v2")
+type S struct{ D string `yaml:"d" json:"d" toml:"d"` }
+type T struct{ D time.Time `yaml:"d" json:"d" toml:"d"` }
+type A struct{ D any `yaml:"d" json:"d" toml:"d"` }
+func e(x error) string { if x==nil {return "ok"}; s:=x.Error(); if len(s)>90 {s=s[:90]}; return "ERR "+fmt.Sprintf("%q",s)}
+func main(){
+ _ = json.Marshal
+ ys:=map[string]func([]byte,any) error{"yaml.v2":func(b []byte,v any)error{return y2.Unmarshal(b,v)},"yaml.v3":func(b []byte,v any)error{return y3.Unmarshal(b,v)},"yaml.v4":func(b []byte,v any)error{return y4.Unmarshal(b,v)},"k8s sigs yaml":func(b []byte,v any)error{return sy.Unmarshal(b,v)}}
+ for _,l:=range []string{"yaml.v2","yaml.v3","yaml.v4","k8s sigs yaml"}{ for _,v:=range []string{"2010-09-09","2024-01-02T03:04:05Z","2024-1-2","2024-01-02 03:04:05","\"2010-09-09\""}{
+  b:=[]byte("d: "+v+"\n"); var s S; var t T; var a A
+  es:=ys[l](b,&s); et:=ys[l](b,&t); ea:=ys[l](b,&a)
+  fmt.Printf("%-14s %-24s string:%s %q | time:%s | any:%s %T %v\n",l,v,e(es),s.D,e(et),e(ea),a.D,a.D)}}
+ ts:=map[string]func([]byte,any) error{"BurntSushi":func(b []byte,v any)error{return bs.Unmarshal(b,v)},"pelletier/v2":func(b []byte,v any)error{return pt.Unmarshal(b,v)}}
+ for _,l:=range []string{"BurntSushi","pelletier/v2"}{ for _,v:=range []string{"2010-09-09","2024-01-02T03:04:05Z","03:04:05","\"2010-09-09\"","\"2024-01-02T03:04:05Z\""}{
+  b:=[]byte("d = "+v+"\n"); var s S; var t T; var a A
+  es:=ts[l](b,&s); et:=ts[l](b,&t); ea:=ts[l](b,&a)
+  fmt.Printf("%-14s %-24s string:%s %q | time:%s | any:%s %T\n",l,v,e(es),s.D,e(et),e(ea),a.D)}}
+}

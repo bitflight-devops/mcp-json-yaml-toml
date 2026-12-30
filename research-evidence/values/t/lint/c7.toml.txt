@@ -1,0 +1,2 @@
+#:schema ./s.json
+code = 2024-01-02

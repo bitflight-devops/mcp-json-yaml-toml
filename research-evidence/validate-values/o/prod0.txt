@@ -1,0 +1,11 @@
+{('SAM', 'same'): 1} 10
+{('SAM', 'same'): 2} 14
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 1} 1
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2} 0
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 1} 1
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2} 0
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2, ('mkdocs', 'same'): 1} 0
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2, ('mkdocs', 'same'): 2} 0
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2, ('mkdocs', 'same'): 2, ('CloudFormation', 'same'): 1} 58
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2, ('mkdocs', 'same'): 2, ('CloudFormation', 'same'): 2} 46
+{('SAM', 'same'): 2, ('GitLab CI', 'same'): 2, ('authentik', 'same'): 2, ('mkdocs', 'same'): 2, ('CloudFormation', 'same'): 2}

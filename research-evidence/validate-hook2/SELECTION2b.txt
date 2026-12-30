@@ -1,0 +1,5 @@
+Second wave, decided after seeing only a count (27 versions reported by any rule in 33 repositories), before any label or diff was read:
+that count is too small to tell rules apart. Same lists, same hash order, walked on from where the first wave stopped.
+Repositories per list doubled in total (helm 10, ansible 10, cookiecutter 10, python 8, rust 8, node 8, actions 8, feedstock 6), at most 45 attempts per list in total.
+Everything else as in SELECTION2.txt. The two waves are labelled as separate lists and reported apart and together. No third wave.
+Silent sample stays the 40 from the first wave.

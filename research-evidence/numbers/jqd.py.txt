@@ -1,0 +1,5 @@
+src=open('realbig.py').read().split("tot=collections")[0]; import sys; sys.argv=['x']; exec(src)
+for p in fs:
+    if p.suffix!='.json': continue
+    r=one(p)
+    if 'JQ DIFFERS' in r: print(p); print(subprocess.run(['jq','-c','.',str(p)],capture_output=True,text=True).stdout[:300]); print(p.read_text()[:300]); print(execute_on_file(p,'.',T.JSON,T.JSON)[0].data)

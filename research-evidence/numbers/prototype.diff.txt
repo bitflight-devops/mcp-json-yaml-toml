@@ -1,0 +1,110 @@
+diff --git a/packages/mcp_json_yaml_toml/backends/base.py b/packages/mcp_json_yaml_toml/backends/base.py
+index 5f1244a..b1e6da3 100644
+--- a/packages/mcp_json_yaml_toml/backends/base.py
++++ b/packages/mcp_json_yaml_toml/backends/base.py
+@@ -59,6 +59,9 @@ class YQResult(BaseModel):
+     stderr: str = Field(default="", description="Standard error from yq command")
+     returncode: int = Field(default=0, description="Exit code from yq process")
+     data: Any = Field(default=None, description="Parsed output data (if JSON output)")
++    rounded: str | None = Field(
++        default=None, description="An integer of the input that yq rounded"
++    )
+
+
+ class FormatType(StrEnum):
+diff --git a/packages/mcp_json_yaml_toml/backends/yq_process.py b/packages/mcp_json_yaml_toml/backends/yq_process.py
+index 03407e6..c6ae14b 100644
+--- a/packages/mcp_json_yaml_toml/backends/yq_process.py
++++ b/packages/mcp_json_yaml_toml/backends/yq_process.py
+@@ -11,6 +11,10 @@ from typing import TYPE_CHECKING, Any
+
+ from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
+ from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
++from mcp_json_yaml_toml.json_integers import (
++    mark_integers,
++    unmark_output,
++)
+ from mcp_json_yaml_toml.json_text import without_comments
+ from mcp_json_yaml_toml.telemetry import get_tracer
+
+@@ -155,6 +159,62 @@ def run_yq(
+     input_format: FormatType,
+     output_format: FormatType,
+     options: tuple[str, ...] = (),
++) -> YQResult:
++    """Run yq once, and keep integers above 2^53 in JSON exact.
++
++    Raises:
++        YQBinaryNotFoundError: If yq binary cannot be found
++        YQExecutionError: If yq execution fails
++    """
++    marked = None
++    if input_format in {FormatType.JSON, FormatType.JSONL} and "-n" not in options:
++        text = input_data
++        if input_file is not None:
++            with contextlib.suppress(OSError, UnicodeDecodeError):
++                text = Path(input_file).read_text("utf-8")
++        marked = mark_integers(text or "", expression)
++    if marked is None:
++        return run_yq_once(
++            expression,
++            input_data=input_data,
++            input_file=input_file,
++            input_format=input_format,
++            output_format=output_format,
++            options=options,
++        )
++    try:
++        result = run_yq_once(
++            marked.expression,
++            input_data=marked.text,
++            input_file=None,
++            input_format=input_format,
++            output_format=output_format,
++            options=options,
++        )
++    except YQExecutionError:
++        # The caller's own expression and file give the clearer message
++        run_yq_once(
++            expression,
++            input_data=input_data,
++            input_file=input_file,
++            input_format=input_format,
++            output_format=output_format,
++            options=options,
++        )
++        raise
++    result.stdout = unmark_output(marked.mark, result.stdout)
++    result.rounded = marked.rounded
++    return result
++
++
++def run_yq_once(
++    expression: str,
++    *,
++    input_data: str | None,
++    input_file: Path | str | None,
++    input_format: FormatType,
++    output_format: FormatType,
++    options: tuple[str, ...] = (),
+ ) -> YQResult:
+     """Run yq once and return its raw output.
+
+diff --git a/packages/mcp_json_yaml_toml/services/query_operations.py b/packages/mcp_json_yaml_toml/services/query_operations.py
+index e11e02f..46a9b2d 100644
+--- a/packages/mcp_json_yaml_toml/services/query_operations.py
++++ b/packages/mcp_json_yaml_toml/services/query_operations.py
+@@ -165,6 +165,13 @@ def query_file(
+         cursor,
+         hint,
+     )
++    if result.rounded:
++        rounded = (
++            f"{path.name} has the integer {result.rounded[:40]}, which needs more than 64 bits. "
++            "An expression that is not a plain path rounds such integers. "
++            "Read them with a plain path, such as .items[].id."
++        )
++        left_out = f"{left_out} {rounded}".lstrip()
+     if left_out:
+         response.advisory = f"{left_out} {response.advisory or ''}".rstrip()
+     return response

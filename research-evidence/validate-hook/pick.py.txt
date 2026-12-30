@@ -1,0 +1,36 @@
+import re,hashlib,subprocess as sp,sys,shutil,json,concurrent.futures as cf
+from pathlib import Path
+W=Path("EVIDENCE_ROOT/validate-hook"); HK=W/"../hook"
+seen={l.split()[1].lower() for f in("repos.txt","r2.txt") for l in open(HK/f) if len(l.split())>1}
+seen|={json.loads(l)["repo"].replace("__","/",1).lower() for l in open(HK/"scan.jsonl")}
+EXT=(".json",".jsonc",".jsonl",".ndjson",".yaml",".yml",".toml")
+LISTS={"helm":(["cdwv__awesome-helm"],4),"ansible":(["ansible-community__awesome-ansible"],4),"cookiecutter":(["cookiecutter__cookiecutter","copier-org__copier"],4),
+ "python":(["vinta__awesome-python"],2),"rust":(["rust-unofficial__awesome-rust"],2),"node":(["sindresorhus__awesome-nodejs"],2),"actions":(["sdras__awesome-actions"],2)}
+def cands(ds):
+    s=set()
+    for d in ds:
+        for f in (W/"lists"/d).rglob("*.md"):
+            if ".git/" in str(f): continue
+            for o,r in re.findall(r"github\.com/([\w.-]+)/([\w.-]+)",f.read_text(errors="replace")):
+                r=r.removesuffix(".git").rstrip("."); s.add(f"{o}/{r}".lower())
+    bad={"sponsors","features","topics","orgs","apps","marketplace","settings"}
+    return sorted((x for x in s-seen if x.split("/")[0] not in bad),key=lambda x:hashlib.sha256(("heldout-1:"+x).encode()).hexdigest())
+def get(r):
+    d=W/"clones"/(r.replace("/","__")+".git")
+    try: p=sp.run(["git","clone","-q","--bare","--single-branch","--depth","400","--filter=blob:limit=200k","https://github.com/"+r,str(d)],capture_output=True,timeout=55)
+    except sp.TimeoutExpired: shutil.rmtree(d,ignore_errors=True); return "timeout",0
+    if p.returncode: shutil.rmtree(d,ignore_errors=True); return "refused",0
+    mb=int(sp.run(["du","-sm",str(d)],capture_output=True,text=True).stdout.split()[0])
+    if mb>200: shutil.rmtree(d); return f"too big {mb}M",0
+    o=sp.run(["git","--git-dir",str(d),"log","--no-merges","--no-renames","--raw","--format="],capture_output=True,text=True,errors="replace").stdout
+    n=sum(1 for l in o.splitlines() if l.startswith(":") and l.split("\t")[0][-1] in "AM" and l.lower().rstrip('"').endswith(EXT))
+    if n<30: shutil.rmtree(d); return f"only {n}",n
+    return f"ok {mb}M",n
+name=sys.argv[1]
+if name=="feedstock":
+    c=sorted((f"conda-forge/{x}-feedstock" for x in "numpy pandas scipy pytorch-cpu matplotlib openssl cmake llvmdev".split()),key=lambda x:hashlib.sha256(("heldout-1:"+x).encode()).hexdigest()); want=3
+else: c=cands(LISTS[name][0]); want=LISTS[name][1]
+got=0
+for r in c[:14]:
+    s,n=get(r); print(name,len(c),r,s,n,flush=True); got+=s.startswith("ok")
+    if got==want: break

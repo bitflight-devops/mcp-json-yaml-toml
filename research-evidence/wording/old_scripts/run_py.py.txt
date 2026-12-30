@@ -1,0 +1,30 @@
+"""Messages of the Python tools on the fixed set. Argument: out dir name. Run with ours_jsonl/.venv."""
+import json, subprocess, sys, time
+from pathlib import Path
+import jsonschema, jsonschema_rs, fastjsonschema
+from jsonschema.exceptions import best_match
+from jsonschema.validators import validator_for
+from mcp_json_yaml_toml.services import schema_validation as ours
+R = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(R / "scripts"))
+from collections import defaultdict
+def rs_describe(e): return f"{ptr(e.instance_path)}: {e.message[:400]}"
+def ptr(p): return "$" + "".join(f"[{x}]" if isinstance(x, int) else f".{x}" for x in p)
+res = {}
+for n, s in json.loads((R / "cases/index.json").read_text()).items():
+    sp, cp = R / f"schemas/{s}.json", R / f"cases/{n}.json"
+    schema, data = json.loads(sp.read_text()), json.loads(cp.read_text())
+    cls = validator_for(schema, default=jsonschema.Draft202012Validator)
+    errs = sorted(cls(schema).iter_errors(data), key=lambda e: e.json_path)
+    r = res[n] = {}
+    r["ours_main"] = "; ".join(f"{e.json_path}: {e.message}" for e in errs[:20])
+    r["ours_jsonl"] = ours.format_errors(errs)
+    b = best_match(errs); r["best_match"] = f"{b.json_path}: {b.message}"
+    try:
+        r["jsonschema-rs"] = " | ".join(rs_describe(e) for e in jsonschema_rs.validator_for(schema).iter_errors(data))
+    except Exception as e: r["jsonschema-rs"] = f"EXC {type(e).__name__}: {str(e)[:300]}"
+    try: fastjsonschema.compile(schema)(data); r["fastjsonschema"] = "VALID"
+    except Exception as e: r["fastjsonschema"] = f"{type(e).__name__}: {str(e)[:500]}"
+    p = subprocess.run([str(Path(sys.executable).parent / "check-jsonschema"), "--schemafile", str(sp), str(cp)], capture_output=True, text=True)
+    r["check-jsonschema"] = (p.stdout + p.stderr).replace(str(R), "")
+(R / "out/py.json").write_text(json.dumps(res, indent=1))

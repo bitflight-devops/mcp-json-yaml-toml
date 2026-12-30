@@ -1,0 +1,4 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+import mcp_json_yaml_toml,jsonschema; print(mcp_json_yaml_toml.__file__, jsonschema.__version__)
+from run import *
+fs=files(); print(collections.Counter(k for k,_,_ in fs), len(fs))

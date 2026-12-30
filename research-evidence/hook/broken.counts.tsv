@@ -1,0 +1,465 @@
+cat	fmt	how	parses	mark	bare	mark_before	template_path	count
+ansible	json	bracket in middle lost	false	false	false	false	false	14
+ansible	json	bracket in middle lost	false	true	false	true	true	2
+ansible	json	bracket too many	false	false	false	false	false	14
+ansible	json	bracket too many	false	true	false	true	true	2
+ansible	json	code fence	false	false	false	false	false	14
+ansible	json	code fence	false	true	false	true	true	2
+ansible	json	comma lost	false	false	false	false	false	13
+ansible	json	comma lost	false	true	false	true	true	2
+ansible	json	conflict marks	false	false	false	false	false	14
+ansible	json	conflict marks	false	true	false	true	true	2
+ansible	json	last bracket lost	false	false	false	false	false	14
+ansible	json	last bracket lost	false	true	false	true	true	2
+ansible	json	quote in text	false	false	false	false	false	3
+ansible	json	quote lost	false	false	false	false	false	13
+ansible	json	quote lost	false	true	true	true	true	2
+ansible	toml	bracket lost	false	false	false	false	false	3
+ansible	toml	code fence	false	false	false	false	false	3
+ansible	toml	conflict marks	false	false	false	false	false	3
+ansible	toml	key twice	false	false	false	false	false	3
+ansible	toml	quote lost	false	false	false	false	false	3
+ansible	toml	table twice	false	false	false	false	false	2
+ansible	toml	text without quotes	false	false	false	false	false	3
+ansible	yaml	bare template value	false	true	true	false	false	34
+ansible	yaml	bare template value	false	true	true	true	false	50
+ansible	yaml	block outdented	false	false	false	false	false	28
+ansible	yaml	block outdented	false	true	false	true	false	26
+ansible	yaml	block outdented	false	true	true	true	false	24
+ansible	yaml	block outdented	true	false	false	false	false	1
+ansible	yaml	block outdented	true	true	false	true	false	1
+ansible	yaml	bracket lost	false	false	false	false	false	9
+ansible	yaml	bracket lost	false	true	false	true	false	4
+ansible	yaml	bracket lost	false	true	true	true	false	10
+ansible	yaml	bracket lost	true	true	false	true	false	5
+ansible	yaml	bracket lost	true	true	true	true	false	3
+ansible	yaml	code fence	false	false	false	false	false	43
+ansible	yaml	code fence	false	true	false	true	false	33
+ansible	yaml	code fence	false	true	true	true	false	24
+ansible	yaml	colon in text	false	false	false	false	false	34
+ansible	yaml	colon in text	false	true	false	true	false	27
+ansible	yaml	colon in text	false	true	true	true	false	23
+ansible	yaml	conflict marks	false	false	false	false	false	43
+ansible	yaml	conflict marks	false	true	false	true	false	33
+ansible	yaml	conflict marks	false	true	true	true	false	24
+ansible	yaml	line shifted	false	false	false	false	false	27
+ansible	yaml	line shifted	false	true	false	true	false	27
+ansible	yaml	line shifted	false	true	true	true	false	19
+ansible	yaml	line shifted	true	false	false	false	false	10
+ansible	yaml	line shifted	true	true	false	true	false	3
+ansible	yaml	line shifted	true	true	true	true	false	5
+ansible	yaml	quote lost	false	false	false	false	false	16
+ansible	yaml	quote lost	false	true	false	true	false	11
+ansible	yaml	quote lost	false	true	true	true	false	42
+ansible	yaml	quote lost	true	false	false	false	false	7
+ansible	yaml	quote lost	true	true	false	true	false	3
+ansible	yaml	quote lost	true	true	true	true	false	1
+ansible	yaml	tab	false	false	false	false	false	37
+ansible	yaml	tab	false	true	false	true	false	30
+ansible	yaml	tab	false	true	true	true	false	24
+cookiecutter	json	bracket in middle lost	false	false	false	false	false	22
+cookiecutter	json	bracket in middle lost	false	true	false	true	false	6
+cookiecutter	json	bracket in middle lost	false	true	false	true	true	1
+cookiecutter	json	bracket too many	false	false	false	false	false	22
+cookiecutter	json	bracket too many	false	true	false	true	false	6
+cookiecutter	json	bracket too many	false	true	false	true	true	1
+cookiecutter	json	code fence	false	false	false	false	false	22
+cookiecutter	json	code fence	false	true	false	true	false	6
+cookiecutter	json	code fence	false	true	false	true	true	1
+cookiecutter	json	comma lost	false	false	false	false	false	20
+cookiecutter	json	comma lost	false	true	false	true	false	6
+cookiecutter	json	comma lost	false	true	false	true	true	1
+cookiecutter	json	conflict marks	false	false	false	false	false	22
+cookiecutter	json	conflict marks	false	true	false	true	false	6
+cookiecutter	json	conflict marks	false	true	false	true	true	1
+cookiecutter	json	last bracket lost	false	false	false	false	false	22
+cookiecutter	json	last bracket lost	false	true	false	true	false	6
+cookiecutter	json	last bracket lost	false	true	false	true	true	1
+cookiecutter	json	quote in text	false	false	false	false	false	12
+cookiecutter	json	quote in text	false	true	false	true	false	6
+cookiecutter	json	quote in text	false	true	false	true	true	1
+cookiecutter	json	quote lost	false	false	false	false	false	20
+cookiecutter	json	quote lost	false	true	false	true	false	6
+cookiecutter	json	quote lost	false	true	false	true	true	1
+cookiecutter	toml	bracket lost	false	false	false	false	false	6
+cookiecutter	toml	bracket lost	false	false	false	false	true	1
+cookiecutter	toml	bracket lost	false	true	false	true	false	3
+cookiecutter	toml	bracket lost	false	true	false	true	true	1
+cookiecutter	toml	code fence	false	false	false	false	false	7
+cookiecutter	toml	code fence	false	false	false	false	true	1
+cookiecutter	toml	code fence	false	true	false	true	false	3
+cookiecutter	toml	code fence	false	true	false	true	true	1
+cookiecutter	toml	conflict marks	false	false	false	false	false	7
+cookiecutter	toml	conflict marks	false	false	false	false	true	1
+cookiecutter	toml	conflict marks	false	true	false	true	false	3
+cookiecutter	toml	conflict marks	false	true	false	true	true	1
+cookiecutter	toml	key twice	false	false	false	false	false	7
+cookiecutter	toml	key twice	false	false	false	false	true	1
+cookiecutter	toml	key twice	false	true	false	true	false	3
+cookiecutter	toml	key twice	false	true	false	true	true	1
+cookiecutter	toml	quote lost	false	false	false	false	false	5
+cookiecutter	toml	quote lost	false	true	false	true	false	3
+cookiecutter	toml	quote lost	false	true	true	true	true	1
+cookiecutter	toml	table twice	false	false	false	false	false	6
+cookiecutter	toml	table twice	false	false	false	false	true	1
+cookiecutter	toml	table twice	false	true	false	true	false	3
+cookiecutter	toml	table twice	false	true	false	true	true	1
+cookiecutter	toml	text without quotes	false	false	false	false	false	5
+cookiecutter	toml	text without quotes	false	true	false	true	false	3
+cookiecutter	toml	text without quotes	false	true	true	true	true	1
+cookiecutter	yaml	bare template value	false	true	true	false	false	28
+cookiecutter	yaml	bare template value	false	true	true	false	true	12
+cookiecutter	yaml	bare template value	false	true	true	true	false	42
+cookiecutter	yaml	bare template value	false	true	true	true	true	7
+cookiecutter	yaml	block outdented	false	false	false	false	false	26
+cookiecutter	yaml	block outdented	false	false	false	false	true	10
+cookiecutter	yaml	block outdented	false	true	false	true	false	36
+cookiecutter	yaml	block outdented	false	true	false	true	true	1
+cookiecutter	yaml	block outdented	false	true	true	true	false	2
+cookiecutter	yaml	block outdented	false	true	true	true	true	6
+cookiecutter	yaml	block outdented	true	false	false	false	false	2
+cookiecutter	yaml	block outdented	true	false	false	false	true	3
+cookiecutter	yaml	block outdented	true	true	false	true	false	3
+cookiecutter	yaml	bracket lost	false	false	false	false	false	9
+cookiecutter	yaml	bracket lost	false	false	false	false	true	3
+cookiecutter	yaml	bracket lost	false	true	false	true	false	11
+cookiecutter	yaml	bracket lost	false	true	false	true	true	1
+cookiecutter	yaml	bracket lost	false	true	true	true	true	3
+cookiecutter	yaml	bracket lost	true	false	false	false	false	2
+cookiecutter	yaml	bracket lost	true	false	false	false	true	1
+cookiecutter	yaml	bracket lost	true	true	false	true	false	1
+cookiecutter	yaml	bracket lost	true	true	true	true	false	1
+cookiecutter	yaml	code fence	false	false	false	false	false	34
+cookiecutter	yaml	code fence	false	false	false	false	true	15
+cookiecutter	yaml	code fence	false	true	false	true	false	40
+cookiecutter	yaml	code fence	false	true	false	true	true	1
+cookiecutter	yaml	code fence	false	true	true	true	false	2
+cookiecutter	yaml	code fence	false	true	true	true	true	6
+cookiecutter	yaml	colon in text	false	false	false	false	false	28
+cookiecutter	yaml	colon in text	false	false	false	false	true	12
+cookiecutter	yaml	colon in text	false	true	false	true	false	40
+cookiecutter	yaml	colon in text	false	true	false	true	true	1
+cookiecutter	yaml	colon in text	false	true	true	true	false	2
+cookiecutter	yaml	colon in text	false	true	true	true	true	6
+cookiecutter	yaml	conflict marks	false	false	false	false	false	34
+cookiecutter	yaml	conflict marks	false	false	false	false	true	15
+cookiecutter	yaml	conflict marks	false	true	false	true	false	40
+cookiecutter	yaml	conflict marks	false	true	false	true	true	1
+cookiecutter	yaml	conflict marks	false	true	true	true	false	2
+cookiecutter	yaml	conflict marks	false	true	true	true	true	6
+cookiecutter	yaml	line shifted	false	false	false	false	false	23
+cookiecutter	yaml	line shifted	false	false	false	false	true	9
+cookiecutter	yaml	line shifted	false	true	false	true	false	27
+cookiecutter	yaml	line shifted	false	true	false	true	true	1
+cookiecutter	yaml	line shifted	false	true	true	true	false	2
+cookiecutter	yaml	line shifted	false	true	true	true	true	5
+cookiecutter	yaml	line shifted	true	false	false	false	false	10
+cookiecutter	yaml	line shifted	true	false	false	false	true	5
+cookiecutter	yaml	line shifted	true	true	false	true	false	13
+cookiecutter	yaml	line shifted	true	true	true	true	true	1
+cookiecutter	yaml	quote lost	false	false	false	false	false	17
+cookiecutter	yaml	quote lost	false	false	false	false	true	8
+cookiecutter	yaml	quote lost	false	true	false	true	false	15
+cookiecutter	yaml	quote lost	false	true	false	true	true	1
+cookiecutter	yaml	quote lost	false	true	true	true	false	5
+cookiecutter	yaml	quote lost	false	true	true	true	true	4
+cookiecutter	yaml	quote lost	true	false	false	false	true	1
+cookiecutter	yaml	quote lost	true	true	false	true	false	16
+cookiecutter	yaml	quote lost	true	true	true	true	false	2
+cookiecutter	yaml	tab	false	false	false	false	false	32
+cookiecutter	yaml	tab	false	false	false	false	true	14
+cookiecutter	yaml	tab	false	true	false	true	false	40
+cookiecutter	yaml	tab	false	true	false	true	true	1
+cookiecutter	yaml	tab	false	true	true	true	false	2
+cookiecutter	yaml	tab	false	true	true	true	true	6
+data	json	bracket in middle lost	false	false	false	false	false	89
+data	json	bracket too many	false	false	false	false	false	100
+data	json	code fence	false	false	false	false	false	100
+data	json	comma lost	false	false	false	false	false	79
+data	json	conflict marks	false	false	false	false	false	100
+data	json	last bracket lost	false	false	false	false	false	100
+data	json	quote in text	false	false	false	false	false	24
+data	json	quote lost	false	false	false	false	false	80
+data	toml	bracket lost	false	false	false	false	false	91
+data	toml	code fence	false	false	false	false	false	100
+data	toml	conflict marks	false	false	false	false	false	99
+data	toml	conflict marks	true	false	false	false	false	1
+data	toml	key twice	false	false	false	false	false	99
+data	toml	quote lost	false	false	false	false	false	78
+data	toml	table twice	false	false	false	false	false	86
+data	toml	text without quotes	false	false	false	false	false	58
+data	toml	text without quotes	true	false	false	false	false	18
+data	yaml	bare template value	false	true	true	false	false	62
+data	yaml	bare template value	false	true	true	false	true	1
+data	yaml	bare template value	false	true	true	true	false	10
+data	yaml	bare template value	true	true	true	false	false	4
+data	yaml	block outdented	false	false	false	false	false	59
+data	yaml	block outdented	false	false	false	false	true	1
+data	yaml	block outdented	false	true	false	true	false	6
+data	yaml	block outdented	true	false	false	false	false	20
+data	yaml	block outdented	true	true	false	true	false	2
+data	yaml	block outdented	true	true	true	true	false	1
+data	yaml	bracket lost	false	false	false	false	false	17
+data	yaml	bracket lost	false	true	true	true	false	1
+data	yaml	bracket lost	true	false	false	false	false	7
+data	yaml	code fence	false	false	false	false	false	89
+data	yaml	code fence	false	false	false	false	true	1
+data	yaml	code fence	false	true	false	true	false	8
+data	yaml	code fence	false	true	true	true	false	2
+data	yaml	colon in text	false	false	false	false	false	65
+data	yaml	colon in text	false	false	false	false	true	1
+data	yaml	colon in text	false	true	false	true	false	8
+data	yaml	colon in text	false	true	true	true	false	2
+data	yaml	colon in text	true	false	false	false	false	1
+data	yaml	conflict marks	false	false	false	false	false	88
+data	yaml	conflict marks	false	false	false	false	true	1
+data	yaml	conflict marks	false	true	false	true	false	8
+data	yaml	conflict marks	false	true	true	true	false	2
+data	yaml	conflict marks	true	false	false	false	false	1
+data	yaml	line shifted	false	false	false	false	false	61
+data	yaml	line shifted	false	false	false	false	true	1
+data	yaml	line shifted	false	true	false	true	false	7
+data	yaml	line shifted	true	false	false	false	false	21
+data	yaml	line shifted	true	true	false	true	false	1
+data	yaml	line shifted	true	true	true	true	false	2
+data	yaml	quote lost	false	false	false	false	false	32
+data	yaml	quote lost	false	false	false	false	true	1
+data	yaml	quote lost	false	true	false	true	false	6
+data	yaml	quote lost	false	true	true	true	false	3
+data	yaml	quote lost	true	false	false	false	false	14
+data	yaml	tab	false	false	false	false	false	73
+data	yaml	tab	false	false	false	false	true	1
+data	yaml	tab	false	true	false	true	false	8
+data	yaml	tab	false	true	true	true	false	1
+data	yaml	tab	true	true	true	true	false	1
+gotmpl	json	bracket in middle lost	false	false	false	false	false	55
+gotmpl	json	bracket in middle lost	false	true	false	true	false	2
+gotmpl	json	bracket too many	false	false	false	false	false	58
+gotmpl	json	bracket too many	false	true	false	true	false	2
+gotmpl	json	code fence	false	false	false	false	false	58
+gotmpl	json	code fence	false	true	false	true	false	2
+gotmpl	json	comma lost	false	false	false	false	false	53
+gotmpl	json	comma lost	false	true	false	true	false	2
+gotmpl	json	conflict marks	false	false	false	false	false	58
+gotmpl	json	conflict marks	false	true	false	true	false	2
+gotmpl	json	last bracket lost	false	false	false	false	false	58
+gotmpl	json	last bracket lost	false	true	false	true	false	2
+gotmpl	json	quote in text	false	false	false	false	false	27
+gotmpl	json	quote in text	false	true	false	true	false	2
+gotmpl	json	quote lost	false	false	false	false	false	55
+gotmpl	json	quote lost	false	true	false	true	false	2
+gotmpl	toml	bracket lost	false	false	false	false	false	14
+gotmpl	toml	bracket lost	false	true	false	true	false	1
+gotmpl	toml	code fence	false	false	false	false	false	14
+gotmpl	toml	code fence	false	true	false	true	false	1
+gotmpl	toml	conflict marks	false	false	false	false	false	14
+gotmpl	toml	conflict marks	false	true	false	true	false	1
+gotmpl	toml	key twice	false	false	false	false	false	13
+gotmpl	toml	key twice	false	true	false	true	false	1
+gotmpl	toml	quote lost	false	false	false	false	false	13
+gotmpl	toml	quote lost	true	true	false	true	false	1
+gotmpl	toml	table twice	false	false	false	false	false	13
+gotmpl	toml	text without quotes	false	false	false	false	false	11
+gotmpl	toml	text without quotes	false	true	false	true	false	1
+gotmpl	toml	text without quotes	true	false	false	false	false	1
+gotmpl	yaml	bare template value	false	true	true	false	false	70
+gotmpl	yaml	bare template value	false	true	true	false	true	2
+gotmpl	yaml	bare template value	false	true	true	true	false	15
+gotmpl	yaml	bare template value	true	true	true	false	false	1
+gotmpl	yaml	block outdented	false	false	false	false	false	42
+gotmpl	yaml	block outdented	false	true	false	true	false	12
+gotmpl	yaml	block outdented	true	false	false	false	false	29
+gotmpl	yaml	block outdented	true	false	false	false	true	2
+gotmpl	yaml	block outdented	true	true	false	true	false	3
+gotmpl	yaml	block outdented	true	true	true	true	false	1
+gotmpl	yaml	bracket lost	false	false	false	false	false	3
+gotmpl	yaml	bracket lost	false	true	false	true	false	5
+gotmpl	yaml	bracket lost	false	true	true	true	false	1
+gotmpl	yaml	bracket lost	true	false	false	false	false	1
+gotmpl	yaml	bracket lost	true	true	false	true	false	1
+gotmpl	yaml	code fence	false	false	false	false	false	82
+gotmpl	yaml	code fence	false	false	false	false	true	2
+gotmpl	yaml	code fence	false	true	false	true	false	15
+gotmpl	yaml	code fence	false	true	true	true	false	1
+gotmpl	yaml	colon in text	false	false	false	false	false	71
+gotmpl	yaml	colon in text	false	false	false	false	true	2
+gotmpl	yaml	colon in text	false	true	false	true	false	14
+gotmpl	yaml	colon in text	false	true	true	true	false	1
+gotmpl	yaml	conflict marks	false	false	false	false	false	82
+gotmpl	yaml	conflict marks	false	false	false	false	true	2
+gotmpl	yaml	conflict marks	false	true	false	true	false	15
+gotmpl	yaml	conflict marks	false	true	true	true	false	1
+gotmpl	yaml	line shifted	false	false	false	false	false	52
+gotmpl	yaml	line shifted	false	false	false	false	true	2
+gotmpl	yaml	line shifted	false	true	false	true	false	11
+gotmpl	yaml	line shifted	true	false	false	false	false	21
+gotmpl	yaml	line shifted	true	true	false	true	false	4
+gotmpl	yaml	line shifted	true	true	true	true	false	1
+gotmpl	yaml	quote lost	false	false	false	false	false	28
+gotmpl	yaml	quote lost	false	true	false	true	false	6
+gotmpl	yaml	quote lost	false	true	true	true	false	5
+gotmpl	yaml	quote lost	true	false	false	false	false	2
+gotmpl	yaml	quote lost	true	true	false	true	false	3
+gotmpl	yaml	tab	false	false	false	false	false	72
+gotmpl	yaml	tab	false	false	false	false	true	2
+gotmpl	yaml	tab	false	true	false	true	false	15
+gotmpl	yaml	tab	false	true	true	true	false	1
+helm	json	bracket in middle lost	false	false	false	false	false	28
+helm	json	bracket in middle lost	false	true	false	true	false	7
+helm	json	bracket too many	false	false	false	false	false	30
+helm	json	bracket too many	false	true	false	true	false	7
+helm	json	code fence	false	false	false	false	false	30
+helm	json	code fence	false	true	false	true	false	7
+helm	json	comma lost	false	false	false	false	false	27
+helm	json	comma lost	false	true	false	true	false	7
+helm	json	conflict marks	false	false	false	false	false	30
+helm	json	conflict marks	false	true	false	true	false	7
+helm	json	last bracket lost	false	false	false	false	false	30
+helm	json	last bracket lost	false	true	false	true	false	7
+helm	json	quote in text	false	false	false	false	false	15
+helm	json	quote in text	false	true	false	true	false	7
+helm	json	quote lost	false	false	false	false	false	26
+helm	json	quote lost	false	true	false	true	false	6
+helm	json	quote lost	false	true	true	true	false	1
+helm	yaml	bare template value	false	true	true	false	false	84
+helm	yaml	bare template value	false	true	true	true	false	12
+helm	yaml	bare template value	true	true	true	false	false	2
+helm	yaml	block outdented	false	false	false	false	false	61
+helm	yaml	block outdented	false	true	false	true	false	7
+helm	yaml	block outdented	false	true	true	true	false	3
+helm	yaml	block outdented	true	false	false	false	false	24
+helm	yaml	block outdented	true	true	false	true	false	1
+helm	yaml	bracket lost	false	false	false	false	false	14
+helm	yaml	bracket lost	false	true	true	true	false	1
+helm	yaml	bracket lost	true	false	false	false	false	9
+helm	yaml	bracket lost	true	true	false	true	false	1
+helm	yaml	bracket lost	true	true	true	true	false	2
+helm	yaml	code fence	false	false	false	false	false	88
+helm	yaml	code fence	false	true	false	true	false	8
+helm	yaml	code fence	false	true	true	true	false	4
+helm	yaml	colon in text	false	false	false	false	false	84
+helm	yaml	colon in text	false	true	false	true	false	8
+helm	yaml	colon in text	false	true	true	true	false	4
+helm	yaml	colon in text	true	false	false	false	false	2
+helm	yaml	conflict marks	false	false	false	false	false	88
+helm	yaml	conflict marks	false	true	false	true	false	8
+helm	yaml	conflict marks	false	true	true	true	false	4
+helm	yaml	line shifted	false	false	false	false	false	57
+helm	yaml	line shifted	false	true	false	true	false	5
+helm	yaml	line shifted	false	true	true	true	false	2
+helm	yaml	line shifted	true	false	false	false	false	30
+helm	yaml	line shifted	true	true	false	true	false	3
+helm	yaml	line shifted	true	true	true	true	false	2
+helm	yaml	quote lost	false	false	false	false	false	31
+helm	yaml	quote lost	false	true	false	true	false	2
+helm	yaml	quote lost	false	true	true	true	false	3
+helm	yaml	quote lost	true	false	false	false	false	5
+helm	yaml	quote lost	true	true	false	true	false	4
+helm	yaml	quote lost	true	true	true	true	false	1
+helm	yaml	tab	false	false	false	false	false	87
+helm	yaml	tab	false	true	false	true	false	8
+helm	yaml	tab	false	true	true	true	false	4
+jinja	json	bracket in middle lost	false	false	false	false	false	100
+jinja	json	bracket too many	false	false	false	false	false	100
+jinja	json	code fence	false	false	false	false	false	100
+jinja	json	comma lost	false	false	false	false	false	98
+jinja	json	conflict marks	false	false	false	false	false	100
+jinja	json	last bracket lost	false	false	false	false	false	100
+jinja	json	quote in text	false	false	false	false	false	61
+jinja	json	quote lost	false	false	false	false	false	98
+jinja	toml	bracket lost	false	false	false	false	false	1
+jinja	toml	code fence	false	false	false	false	false	1
+jinja	toml	conflict marks	false	false	false	false	false	1
+jinja	toml	key twice	false	false	false	false	false	1
+jinja	toml	quote lost	false	false	false	false	false	1
+jinja	toml	table twice	false	false	false	false	false	1
+jinja	toml	text without quotes	false	false	false	false	false	1
+jinja	yaml	bare template value	false	true	true	false	false	75
+jinja	yaml	bare template value	false	true	true	true	false	14
+jinja	yaml	bare template value	true	true	true	false	false	2
+jinja	yaml	block outdented	false	false	false	false	false	62
+jinja	yaml	block outdented	false	true	false	true	false	10
+jinja	yaml	block outdented	false	true	true	true	false	1
+jinja	yaml	block outdented	true	false	false	false	false	13
+jinja	yaml	block outdented	true	true	false	true	false	2
+jinja	yaml	block outdented	true	true	true	true	false	1
+jinja	yaml	bracket lost	false	false	false	false	false	5
+jinja	yaml	bracket lost	false	true	false	true	false	5
+jinja	yaml	bracket lost	true	false	false	false	false	2
+jinja	yaml	code fence	false	false	false	false	false	85
+jinja	yaml	code fence	false	true	false	true	false	13
+jinja	yaml	code fence	false	true	true	true	false	2
+jinja	yaml	colon in text	false	false	false	false	false	75
+jinja	yaml	colon in text	false	true	false	true	false	12
+jinja	yaml	colon in text	false	true	true	true	false	2
+jinja	yaml	colon in text	true	false	false	false	false	2
+jinja	yaml	conflict marks	false	false	false	false	false	85
+jinja	yaml	conflict marks	false	true	false	true	false	13
+jinja	yaml	conflict marks	false	true	true	true	false	2
+jinja	yaml	line shifted	false	false	false	false	false	58
+jinja	yaml	line shifted	false	true	false	true	false	9
+jinja	yaml	line shifted	false	true	true	true	false	2
+jinja	yaml	line shifted	true	false	false	false	false	23
+jinja	yaml	line shifted	true	true	false	true	false	4
+jinja	yaml	quote lost	false	false	false	false	false	22
+jinja	yaml	quote lost	false	true	false	true	false	7
+jinja	yaml	quote lost	false	true	true	true	false	3
+jinja	yaml	quote lost	true	false	false	false	false	2
+jinja	yaml	quote lost	true	true	false	true	false	2
+jinja	yaml	quote lost	true	true	true	true	false	1
+jinja	yaml	tab	false	false	false	false	false	81
+jinja	yaml	tab	false	true	false	true	false	13
+jinja	yaml	tab	false	true	true	true	false	2
+workflow	json	bracket in middle lost	false	false	false	false	false	87
+workflow	json	bracket too many	false	false	false	false	false	100
+workflow	json	code fence	false	false	false	false	false	100
+workflow	json	comma lost	false	false	false	false	false	93
+workflow	json	conflict marks	false	false	false	false	false	100
+workflow	json	last bracket lost	false	false	false	false	false	100
+workflow	json	quote in text	false	false	false	false	false	64
+workflow	json	quote lost	false	false	false	false	false	75
+workflow	toml	bracket lost	false	false	false	false	false	88
+workflow	toml	code fence	false	false	false	false	false	100
+workflow	toml	conflict marks	false	false	false	false	false	95
+workflow	toml	conflict marks	true	false	false	false	false	5
+workflow	toml	key twice	false	false	false	false	false	97
+workflow	toml	quote lost	false	false	false	false	false	86
+workflow	toml	quote lost	true	false	false	false	false	1
+workflow	toml	table twice	false	false	false	false	false	82
+workflow	toml	text without quotes	false	false	false	false	false	79
+workflow	toml	text without quotes	true	false	false	false	false	5
+workflow	yaml	bare template value	false	true	true	false	false	23
+workflow	yaml	bare template value	false	true	true	true	false	74
+workflow	yaml	block outdented	false	false	false	false	false	18
+workflow	yaml	block outdented	false	true	false	true	false	69
+workflow	yaml	block outdented	false	true	true	true	false	1
+workflow	yaml	block outdented	true	false	false	false	false	6
+workflow	yaml	block outdented	true	true	false	true	false	6
+workflow	yaml	bracket lost	false	false	false	false	false	14
+workflow	yaml	bracket lost	false	true	false	true	false	56
+workflow	yaml	bracket lost	false	true	true	true	false	1
+workflow	yaml	bracket lost	true	false	false	false	false	1
+workflow	yaml	bracket lost	true	true	false	true	false	2
+workflow	yaml	code fence	false	false	false	false	false	24
+workflow	yaml	code fence	false	true	false	true	false	75
+workflow	yaml	code fence	false	true	true	true	false	1
+workflow	yaml	colon in text	false	false	false	false	false	23
+workflow	yaml	colon in text	false	true	false	true	false	72
+workflow	yaml	colon in text	false	true	true	true	false	1
+workflow	yaml	colon in text	true	true	false	true	false	1
+workflow	yaml	conflict marks	false	false	false	false	false	24
+workflow	yaml	conflict marks	false	true	false	true	false	75
+workflow	yaml	conflict marks	false	true	true	true	false	1
+workflow	yaml	line shifted	false	false	false	false	false	15
+workflow	yaml	line shifted	false	true	false	true	false	61
+workflow	yaml	line shifted	false	true	true	true	false	1
+workflow	yaml	line shifted	true	false	false	false	false	9
+workflow	yaml	line shifted	true	true	false	true	false	14
+workflow	yaml	quote lost	false	false	false	false	false	14
+workflow	yaml	quote lost	false	true	false	true	false	40
+workflow	yaml	quote lost	false	true	true	true	false	1
+workflow	yaml	quote lost	true	false	false	false	false	2
+workflow	yaml	quote lost	true	true	false	true	false	21
+workflow	yaml	tab	false	false	false	false	false	24
+workflow	yaml	tab	false	true	false	true	false	75
+workflow	yaml	tab	false	true	true	true	false	1

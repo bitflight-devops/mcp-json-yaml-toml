@@ -1,0 +1,11 @@
+import json,glob,random,collections
+rows=[json.loads(l) for p in sorted(glob.glob('EVIDENCE_ROOT/validate-values/../values/out/run?.jsonl')) for l in open(p)]
+G=sorted((r for r in rows if 'unparsed' not in r and r['tags'] and r['skip']),key=lambda r:r['file'])
+print(len(G)); random.Random(20261230).shuffle(G)
+for i,r in enumerate(G[:28]):
+    print('\n#',i,r['kind'],r['file'],'| both:',bool(r.get('skip_both')))
+    for e in r['skip'][:3]: print('   S',e[:160])
+    seen=[]
+    for l in r['left'][:40]:
+        if l not in seen: seen.append(l)
+    for l in seen[:5]: print('   L',l)

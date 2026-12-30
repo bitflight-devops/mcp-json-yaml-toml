@@ -1,0 +1,35 @@
+import json,re,collections as C,sys
+from pathlib import Path
+sys.path.insert(0,"scripts")
+MARK=re.compile(r"\{\{|\{%")
+GH=re.compile(r"\$\{\{.*?\}\}",re.S); QS=re.compile(r'"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\''); CM=re.compile(r"^\s*#.*$",re.M)
+def bare(t): return bool(re.search(r"\{\{|\{%|<%",QS.sub("",CM.sub("",GH.sub("",t)))))
+S=[json.loads(l) for l in open("scan.jsonl")]
+print("== A committed files that do not parse; a rule that reports them after an edit (committed) / as new file")
+FIX=re.compile(r"(^|/)(tests?|testdata|fixtures?|specs?|test-suite|test_suite|yaml-test-suite|toml-test|__tests__)(/|$)|invalid|broken",re.I)
+T=C.defaultdict(C.Counter)
+for s in S:
+    if s["ok"]: T[s["cat"]]["parse"]+=1; continue
+    t=Path("corpus/"+s["p"]).read_text() if s["utf8"] else ""
+    c=T[s["cat"]]; c["bad"]+=1
+    lfs=t.startswith("version https://git-lfs"); fix=bool(FIX.search(s["p"])); s["bare"]=bare(t)
+    kind="lfs" if lfs else "template" if s["bare"] else "fixture" if fix else "other"; c[kind]+=1
+    js=s["ext"] in(".json",".jsonc",".toml",".jsonl")
+    c["json/toml rule reports"]+=js
+    c["new: no {{ {% (user rule)"]+=not s["mark"]; c["new: not bare"]+=not s["bare"]
+    if kind=="other": print("   other:",s["p"],s["mark"],s["alt"],s["why"][40:150].replace("\n"," "))
+for k,v in T.items(): print(k,dict(v))
+tot=sum(T.values(),C.Counter()); print("ALL",dict(tot))
+print("== B valid files broken on purpose")
+B=[json.loads(l) for l in open("broken.jsonl")]
+print("breaks tried",len(B),"still parse",sum(b["parses"] for b in B), C.Counter(b["how"] for b in B if b["parses"]).most_common())
+B=[b for b in B if not b["parses"]]
+import importlib
+W=C.defaultdict(C.Counter)
+for b in B:
+    for k in(b["cat"],"ALL"):
+        c=W[k]; c["n"]+=1; c["user rule, committed/new"]+=b["mark"]; c["json/toml only"]+= b["fmt"]=="yaml"; c["bare, new"]+=b["bare"]
+        ob=bare(Path(b["p"]).read_text()); c["best, committed"]+= b["bare"] and not ob
+for k,c in W.items(): print(k,c["n"],{x:f"{v} ({100*v/c['n']:.0f}%)" for x,v in c.items() if x!="n"})
+print("best committed misses by kind",C.Counter(b["how"] for b in B if b["bare"] and not bare(Path(b["p"]).read_text())), "of", C.Counter(b["how"] for b in B)["bare template value"])
+print("best new misses by kind",C.Counter(b["how"] for b in B if b["bare"]).most_common())

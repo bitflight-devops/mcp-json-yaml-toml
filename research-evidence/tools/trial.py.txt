@@ -1,0 +1,31 @@
+import json,os,subprocess,sys,time,random
+import tasks as t
+arm,n=sys.argv[1],int(sys.argv[2]); R=t.Q/"run"/f"{arm}-{n}"; R.mkdir(parents=True)
+base=["M1","C3","D2","K1","M2","C4","D1","K2","M4","C1","D3","M3","C2","D4","M5"]
+k=(n-1)*4; order=base[k:]+base[:k]
+cmd=["claude","-p","--model","MODEL","--input-format","stream-json","--output-format","stream-json","--verbose","--setting-sources","","--strict-mcp-config","--disable-slash-commands","--no-session-persistence","--permission-mode","dontAsk","--tools","Bash,Read,Write,Edit,Glob,Grep,ToolSearch","--allowedTools","Bash Read Write Edit Glob Grep ToolSearch mcp__json-yaml-toml","--max-budget-usd","3"]
+if arm!="without": cmd+=["--mcp-config",str(t.Q/"mcp.json")]
+env={**os.environ,"PATH":f"{t.Q}/pyenv/bin:{t.Q}/bin:"+os.environ["PATH"],"PYTHONPATH":""}
+if arm=="choice-eager": env["ENABLE_TOOL_SEARCH"]="false"
+p=subprocess.Popen(cmd,cwd=R,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=open(R.parent/f"{arm}-{n}.err","w"),text=True)
+rows=[];log=open(R.parent/f"{arm}-{n}.jsonl","w"); cost=0
+for key in order:
+    tool,files,prompt=t.T[key]; d=R/key; d.mkdir()
+    for f,c in files.items(): (d/f).write_text(c)
+    text=f"Work in the folder {key}. {prompt}"
+    if arm=="tool": text+={"constraint_validate":" Check with the constraint_validate tool of the json-yaml-toml server before you answer."}.get(tool,f" Use the {tool} tool of the json-yaml-toml server for this.")
+    s=time.time(); p.stdin.write(json.dumps({"type":"user","message":{"role":"user","content":text}})+"\n"); p.stdin.flush()
+    calls=[];peak=0
+    for line in p.stdout:
+        m=json.loads(line)
+        if m["type"]=="stream_event": continue
+        log.write(json.dumps({"task":key,**m})+"\n")
+        if m["type"]=="assistant" and not m.get("parent_tool_use_id"):
+            for b in m["message"]["content"]:
+                if b["type"]=="tool_use": calls.append((b["name"].replace("mcp__json-yaml-toml__","S:"),json.dumps(b["input"])[:700]))
+        if m["type"]=="result": break
+    else: print("session ended early",key); break
+    u=m["usage"]; ok,why,kept,had=t.score(key,d)
+    rows.append(dict(arm=arm,n=n,task=key,ok=ok,why=why,kept=kept,had=had,calls=calls,out=u["output_tokens"],inp=u["input_tokens"]+u["cache_read_input_tokens"]+u["cache_creation_input_tokens"],new=u["input_tokens"]+u["cache_creation_input_tokens"],cost=m["total_cost_usd"]-cost,secs=round(time.time()-s,1),say=(m.get("result") or "")[:1200])); cost=m["total_cost_usd"]
+    (R.parent/f"{arm}-{n}.rows.json").write_text(json.dumps(rows,indent=1))
+p.stdin.close(); p.wait(30)

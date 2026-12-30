@@ -1,0 +1,19 @@
+"""Does the fast check of a schema really look at all of it? And what limits the slow one?"""
+import copy, cProfile, json, pstats, time
+from pathlib import Path
+import jsonschema, jsonschema_rs as j
+R = Path(__file__).resolve().parent.parent
+s = json.loads((R / "schemas/cfn.json").read_bytes()); deep = copy.deepcopy(s); last = list(deep["definitions"])[-1]
+deep["definitions"][last]["properties"] = {"x": {"type": "strng"}}
+def t(n, f):
+    a = time.perf_counter()
+    try: r = f()
+    except Exception as e: r = f"{type(e).__name__}: {str(e)[:140]!r}"
+    print(f"{n:52} {time.perf_counter() - a:7.3f}s {str(r)[:170]}", flush=True)
+for n, x in (("good", s), ("bad last definition", deep)):
+    t(f"rs meta.is_valid {n}", lambda: j.meta.is_valid(x)); t(f"rs meta.validate {n}", lambda: j.meta.validate(x)); t(f"rs validator_for {n}", lambda: j.validator_for(x) and "built")
+    x7 = {**x, "$schema": "http://json-schema.org/draft-07/schema#"}
+    t(f"rs meta.is_valid draft7 {n}", lambda: j.meta.is_valid(x7))
+    M = j.Draft202012Validator(jsonschema.Draft202012Validator.META_SCHEMA); t(f"rs metaschema as a schema {n}", lambda: M.is_valid(x)); t(f"rs metaschema errors {n}", lambda: [e.message[:80] for e in M.iter_errors(x)][:2])
+t("python check_schema draft7", lambda: jsonschema.Draft7Validator.check_schema(s)); t("python check_schema 2020-12", lambda: jsonschema.Draft202012Validator.check_schema(s))
+p = cProfile.Profile(); p.runcall(jsonschema.Draft202012Validator.check_schema, {**s, "definitions": dict(list(s["definitions"].items())[:700])}); pstats.Stats(p).sort_stats("tottime").print_stats(9)

@@ -1,0 +1,12 @@
+import json,say,corpus as C,sys,statistics as st,random
+from collections import defaultdict
+L=defaultdict(list);cache={};ex=[]
+for m in json.load(open('cases.json')):
+    if m['set']=='dev' or m['id']%4: continue
+    v=cache.get(m['schema']) or cache.setdefault(m['schema'],C.validator(m['schema']))
+    for a in ('today','fact','closest','mixed'):
+        t=say.message(a,list(v.iter_errors(m['doc'])),m['doc'],v.schema);L[a].append(len(t))
+        if a=='mixed': ex.append((m['kind'],m['truth'],t))
+for a,x in L.items(): print(a,len(x),'median chars',st.median(x),'p90',sorted(x)[int(.9*len(x))],'max',max(x))
+random.seed(3)
+for e in random.sample(ex,22): print(e[0],str(e[1])[:110],'\n    ',e[2][:420])

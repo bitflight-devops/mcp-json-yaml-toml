@@ -1,0 +1,16 @@
+0 656 710 rows equal in order: 284
+1 610 674 rows equal in order: 284
+2 621 675 rows equal in order: 259
+3 650 677 rows equal in order: 320
+tagged 1960 Counter({(True, False): 1020, (True, True): 713, (False, False): 218, (False, True): 9})
+today arm Counter({(True, False): 772, (False, False): 596, (True, True): 559, (False, True): 33})
+units both arms accept first: 1331 today found 772 skip found 772 only today 0 only skip 0
+CloudFormation  n   896 skip: already blamed  191 found  474 | today: already blamed  453 found  303 | paired n 443 today 303 skip 303
+SAM             n   693 skip: already blamed   24 found  419 | today: already blamed   92 found  379 | paired n 601 today 379 skip 379
+GitLab CI       n    66 skip: already blamed    6 found   25 | today: already blamed   30 found   13 | paired n 36 today 13 skip 13
+authentik       n   180 skip: already blamed    6 found   88 | today: already blamed   54 found   63 | paired n 126 today 63 skip 63
+mkdocs          n    90 skip: already blamed    0 found    4 | today: already blamed    0 found    4 | paired n 90 today 4 skip 4
+Ansible         n    35 skip: already blamed    0 found   10 | today: already blamed    0 found   10 | paired n 35 today 10 skip 10
+wrong type 555 found 414
+misspelled key 589 found 406
+missing key 589 found 200

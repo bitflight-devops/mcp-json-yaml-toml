@@ -1,0 +1,91 @@
+"""Keep integers above 2^53 exact in JSON that yq reads.
+
+yq's JSON reader turns every number into a 64-bit float. So these integers are given to
+yq as marked strings, and an expression turns them back before the caller's runs.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
+
+__all__ = ["MarkedJson", "mark_integers", "unmark_output"]
+
+MARK = "yq-int"
+# Quick to find, so that only a file that can have such an integer is read in full
+MANY_DIGITS = re.compile(r"[0-9]{16}")
+# A key or a number with a fraction is not matched, so what is not JSON stays so
+INTEGER = re.compile(
+    rf"{STRING}|{LINE_COMMENT}|{BLOCK_COMMENT}"
+    r"|(?<![\w.+-])(?P<integer>-?[1-9][0-9]{15,999})(?![\w.+-])(?!\s*:)",
+    re.DOTALL,
+)
+
+NAME = r'"[^"\\*?]*"'
+PATH = re.compile(rf"\[*(?:\.(?:[A-Za-z_][\w-]*|{NAME})?(?:\[(?:[0-9]+|{NAME})?\])*)+\]*")
+
+
+@dataclass(frozen=True, slots=True)
+class MarkedJson:
+    """JSON text in which long integers are marked strings.
+
+    Attributes:
+        text: The text for yq.
+        mark: What each marked string starts with.
+        expression: The expression for that text.
+        rounded: The first integer that yq rounds, because it needs more than 64 bits.
+    """
+
+    text: str
+    mark: str
+    expression: str
+    rounded: str | None
+
+
+def mark_integers(text: str, expression: str) -> MarkedJson | None:
+    """Write each integer from 16 digits as a marked string, or return None if there is none.
+
+    A path only finds values, so ``unmark_output`` is enough to restore them, whatever
+    their size. Any other expression needs numbers, and yq has them up to 64 bits.
+    """
+    if not MANY_DIGITS.search(text):
+        return None
+    mark = f"{MARK}:"
+    number = 0
+    while mark in text:
+        number += 1
+        mark = f"{MARK}-{number}:"
+    is_path = PATH.fullmatch(expression) is not None
+    found = False
+    rounded = None
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal found, rounded
+        digits = match["integer"]
+        if digits is None:
+            return match[0]
+        found = True
+        if not is_path and not -(2**63) <= int(digits) < 2**63:
+            rounded = rounded or digits
+            return digits
+        return f'"{mark}{digits}"'
+
+    marked = INTEGER.sub(replace, text)
+    if not found:
+        return None
+    if not is_path:
+        restore = f'(.. | select(. == "{mark}*")) |= (sub("^{mark}", "") | to_number)'
+        expression = f"{restore} | ({expression.strip() or '.'}\n)"
+    return MarkedJson(marked, mark, expression, rounded)
+
+
+def unmark_output(mark: str, text: str) -> str:
+    """Restore the integers that yq's ``..`` did not reach.
+
+    It skips a value whose key occurs again later in the same object.
+    """
+    if mark not in text:
+        return text
+    return re.sub(rf'(\\*")?{mark}(-?[0-9]+)(?(1)\1)', r"\2", text)

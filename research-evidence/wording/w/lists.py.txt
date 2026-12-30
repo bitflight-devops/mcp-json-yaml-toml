@@ -1,0 +1,29 @@
+import json, sys, statistics as st
+from collections import Counter
+from pathlib import Path
+import measure as M, facts as F, pick, corpus as C, say
+T = Counter(); N = Counter(); lens = []; hint = Counter()
+for cf in ("cases.json", "fresh.json"):
+    if cf == "fresh.json": import fresh; val = fresh.validator
+    else: val = C.validator
+    cache = {}
+    for m in json.loads(Path(cf).read_text()):
+        if m["set"] == "dev": continue
+        s = "fresh" if cf == "fresh.json" else "test"
+        v = cache.get(m["schema"]) or cache.setdefault(m["schema"], val(m["schema"]))
+        for f in F.choose(sorted(v.iter_errors(m["doc"]), key=lambda e: e.json_path), v.schema):
+            for q, d in f["items"].items():
+                if d[0] in ("missing", "unknown", "value") and f["tier"] in ("fact", "guess"):
+                    h = say.typo_for(q, d, m["doc"])
+                    if m["kind"] == "rename" and list(q) in m["truth"]: hint["rename", "none" if not h else "meant" if h == (m["truth"][0][-1], m["truth"][1][-1]) else "other"] += 1
+                    elif m["kind"] == "word" and list(q) in m["truth"]: hint["word", "none" if not h else "meant" if h[1] == say.value_at(m["good"], q) else "other"] += 1
+                    elif m["kind"] in ("invent", "delete", "swap") : hint[m["kind"], "none" if not h else "other"] += 1
+            if f["tier"] == "fact": continue
+            a = say.alternatives(f["error"], v.schema); N[min(len(a), 9)] += 1
+            hit = [i for i, x in enumerate(a) if any(list(q)[:len(t)] == t for q in x for t in m["truth"])]
+            above = [i for i, x in enumerate(a) if any(d[0] == "union" and t[:len(q)] == list(q) for q, d in x.items() for t in m["truth"])]
+            sw = "swap" if m["kind"] == "swap" else "other"
+            T[s, f["tier"], sw, "first" if hit and hit[0] == 0 else "in first 3" if hit and hit[0] < 3 else "later" if hit else "only above it" if above else "no"] += 1
+            lens.append(sum(len(x) for x in a[:3]))
+for k, n in sorted(T.items()): print(*k, n)
+print("options left", sorted(N.items()), "changes listed in the first 3: median", st.median(lens), "p90", sorted(lens)[int(.9 * len(lens))]); print("hint", sorted(hint.items()))

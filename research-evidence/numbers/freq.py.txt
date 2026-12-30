@@ -1,0 +1,31 @@
+"""Count integers above 2^53 in real JSON / JSON Lines files."""
+import re,sys,json,collections
+from pathlib import Path
+STR=rb'"(?:\\.|[^"\\])*+"?'
+pre=re.compile(rb'\d{16}')
+tok=re.compile(rb'('+STR+rb')|(?<![\w.+-])(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![\w.])',re.S)
+root=Path(sys.argv[1]); by=collections.defaultdict(collections.Counter); ex={}
+for p in root.rglob('*'):
+    if not p.is_file() or p.is_symlink() or '.git' in p.parts or p.suffix.lower() not in('.json','.jsonl','.ndjson','.jsonc','.geojson','.log'):continue
+    b=p.read_bytes()
+    if p.suffix=='.log' and b.lstrip()[:1]!=b'{': continue
+    r=by[p.relative_to(root).parts[0]]; r['files']+=1; r['bytes']+=len(b)
+    if not pre.search(b): continue
+    r['prefilter_hit']+=1
+    k=set()
+    for m in tok.finditer(b):
+        t=m[2]
+        if not t or len(t)<16: continue
+        if re.fullmatch(rb'-?\d+',t):
+            if len(t)>300: k.add('huge');continue
+            v=int(t); a=abs(v)
+            if a>2**53:
+                c='le_int64' if -2**63<=v<2**63 else 'le_uint64' if 0<v<2**64 else 'above_uint64'
+                r['n_'+c]+=1
+                if int(float(v))!=v: r['n_changed_'+c]+=1
+                k.add(c); ex.setdefault(p.relative_to(root).parts[0]+' '+c,(str(p.relative_to(root)),t.decode()[:40]))
+        elif len(re.sub(rb'[eE].*|\D',b'',t).lstrip(b'0'))>17: k.add('float>17digits')
+    for c in k: r['files_'+c]+=1
+tot=collections.Counter()
+for n,r in sorted(by.items()): print(n,dict(r)); tot.update(r)
+print('TOTAL',dict(tot)); print(json.dumps(ex,indent=0))

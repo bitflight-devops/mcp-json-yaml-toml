@@ -1,0 +1,10 @@
+import json,collections as C
+R=[json.loads(l) for l in open("hist.jsonl")]
+M=[r for r in R if r["st"]=="M"];A=[r for r in R if r["st"]=="A"]
+print("repos",len({r["repo"] for r in R}),"M",len(M),C.Counter((r["old_ok"],r["ok"]) for r in M));print("A",len(A),C.Counter((r["ok"],"mark" if r["mark"] else "","bare" if r["bare"] else "") for r in A))
+print("ok->bad:")
+for r in M:
+    if r["old_ok"] and not r["ok"]: print(r["repo"],r["p"],"mark",r["mark"],"oldmark",r["old_mark"],"bare",r["bare"],"alt",r["alt"],r["why"][40:190].replace("\n"," "))
+print("added, bad, no bare mark:")
+for r in A:
+    if not r["ok"] and not r["bare"]: print(r["repo"],r["p"],"mark",r["mark"],"alt",r["alt"],r["why"][40:190].replace("\n"," "))

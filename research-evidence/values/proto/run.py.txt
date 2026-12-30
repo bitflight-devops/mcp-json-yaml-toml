@@ -1,0 +1,79 @@
+"""Check each file with each option. Output: one JSON line per file."""
+import json, sys, time, collections, re, random
+from corpus import files, tagged as is_tagged
+from tags3 import *
+from mcp_json_yaml_toml.services.schema_validation import blamed, describe_error, retrieve_linked_schema
+from referencing import Registry
+from functools import cache
+def validator(path):
+    s = json.loads(path.read_text())
+    if "ansible_json_defs_" in path.name: s = {"$schema": s["$schema"], "$defs": s["$defs"], "$ref": "#/$defs/" + path.name.split("_defs_")[1][:-5]}
+    return s
+@cache
+def three(path):
+    s = validator(path); base = validator_for(s, default=Draft202012Validator); reg = Registry(retrieve=cache(retrieve_linked_schema))
+    o, p = modes(base); return base(s, registry=reg), o(s, registry=reg), p(s, registry=reg)
+def resource_types(d):
+    out = set()
+    for x in (d.get("Resources") or {}).values() if isinstance(d, dict) and isinstance(d.get("Resources"), dict) else []:
+        t = x.get("Type") if isinstance(x, dict) else None
+        if not isinstance(t, str): return None
+        out.add(t)
+    return out
+raw = cache(validator)
+def three_for(path, docs):
+    """The same validators without the resource options that name another Type, which cannot fit. Only for speed."""
+    if path.name not in ("schema.json", "") and "cloudformation" not in path.name or "authentik" in str(path): return three(path)
+    types = [resource_types(d) for d in docs]
+    if None in types: return three(path)
+    types = set().union(*types); s = dict(raw(path)); s["properties"] = dict(s["properties"])
+    def keep(o):
+        t = s["definitions"][o["$ref"].rsplit("/", 1)[1]].get("properties", {}).get("Type", {})
+        return "enum" not in t or bool(types & set(t["enum"]))
+    res = json.loads(json.dumps(s["properties"]["Resources"])); holder = res["additionalProperties"] if isinstance(res["additionalProperties"], dict) else next(iter(res["patternProperties"].values()))
+    holder["anyOf"] = [o for o in holder["anyOf"] if keep(o)]; s["properties"]["Resources"] = res
+    base = validator_for(s, default=Draft202012Validator); reg = Registry(retrieve=cache(retrieve_linked_schema)); o, p = modes(base)
+    return base(s, registry=reg), o(s, registry=reg), p(s, registry=reg)
+def errs(v, x): return [describe_error(e)[:160] for e in blamed(sorted(v.iter_errors(x), key=lambda e: e.json_path), v.schema)] if True else 0
+LONGFORM = re.compile(r"Fn::.+|Ref$")
+def long_unknown(x):
+    if isinstance(x, dict):
+        if len(x) == 1 and LONGFORM.fullmatch(next(iter(x))): return Unknown("long form")
+        return {k: long_unknown(v) for k, v in x.items()}
+    return [long_unknown(v) for v in x] if isinstance(x, list) else x
+def leaves(v, x, data):
+    out = []
+    def go(e):
+        if e.validator in ("anyOf", "oneOf") and e.context:
+            by = collections.defaultdict(list)
+            for c in e.context: by[c.schema_path[0]].append(c)
+            fit = [g for g in by.values() if not any(list(c.absolute_path)[len(e.absolute_path):][:1] == ["Type"] and c.validator in ("enum", "const", "pattern") for c in g)] if isinstance(e.instance, dict) and "Type" in e.instance else [min(by.values(), key=len)]
+            if len(fit) == 1:
+                for c in fit[0]: go(c)
+                return
+            out.append(["no single option", str(list(e.absolute_path))[:120], str(e.instance.get("Type") if isinstance(e.instance, dict) else e.instance)[:80]]); return
+        out.append([str(e.validator), str(list(e.absolute_path))[:160], repr(e.instance)[:100] + " / " + repr(e.validator_value)[:60] + (" / " + e.message[-90:] if e.validator in ("required", "additionalProperties") else "")])
+    for e in v.iter_errors(x): go(e)
+    return out
+if __name__ == "__main__":
+    part, parts, limit = map(int, sys.argv[1:4]); todo = collections.defaultdict(list)
+    for x in files():
+        if is_tagged(x[1]): todo[x[0]].append(x)
+    pick = []
+    for k, v in todo.items(): random.Random(7).shuffle(v); pick += v[:limit]
+    for kind, f, s in pick[part::parts]:
+        t0 = time.time(); r = {"kind": kind, "file": str(f).split("/data/")[1]}
+        try:
+            text = f.read_text(); old, _, _, _ = load(text, False); plain, skip, counts, tagged = load(text)
+        except Exception as e: r["unparsed"] = str(e)[:150]; print(json.dumps(r), flush=True); continue
+        base, o, p = three_for(s, plain)
+        r["tags"] = sum(counts); r["names"] = sorted({t for d in tagged for _, t, _ in d})
+        docs = [i for i, d in enumerate(plain) if d is not None]
+        r["today"] = [e for i in docs for e in errs(base, old[i])]
+        r["dates"] = [e for i in docs for e in errs(base, plain[i])]
+        r["skip"] = [e for i in docs for e in errs(o, skip[i])] if r["tags"] else r["dates"]
+        r["sure"] = (all(p.is_valid(skip[i]) for i in docs) if r["tags"] else not r["dates"])
+        if r["tags"] and kind in ("CloudFormation", "SAM"): r["long"] = [e for i in docs for e in errs(base, translate(plain[i], tagged[i]))]
+        r["left"] = [l for i in docs for l in leaves(o, skip[i], 0)] if r["skip"] else []
+        if kind in ("CloudFormation", "SAM"): r["skip_both"] = [l for i in docs for l in leaves(o, long_unknown(skip[i]), 0)]
+        r["s"] = round(time.time() - t0, 2); print(json.dumps(r), flush=True)

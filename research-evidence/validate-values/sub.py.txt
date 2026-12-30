@@ -1,0 +1,27 @@
+import json,glob,random,collections
+V='EVIDENCE_ROOT/validate-values'; rows=[json.loads(l) for p in sorted(glob.glob(V+'/../values/out/run?.jsonl')) for l in open(p)]; G=[r for r in rows if 'unparsed' not in r and r['tags']]
+n=[r for r in G if r['kind'] in('SAM','CloudFormation') and r['file'].split('/')[-1]=='template.yaml']
+print('named template.yaml (the name the catalog knows):',len(n),'today',sum(bool(r['today']) for r in n),'skip',sum(bool(r['skip']) for r in n),'both',sum(bool(r['skip_both']) for r in n),'long',sum(bool(r['long']) for r in n))
+a=[r for r in G if 'cfn-lint/' not in r['file'] and '/translator/' not in r['file']]; print('without the two test suites',len(a),'today',sum(bool(r['today']) for r in a),'skip',sum(bool(r['skip']) for r in a))
+# what causes the remaining blame
+import re
+def cause(r):
+    c=set()
+    for v,p,x in r['left']:
+        val=x.split(' / ')[0]; want=x.split(' / ')[1] if ' / ' in x else ''
+        if 'Fn::' in x[:12] or "{'Ref'" in x[:9]: c.add('untagged long form')
+        elif v=='type' and re.fullmatch(r"-?[\d.]+|True|False",val) and 'string' in want: c.add('number/bool where text')
+        elif v=='type' and re.fullmatch(r"'-?[\d.]+'|'(?i:true|false)'",val): c.add('text where number/bool')
+        elif "'Rules' was unexpected" in x: c.add('Rules section missing from schema')
+        else: c.add('other')
+    return c
+C=collections.Counter(); O=[]
+for r in G:
+    if r['skip'] and r['kind'] in('SAM','CloudFormation'):
+        c=cause(r); C['only known schema limits' if 'other' not in c else 'has other']+=1
+        for z in c: C[z]+=1
+        if 'other' in c: O.append(r)
+print(C)
+random.Random(9).shuffle(O)
+for r in O[:22]:
+    s=[l for l in r['left'] if cause({'left':[l]})=={'other'}]; print(r['file'][-62:],s[0][0],s[0][1][-60:],s[0][2][-110:])

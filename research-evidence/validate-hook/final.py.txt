@@ -1,0 +1,28 @@
+import json,io,contextlib,re,collections as C
+from importlib.machinery import SourceFileLoader as S
+with contextlib.redirect_stdout(io.StringIO()): m=S("an","an.py").load_module()
+R=[h for h in m.H if h["v"].startswith("report")]
+# labels by reading showh.py's output, in its order (1-based)
+REAL={8,10,17,18,33,34}; MIX={6}; FIXT={31,32}
+for i,h in enumerate(R,1): h["lab"]="real" if i in REAL else "template with a real slip" if i in MIX else "rendered fixture" if i in FIXT else "template"
+for name,f in (("outside feedstocks",lambda h:"feedstock" not in h["repo"]),("feedstocks",lambda h:"feedstock" in h["repo"])):
+    X=[h for h in R if f(h)]; print(name,"files",dict(C.Counter(h["lab"] for h in X)),"commits",dict(C.Counter(l for _,l in {(h["c"],h["lab"]) for h in X})),"repos",dict(C.Counter(l for _,l in {(h["repo"],h["lab"]) for h in X})))
+print("wrong reports that carry the template note:",sum(h["mark"] for h in R if h["lab"] not in("real","template with a real slip")),"of",sum(h["lab"] not in("real","template with a real slip") for h in R))
+H0=[json.loads(l) for l in open("../hook/hist.jsonl")]
+W0=("kitchen.vagrant.yml",".readthedocs.yaml")
+def rep(h,v):
+    if h["ok"]: return False
+    t=h["mark"] and m.tpl(h["p"])
+    if h["st"]=="A": return not t
+    if h["old_ok"]: return not(t and v in("B","BC"))
+    return v in("C","BC") and not h["mark"] and not h["p"].endswith("kitchen.vagrant.yml")  # that one has <% marks, which hist.jsonl does not record
+for v,n in (("A","rule as given"),("B","rule 1 also spares marks in a template path"),("C","rule 2 speaks when the file has no marks"),("BC","both")):
+    print(n,"| original: reports",sum(rep(h,v) for h in H0),"held-out outside feedstocks:",dict(C.Counter(h.get("lab","new report: "+h["p"].split("/")[-1]) for h in m.H if rep(h,v) and "feedstock" not in h["repo"])),"feedstocks:",dict(C.Counter(h.get("lab","new report: "+h["p"].split("/")[-1]) for h in m.H if rep(h,v) and "feedstock" in h["repo"])))
+print("original, extra under C:",[(h["repo"],h["p"]) for h in H0 if rep(h,"C") and not rep(h,"A")],"dropped under B:",[(h["repo"],h["p"]) for h in H0 if rep(h,"A") and not rep(h,"B")])
+S0=[json.loads(l) for l in open("../hook/scan.jsonl")]; bad=[s for s in S0 if not s["ok"]]
+hr={h["repo"] for h in H0}; r=[s for s in bad if not(s["mark"] and m.tpl(s["p"]))]
+print("scan: unparseable with marks",sum(s["mark"] for s in bad),"of them reported if new",sum(s["mark"] for s in r),"| in the 20 history repos",sum(s["repo"] in hr for s in r),"in the other 42",sum(s["repo"] not in hr for s in r))
+print("why, no marks:",C.Counter((s["repo"],s["why"][:75].replace("\n"," ")) for s in r if not s["mark"]).most_common(6))
+B=[json.loads(l) for l in open("../hook/broken.jsonl")]
+print("breaks that still parse",sum(b["parses"] for b in B),C.Counter((b["fmt"],b["how"]) for b in B if b["parses"]).most_common(8))
+print("breaks spared under B:",sum(b["mark"] and m.tpl(b["p"]) for b in B if not b["parses"]))

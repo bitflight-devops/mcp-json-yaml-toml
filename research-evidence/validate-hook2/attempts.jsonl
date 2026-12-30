@@ -1,0 +1,118 @@
+{"list": "helm", "cands": 52, "repo": "elastic/helm-charts", "s": "ok 3M", "n": 2105, "versions": 2024, "kept": 2024, "skipped": 0, "texts": 2020}
+{"list": "helm", "cands": 52, "repo": "veggiemonk/awesome-docker", "s": "ok 2M", "n": 269, "versions": 255, "kept": 243, "skipped": 12, "texts": 246}
+{"list": "helm", "cands": 52, "repo": "cdwv/bitwarden-k8s", "s": "ok 1M", "n": 53, "versions": 53, "kept": 53, "skipped": 0, "texts": 47}
+{"list": "helm", "cands": 52, "repo": "salesforce/helm-starter-istio", "s": "ok 1M", "n": 213, "versions": 213, "kept": 213, "skipped": 0, "texts": 133}
+{"list": "helm", "cands": 52, "repo": "jlandowner/helm-chartsnap", "s": "ok 1M", "n": 175, "versions": 175, "kept": 175, "skipped": 0, "texts": 144}
+{"list": "ansible", "cands": 28, "repo": "ansible/ansible-navigator", "s": "ok 3M", "n": 2364, "versions": 820, "kept": 820, "skipped": 0, "texts": 820}
+{"list": "ansible", "cands": 28, "repo": "pearofducks/ansible-vim", "s": "only 1", "n": 1}
+{"list": "ansible", "cands": 28, "repo": "ansible-semaphore/semaphore", "s": "ok 18M", "n": 880, "versions": 788, "kept": 601, "skipped": 187, "texts": 622}
+{"list": "ansible", "cands": 28, "repo": "ansible/ansible-runner", "s": "ok 3M", "n": 303, "versions": 268, "kept": 268, "skipped": 0, "texts": 226}
+{"list": "ansible", "cands": 28, "repo": "thegeeklab/ansible-doctor", "s": "ok 2M", "n": 330, "versions": 307, "kept": 307, "skipped": 0, "texts": 314}
+{"list": "ansible", "cands": 28, "repo": "magit/magit", "s": "only 10", "n": 10}
+{"list": "ansible", "cands": 28, "repo": "arhuman/ansible-static-lint", "s": "ok 1M", "n": 84, "versions": 84, "kept": 84, "skipped": 0, "texts": 84}
+{"list": "cookiecutter", "cands": 123, "repo": "wemake-services/wemake-django-template", "s": "ok 2M", "n": 310, "versions": 296, "kept": 296, "skipped": 0, "texts": 307}
+{"list": "cookiecutter", "cands": 123, "repo": "copier-org/copier-templates-extensions", "s": "ok 1M", "n": 147, "versions": 147, "kept": 147, "skipped": 0, "texts": 139}
+{"list": "cookiecutter", "cands": 123, "repo": "example-framework/framework-template", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "tkjone/wagtail-starter-kit", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "mishbahr/cookiecutter-djangocms-plugin", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "kkujawinski/cookiecutter-sublime-text-3-plugin", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "aeroaks/cookiecutter-pyqt4", "s": "ok 2M", "n": 91, "versions": 91, "kept": 91, "skipped": 0, "texts": 85}
+{"list": "cookiecutter", "cands": 123, "repo": "hackebrot/cookiedozer", "s": "only 13", "n": 13}
+{"list": "cookiecutter", "cands": 123, "repo": "sandychapman/cookiecutter-csharp-objc-binding", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "ivanlyon/cookiecutter-py3tkinter", "s": "only 4", "n": 4}
+{"list": "cookiecutter", "cands": 123, "repo": "jackstouffer/cookiecutter-flask-foundation", "s": "only 5", "n": 5}
+{"list": "cookiecutter", "cands": 123, "repo": "openstack/installguide-cookiecutter", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "chrisvoncsefalvay/cookiecutter-flask-ask", "s": "only 5", "n": 5}
+{"list": "cookiecutter", "cands": 123, "repo": "mdklatt/cookiecutter-python-app", "s": "ok 1M", "n": 53, "versions": 53, "kept": 53, "skipped": 0, "texts": 48}
+{"list": "cookiecutter", "cands": 123, "repo": "jpadilla/cookiecutter-django-rest-framework", "s": "only 12", "n": 12}
+{"list": "cookiecutter", "cands": 123, "repo": "alexkey/cookiecutter-lux-python", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "dulaccc/cookiecutter-django-herokuapp", "s": "only 8", "n": 8}
+{"list": "cookiecutter", "cands": 123, "repo": "hackebrot/jinja2-time", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "jpsca/jinja-markdown", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "pbacterio/cookiecutter-django-paas", "s": "only 1", "n": 1}
+{"list": "python", "cands": 580, "repo": "pylons/waitress", "s": "ok 2M", "n": 68, "versions": 68, "kept": 68, "skipped": 0, "texts": 69}
+{"list": "python", "cands": 580, "repo": "huggingface/sentence-transformers", "s": "ok 7M", "n": 56, "versions": 48, "kept": 48, "skipped": 0, "texts": 54}
+{"list": "python", "cands": 580, "repo": "dbader/schedule", "s": "ok 1M", "n": 35, "versions": 35, "kept": 35, "skipped": 0, "texts": 26}
+{"list": "python", "cands": 580, "repo": "byvoid/opencc", "s": "ok 5M", "n": 517, "versions": 422, "kept": 422, "skipped": 0, "texts": 459}
+{"list": "rust", "cands": 1987, "repo": "storytold/effectcraft", "s": "ok 52M", "n": 994, "versions": 994, "kept": 994, "skipped": 0, "texts": 1048}
+{"list": "rust", "cands": 1987, "repo": "mmstick/tv-renamer", "s": "ok 2M", "n": 31, "versions": 31, "kept": 31, "skipped": 0, "texts": 31}
+{"list": "rust", "cands": 1987, "repo": "igorlira/dirplayer-rs", "s": "ok 5M", "n": 260, "versions": 180, "kept": 166, "skipped": 14, "texts": 171}
+{"list": "rust", "cands": 1987, "repo": "yangyus8/lwe", "s": "ok 5M", "n": 450, "versions": 433, "kept": 433, "skipped": 0, "texts": 429}
+{"list": "node", "cands": 524, "repo": "sinonjs/sinon", "s": "ok 3M", "n": 496, "versions": 446, "kept": 293, "skipped": 153, "texts": 270}
+{"list": "node", "cands": 524, "repo": "vadimdemedes/trevor", "s": "ok 1M", "n": 33, "versions": 33, "kept": 33, "skipped": 0, "texts": 33}
+{"list": "node", "cands": 524, "repo": "microsoft/playwright", "s": "ok 10M", "n": 336, "versions": 200, "kept": 187, "skipped": 13, "texts": 227}
+{"list": "node", "cands": 524, "repo": "guigrpa/storyboard", "s": "ok 3M", "n": 562, "versions": 559, "kept": 559, "skipped": 0, "texts": 544}
+{"list": "actions", "cands": 378, "repo": "sdras/awesome-actions", "s": "only 8", "n": 8}
+{"list": "actions", "cands": 378, "repo": "jakejarvis/cloudflare-purge-action", "s": "only 1", "n": 1}
+{"list": "actions", "cands": 378, "repo": "andresz1/size-limit-action", "s": "ok 1M", "n": 80, "versions": 80, "kept": 57, "skipped": 23, "texts": 55}
+{"list": "actions", "cands": 378, "repo": "fabasoad/setup-brainfuck-action", "s": "ok 3M", "n": 494, "versions": 298, "kept": 298, "skipped": 0, "texts": 296}
+{"list": "actions", "cands": 378, "repo": "khanhicetea/gh-actions-hugo-deploy-gh-pages", "s": "only 0", "n": 0}
+{"list": "actions", "cands": 378, "repo": "machine-learning-apps/ml-template-azure", "s": "only 29", "n": 29}
+{"list": "actions", "cands": 378, "repo": "marvinjwendt/run-node-formatter", "s": "only 11", "n": 11}
+{"list": "actions", "cands": 378, "repo": "abatilo/github-action-locks", "s": "ok 2M", "n": 58, "versions": 58, "kept": 58, "skipped": 0, "texts": 54}
+{"list": "actions", "cands": 378, "repo": "jessicalostinspace/github-action-get-regex-branch", "s": "ok 1M", "n": 62, "versions": 62, "kept": 60, "skipped": 2, "texts": 60}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/scikit-lego-feedstock", "s": "ok 1M", "n": 80, "versions": 80, "kept": 80, "skipped": 0, "texts": 73}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/r-npflow-feedstock", "s": "ok 1M", "n": 124, "versions": 124, "kept": 124, "skipped": 0, "texts": 119}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/vlmrun-hub-feedstock", "s": "only 8", "n": 8}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/isoduration-feedstock", "s": "ok 1M", "n": 30, "versions": 30, "kept": 30, "skipped": 0, "texts": 26}
+{"list": "helm", "cands": 52, "repo": "roboll/helmfile", "s": "ok 2M", "n": 106, "versions": 85, "kept": 85, "skipped": 0, "texts": 84}
+{"list": "helm", "cands": 52, "repo": "jovianx/helm-release-plugin", "s": "only 16", "n": 16}
+{"list": "helm", "cands": 52, "repo": "landoop/kafka-helm-charts", "s": "ok 8M", "n": 3258, "versions": 2473, "kept": 2473, "skipped": 0, "texts": 2645}
+{"list": "helm", "cands": 52, "repo": "helm/monocular", "s": "ok 4M", "n": 459, "versions": 457, "kept": 455, "skipped": 2, "texts": 409}
+{"list": "helm", "cands": 52, "repo": "spectralops/teller", "s": "ok 11M", "n": 258, "versions": 258, "kept": 256, "skipped": 2, "texts": 239}
+{"list": "helm", "cands": 52, "repo": "ecojuntak/chart-viewer", "s": "only 17", "n": 17}
+{"list": "helm", "cands": 52, "repo": "telemaco019/kubesafe", "s": "only 13", "n": 13}
+{"list": "helm", "cands": 52, "repo": "hypnoglow/helm-s3", "s": "ok 6M", "n": 960, "versions": 396, "kept": 395, "skipped": 1, "texts": 401}
+{"list": "ansible", "cands": 28, "repo": "ansible-community/ara", "s": "ok 4M", "n": 419, "versions": 271, "kept": 271, "skipped": 0, "texts": 305}
+{"list": "ansible", "cands": 28, "repo": "cpeoples/ansible-security-scanner", "s": "ok 4M", "n": 601, "versions": 601, "kept": 555, "skipped": 46, "texts": 554}
+{"list": "ansible", "cands": 28, "repo": "checkmarx/kics", "s": "ok 18M", "n": 14391, "versions": 1862, "kept": 1859, "skipped": 3, "texts": 2217}
+{"list": "ansible", "cands": 28, "repo": "yoshiki/yaml-mode", "s": "only 16", "n": 16}
+{"list": "ansible", "cands": 28, "repo": "mantl/terraform.py", "s": "only 11", "n": 11}
+{"list": "ansible", "cands": 28, "repo": "foundata/ansible-docsmith", "s": "ok 2M", "n": 157, "versions": 157, "kept": 157, "skipped": 0, "texts": 106}
+{"list": "ansible", "cands": 28, "repo": "kksat/solid-ansible", "s": "ok 1M", "n": 128, "versions": 128, "kept": 128, "skipped": 0, "texts": 114}
+{"list": "cookiecutter", "cands": 123, "repo": "jpzk/cookiecutter-scala-spark", "s": "only 3", "n": 3}
+{"list": "cookiecutter", "cands": 123, "repo": "hkage/cookiecutter-tornado", "s": "only 29", "n": 29}
+{"list": "cookiecutter", "cands": 123, "repo": "en/pull-requests", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "pylons/pyramid-cookiecutter-alchemy", "s": "only 5", "n": 5}
+{"list": "cookiecutter", "cands": 123, "repo": "fulfilio/cookiecutter-tryton", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "morepath/morepath-cookiecutter", "s": "only 1", "n": 1}
+{"list": "cookiecutter", "cands": 123, "repo": "elastic/beat-generator", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "mkrapp/cookiecutter-reproducible-science", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "tamu-cpt/cicada", "s": "only 9", "n": 9}
+{"list": "cookiecutter", "cands": 123, "repo": "pybee/python-android-template", "s": "only 6", "n": 6}
+{"list": "cookiecutter", "cands": 123, "repo": "ars2014/cookiecutter-telegram-bot", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "ferrarimarco/cookiecutter-ansible-role", "s": "ok 1M", "n": 31, "versions": 31, "kept": 31, "skipped": 0, "texts": 27}
+{"list": "cookiecutter", "cands": 123, "repo": "m-x-k/cookiecutter-elm", "s": "only 4", "n": 4}
+{"list": "cookiecutter", "cands": 123, "repo": "tokibito/cookiecutter-funkload-friendly", "s": "only 1", "n": 1}
+{"list": "cookiecutter", "cands": 123, "repo": "jastark/cookiecutter-data-driven-journalism", "s": "only 1", "n": 1}
+{"list": "cookiecutter", "cands": 123, "repo": "mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish", "s": "ok 1M", "n": 87, "versions": 87, "kept": 87, "skipped": 0, "texts": 83}
+{"list": "cookiecutter", "cands": 123, "repo": "mozilla/unicode-slugify", "s": "only 2", "n": 2}
+{"list": "cookiecutter", "cands": 123, "repo": "13coders/cookiecutter-kata-cpputest", "s": "only 4", "n": 4}
+{"list": "cookiecutter", "cands": 123, "repo": "agenoria/sublime-snippet-package-template", "s": "only 1", "n": 1}
+{"list": "cookiecutter", "cands": 123, "repo": "bdcaf/cookiecutter_dotfile", "s": "only 1", "n": 1}
+{"list": "cookiecutter", "cands": 123, "repo": "pawamoy/cookiecutter-awesome", "s": "only 9", "n": 9}
+{"list": "cookiecutter", "cands": 123, "repo": "pytest-dev/cookiecutter-pytest-plugin", "s": "ok 1M", "n": 83, "versions": 83, "kept": 83, "skipped": 0, "texts": 72}
+{"list": "cookiecutter", "cands": 123, "repo": "copier-org/copier", "s": "ok 1M", "n": 495, "versions": 442, "kept": 442, "skipped": 0, "texts": 453}
+{"list": "cookiecutter", "cands": 123, "repo": "foo/copier-template", "s": "refused", "n": 0}
+{"list": "cookiecutter", "cands": 123, "repo": "pypa/pipx", "s": "ok 4M", "n": 166, "versions": 139, "kept": 139, "skipped": 0, "texts": 154}
+{"list": "python", "cands": 580, "repo": "scipy/scipy", "s": "ok 27M", "n": 793, "versions": 682, "kept": 680, "skipped": 2, "texts": 710}
+{"list": "python", "cands": 580, "repo": "wjakob/nanobind", "s": "ok 2M", "n": 71, "versions": 65, "kept": 65, "skipped": 0, "texts": 67}
+{"list": "python", "cands": 580, "repo": "cython/cython", "s": "ok 5M", "n": 237, "versions": 199, "kept": 199, "skipped": 0, "texts": 210}
+{"list": "python", "cands": 580, "repo": "pypa/hatch", "s": "ok 3M", "n": 238, "versions": 218, "kept": 218, "skipped": 0, "texts": 231}
+{"list": "rust", "cands": 1987, "repo": "pistondevelopers/conrod", "s": "ok 6M", "n": 549, "versions": 538, "kept": 538, "skipped": 0, "texts": 544}
+{"list": "rust", "cands": 1987, "repo": "florob/rustyxml", "s": "only 19", "n": 19}
+{"list": "rust", "cands": 1987, "repo": "hacklyc/myagents", "s": "ok 45M", "n": 2605, "versions": 2593, "kept": 2316, "skipped": 184, "texts": 2323}
+{"list": "rust", "cands": 1987, "repo": "ducaale/xh", "s": "ok 4M", "n": 360, "versions": 359, "kept": 359, "skipped": 0, "texts": 387}
+{"list": "rust", "cands": 1987, "repo": "vyrti/cleaner", "s": "ok 1M", "n": 48, "versions": 48, "kept": 48, "skipped": 0, "texts": 48}
+{"list": "node", "cands": 524, "repo": "animir/node-rate-limiter-flexible", "s": "ok 2M", "n": 252, "versions": 249, "kept": 249, "skipped": 0, "texts": 252}
+{"list": "node", "cands": 524, "repo": "chalk/chalk", "s": "ok 1M", "n": 159, "versions": 159, "kept": 159, "skipped": 0, "texts": 158}
+{"list": "node", "cands": 524, "repo": "aksakalli/gtop", "s": "ok 1M", "n": 55, "versions": 55, "kept": 55, "skipped": 0, "texts": 56}
+{"list": "node", "cands": 524, "repo": "mlaanderson/database-js", "s": "ok 1M", "n": 127, "versions": 127, "kept": 127, "skipped": 0, "texts": 125}
+{"list": "actions", "cands": 378, "repo": "hmarr/auto-approve-action", "s": "ok 1M", "n": 110, "versions": 110, "kept": 97, "skipped": 13, "texts": 99}
+{"list": "actions", "cands": 378, "repo": "mooyoul/tslint-actions", "s": "ok 1M", "n": 246, "versions": 246, "kept": 124, "skipped": 122, "texts": 123}
+{"list": "actions", "cands": 378, "repo": "teamtigers/minisauras", "s": "ok 2M", "n": 143, "versions": 143, "kept": 141, "skipped": 2, "texts": 117}
+{"list": "actions", "cands": 378, "repo": "machine-learning-apps/gke-kubeconfig", "s": "only 12", "n": 12}
+{"list": "actions", "cands": 378, "repo": "actions/javascript-action", "s": "ok 2M", "n": 456, "versions": 456, "kept": 277, "skipped": 179, "texts": 287}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/gyptis-feedstock", "s": "ok 1M", "n": 172, "versions": 172, "kept": 172, "skipped": 0, "texts": 167}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/sphinx-inline-tabs-feedstock", "s": "ok 1M", "n": 41, "versions": 41, "kept": 41, "skipped": 0, "texts": 37}
+{"list": "feedstock", "cands": 30421, "repo": "conda-forge/sxs-feedstock", "s": "ok 1M", "n": 238, "versions": 238, "kept": 238, "skipped": 0, "texts": 230}

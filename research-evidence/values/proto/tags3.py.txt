@@ -1,0 +1,133 @@
+"""Three-valued JSON Schema check: an Unknown value (a YAML tag) can hold anything."""
+from __future__ import annotations
+import datetime, functools, json, secrets, sys
+from jsonschema import Draft202012Validator, validators
+from jsonschema.exceptions import ValidationError
+from jsonschema.validators import validator_for
+import mcp_json_yaml_toml.yaml_utils as yu
+
+class Unknown:
+    def __init__(self, tag): self.tag = tag
+    def __repr__(self): return f"<{self.tag}>"
+
+STD = "!!(str|int|float|bool|null|timestamp|map|seq|merge)"
+def tagged_paths(text):
+    if "!" not in text: return []
+    return yu.query_json(yu.with_ascii_anchor_names(text),
+        f'explode(.) | [.. | select(tag | test("^{STD}$") | not) | [(path | map(to_string)), tag, kind]]')
+
+def load(text, dates_as_text=True):
+    """(documents, documents with Unknown at tagged values, how many)"""
+    old = yu.PARSERS["!!timestamp"]
+    if dates_as_text: yu.PARSERS["!!timestamp"] = lambda t: yu.LargeInteger(t) if yu.BASED_INTEGER_RE.fullmatch(t) else t
+    try: plain, skip = yu.load_yaml_documents(text), yu.load_yaml_documents(text)
+    finally: yu.PARSERS["!!timestamp"] = old
+    counts, tagged = [], [[x for x in d if x] for d in tagged_paths(text)]
+    if not tagged: return plain, skip, [0]*len(plain), []
+    for i, found in enumerate(tagged):
+        done = []
+        for path, tag, kind in sorted(found, key=lambda x: len(x[0])):
+            if any(path[:len(d)] == d for d in done): continue
+            done.append(path)
+            if not path: skip[i] = Unknown(tag); continue
+            at = skip[i]
+            for p in path[:-1]: at = at[int(p)] if isinstance(at, list) else at[p]
+            if isinstance(at, list): at[int(path[-1])] = Unknown(tag)
+            else: at[path[-1]] = Unknown(tag)
+        counts.append(len(done))
+    return plain, skip, counts, tagged
+
+def has_unknown(v):
+    if isinstance(v, Unknown): return True
+    if isinstance(v, dict): return any(map(has_unknown, v.values()))
+    if isinstance(v, list): return any(map(has_unknown, v))
+    return False
+def could_equal(a, b):
+    if isinstance(a, Unknown) or isinstance(b, Unknown): return True
+    if isinstance(a, dict) and isinstance(b, dict): return a.keys() == b.keys() and all(could_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list): return len(a) == len(b) and all(map(could_equal, a, b))
+    return type(a) is type(b) and a == b or (isinstance(a,(int,float)) and isinstance(b,(int,float)) and not isinstance(a,bool) and not isinstance(b,bool) and a == b)
+
+def switch(v, schema, cls):
+    """The same validator for a subschema, in the other mode."""
+    e = v.evolve(schema=schema, _resolver=v._resolver.in_subresource(Resource_of(v, schema)))
+    return cls(e.schema, registry=e._registry, _resolver=e._resolver)
+def Resource_of(v, schema):
+    from referencing.jsonschema import specification_with, DRAFT202012
+    from referencing import Resource
+    return Resource.from_contents(schema, default_specification=DRAFT202012) if isinstance(schema, dict) else DRAFT202012.create_resource(schema)
+
+@functools.cache
+def modes(base):
+    opt_cls = pess_cls = None
+    def other(v): return pess_cls if isinstance(v, opt_cls) else opt_cls
+    def ok(v, schema, instance, cls): return schema is True or (schema is not False and switch(v, schema, cls).is_valid(instance))
+    def not_(v, sub, x, schema):
+        if ok(v, sub, x, other(v)): yield ValidationError(f"{x!r} should not be valid under {sub!r}")
+    def oneOf(v, options, x, schema):
+        context, fits = [], 0
+        for i, s in enumerate(options):
+            errs = list(v.descend(x, s, schema_path=i)); context += errs; fits += not errs
+        if not fits: yield ValidationError(f"{x!r} is not valid under any of the given schemas", context=context)
+        elif fits > 1 or isinstance(v, pess_cls):
+            if sum(ok(v, s, x, other(v)) for s in options) > 1:
+                yield ValidationError(f"{x!r} is valid under each of several options")
+    def if_(v, cond, x, schema):
+        if ok(v, cond, x, pess_cls): branches = ["then"]
+        elif not ok(v, cond, x, opt_cls): branches = ["else"]
+        else: branches = ["then", "else"]
+        errs = [list(v.descend(x, schema[b], schema_path=b)) if b in schema else [] for b in branches]
+        if isinstance(v, opt_cls):
+            if all(errs): yield from errs[0]
+        else:
+            for e in errs: yield from e
+    def contains(v, sub, x, schema):
+        if not isinstance(x, list): return
+        low, high = schema.get("minContains", 1), schema.get("maxContains", len(x))
+        if sum(ok(v, sub, i, type(v)) for i in x) < low: yield ValidationError("does not contain enough matching items")
+        if sum(ok(v, sub, i, other(v)) for i in x) > high: yield ValidationError("Too many items match")
+    def enum(v, values, x, schema):
+        bad = has_unknown(x) if isinstance(v, pess_cls) else False
+        if bad or not any(could_equal(x, o) for o in values): yield ValidationError(f"{x!r} is not one of {values!r}")
+    def const(v, value, x, schema):
+        if (isinstance(v, pess_cls) and has_unknown(x)) or not could_equal(x, value): yield ValidationError(f"{value!r} was expected")
+    def unique(v, on, x, schema):
+        if not on or not isinstance(x, list): return
+        n = len(x)
+        for i in range(n):
+            for j in range(i):
+                same = could_equal(x[i], x[j])
+                if same and (isinstance(v, pess_cls) or not (has_unknown(x[i]) or has_unknown(x[j]))): yield ValidationError("has non-unique elements"); return
+    special = {"not": not_, "oneOf": oneOf, "if": if_, "contains": contains, "enum": enum, "const": const, "uniqueItems": unique}
+    def rules(opt):
+        out = {}
+        for k, f in base.VALIDATORS.items():
+            f = special.get(k, f)
+            def rule(v, value, x, schema, f=f, k=k):
+                if isinstance(x, Unknown):
+                    if not opt: yield ValidationError("unknown")
+                    return
+                yield from f(v, value, x, schema) or ()
+            out[k] = rule
+        return out
+    def evolve(self, **ch):
+        ch.setdefault("schema", self.schema)
+        return type(self)(ch["schema"], registry=self._registry, _resolver=ch.get("_resolver", self._resolver), format_checker=None)
+    opt_cls, pess_cls = validators.extend(base, rules(True)), validators.extend(base, rules(False))
+    opt_cls.evolve = pess_cls.evolve = evolve
+    return opt_cls, pess_cls
+
+LONG = {"!Ref": "Ref", "!Condition": "Condition"}
+def translate(plain, tagged):
+    """CloudFormation short tags to their long form, innermost first."""
+    import copy
+    out = copy.deepcopy(plain)
+    for path, tag, kind in sorted(tagged, key=lambda x: -len(x[0])):
+        name = LONG.get(tag, "Fn::" + tag[1:])
+        def conv(v): return {name: v.split(".", 1) if tag == "!GetAtt" and isinstance(v, str) else v}
+        if not path: return conv(out)
+        at = out
+        for p in path[:-1]: at = at[int(p)] if isinstance(at, list) else at[p]
+        k = int(path[-1]) if isinstance(at, list) else path[-1]
+        at[k] = conv(at[k])
+    return out

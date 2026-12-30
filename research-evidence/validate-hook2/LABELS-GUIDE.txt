@@ -1,0 +1,9 @@
+Written before any repository was fetched. Labels come from path, diff and parser error only.
+real      the file is meant to be read as it stands and its reader would refuse or misread it: missing comma, bad indentation, tab, conflict
+          marker, unclosed quote, an accidental repeated key. Also a template whose named error would remain after rendering.
+template  a tool fills the file in before it is read (Helm, Jinja, cookiecutter, ERB, mustache, envsubst, ...) and the named error comes from that markup.
+other     broken on purpose (fixture), keys repeated on purpose (e.g. per-platform selectors), a dialect or multi-part layout its own tool reads,
+          an empty placeholder.
+Each label has sure / unsure. A result must be given with unsure ones flipped if that changes the order of the rules.
+Real mistake that was already there before the edit: still real; reported apart ("old").
+Independent sign, not used for labelling: a later version of the same file in the fetched history parses while keeping no more marks than before.

@@ -1,0 +1,39 @@
+import subprocess as sp,sys,json,random
+from pathlib import Path
+from multiprocessing import Pool
+from common_q import *
+EXT=(".json",".jsonc",".jsonl",".ndjson",".yaml",".yml",".toml")
+def g(d,*a,inp=None): return sp.run(["git","--git-dir",d,*a],capture_output=True,input=inp).stdout
+def look(j):
+    d,o,n,p,st=j
+    def rd(h):
+        if set(h)=={"0"}: return None
+        b=g(d,"cat-file","blob",h)
+        if len(b)>200000: return "big"
+        try: return b.decode()
+        except UnicodeDecodeError: return "big"
+    a,b=rd(o),rd(n)
+    if "big" in(a,b): return None
+    r={"repo":Path(d).name[:-4],"p":p,"st":st,"o":o,"n":n}
+    if a is not None: r["old_ok"],_=parses(a,p); r["old_mark"]=bool(MARK.search(a))
+    r["ok"],r["why"]=parses(b,p); r["mark"]=bool(MARK.search(b)); r["bare"]=bare(b)
+    r["alt"]=None if r["ok"] else other(b,p); r["empty"]=not b.strip()
+    return r
+if __name__=="__main__":
+    jobs=[]
+    for d in sorted(Path("hist").glob("*.git")):
+        d=str(d); sh=set((Path(d)/"shallow").read_text().split()) if (Path(d)/"shallow").exists() else set()
+        cur=[];n=0;c=None;per=[]
+        for l in g(d,"log","--no-merges","--no-renames","--raw","--no-abbrev","--format=C%H").decode(errors="replace").splitlines()+["C"]:
+            if l.startswith("C"):
+                if c and c not in sh and len(cur)<=100: per+=cur
+                c=l[1:];cur=[]
+            elif l.startswith(":"):
+                m,p=l.split("\t",1); _,_,o,nw,s=m[1:].split()
+                if s in "AM" and p.lower().endswith(EXT) and m.split()[1]!="120000": cur.append((d,o,nw,p,s))
+        M=[x for x in per if x[4]=="M"];A=[x for x in per if x[4]=="A"]
+        R=random.Random(5); jobs+=R.sample(M,min(700,len(M)))+R.sample(A,min(250,len(A)))
+    with Pool(4) as P, open("hist.jsonl","w") as f:
+        for r in P.imap_unordered(look,jobs,16):
+            if r: f.write(json.dumps(r)+"\n")
+    print(len(jobs))

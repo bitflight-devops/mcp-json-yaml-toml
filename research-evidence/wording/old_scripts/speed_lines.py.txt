@@ -1,0 +1,28 @@
+"""JSON Lines against a oneOf schema. speed_lines.py <engine> <file> <schema>. Prints seconds by step and the invalid lines."""
+import hashlib, json, resource, sys, time
+from pathlib import Path
+import jsonschema, jsonschema_rs as j
+from jsonschema.validators import validator_for
+from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml.services import schema_validation as o
+eng, f, sp = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]); schema = json.loads(sp.read_bytes())
+v = validator_for(schema, default=jsonschema.Draft202012Validator)(schema); st = {}; bad = []
+t = time.perf_counter(); found = o.LineErrors()
+if eng in ("ours", "hybrid"):
+    recs = read_json_lines(f).records; st["parse"] = time.perf_counter() - t; t = time.perf_counter()
+    r = j.validator_for(schema)
+    for rec in recs:
+        if eng == "hybrid" and r.is_valid(rec.value): found.checked += 1; continue
+        es = o.find_errors_with(v, rec.value, sp); found.add(rec.line, es)
+        if es: bad.append(rec.line)
+    st["check"] = time.perf_counter() - t; n = len(recs)
+else:   # text: the line is never made into Python values unless it is invalid
+    r = j.JsonTextValidator(schema); n = 0
+    with f.open("rb") as h:
+        for i, line in enumerate(h, 1):
+            if not line.strip(): continue
+            n += 1
+            if r.is_valid(line): continue
+            es = o.find_errors_with(v, json.loads(line), sp); found.add(i, es); bad.append(i)
+    st["check"] = time.perf_counter() - t
+print(json.dumps({"engine": eng, "file": f.name, **{k: round(x, 2) for k, x in st.items()}, "total": round(sum(st.values()), 2), "lines": n, "invalid": len(bad), "same": hashlib.sha1((str(bad) + str(found)).encode()).hexdigest()[:8], "peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}))

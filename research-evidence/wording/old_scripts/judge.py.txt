@@ -1,0 +1,29 @@
+"""Compare each error with the place that was broken."""
+import json
+def blames(e):
+    """Places that an error of jsonschema names, and whether it is only a list of options without a cause."""
+    p = list(e.absolute_path)
+    if getattr(e, "choices", None): return [([*p, k], "choice") for k in e.choices]
+    if e.validator in ("anyOf", "oneOf"): return [(p, True)]
+    if e.validator in ("additionalProperties", "unevaluatedProperties"):
+        import re
+        ks = [k for k in e.instance if repr(k) in e.message]
+        return [([*p, k], False) for k in ks] or [(p, False)]
+    if e.validator == "required":
+        return [([*p, k], False) for k in e.validator_value if k not in e.instance and e.message.startswith(repr(k))]
+    if e.validator == "dependencies" or e.validator == "dependentRequired":
+        return [(p, False)]
+    return [(p, False)]
+def verdict(places, truth):
+    """right: only the broken place. mixed: also names other places. wrong: only others. vague: options without a cause."""
+    if not places: return "silent"
+    right = wrong = vague = False
+    choice = [p for p, v in places if v == "choice"]
+    if choice: return "choice" if any(t in choice for t in truth) else "wrong"
+    for p, is_vague in places:
+        if any(p == t for t in truth) and not is_vague: right = True
+        elif is_vague and any(p == t for t in truth): right = True   # the value itself fits none of its options: the place is right
+        elif is_vague and any(t[:len(p)] == p for t in truth): vague = True
+        else: wrong = True
+    if right: return "mixed" if wrong or vague else "right"
+    return "wrong" if wrong else "vague"

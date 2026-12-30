@@ -1,0 +1,20 @@
+import json,re,collections as C,sys
+Q=sys.argv[1]
+H=[json.loads(l) for l in open(Q+'/hist.jsonl')];S=[json.loads(l) for l in open(Q+'/scan.jsonl')];B=[json.loads(l) for l in open(Q+'/broken.jsonl')]
+tpl=lambda p: bool(re.search(r'(^|/)templates(/|$)|\{\{',p))
+M=[h for h in H if h['st']=='M'];A=[h for h in H if h['st']=='A']
+print('repos hist',len({h['repo'] for h in H}),'scan',len({s['repo'] for s in S}))
+t=C.defaultdict(C.Counter)
+for h in H:
+    c=t[h['repo']]; c[h['st']]+=1
+    if h['st']=='M': c[f"M {'ok' if h['old_ok'] else 'bad'}->{'ok' if h['ok'] else 'bad'}"]+=1
+    elif not h['ok']: c['A bad']+=1; c['A bad tplpath']+=tpl(h['p'])
+for k,v in t.items(): print(k,dict(v))
+nb=[h for h in A if not h['ok']]
+print('new bad',len(nb),'reported by check_q1 (bare)',sum(not(h['bare'] and tpl(h['p'])) for h in nb),'reported by the stated rule (any mark)',sum(not(h['mark'] and tpl(h['p'])) for h in nb))
+print('bad->ok:');[print('  ',h['repo'],h['p'],h['o'][:8],h['n'][:8],'oldmark',h['old_mark'],'mark',h['mark']) for h in M if not h['old_ok'] and h['ok']]
+bad=[s for s in S if not s['ok']]
+r=[s for s in bad if not(s['mark'] and tpl(s['p']))]
+print('scan bad',len(bad),'would be reported as a new file',len(r),C.Counter((s['repo'],'mark' if s['mark'] else '') for s in r).most_common(40))
+X=[b for b in B if not b['parses']]
+print('breaks: files',len({b['p'] for b in B}),'from bases that did not parse',0,'by how',C.Counter((b['fmt'],b['how']) for b in X).most_common())

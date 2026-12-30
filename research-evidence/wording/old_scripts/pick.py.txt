@@ -1,0 +1,123 @@
+"""Ways to choose the option that was meant, on jsonschema errors. Prototype for measuring, not product code."""
+from collections import defaultdict
+from jsonschema.exceptions import best_match
+from mcp_json_yaml_toml.services import schema_validation as ours
+
+def options_of(error):
+    o = defaultdict(list)
+    for e in error.context:
+        if e.schema_path: o[e.schema_path[0]].append(e)
+    return list(o.values())
+def root_type(errs): return any(e.validator in ("type", None) and not e.path for e in errs)
+def one_value(e): return e.validator == "const" or (e.validator == "enum" and len(e.validator_value) == 1)
+
+def ours_enum(error):
+    """The jsonl branch, with a list of one allowed value treated as a constant."""
+    if error.validator not in ("anyOf", "oneOf"): return [error]
+    fit = [o for o in options_of(error) if not root_type(o)]
+    if len(fit) > 1: fit = [o for o in fit if not any(one_value(e) and len(e.path) == 1 for e in o)]
+    return [error] if len(fit) != 1 else [c for e in fit[0] for c in ours_enum(e)]
+
+def extras(e):
+    """Keys that an additionalProperties error is about."""
+    s = e.schema
+    if not isinstance(e.instance, dict) or not isinstance(s, dict): return []
+    import re
+    pats = list(s.get("patternProperties", {}))
+    return [k for k in e.instance if k not in s.get("properties", {}) and not any(re.search(p, k) for p in pats)]
+def rejected(errs, seen=()):
+    """Keys that are in the value and that the option does not allow, or not with this value. Errors deeper in a key do not count."""
+    keys = set()
+    for e in errs:
+        if len(e.path) == 1: keys.add(e.path[0])
+        elif not e.path and e.validator == "additionalProperties" and e.validator_value is False: keys.update(extras(e))
+    return keys
+def subset(error, strict_tie=False):
+    """Keep the options whose rejected keys are the fewest: drop one if another rejects a real subset of its keys."""
+    if error.validator not in ("anyOf", "oneOf"): return [error]
+    fit = [o for o in options_of(error) if not root_type(o)]
+    if len(fit) > 1:
+        rej = [rejected(o) for o in fit]
+        fit = [o for o, r in zip(fit, rej) if not any(q < r for q in rej)]
+    if len(fit) == 1: return [c for e in fit[0] for c in subset(e)]
+    return [error]
+INSIDE = {"required", "additionalProperties", "additionalItems", "unevaluatedProperties", "unevaluatedItems", "dependencies", "dependentRequired", "anyOf", "oneOf", "minProperties", "maxProperties", "minItems", "maxItems", "propertyNames", "contains", "uniqueItems"}
+def refused(errs):
+    """As rejected, but a key whose value only has a mistake inside it is not refused."""
+    keys = rejected([e for e in errs if not e.path or e.validator not in INSIDE])
+    for e in errs:
+        # An option that is itself a list of options refuses what all of its options refuse
+        if not e.path and e.validator in ("anyOf", "oneOf") and (inner := [o for o in options_of(e) if not root_type(o)]):
+            keys |= set.intersection(*(refused(o) for o in inner))
+    return keys
+def survivors(error):
+    fit = [o for o in options_of(error) if not root_type(o)]
+    if len(fit) < 2: return fit
+    rej = [refused(o) for o in fit]
+    return [o for o, r in zip(fit, rej) if not any(q < r for q in rej)]
+def fewest_refused(error):
+    if error.validator not in ("anyOf", "oneOf"): return [error]
+    fit = survivors(error)
+    return [c for e in fit[0] for c in fewest_refused(e)] if len(fit) == 1 else [error]
+def constant_keys(errs): return {e.path[0] for e in errs if one_value(e) and len(e.path) == 1}
+def open_key(errs, key):
+    """The option has the key, and accepts more than fixed values there. Seen in the schema that a mistake at its top comes from."""
+    for e in errs:
+        if not e.path and isinstance(e.schema, dict) and isinstance(sub := e.schema.get("properties", {}).get(key), dict): return "const" not in sub and "enum" not in sub
+    return False
+def meant(error):
+    """Constants first, then fewest refused keys. An option that accepts any value for the key does not win by another option's constant."""
+    fit = [o for o in options_of(error) if not root_type(o)]
+    if len(fit) < 2: return fit
+    const = [constant_keys(o) for o in fit]; rej = [refused(o) for o in fit]
+    left = [i for i, c in enumerate(const) if not c]
+    if len(left) == 1 and any(rej[left[0]] & c for c in const): left = []  # it refuses that key too, so the constant proves nothing
+    if len(left) != 1: left = [i for i, r in enumerate(rej) if not any(q < r for q in rej)]
+    if len(left) == 1:
+        i = left[0]
+        left += [j for j in range(len(fit)) if j != i and rej[j] - rej[i] and rej[j] - rej[i] <= const[j] and any(open_key(fit[i], k) for k in const[j])]
+    return [fit[i] for i in left]
+def combined(error):
+    """All of it: meant(), then the choice between single keys or constants."""
+    return with_choices(error, meant)
+
+def missing_keys(errs):
+    return [k for e in errs if e.validator == "required" and not e.path for k in e.validator_value if k not in e.instance and e.message.startswith(repr(k))]
+def with_choices(error, survivors=survivors):
+    """As fewest_refused. If several options stay, say the choice when it is only one key or one constant."""
+    if error.validator not in ("anyOf", "oneOf"): return [error]
+    fit = survivors(error)
+    if len(fit) == 1: return [c for e in fit[0] for c in with_choices(e, survivors)]
+    if len(fit) > 1:
+        need = [missing_keys(o) for o in fit]
+        if all(len(o) == 1 and len(n) == 1 for o, n in zip(fit, need)):
+            error.message = "one of these keys is required: " + ", ".join(dict.fromkeys(repr(n[0]) for n in need)); error.choices = [n[0] for n in need]
+            return [error]
+        const = [[e for e in o if one_value(e) and len(e.path) == 1] for o in fit]
+        if all(const) and len({c[0].path[0] for c in const}) == 1:
+            e = const[0][0]; vals = list(dict.fromkeys(repr(c[0].validator_value if c[0].validator == "const" else c[0].validator_value[0]) for c in const))
+            e.message = f"{e.instance!r} is not one of [{', '.join(vals)}]"; e.validator = "enum"
+            return [e]
+    return [error]
+
+def dedupe(errors):
+    seen, out = set(), []
+    for e in errors:
+        k = (e.json_path, e.message)
+        if k not in seen: seen.add(k); out.append(e)
+    return out
+def finish(errors, choose): return dedupe(ours.without_side_effects([c for e in errors for c in choose(e)]))
+
+def best_each(errors):
+    return dedupe([best_match([e]) for e in errors])
+ALGOS = {
+    "ours_main": lambda es: es,
+    "ours_jsonl": lambda es: ours.blamed(es),
+    "ours_jsonl+enum1": lambda es: finish(es, ours_enum),
+    "best_match(all)": lambda es: [best_match(es)],
+    "best_match each": best_each,
+    "fewest_rejected": lambda es: finish(es, subset),
+    "fewest_refused": lambda es: finish(es, fewest_refused),
+    "fewest_refused+choices": lambda es: finish(es, with_choices),
+    "combined": lambda es: finish(es, combined),
+}

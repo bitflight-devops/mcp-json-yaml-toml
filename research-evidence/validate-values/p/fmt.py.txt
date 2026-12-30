@@ -1,0 +1,4 @@
+exec(open('EVIDENCE_ROOT/validate-values/p/datecheck.py').read().split('g = next(')[0])
+S={"type":"object","properties":{"at":{"type":"string","format":"date-time"},"day":{"type":"string","format":"date"},"v":{"type":"string","pattern":"^v"},"e":{"enum":["2024-01-02"]}}}
+for t in ('at = 2024-01-02','at = 03:04:05','day = 03:04:05','day = 2024-01-02T03:04:05Z','at = 2024-01-02T03:04:05Z','v = 2024-01-02','e = 2024-01-02'): go(t,S,t+'\n','toml')
+for t in ('v: 2024-01-02','e: 2024-01-02','at: 2024-01-02'): go(t,S,t+'\n','yaml')

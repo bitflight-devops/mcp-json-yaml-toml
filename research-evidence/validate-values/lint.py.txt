@@ -1,0 +1,42 @@
+import sys,json,time,os
+from cfnlint.api import lint, ManualArgs
+from cfnlint.decode import cfn_yaml
+import logging; logging.disable(50)
+V='EVIDENCE_ROOT/validate-values'
+mode,part,parts=sys.argv[1],int(sys.argv[2]),int(sys.argv[3])
+def run(s):
+    out=set()
+    for m in lint(s,config=ManualArgs(regions=['us-east-1'],ignore_checks=['W','I'])):
+        out.add((m.rule.id,'/'.join(map(str,getattr(m,'path',None) or [])),m.message[:170]))
+    return out
+D='EVIDENCE_ROOT/values/repos/data/'
+def plain(o):
+    if isinstance(o,dict): return {str(k):plain(v) for k,v in o.items()}
+    if isinstance(o,list): return [plain(v) for v in o]
+    return o if isinstance(o,(int,float,bool)) or o is None else str(o)
+if mode=='files':
+    L=json.load(open(sys.argv[4]))
+    for f in L[part::parts]:
+        t0=time.time()
+        try: r=sorted(run(open(D+f).read()))
+        except Exception as e: r=[['EXC','',repr(e)[:150]]]
+        print(json.dumps({'file':f,'errors':r,'s':round(time.time()-t0,1)}),flush=True)
+else:
+    L=json.load(open(sys.argv[4])); base={}
+    import copy
+    for x in L[part::parts]:
+        f=x['file']
+        try:
+            if f not in base:
+                d=plain(cfn_yaml.loads(open(f).read())); base[f]=(d,run(json.dumps(d)))
+            d,b=base[f]; e=copy.deepcopy(d); a=e; p=x['path']
+            for k in p[:-1]: a=a[k]
+            k=p[-1]
+            if x['how']=='wrong type': a[k]={'zz':1}
+            elif x['how']=='misspelled key':
+                it=list(a.items()); a.clear(); a.update({(q+'x' if q==k else q):v for q,v in it})
+            else: del a[k]
+            n=run(json.dumps(e)); new=sorted(set(n)-set(b))
+            r={'new':new[:3],'nbase':len(b)}
+        except Exception as ex: r={'exc':repr(ex)[:200]}
+        print(json.dumps({**x,**r}),flush=True)

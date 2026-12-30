@@ -1,0 +1,25 @@
+"""List unquoted dates in files: YAML via PyYAML node tags, TOML via tomllib."""
+import sys,tomllib,datetime,pathlib,yaml
+def walk(v,p=()):
+    if isinstance(v,dict):
+        for k,x in v.items(): yield from walk(x,p+(str(k),))
+    elif isinstance(v,list):
+        for i,x in enumerate(v): yield from walk(x,p+(i,))
+    elif isinstance(v,(datetime.date,datetime.time)): yield p,v
+def ynodes(n,p=()):
+    if isinstance(n,yaml.MappingNode):
+        for k,x in n.value: yield from ynodes(x,p+(getattr(k,'value','?'),))
+    elif isinstance(n,yaml.SequenceNode):
+        for i,x in enumerate(n.value): yield from ynodes(x,p+(i,))
+    elif n is not None and n.tag=='tag:yaml.org,2002:timestamp': yield p,n.value
+for root in sys.argv[1:]:
+  c={'toml':0,'yaml':0}
+  for f in sorted(pathlib.Path(root).rglob('*')):
+    if not f.is_file() or f.suffix not in('.toml','.yaml','.yml'): continue
+    try:
+        t=f.read_text()
+        if f.suffix=='.toml': r=list(walk(tomllib.loads(t))); c['toml']+=1
+        else: r=[x for d in yaml.compose_all(t,yaml.CSafeLoader) for x in ynodes(d)]; c['yaml']+=1
+    except Exception as e: continue
+    for p,v in r: print(f.relative_to(root),'.'.join(map(str,p)),'=',v)
+  print('## parsed',root,c,file=sys.stderr)

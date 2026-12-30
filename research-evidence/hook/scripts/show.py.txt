@@ -1,0 +1,18 @@
+import json,collections as C
+R=[json.loads(l) for l in open("scan.jsonl")]
+print(len(R),"files; not ok",sum(not r["ok"] for r in R))
+T=C.defaultdict(C.Counter)
+for r in R:
+    c=T[r["cat"]]; c["files"]+=1; c["marks&parse"]+= r["ok"] and r["mark"]
+    if not r["ok"]:
+        c["bad"]+=1; c["bad+mark"]+=r["mark"]; c["bad+alt ok"]+= bool(r.get("alt")); c["bad nomark"]+= not r["mark"]
+        c["bad json/toml"]+= r["ext"] in(".json",".jsonc",".toml")
+for k,v in T.items(): print(k,dict(v))
+print(C.Counter((r["repo"],r["ext"],"alt" if r.get("alt") else "") for r in R if not r["ok"] and not r["mark"]).most_common(60))
+import random
+B=[r for r in R if not r["ok"] and not r["mark"]]
+random.Random(3).shuffle(B)
+seen=C.Counter()
+for r in B:
+    seen[r["repo"]]+=1
+    if seen[r["repo"]]<=3: print(r["p"],"|",r["why"][:170].replace("\n"," "),"| alt",r.get("alt"))

@@ -1,0 +1,40 @@
+"""Real tool function on real folders, with or without Git."""
+import json,os,subprocess as sp,sys,tempfile,time
+from pathlib import Path
+from mcp_json_yaml_toml.tools import hook
+from mcp_json_yaml_toml.runtime import schema_manager
+f=hook.check_changed_files; f=getattr(f,"fn",f)
+def case(n,name,old,new,git=True):
+    d=Path(tempfile.mkdtemp()); p=d/name; p.parent.mkdir(parents=True,exist_ok=True)
+    w=lambda x:p.write_bytes(x if isinstance(x,bytes) else x.encode())
+    if git: sp.run(["git","init","-q"],cwd=d)
+    if old is not None:
+        w(old)
+        if git:
+            e={**os.environ,"GIT_COMMITTER_DATE":"2026-01-01T00:00:00Z","GIT_AUTHOR_DATE":"2026-01-01T00:00:00Z"}
+            sp.run(["git","add","-A"],cwd=d); sp.run(["git","-c","user.name=a","-c","user.email=a@b.c","commit","-qm","x"],cwd=d,env=e,check=True)
+    w(new); t=time.time(); r=json.loads(f(cwd=str(d),file_path=str(p),duration_ms=5)); ms=(time.time()-t)*1000
+    r=r.get("hookSpecificOutput",{}).get("additionalContext","-- silent --").replace(str(d)+"/","")
+    print(f"{n:48}|{ms:5.0f} ms| {r[:230]}")
+case("JSON broken, commit parses","a/x.json",'{"a": 1}','{"a": 1 "b"}')
+case("JSON broken, new, in Git","a/x.json",None,'{"a": 1 "b"}')
+case("JSON broken, no Git","a/x.json",None,'{"a": 1 "b"}',False)
+case("JSON with comments","a/x.json",None,'// c\n{"a": 1, /* x */ "b": 2}',False)
+case("YAML several documents","a/x.yaml",None,'a: 1\n---\nb: 2\n',False)
+case("YAML several documents, second broken","a/x.yaml",'a: 1\n---\nb: 2\n','a: 1\n---\nb: "2\n')
+case("workflow with ${{ }}, fine",".github/workflows/x.yml",None,"on: push\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n    steps: [{run: ls}]\n")
+case("workflow with ${{ }}, broken",".github/workflows/x.yml","on: push\nenv:\n  A: ${{ x }}\n","on: push\nenv:\n  A: ${{ x }}\n   B: 1\n")
+case("Helm template, new","chart/templates/d.yaml",None,"a:\n{{- if .x }}\n  b: {{ .y }}\n{{- end }}\n")
+case("Helm template, commit does not parse either","chart/templates/d.yaml","a:\n{{- if .x }}\n  b: {{ .y }}\n{{- end }}\n","a:\n{{- if .x }}\n  b: {{ .z }}\n{{- end }}\n")
+case("template elsewhere, new","recipes/meta.yaml",None,"{% set v = '1' %}\nname: {{ v }}\n")
+case("Ansible value without quotes","tasks/main.yml","- name: a\n  debug:\n    msg: hi\n","- name: a\n  debug:\n    msg: {{ x }}/y\n")
+case("emptied JSON","a/x.json",'{"a": 1}','')
+case("emptied YAML","a/x.yaml",'a: 1\n','')
+case("new empty YAML","a/x.yaml",None,'')
+case("JSON Lines: one bad line","a/x.jsonl",'{"a":1}\n{"a":2}\n','{"a":1}\n{"a":2}\n{"a":3\n')
+case("JSON Lines: old bad line, good line added","a/x.jsonl",'{"a":1}\n{"a":\n','{"a":1}\n{"a":\n{"a":3}\n')
+case("not UTF-8, commit was","a/x.json",'{"a": "\u00e9"}',b'{"a": "\xe9"}')
+case("not UTF-8, commit was not either","a/x.json",b'{"a": "\xe9"}',b'{"a": "\xe8"}')
+case("TOML key twice","a/x.toml",'a = 1\n','a = 1\na = 2\n')
+case("BOM","a/x.json",None,b'\xef\xbb\xbf{"a": 1}')
+case("UTF-8 BOM YAML","a/x.yaml",None,b'\xef\xbb\xbfa: 1\n')

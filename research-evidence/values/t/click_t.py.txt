@@ -1,0 +1,5 @@
+import click,tomlkit
+@click.command(context_settings={"default_map":tomlkit.parse("end_time = 2024-01-02")})
+@click.option("--end-time",type=str)
+def f(end_time): print("click str option from tomlkit date:",repr(end_time))
+f([])

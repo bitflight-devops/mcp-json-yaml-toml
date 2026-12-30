@@ -1,0 +1,18 @@
+import json,re,collections as C
+H=[json.loads(l) for l in open("held.jsonl")]
+tpl=lambda p: any(x=="templates" or "{{" in x for x in p.split("/"))
+def verdict(h):
+    if h["ok"]: return "fine"
+    if h["st"]=="M": return "report" if h["old_ok"] else "silent-old-bad"
+    return "silent-new" if h["mark"] and tpl(h["p"]) else "report-new"
+T=C.defaultdict(C.Counter)
+for h in H: h["v"]=verdict(h); T[h["repo"]][h["v"]]+=1; T[h["repo"]]["agent"]+=h["agent"]
+tot=sum(T.values(),C.Counter())
+for k,v in sorted(T.items()): print(f"{k:50}",dict(v))
+print("ALL",dict(tot))
+fs=[k for k in T if "feedstock" not in k]; print("without feedstocks",len(fs),dict(sum((T[k] for k in fs),C.Counter())))
+print("agent commits",len({(h['repo'],h['c']) for h in H if h['agent']}),"versions",sum(h["agent"] for h in H),C.Counter(h["v"] for h in H if h["agent"]))
+if __name__=="__main__":
+    print("== every report outside feedstocks")
+    for h in H:
+        if h["v"].startswith("report") and "feedstock" not in h["repo"]: print(h["repo"],h["st"],h["p"],h["n"][:10],h["c"][:8],"mark",h["mark"],"alt",h["alt"],"agent",h["agent"],"|",h["why"][40:150].replace("\n"," "),"|",h["sub"][:60])

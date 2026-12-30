@@ -1,0 +1,10 @@
+import sys,json
+W="EVIDENCE_ROOT/validate-hook2/"; wave=sys.argv[1]; spec=json.load(open(W+f"spec{wave}.json"))
+L=[json.loads(l) for l in open(W+f"tolabel{wave}.jsonl")]; m={}
+for lab,sure,ids,note in spec:
+    for i in ids: assert i not in m,i; m[i]=(lab,sure,note)
+with open(W+f"labels{wave}.tsv","x") as f:
+    f.write("i\tlabel\tsure\trepo\tcommit\tpath\tnote\n")
+    for l in L:
+        a=m.pop(l["i"],("template","sure","error comes from template markup")); f.write("\t".join([str(l["i"]),a[0],a[1],l["repo"],l["c"],l["p"],a[2]])+"\n")
+assert not m

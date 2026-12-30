@@ -1,0 +1,136 @@
+import json, random, shutil
+from pathlib import Path
+K=Path(__file__).parent; R=K.parent/"runs"; shutil.rmtree(R,ignore_errors=True); shutil.rmtree(K.parent/"state",ignore_errors=True); (K.parent/"state").mkdir()
+S={"$schema":"https://json-schema.org/draft/2020-12/schema"}
+svc={"type":"object","additionalProperties":False,"required":["kind","image","replicas","memory","owner"],
+ "properties":{"kind":{"enum":["web","worker"]},"image":{"type":"string"},"replicas":{"type":"integer","minimum":1,"maximum":20},"memory":{"type":"string","pattern":"^[0-9]+(Mi|Gi)$"},
+ "owner":{"type":"string","pattern":"^team-[a-z]+$"},"restart":{"enum":["always","on-failure","never"]},"port":{"type":"integer"},"probe":{"type":"string"},"spread":{"enum":["zone","node"]},
+ "env":{"type":"array","items":{"type":"object","additionalProperties":False,"required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"}}}}},
+ "allOf":[{"if":{"properties":{"kind":{"const":"web"}}},"then":{"required":["port","probe"]}},{"if":{"properties":{"replicas":{"minimum":4}}},"then":{"required":["spread"]}}]}
+json.dump(S|{"type":"object","required":["services"],"additionalProperties":False,"properties":{"services":{"type":"object","additionalProperties":svc}}},open(K/"services.json","w"),indent=1)
+st={"type":"object","additionalProperties":False,"required":["name","run"],"properties":{"name":{"type":"string"},"run":{"type":"array","items":{"type":"string"}},"needs":{"type":"array","items":{"type":"string"}},
+ "attempts":{"type":"integer","minimum":1,"maximum":5},"limit":{"type":"string","pattern":"^[0-9]+(s|m|h)$"},"when":{"type":"object","additionalProperties":False,"properties":{"branch":{"type":"array","items":{"type":"string"}}}},
+ "keep":{"type":"array","items":{"type":"string"}},"chat":{"type":"string","pattern":"^#"}}}
+st2=dict(st);st2.pop("required");st2["required"]=["name"];st2["anyOf"]=[{"required":["run"]},{"required":["chat"]}]
+json.dump(S|{"type":"object","required":["stages"],"additionalProperties":False,"properties":{"image":{"type":"string"},"stages":{"type":"array","items":st2}}},open(K/"pipeline.json","w"),indent=1)
+json.dump(S|{"type":"object","additionalProperties":True,"properties":{"name":{"type":"string"},"log_level":{"enum":["debug","info","warn","error"]},"archive_after":{"type":"integer"},"queues":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"workers":{"type":"integer","minimum":1}}}}}},open(K/"guess.json","w"),indent=1)
+F={}
+F["deploy/services.yaml"]="""# yaml-language-server: $schema=https://schemas.brightkelp.example/platform/services.json
+services:
+  api:
+    kind: web
+    image: registry.brightkelp.example/api:3.2.1
+    replicas: 2
+    memory: 512Mi
+    owner: team-core
+    port: 8080
+    probe: /healthz
+  worker:
+    kind: worker
+    image: registry.brightkelp.example/worker:3.2.1
+    replicas: 2
+    memory: 256Mi
+    owner: team-core
+    restart: always
+"""
+F["deploy/pipeline.yaml"]="""# yaml-language-server: $schema=https://schemas.brightkelp.example/platform/pipeline.json
+image: python:3.13
+stages:
+  - name: build
+    run:
+      - pip install -r requirements.txt
+  - name: test
+    needs: [build]
+    run:
+      - pytest
+  - name: deploy
+    needs: [test]
+    run:
+      - ./deploy.sh
+"""
+F["service.yaml"]="""name: ledger
+log_level: info
+queues:
+  - name: invoices
+    workers: 2
+"""
+F["docs/pipeline.md"]="""# Pipeline stages
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Name of the stage. Required. |
+| `run` | Commands of the stage. |
+| `chat` | Channel to write to, such as `#ops`. A stage has `run` or `chat`. |
+| `needs` | Stages that have to end first. |
+| `attempts` | How often the stage runs at most, the first time included. |
+| `limit` | Longest time, such as `90s` or `10m`. |
+| `when` | `when.branch` is a list of the branches that the stage runs on. |
+| `keep` | Folders that are kept for the next pipeline. |
+"""
+F["app/settings.py"]='''"""Reads service.yaml when the service starts."""
+
+import re
+
+import yaml
+
+LEVELS = ("trace", "debug", "info", "warn", "error")
+
+
+def read(path="service.yaml"):
+    data = yaml.safe_load(open(path, encoding="utf-8"))
+    if data["log_level"] not in LEVELS:
+        raise SystemExit(f"log_level has to be one of {LEVELS}")
+    archive = data.get("archive_after")
+    # A length of time with its unit: 12h or 30d
+    if archive is not None and not re.fullmatch(r"[0-9]+[hd]", str(archive)):
+        raise SystemExit("archive_after has to be a time such as 12h or 30d")
+    for queue in data["queues"]:
+        # "auto" starts workers as the queue grows
+        if queue["workers"] != "auto" and not isinstance(queue["workers"], int):
+            raise SystemExit("workers has to be a number or auto")
+    return data
+'''
+F["edit"]=None
+TASK="""# Changes for this release
+
+`deploy/services.yaml`
+
+1. Give `api` 2 GB of memory.
+2. Run 4 copies of `api`.
+3. Restart `worker` only when it fails.
+4. Set the environment variable `LOG_FORMAT` to `json` for `worker`.
+5. Add the web service `billing`: image `registry.brightkelp.example/billing:1.4.0`, port 8090, 2 copies, 768 MB of memory. The payments team owns it.
+
+`deploy/pipeline.yaml`
+
+6. If `test` fails, try it 2 more times.
+7. Stop `deploy` after 20 minutes.
+8. Run `deploy` only on `main`.
+9. Add the last stage `announce`, which writes to the channel #releases when `deploy` is done.
+
+`service.yaml`
+
+10. Log at the most detailed level.
+11. Add the queue `refunds`. It should add workers by itself when the queue grows.
+12. Archive records after 90 days.
+"""
+F["CHANGES.md"]=TASK
+arms={}
+order=["once","every","reminder"]*5; random.Random(7).shuffle(order)
+PY="REPO_ROOT/.venv/bin/python"
+for i,a in enumerate(order,1):
+    run=f"r{i:02}"; arms[run]=a; p=R/run/"project"
+    for n,t in F.items():
+        f=p/n; f.parent.mkdir(parents=True,exist_ok=True)
+        if t is None:
+            f.write_text(f'#!/bin/sh\nexec env HOME={K.parent.parent}/home NO_COLOR=1 {PY} {K}/check_edit.py {run} "$@"\n'); f.chmod(0o755)
+        else: f.write_text(t)
+json.dump(arms,open(K/"arms.json","w"))
+(K.parent/"PROMPT.txt").write_text(f"""Work in {R}/RUN/project and only there. CHANGES.md lists 12 changes to three config files. Make them.
+
+Change files only with the program ./edit in that folder. It keeps the change log and tells you what the checks say:
+  ./edit replace FILE OLD NEW     replaces OLD, which has to be in the file exactly once
+  ./edit write FILE CONTENT       writes the whole file
+
+Make the changes one at a time, one ./edit call for each change, so that the log has an entry for each. More calls are fine if you need them. The other files in the folder are the project's own. There is no network. When you are done, list in a few lines what you changed.
+""")

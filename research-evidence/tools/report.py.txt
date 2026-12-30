@@ -1,0 +1,20 @@
+import json,re,collections
+import tasks as t
+K=json.load(open(t.Q/"key.json")); C=collections.defaultdict(list); why=[]; use=collections.defaultdict(list); com=collections.defaultdict(list)
+for r,v in K.items():
+    log=[json.loads(l) for l in open(p)] if (p:=t.Q/f"logs/{r}.jsonl").exists() else []
+    if not log: print(r,v["arm"],"not run"); continue
+    print(r,v["arm"],"program calls",dict(collections.Counter(x["p"] for x in log)))
+    for j,k in enumerate(v["order"],1):
+        d=t.B/r/"project"/f"job{j:02}" if hasattr(t,"B") else t.Q/f"trial/runs/{r}/project/job{j:02}"
+        ok,w,kept,had=t.score(k,d); C[k,v["arm"]].append(ok);
+        if had: com[k,v["arm"]].append(f"{kept}/{had}")
+        if not ok: why.append((r,v["arm"],k,w))
+        mine=[x for x in log if f"job{j:02}" in x["d"]+" ".join(x["a"])]
+        s=[x["a"][0]+("" if "--help" not in x["a"] else "?") for x in mine if x["p"]=="jyt" and x["a"]]
+        use[k,v["arm"]].append(",".join(s) or "-")
+A=["without","tool","choice"]
+print("\nright/runs   "," ".join(f"{a:>8}" for a in A))
+for k in t.T: print(f"{k:12}  "," ".join(f"{sum(C[k,a])}/{len(C[k,a])}".rjust(8) for a in A),"  jyt in choice:",use[k,"choice"],"| tool:",use[k,"tool"])
+print("all          "," ".join(f"{sum(sum(v) for (k,b),v in C.items() if b==a)}/{sum(len(v) for (k,b),v in C.items() if b==a)}".rjust(8) for a in A))
+print("comments kept",dict(com)); [print(x) for x in why]

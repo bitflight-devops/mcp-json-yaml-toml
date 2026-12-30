@@ -1,0 +1,25 @@
+import json,shutil,random
+import tasks as t
+B=t.Q/"trial/runs"; shutil.rmtree(t.Q/"trial",ignore_errors=True); key={}
+base=["M1","C3","D2","K1","M2","C4","D1","K2","M4","C1","D3","M3","C2","D4","M5"]
+arms=["without","tool","choice"]; runs=[(a,i) for i in range(4) for a in arms]; random.Random(3).shuffle(runs)
+for no,(arm,i) in enumerate(runs,1):
+    P=B/f"r{no:02}"/"project"; b=P/"bin"; b.mkdir(parents=True); log=t.Q/f"logs/r{no:02}.jsonl"; log.parent.mkdir(exist_ok=True); log.unlink(missing_ok=True)
+    order=base[i*4:]+base[:i*4]
+    real={"yq":str(t.Q/"bin/yq"),"jq":"/usr/bin/jq","python3":str(t.Q/"pyenv/bin/python")}
+    if arm!="without": real["jyt"]=f"{t.Q}/scorenv/bin/python {t.Q}/jyt.py"
+    for n,c in real.items():
+        (b/n).write_text(f'# bash\n/usr/bin/jq -nc --arg p {n} --arg d "$PWD" \'{{p:$p,d:$d,a:$ARGS.positional}}\' --args -- "$@" >> {log} 2>/dev/null\nexec {c} "$@"\n'); (b/n).chmod(0o755)
+    L=[f"Work in the folder {P}. It has {len(order)} small jobs, each in its own folder. Do them one at a time, in this order. Use only your shell and file tools.","",
+       f"These programs are in {b}:","- yq: mikefarah yq v4, reads and writes YAML, JSON and TOML","- jq: reads and writes JSON","- python3: Python 3.13 with PyYAML"]
+    if arm!="without": L.append("- jyt: merges, converts, compares, queries and checks JSON, YAML and TOML files (see jyt --help)")
+    L.append("")
+    for j,k in enumerate(order,1):
+        tool,files,prompt=t.T[k]; d=P/f"job{j:02}"; d.mkdir()
+        for f,c in files.items(): (d/f).write_text(c)
+        x=""
+        if arm=="tool": x=" Check with jyt constraint_validate before you answer." if tool[0]=="c" else f" Use jyt {tool} for this."
+        L.append(f"job{j:02}: {prompt}{x}")
+    L+=["","When all jobs are done, reply with one line for each job that says what you did."]
+    (P.parent/"prompt.txt").write_text("\n".join(L)+"\n"); key[f"r{no:02}"]=dict(arm=arm,order=order)
+(t.Q/"key.json").write_text(json.dumps(key,indent=1))

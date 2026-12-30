@@ -1,0 +1,13 @@
+"""One mode: every rule passes on an unknown value; rules that can fail because something fits are left out where an unknown value is inside."""
+from tags3 import *
+def cheap(base):
+    def quiet(f, k):
+        def g(v, a, x, s):
+            if isinstance(x, Unknown): return
+            if k in ("not","if","contains","uniqueItems","enum","const","unevaluatedProperties","unevaluatedItems") and has_unknown(x): return
+            for e in f(v, a, x, s) or ():
+                if k == "oneOf" and not e.context and has_unknown(x): return   # more than one option fits
+                yield e
+        return g
+    c = validators.extend(base, {k: quiet(f, k) for k, f in base.VALIDATORS.items()}); c.evolve = modes(base)[0].evolve
+    return c

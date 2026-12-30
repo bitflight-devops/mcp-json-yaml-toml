@@ -1,0 +1,11 @@
+import asyncio,json,sys
+from pathlib import Path
+from fastmcp import Client
+from mcp_json_yaml_toml.server import mcp
+P=Path('EVIDENCE_ROOT/validate-numbers')
+async def main():
+    async with Client(mcp) as c:
+        for n,a in [("data_query",dict(file_path=str(P/'d.json'),expression='.items[].id')),("data_query",dict(file_path=str(P/'d.json'),expression='.items[] | select(.id == 1100000000000000003) | .n')),("data_query",dict(file_path=str(P/'d.json'),expression='.big')),("data_diff",dict(file_path1=str(P/'d.json'),file_path2=str(P/'e.json'))),("data_schema",dict(action='validate',file_path=str(P/'d.json'),schema_path=str(P/'s.json'))),("data_schema",dict(action='validate',file_path=str(P/'e.json'),schema_path=str(P/'s.json')))]:
+            try: r=await c.call_tool(n,a); print(n,a.get('expression',''),json.dumps(r.structured_content or str(r.content))[:420])
+            except Exception as e: print(n,a.get('expression',''),'ERR',str(e)[:300])
+asyncio.run(main())

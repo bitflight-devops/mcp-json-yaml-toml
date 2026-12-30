@@ -1,0 +1,28 @@
+"""Remove one tool from a copy: source, server entries, tests that name it. Prints lines removed."""
+import ast,re,sys,subprocess,glob
+P="packages/mcp_json_yaml_toml/"; what=sys.argv[1]
+def rm(f,names):
+    s=open(f).read(); L=s.splitlines(); cut=set()
+    for n in ast.walk(ast.parse(s)):
+        if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and n.name in names:
+            a=min([n.lineno]+[d.lineno for d in n.decorator_list]); cut|=set(range(a,n.end_lineno+1))
+    open(f,"w").write("\n".join(l for i,l in enumerate(L,1) if i not in cut)+"\n")
+def lines(f,rx):
+    s=open(f).read(); open(f,"w").write("".join(l for l in s.splitlines(True) if not re.search(rx,l)))
+def git_rm(*f): subprocess.run(["git","rm","-qf",*f],check=True)
+srv=P+"server.py"; rsp=P+"models/responses.py"; names={"constraint":["constraint_validate","constraint_list"]}.get(what,[what])
+for t in glob.glob(P+"tests/*.py"):
+    s=open(t).read()
+    bad={n.name for n in ast.walk(ast.parse(s)) if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name.startswith("test_") and any(k in ast.get_source_segment(s,n) for k in names)}
+    if bad: rm(t,bad)
+if what=="data_merge": rm(P+"tools/convert.py",{"data_merge","deep_merge","serialize"}); rm(rsp,{"MergeResponse"}); lines(srv,r"^\s+\"?data_merge\"?,$"); s=open(srv).read().replace("data_convert, data_merge","data_convert"); open(srv,"w").write(s)
+if what=="data_convert": rm(P+"tools/convert.py",{"data_convert","convert"}); rm(rsp,{"ConvertResponse"}); lines(srv,r"^\s+\"?data_convert\"?,$"); s=open(srv).read().replace("data_convert, data_merge","data_merge"); open(srv,"w").write(s)
+if what=="data_diff": git_rm(P+"tools/diff.py",P+"services/diff_operations.py",P+"tests/test_diff.py"); rm(rsp,{"DiffResponse"}); lines(srv,r"data_diff")
+if what=="constraint": git_rm(P+"lmql_constraints.py",P+"regex_prefix.py",P+"tests/test_lmql_constraints.py",P+"tests/test_regex_prefix.py"); rm(P+"tools/constraints.py",{"list_all_constraints","get_constraint_definition","complete_argument","constraint_validate","constraint_list"}); rm(rsp,{"ConstraintValidateResponse","ConstraintListResponse"})
+out=subprocess.run(["git","diff","HEAD","--numstat"],capture_output=True,text=True).stdout
+src=t=0
+for l in out.splitlines():
+    a,d,f=l.split("\t"); n=int(d)-int(a)
+    if "/tests/" in f: t+=n
+    else: src+=n
+print(what,"source lines gone",src,"test lines gone",t)

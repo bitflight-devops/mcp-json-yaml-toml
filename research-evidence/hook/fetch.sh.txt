@@ -1,0 +1,10 @@
+# bash
+cat=$1; repo=$2; d=${repo//\//__}; out=corpus/$cat/$d
+[ -d "$out" ] && exit
+git -c core.symlinks=false clone -q --depth 1 --filter=blob:limit=400k --no-checkout https://github.com/$repo clones/$d 2>/dev/null || { echo "FAIL $repo"; rm -rf clones/$d; exit; }
+cd clones/$d
+git -c core.hooksPath=/dev/null config core.sparseCheckout true
+printf '%s\n' '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' > .git/info/sparse-checkout
+timeout 200 git checkout -q 2>/dev/null; git rev-parse HEAD > .sha
+rm -rf .git; cd ../..; mkdir -p corpus/$cat; mv clones/$d $out
+echo "$repo $(cat $out/.sha) $(find $out -type f | wc -l) $(du -sm $out | cut -f1)M"

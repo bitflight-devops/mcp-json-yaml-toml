@@ -1,0 +1,20 @@
+import re,subprocess,glob,sys
+from mcp_json_yaml_toml.lmql_constraints import ConstraintRegistry as R
+sys.path.insert(0,"EVIDENCE_ROOT/tools")
+from tasks import YQ,K2X
+X=[]
+for f in glob.glob("EVIDENCE_ROOT/tools/yqdoc/pkg/yqlib/doc/operators/*.md"):
+    for b in re.findall(r"```bash\n(.*?)```",open(f).read(),re.S):
+        for m in re.finditer(r"yq (?:[^'\n]*?)'([^']+)'",b): X.append(m[1])
+X=sorted(set(X))
+def run(e):
+    r=subprocess.run([YQ,"-n",e],capture_output=True,timeout=5,stdin=subprocess.DEVNULL); return r.returncode==0
+ok=[e for e in X if run(e)]
+print("expressions in yq's operator docs",len(X),"| run on null input without error",len(ok))
+V=[R.validate("YQ_EXPRESSION",e) for e in ok]
+print("YQ_EXPRESSION valid",sum(v.valid for v in V),"| partial",sum(v.is_partial for v in V),"| plainly invalid",sum(not v.valid and not v.is_partial for v in V))
+P=[e for e in ok if re.fullmatch(r'\.[\w."\[\]*-]+',e)]
+print("path-only",len(P),"YQ_PATH valid",sum(R.validate("YQ_PATH",e).valid for e in P))
+bad=[".a | nosuch(.b)",".a | map(.b | c",".a | select(.b == )",".a[*",".a | length)",".a | selct(.b)",".a |",".a | map(])",".a[]]",".a | foo",".a[.b","..a[[",".a | length length",".[", ".a.[]b]"]
+for e in bad: print("  broken?",repr(e),"yq",run(e),"| tool",R.validate("YQ_EXPRESSION",e).valid)
+print("K2 yq",[run(e) for e in K2X],"tool",[R.validate("YQ_EXPRESSION",e).valid for e in K2X])

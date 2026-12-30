@@ -1,0 +1,6 @@
+import yaml,tomllib,json,ruamel.yaml
+for v in ['2010-09-09','2024-01-02T03:04:05Z','"2010-09-09"']:
+    r=ruamel.yaml.YAML(typ='safe').load('d: '+v)['d']
+    print('PyYAML',yaml.__version__,v,repr(yaml.safe_load('d: '+v)['d']),'BaseLoader',repr(yaml.load('d: '+v,yaml.BaseLoader)['d']),'| ruamel safe',repr(r))
+for v in ['2010-09-09','2024-01-02T03:04:05Z','03:04:05']:
+    print('tomllib',v,repr(tomllib.loads('d = '+v)['d']))

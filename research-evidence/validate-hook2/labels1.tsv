@@ -1,0 +1,68 @@
+i	label	sure	repo	commit	path	note
+1	real	sure	thegeeklab/ansible-doctor	2ec3cc7af786c12e0e5a37c4e1e2f772ec7c74de	.lychee.toml	\. is not an escape in a TOML string
+2	template	sure	jlandowner/helm-chartsnap	0969ecfa3aa826888dca2732bce43069326b8044	example/app1/templates/service.yaml	error comes from template markup
+3	template	sure	jlandowner/helm-chartsnap	0969ecfa3aa826888dca2732bce43069326b8044	example/app1/templates/ingress.yaml	error comes from template markup
+4	template	sure	cdwv/bitwarden-k8s	b2f86d60d32d0e6e0172997d8831347445c644cf	templates/deployment.yaml	error comes from template markup
+5	template	sure	elastic/helm-charts	aa27e64532ed70addfc9822548d5ef2fdd5755a9	elasticsearch/templates/statefulset.yaml	error comes from template markup
+6	real	unsure	aeroaks/cookiecutter-pyqt4	e11c43d1c20455c9604b4546474cd35cca2cdc41	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it
+7	template	sure	elastic/helm-charts	1f3309e69089d863a06be2a77f86480fb94ffa23	elasticsearch/templates/statefulset.yaml	error comes from template markup
+8	template	sure	elastic/helm-charts	0f99a554cc0f3e42a0b3a790e412256d375a8363	kibana/templates/deployment.yaml	error comes from template markup
+9	real	sure	elastic/helm-charts	147f3177cbd46a44d9df21571060036d1d8a08bc	elasticsearch/examples/upgrade/test/goss.yaml	allow-insecure repeated by accident, stays after rendering
+10	template	sure	elastic/helm-charts	1eac119672b97691491a4dc1e11030839fdfa227	kibana/templates/deployment.yaml	error comes from template markup
+11	template	sure	elastic/helm-charts	9f28ee6225b8a1ffc3b26583c6d13d0cc0438127	filebeat/templates/daemonset.yaml	error comes from template markup
+12	real	sure	aeroaks/cookiecutter-pyqt4	cd2ce67b232dcd3a2aae2dfd59f2d0b8e661412d	{{cookiecutter.project_slug}}/.travis.yml	sudo repeated by accident, stays after rendering
+13	real	sure	elastic/helm-charts	f57cdc7c1d9d97fdffd65513d8cb031dc72087af	apm-server/values.yaml	initialDelaySeconds repeated with two values
+14	template	sure	salesforce/helm-starter-istio	f5a5a7cc9c9411884a71f928130fa0cb9a4f98ac	samples/bookinfo-product/templates/serviceAccount.yaml	error comes from template markup
+15	template	sure	elastic/helm-charts	48d3a873b1c677a481d0d022fb1dbcd4267a0b90	logstash/templates/statefulset.yaml	error comes from template markup
+16	template	sure	conda-forge/scikit-lego-feedstock	7defa5a84bd6fbd8b72e21715424adf5c877dd41	recipe/meta.yaml	error comes from template markup
+17	template	sure	elastic/helm-charts	90f59ef20ec3370c1db6d9c3c10f7aea48b2b19b	kibana/templates/pre-install-job.yaml	error comes from template markup
+18	template	sure	elastic/helm-charts	90f59ef20ec3370c1db6d9c3c10f7aea48b2b19b	kibana/templates/configmap-helm-scripts.yaml	error comes from template markup
+19	template	sure	elastic/helm-charts	90f59ef20ec3370c1db6d9c3c10f7aea48b2b19b	kibana/templates/post-delete-role.yaml	error comes from template markup
+20	template	sure	jlandowner/helm-chartsnap	9285f4c35e8199cb4742e04a51d92ace795493fd	example/app1/templates/cert.yaml	error comes from template markup
+21	real	unsure	aeroaks/cookiecutter-pyqt4	06835320ef5930acaa3d3ff0c81d05616496ec84	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it
+22	template	sure	elastic/helm-charts	cdf5cb00fa184b28510a19c30c5924671ae075a4	elasticsearch/templates/statefulset.yaml	error comes from template markup
+23	template	sure	elastic/helm-charts	3f4dfaf554bb37f86e6237985ccf6142a852f687	elasticsearch/templates/statefulset.yaml	error comes from template markup
+24	template	sure	salesforce/helm-starter-istio	97799ab2e274c7ce82f7068e6a6bc31d3ec6761e	auth-policy/templates/authorizationPolicy.yaml	error comes from template markup
+25	template	sure	salesforce/helm-starter-istio	7fa38075224c38e39e45794ca2e605ce179c8864	ingress-service/templates/serviceAccount.yaml	error comes from template markup
+26	template	sure	elastic/helm-charts	17b833e8282502bc2e112600c62c00581d334365	elasticsearch/templates/test/test-elasticsearch-health.yaml	error comes from template markup
+27	real	sure	ansible-semaphore/semaphore	c93008aa94d222d9965f720d350d4d5f48d8b2d3	config.schema.yaml	unquoted colon in a description
+28	template	sure	elastic/helm-charts	8434d6af2d30d8b3692c8606b55c44addff3bdbf	kibana/templates/deployment.yaml	error comes from template markup
+29	template	sure	aeroaks/cookiecutter-pyqt4	665da52da46000f1ba1278697cc732e0f65f388d	{{cookiecutter.repo_name}}/.travis.yml	error comes from template markup
+30	template	sure	elastic/helm-charts	c2b2cf1c9a9573ad163c10d61b2ec6ee74448277	kibana/templates/configmap.yaml	error comes from template markup
+31	template	sure	elastic/helm-charts	6979632338226f69571e4c3e1ad53a917db4b779	logstash/templates/statefulset.yaml	error comes from template markup
+32	template	sure	elastic/helm-charts	d4e9f6bc47cf7f7ad4dfaaec102e1327d8a345e3	logstash/templates/service.yaml	error comes from template markup
+33	template	sure	salesforce/helm-starter-istio	f1e8ee63f6019163f264c0e26654f7636b7721c9	ingress-service/templates/deployment.yaml	error comes from template markup
+34	template	sure	elastic/helm-charts	8565b30cde0c373bbd2812079c2114bfcf8ed524	logstash/templates/podsecuritypolicy.yaml	error comes from template markup
+35	template	sure	conda-forge/scikit-lego-feedstock	4996e2b3093c692df535ab0b545215cd7b77a8b7	recipe/meta.yaml	error comes from template markup
+36	template	sure	conda-forge/scikit-lego-feedstock	473ea9ed931b762f7b6779340e7de96c8d72730a	recipe/meta.yaml	error comes from template markup
+37	template	sure	elastic/helm-charts	93a1a2346c011ec2ae430e5706687d58dd93ac90	elasticsearch/templates/statefulset.yaml	error comes from template markup
+38	template	sure	cdwv/bitwarden-k8s	e44c388a54891a66de377c76819c88e63cd435ea	templates/persistent-volume-claim.yaml	error comes from template markup
+39	template	sure	salesforce/helm-starter-istio	f426a1b314867b8c0a22c9ba6f6e2054e2b9c2d8	ingress-service/templates/deployment.yaml	error comes from template markup
+40	other	sure	arhuman/ansible-static-lint	e6f9d8e1758f31f31ce82c27b8edca7b1fd242fe	internal/yamllint/testdata/rules.yml	linter fixture, broken on purpose
+41	real	sure	sinonjs/sinon	1a44dbfe5f596b6ddd91e16bfb4b901f95859a9a	docs/_config.yml	conflict markers committed
+42	template	sure	conda-forge/scikit-lego-feedstock	26655d5987b49f1f4b513e5b0d9073f8308036c4	recipe/meta.yaml	error comes from template markup
+43	other	sure	storytold/effectcraft	13470ca1618ffbe426a0f05a649a1c7bb4dceda7	tests/repros/layer-settings-empty-selection.jsonl	JSON Lines with // comments that the project's own test reader takes
+44	other	sure	storytold/effectcraft	13470ca1618ffbe426a0f05a649a1c7bb4dceda7	tests/repros/new-comp-from-selection-hostile-overlap.jsonl	JSON Lines with // comments that the project's own test reader takes
+45	other	sure	storytold/effectcraft	13470ca1618ffbe426a0f05a649a1c7bb4dceda7	tests/repros/comp-zero-frame-rate.jsonl	JSON Lines with // comments that the project's own test reader takes
+46	template	sure	elastic/helm-charts	586a82ceb712581a3b7f1d32f14a519c169f6e7d	kibana/templates/service.yaml	error comes from template markup
+47	other	sure	jlandowner/helm-chartsnap	d7c2b7d3f3afcbdeca89f59de01160ffb5c2dfaf	pkg/api/v1alpha1/testdata/testspec_values_invalid.yaml	test data, broken on purpose or captured output
+48	other	sure	jlandowner/helm-chartsnap	d7c2b7d3f3afcbdeca89f59de01160ffb5c2dfaf	pkg/yaml/testdata/input2.yaml	test data, broken on purpose or captured output
+49	template	sure	elastic/helm-charts	7240f9276d5b4163c19f0f679224a406161ece92	elasticsearch/templates/statefulset.yaml	error comes from template markup
+50	real	sure	dbader/schedule	56bc01f6fb16906580eb92095513dde00ad6a0e6	.travis.yml	wrong indentation
+51	template	sure	elastic/helm-charts	a33764a53f659a0cb7bd9965e6d0f761354f8bfb	elasticsearch/templates/test/test-elasticsearch-health.yaml	error comes from template markup
+52	template	sure	elastic/helm-charts	5e3ab70c3f475970dd4e1db37663069156fb0a4e	elasticsearch/templates/statefulset.yaml	error comes from template markup
+53	template	sure	elastic/helm-charts	2c9fceb6b8bcff05d06a0c05aae56957994c1319	kibana/templates/ingress.yaml	error comes from template markup
+54	template	sure	elastic/helm-charts	39578118a233d30663dd41f09fe2f5c8242a6be2	kibana/templates/deployment.yaml	error comes from template markup
+55	real	unsure	aeroaks/cookiecutter-pyqt4	0db1aa5856a9bbda8486b7c2700a3236618c3613	.travis.yml	cookiecutter markup in the repository's own CI file, which is not rendered
+56	template	sure	salesforce/helm-starter-istio	b1276db3dba1102ad2e3b36ab3d22437d9ea7133	auth-policy/templates/authorizationPolicy.yaml	error comes from template markup
+57	template	sure	elastic/helm-charts	fae889bb791ad81e530607a5604297648805169b	metricbeat/templates/daemonset.yaml	error comes from template markup
+58	template	sure	salesforce/helm-starter-istio	8dadfcdb62d0a3bf95fb9d79786bb7b096346376	auth-policy/templates/peerAuthentication.yaml	error comes from template markup
+59	template	sure	salesforce/helm-starter-istio	8dadfcdb62d0a3bf95fb9d79786bb7b096346376	auth-policy/templates/authorizationPolicy.yaml	error comes from template markup
+60	template	sure	elastic/helm-charts	17e433d99a97a29a7eec09b28ae2890c5404b6d8	apm-server/templates/clusterrole.yaml	error comes from template markup
+61	real	unsure	jessicalostinspace/github-action-get-regex-branch	4ed032c32f590a3bcb43d3405a5c9e492feab2f7	node_modules/octokit-pagination-methods/.travis.yml	branches repeated, the first is lost; vendored file
+62	template	sure	elastic/helm-charts	59e407e054fdb0db59d645b05848c6c9a83a5abb	elasticsearch/templates/statefulset.yaml	error comes from template markup
+63	real	sure	aeroaks/cookiecutter-pyqt4	e1c717d88d2afd39685cd5d7a33d19690066baa4	{{cookiecutter.repo_name}}/.travis.yml	sudo repeated by accident, stays after rendering
+64	template	sure	conda-forge/r-npflow-feedstock	a5184ccf001f1101ea8581bad6b92df265eafbe2	recipe/meta.yaml	error comes from template markup
+65	template	sure	conda-forge/isoduration-feedstock	48a2d59d684d09a9c7ad38a06aad26a28b751b46	recipe/meta.yaml	error comes from template markup
+66	real	unsure	aeroaks/cookiecutter-pyqt4	2cdd5f151990bcdc3e519224d4619155ba395f0e	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it
+67	template	sure	elastic/helm-charts	d419529f43c24277403e68fa73dd5e3f5a330bd0	elasticsearch/templates/service.yaml	error comes from template markup

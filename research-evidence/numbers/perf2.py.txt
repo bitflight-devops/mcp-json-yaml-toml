@@ -1,0 +1,23 @@
+"""End to end through execute_yq: change on vs off, alternating. Checks that the answer is right in each run."""
+import sys,time,statistics as st,os
+exec(open('perf.py').read().split("for mb in map")[0])
+from pathlib import Path
+import mcp_json_yaml_toml.backends.yq_process as P
+from mcp_json_yaml_toml.backends.yq import execute_yq
+real=J.mark_integers; mb=int(sys.argv[1]); n=int(sys.argv[2])
+files={'no long digits':make(mb,False),'long digits only in strings':make(mb,False,True),'2 long integers per record':make(mb,True)}
+import json as js
+for name,t in files.items():
+    f=Path(f't/perf{mb}.json'); f.write_text(t); d=js.loads(t); v=[]
+    for _ in range(5): a=time.perf_counter(); real(t,'.'); v.append(time.perf_counter()-a)
+    print(f'{mb} MB, {name}: look only {st.median(v):.2f} ({min(v):.2f}-{max(v):.2f}) s',flush=True)
+    for e,want in (('.[5].id',d[5]['id']),('[.[] | select(.id > 5000000000000000000)] | length',sum(x['id']>5*10**18 for x in d))):
+        r={'off':[],'on':[]}; ok={'off':0,'on':0}
+        for _ in range(n):
+            for k in r:
+                P.mark_integers=real if k=='on' else (lambda t,e:None)
+                a=time.perf_counter()
+                try: x=execute_yq(e,input_file=f,input_format='json',output_format='json').data
+                except Exception as z: x=str(z)[:50]
+                r[k].append(time.perf_counter()-a); ok[k]+=x==want
+        print('   ',e[:8],*(f'{k} {st.median(v):.2f} ({min(v):.2f}-{max(v):.2f}) s, right {ok[k]}/{n};' for k,v in r.items()),flush=True)

@@ -1,0 +1,3 @@
+package main
+import ("fmt"; pt "github.com/pelletier/go-toml/v2")
+func main(){ m:=map[string]any{}; pt.Unmarshal([]byte("d = 2024-03-11"),&m); fmt.Println("fmt.Sprint of go-toml date, as oh-my-posh does:",fmt.Sprint(m["d"]))}

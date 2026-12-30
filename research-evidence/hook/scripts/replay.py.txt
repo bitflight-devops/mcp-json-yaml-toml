@@ -1,0 +1,19 @@
+import json,re,collections as C
+arms=json.load(open("trial/kit/arms.json")); P=C.defaultdict(list); ev=[]
+for r in arms:
+    last={}; seen={}; tot=C.Counter()
+    for i,x in enumerate(json.load(open(f"trial/state/{r}.json"))["log"]):
+        f,rep=x["file"],x["report"]; g=f=="service.yaml"
+        head,errs=("",[])
+        if rep:
+            k=rep.index("$."); head=rep[:k]; errs=rep[k:].split("; ")
+        new=[e for e in errs if e not in seen.get(f,set())]; old=len(errs)-len(new); same=rep and rep==last.get(f)
+        if rep:
+            tot["every"]+=len(rep); tot["once (now)"]+=0 if same else len(rep); note=len(f"{f} still has the same schema errors.")
+            tot["reminder if same"]+= note if same else len(rep)
+            tot["every if chosen, once if guess"]+= 0 if same and g else len(rep)
+            tot["new in full + count of old"]+= (len(head)+len("; ".join(new)) if new else len(f)+10)+(35 if old else 0)
+            tot["reports"]+=1; tot["same"]+=bool(same); tot["repeats an old error inside a new report"]+= bool(old and new)
+        last[f]=rep; seen[f]=set(errs)
+    for k,v in tot.items(): P[k].append(v)
+for k,v in P.items(): print(k,"mean",round(sum(v)/15,1),"total",sum(v))

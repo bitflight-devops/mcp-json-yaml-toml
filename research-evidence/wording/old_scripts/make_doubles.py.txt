@@ -1,0 +1,19 @@
+"""Files with two mistakes: join two single-mistake files of the same base (same schema, same id block) by editing the second place too."""
+import json, random, copy
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent; rng = random.Random(3); out = []
+def at(d, p):
+    for k in p: d = d[k]
+    return d
+for name in ("mutants", "held_out"):
+    ms = [m for m in json.loads((R / f"cases/{name}.json").read_text()) if m["schema"] != "cfn"]
+    for a in ms:
+        t = a["truth"][0]; par = t[:-1]
+        try: o = at(a["doc"], par)
+        except Exception: continue
+        if not isinstance(o, dict): continue
+        near = [k for k in o if k != t[-1] and [*par, k] not in a["truth"]]   # a second mistake next to the first one
+        if not near: continue
+        k = rng.choice(near); d = copy.deepcopy(a["doc"]); o = at(d, par); v = o.pop(k); new = k + "x"; o[new] = v
+        out.append({"id": len(out), "schema": a["schema"], "kind": "double", "truth": [*a["truth"], [*par, new], [*par, k]], "doc": d})
+(R / "cases/doubles.json").write_text(json.dumps(out)); print(len(out))

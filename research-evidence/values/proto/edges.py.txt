@@ -1,0 +1,4 @@
+from tags3 import *
+for t in ['a: !!binary aGk=','a: ! 12','a: !vault |\n  $ANSIBLE\n  123','a: !!set {x, y}','a: !!omap [x: 1]','<<: !include x.yaml\nb: 1','!secret k: v','a: &x !Ref B\nc: *x','base: &b {p: !Ref B}\nc:\n  <<: *b\n  q: 1','a: !If [c, !Ref X, !Ref "AWS::NoValue"]','!Foo\na: 1','a: !!str 12','a: !!timestamp 2024-01-02','a: !unsafe "x"','a: !<tag:yaml.org,2002:str> 1','s: [!reference [.x, script], echo]','a: !Ref\nb: !!int "3"','a: 2001-12-14 21:59:43.10 -5\nb: 2024-1-2\nc: 2024-01-02','a: !entry.includes x', '%TAG !e! tag:x,2000:\n---\na: !e!foo 1']:
+    try: p,s,c,g=load(t); print(repr(t),'->',p,'|',s,c)
+    except Exception as e: print(repr(t),'ERR',str(e)[:120])

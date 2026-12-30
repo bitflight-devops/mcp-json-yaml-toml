@@ -1,0 +1,13 @@
+"""No wording may crash the trial check, whatever an agent writes."""
+import sys, random, json; sys.path.insert(0, "../trial/lib"); import cases, say, jsonschema, corpus as C
+r = random.Random(1); n = 0; print(say.__file__, say.F.__file__)
+for i in range(6000):
+    c = r.choice(list(cases.C)); d = cases.broken(c); v = jsonschema.Draft202012Validator(cases.C[c][2])
+    for _ in range(r.randint(1, 3)):
+        p = r.choice([p for p, _ in C.nodes(d)])
+        try: C.mutate(d, r.choice(C.KINDS[:6]), p, r, {"queue", "topic", "git", "folder", "bucket", "local", "memory", "read", "fast"})
+        except (KeyError, IndexError, TypeError): pass
+    es = list(v.iter_errors(d))
+    if es:
+        for a in ("today", "fact", "closest", "mixed"): say.message(a, list(v.iter_errors(d)), d, v.schema); n += 1
+print(n, "messages, no crash")

@@ -1,0 +1,33 @@
+"""One check of a small file against a schema, by step. One engine per process: speed_schema.py <engine> <schema> <case>."""
+import json, resource, sys, time
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent
+eng, s, c = sys.argv[1:4]; sp, cp = R / f"schemas/{s}.json", R / f"cases/{c}.json"
+data = json.loads(cp.read_text()); steps = {}
+def lap(n, f):
+    t = time.perf_counter(); r = f(); steps[n] = round(time.perf_counter() - t, 3); return r
+if eng == "ours":
+    from mcp_json_yaml_toml.services import schema_validation as o
+    from jsonschema import Draft202012Validator; from jsonschema.validators import validator_for
+    schema = lap("load_yq", lambda: o.load_schema(sp)); cls = validator_for(schema, default=Draft202012Validator)
+    lap("check_schema", lambda: cls.check_schema(schema)); v = cls(schema); es = lap("find", lambda: list(v.iter_errors(data)))
+    lap("format", lambda: o.format_errors(es)); lap("find_again", lambda: list(v.iter_errors(data)))
+elif eng == "hybrid":
+    import jsonschema_rs as j
+    from mcp_json_yaml_toml.services import schema_validation as o
+    from jsonschema import Draft202012Validator; from jsonschema.validators import validator_for
+    schema = lap("load_yq", lambda: o.load_schema(sp)); cls = validator_for(schema, default=Draft202012Validator)
+    ok = lap("check_schema", lambda: j.meta.is_valid(schema)); ok or lap("check_again", lambda: cls.check_schema(schema)); v = cls(schema); es = lap("find", lambda: list(v.iter_errors(data)))
+    lap("format", lambda: o.format_errors(es))
+elif eng == "rs":
+    import jsonschema_rs as j
+    schema = lap("load_json", lambda: json.loads(sp.read_bytes())); v = lap("compile+check", lambda: j.validator_for(schema)); es = lap("find", lambda: list(v.iter_errors(data)))
+    lap("meta_only", lambda: j.meta.is_valid(schema)); lap("find_again", lambda: list(v.iter_errors(data)))
+elif eng == "fast":
+    import fastjsonschema
+    schema = lap("load_json", lambda: json.loads(sp.read_bytes())); v = lap("compile", lambda: fastjsonschema.compile(schema))
+    def f():
+        try: v(data); return []
+        except fastjsonschema.JsonSchemaException as e: return [e]
+    es = lap("find", f)
+print(json.dumps({"engine": eng, "schema": s, **steps, "total": round(sum(v for k, v in steps.items() if k not in ("find_again", "meta_only")), 3), "errors": len(es), "peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}))

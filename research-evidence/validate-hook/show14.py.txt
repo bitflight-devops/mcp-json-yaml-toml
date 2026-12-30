@@ -1,0 +1,15 @@
+import sys; sys.dont_write_bytecode=True
+import json,subprocess as sp,os,difflib
+H=[json.loads(l) for l in open("../hook/hist.jsonl")]
+def blob(r,h):
+    return sp.run(["git","--git-dir",f"old/{r}.git","cat-file","blob",h],capture_output=True,env=dict(os.environ)).stdout.decode(errors="replace")
+sys.path.insert(0,".");
+import re
+tpl=lambda p: bool(re.search(r'(^|/)templates(/|$)|\{\{',p))
+rep=[h for h in H if not h["ok"] and (h["st"]=="M" and h["old_ok"] or h["st"]=="A" and not(h["mark"] and tpl(h["p"])))]
+for i,h in enumerate(rep):
+    n=blob(h["repo"],h["n"]); print(f"\n######## {i+1} {h['st']} {h['repo']} {h['p']}\nWHY {h['why'][40:]}")
+    if h["st"]=="M":
+        o=blob(h["repo"],h["o"]); d=list(difflib.unified_diff(o.splitlines(),n.splitlines(),lineterm="",n=2)); print(len(o),len(n)); print("\n".join(x[:150] for x in d[:45]))
+    else:
+        m=re.search(r"L(\d+)",h["why"]); k=int(m[1]) if m else 12; L=n.splitlines(); print(len(n)); print("\n".join(f"{j+1}: {L[j][:140]}" for j in range(max(0,k-9),min(len(L),k+6))))

@@ -1,0 +1,20 @@
+import json,glob,collections,re
+V='EVIDENCE_ROOT/validate-values'
+L={}
+for p in glob.glob(V+'/o/lf?.jsonl'):
+    for l in open(p): r=json.loads(l); L[r['file']]=r
+rows={}
+for p in glob.glob(V+'/../values/out/run?.jsonl'):
+    for l in open(p): r=json.loads(l); rows[r['file']]=r
+print(len(L),'linted; any E:',sum(bool(r['errors']) for r in L.values()))
+def norm(p): return [str(x) for x in p]
+hit=0;kinds=collections.Counter();hits=[]
+for f,r in L.items():
+    blamed=[eval(l[1]) if l[1].startswith('[') and l[1].endswith(']') else None for l in rows[f]['left']]
+    er=[e[1].split('/') for e in r['errors'] if e[0].startswith(('E3','E10','E2','E6','E7','E8'))]
+    m=[(b,e) for b in blamed if b for e in r['errors'] if e[1] and norm(b)[:len(e[1].split('/'))]==e[1].split('/') and len(e[1].split('/'))>=3 or b and e[1].split('/')[:len(b)]==norm(b) and len(b)>=2]
+    if m: hit+=1; hits.append((f[-70:],[ (l[0],l[1][-90:],l[2][:60]) for l in rows[f]['left']][:2],[list(x) for x in {tuple(e) for _,e in m}][:2]))
+    for l in {(l[0],re.sub(r"\d+","N",l[2].split(' / ')[0])[:0]+l[2].split(' / ')[1][:12] if ' / ' in l[2] else l[2][:12], 'long' if ('Fn::' in l[2][:12] or "{'Ref'" in l[2][:12]) else 'str-literal' if l[2][:1] in "'" else 'num/bool' if re.match(r'[\d.TF-]',l[2]) else 'obj') for l in rows[f]['left']}: kinds[l]+=1
+print('files with a cfn-lint error at or above a blamed place',hit)
+print(kinds.most_common(24))
+for h in hits[:45]: print(h)

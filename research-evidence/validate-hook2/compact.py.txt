@@ -1,0 +1,12 @@
+import json,re,sys
+W="EVIDENCE_ROOT/validate-hook2/"
+B=open(W+"tolabel2.txt").read().split("\n#### ")[1:]
+for b in B:
+    i=int(b.split(" ",1)[0])
+    if i<=21: continue
+    b=b.split("\n######## commit")[0]; ls=b.splitlines()
+    if "/templates/" in ls[0]:
+        m=re.search(r"at L(\d+)\.C\d+(?:-L(\d+))?",ls[1]); ks={int(x) for x in (m.groups() if m else ()) if x}
+        num=[l for l in ls if re.match(r"  \d+: ",l) and "DIFF" not in l]; sel=[l for l in num if int(l.split(":")[0]) in ks] or num[-3:]
+        print("#",ls[0][:140],"|",ls[1][60:125]); print("\n".join("     "+l[:100] for l in sel))
+    elif len(sys.argv)<2: print("# FULL",ls[0][:120])

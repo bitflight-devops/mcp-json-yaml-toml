@@ -1,0 +1,10 @@
+161 files Counter({'integrations': 62, 'schemastore': 39, 'simdjson-data': 32, 'JSONTestSuite': 16, 'nativejson-benchmark': 5, 'grafana': 5, 'discord-api-spec': 2})
+1 JQ DIFFERS
+135 jq same integers
+20 not json
+136 outline equal
+217 path json exact
+217 path yaml exact
+217 select finds it
+1 whole file DIFFERENT corpus/integrations/packages/crowdstrike/_dev/benchmark/system/falcon-benchmark/template.ndjson
+140 whole file equal

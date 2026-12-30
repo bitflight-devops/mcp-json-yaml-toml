@@ -1,0 +1,6 @@
+import sys; exec(open(__file__.replace('cheapfuzz','fuzz')).read().split('n = blame')[0]); from cheap import cheap
+C=cheap(V); bad=c=o_=n=0
+for _ in range(int(sys.argv[2])):
+    s,d=sch(),data(); p=R.choice(list(spots(d))); u=put(d,p,Unknown('!t')); a=C(s).is_valid(u); o_+=not O(s).is_valid(u); c+=not a
+    if not a and any(V(s).is_valid(put(d,p,x)) for x in vals): bad+=1; print(s,u) if bad<3 else 0
+print('cheap: wrong blames',bad,'reported',c,'three-valued reported',o_)

@@ -1,0 +1,39 @@
+('best_match', 'other') 170
+     145 deletes or changes a correct value | still fails
+     15 deletes or changes a correct value | then passes
+     6 nothing | still fails
+     4 only adds a key | still fails
+('best_match', 'swap') 6
+     5 deletes or changes a correct value | still fails
+     1 only adds a key | still fails
+('prototype 1', 'swap') 32
+     16 deletes or changes a correct value | then passes
+     8 only adds a key | then passes
+     5 deletes or changes a correct value | still fails
+     3 only adds a key | still fails
+('mixed rule: fact', 'swap') 20
+     7 deletes or changes a correct value | still fails
+     6 deletes or changes a correct value | then passes
+     6 only adds a key | then passes
+     1 only adds a key | still fails
+('prototype 1', 'other') 46
+     25 deletes or changes a correct value | then passes
+     11 only adds a key | then passes
+     8 deletes or changes a correct value | still fails
+     2 only adds a key | still fails
+('mixed rule: guess', 'other') 19
+     11 only adds a key | then passes
+     5 deletes or changes a correct value | still fails
+     2 only adds a key | still fails
+     1 deletes or changes a correct value | then passes
+('prototype 2', 'other') 63
+     50 deletes or changes a correct value | then passes
+     9 deletes or changes a correct value | still fails
+     4 only adds a key | then passes
+('prototype 2', 'swap') 2
+     1 deletes or changes a correct value | then passes
+     1 only adds a key | still fails
+('mixed rule: guess', 'swap') 4
+     2 only adds a key | then passes
+     1 deletes or changes a correct value | then passes
+     1 only adds a key | still fails

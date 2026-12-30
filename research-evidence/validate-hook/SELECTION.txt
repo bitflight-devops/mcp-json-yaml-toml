@@ -1,0 +1,19 @@
+Held-out set: rule written before any of these repositories was fetched.
+
+Sources: the README files of public "awesome" lists, fetched by git clone from github.com.
+ Template lists (4 repositories each): cdwv/awesome-helm; ansible-community/awesome-ansible (if refused: KeyboardInterrupt/awesome-ansible);
+   cookiecutter/cookiecutter README itself plus copier-org/copier docs (all github links in the .md files).
+ General lists (2 repositories each): vinta/awesome-python; rust-unofficial/awesome-rust; sindresorhus/awesome-nodejs; sdras/awesome-actions.
+ One fixed extra stratum, because the scan showed that recipe files are the big group the history left out: the first 3, in hash order,
+   of the conda-forge feedstocks numpy, pandas, scipy, pytorch-cpu, matplotlib, openssl, cmake, llvmdev (conda-forge/NAME-feedstock).
+   This one is chosen by me to be hard for the rule. It is reported apart.
+Candidates: every link github.com/OWNER/REPO in the list, minus any repository in hook/repos.txt or hook/r2.txt, minus their owners' repos of the same name.
+Order: sha256("heldout-1:" + lower(owner/repo)), ascending. Walk in order and keep the first that pass.
+Eligible: clones in 55 s with --depth 400 --single-branch --bare --filter=blob:limit=200k; under 200 MB; at least 30 additions or edits of
+  .json .jsonc .jsonl .ndjson .yaml .yml .toml in the fetched history. At most 14 attempts per list. Every attempt is logged.
+Unit: every added or modified version (status A or M, --no-merges, --no-renames, commits touching at most 100 such files, shallow boundary left out),
+  not a sample, up to 2500 per repository, newest first.
+Parser: the server's own, as in hook/scripts/common_q.py.
+Rule: as in the task text. Marks are {{ {% <% anywhere in the text (that is what the text and prototype.patch say; check_q1.py uses a narrower test).
+Labels: every report and a sample of the silent ones are read by me. A sign of a real mistake that does not depend on the rule:
+  a later commit makes the same file parse again.

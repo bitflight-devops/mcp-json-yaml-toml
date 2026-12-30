@@ -1,0 +1,16 @@
+import json,re,sys
+W="EVIDENCE_ROOT/validate-hook2/"
+B=open(W+"tolabel2.txt").read().split("\n#### ")[1:]; L=[json.loads(l) for l in open(W+"tolabel2.jsonl")]
+for b,l in zip(B,L):
+    i=int(b.split(" ",1)[0]); assert i==l["i"]
+    b=b.split("\n######## commit")[0]; ls=b.splitlines(); T=open(W+"texts/"+l["n"],newline="").read().splitlines()
+    if sys.argv[1]=="land":
+        if "landoop" in l["repo"] and "/templates/" not in l["p"]:
+            m=re.search(r"key '(.*)'",ls[1])
+            print("#",i,l["c"][:8],l["st"],l["p"],"|",ls[1][8:130]);
+            m=re.search(r"\[([\d, ]+)\]",ls[2]) if m else None
+            if m:
+                for k in [int(x) for x in m[1].split(",")][:5]: print("      ",k,T[k-1][:80])
+            else: print("\n".join(x[:100] for x in ls[2:16]))
+    elif "landoop" not in l["repo"] and "/templates/" not in l["p"] and i>21 and not l["p"].endswith("recipe/meta.yaml"):
+        print("\n####",l["repo"],l["c"][:8]); print("\n".join(x[:118] for x in ls[:28]))

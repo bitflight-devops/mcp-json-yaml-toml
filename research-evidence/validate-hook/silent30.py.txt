@@ -1,0 +1,11 @@
+import json,random,re,subprocess as sp
+H=[json.loads(l) for l in open("../hook/hist.jsonl")]
+tpl=lambda p: bool(re.search(r'(^|/)templates(/|$)|\{\{',p))
+sil=[h for h in H if not h["ok"] and (h["st"]=="M" and not h["old_ok"] or h["st"]=="A" and h["mark"] and tpl(h["p"]))]
+print(len(sil),"silent; no marks:",sum(not h["mark"] for h in sil)); [print("  NOMARK",h["repo"],h["p"],h["o"][:8],h["n"][:8],h["why"][40:150]) for h in sil if not h["mark"]]
+pool=sorted(sil,key=lambda h:(h["repo"],h["p"],h["n"])); S=random.Random(30).sample(pool,30)
+for i,h in enumerate(S):
+    n=sp.run(["git","--git-dir",f"old/{h['repo']}.git","cat-file","blob",h["n"]],capture_output=True).stdout.decode(errors="replace")
+    ex=[(m.start(),n[:m.start()].count("\n")+1) for m in re.finditer(r"\{\{|\{%|<%",n)]
+    L=n.splitlines(); k=int((re.search(r"L(\d+)",h["why"]) or [0,1])[1])
+    print(f"\n## {i+1} {h['st']} {h['repo']} {h['p']} marks {len(ex)} lines {len(L)} | {h['why'][40:140]}"); print("\n".join("   "+L[j][:110] for j in range(max(0,k-3),min(len(L),k+3))))

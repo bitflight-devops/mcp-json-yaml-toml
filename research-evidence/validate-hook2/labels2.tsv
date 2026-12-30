@@ -1,0 +1,131 @@
+i	label	sure	repo	commit	path	note
+1	template	sure	roboll/helmfile	4d01eddd3d0e7460ae32734c6d7b26654eaff5f6	examples/charts/argocd-helmfile-deployment/templates/argocd-ingress.yaml	error comes from template markup
+2	template	sure	conda-forge/sphinx-inline-tabs-feedstock	c788e94a8511199799d5a389b0454245ee3cf190	recipe/meta.yaml	error comes from template markup
+3	template	sure	landoop/kafka-helm-charts	c595bb3c9f4f3b4820c658e7254d5f9422874e4b	charts/prometheus/templates/server-pvc.yaml	error comes from template markup
+4	template	sure	helm/monocular	6a2abd08d0343ebc0741c4576a438330c7011dc0	chart/monocular/templates/ui-vhost.yaml	error comes from template markup
+5	template	sure	landoop/kafka-helm-charts	7704b4f6bebba3a4ae4cc1fe7002626d9a4d1db0	charts/prometheus/templates/alertmanager-deployment.yaml	error comes from template markup
+6	template	sure	landoop/kafka-helm-charts	7704b4f6bebba3a4ae4cc1fe7002626d9a4d1db0	charts/grafana/templates/secret.yaml	error comes from template markup
+7	other	sure	checkmarx/kics	5cce3fd863a9a5cc37f6e9e26755c502897b9c80	assets/queries/common/passwords_and_secrets/test/positive44.yaml	scanner test data, keys repeated on purpose to list samples
+8	template	sure	conda-forge/sxs-feedstock	af5622edeada7a2faffb701860cdd60eea3f132c	recipe/meta.yaml	error comes from template markup
+9	real	sure	helm/monocular	a8bb6287d8387940f3c88203210f974d8fd689e6	src/api/swagger.yml	schema property name given twice
+10	real	sure	scipy/scipy	d93076b9c7ef24283e7e58c3b8991991ff1efb55	.github/workflows/linux_intel_oneAPI.yml	push repeated under on
+11	real	sure	spectralops/teller	38b9c94a245e2fd39f488ca339a61755adc02f72	rustwrap.yaml	line broken by a bad replacement
+12	template	sure	spectralops/teller	38b9c94a245e2fd39f488ca339a61755adc02f72	teller-cli/fixtures/flow_test.yml	error comes from template markup
+13	template	sure	roboll/helmfile	7610d8d3c6be4de07e131a29bd05011822cd4e4b	test/integration/secretssops.yaml	error comes from template markup
+14	template	sure	landoop/kafka-helm-charts	5bcb0e76a24355ccf8ec0a2d0e8f2cf05b69f4ec	charts/kafka-connect-jdbc-sink/templates/deployment.yaml	error comes from template markup
+15	real	unsure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	e11c43d1c20455c9604b4546474cd35cca2cdc41	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+16	template	sure	conda-forge/sxs-feedstock	2398921840c16b5a8482b11b63334fe48403b714	recipe/meta.yaml	error comes from template markup
+17	template	sure	landoop/kafka-helm-charts	8695a9aa557483e35c58eb7797f6f5a6fd8a6b6d	charts/lenses/templates/lenses-secrets.yaml	error comes from template markup
+18	template	sure	landoop/kafka-helm-charts	a159cffc7f9076c1910d9b91e6ec261aea6dc4b0	charts/kafka-connect-mqtt-sink/templates/kafka-secrets.yaml	error comes from template markup
+19	template	sure	landoop/kafka-helm-charts	a159cffc7f9076c1910d9b91e6ec261aea6dc4b0	charts/kafka-connect-kudu-sink/templates/kafka-secrets.yaml	error comes from template markup
+20	template	sure	landoop/kafka-helm-charts	a159cffc7f9076c1910d9b91e6ec261aea6dc4b0	charts/kafka-connect-jms-sink/templates/deployment.yaml	error comes from template markup
+21	template	sure	landoop/kafka-helm-charts	d30590b639863969a4f9c0ac170a339f68a9140d	charts/kafka-connect-cassandra-sink/templates/deployment.yaml	error comes from template markup
+22	other	sure	checkmarx/kics	ece1f894bf28df1056cbd257fc30c32c38a3137e	test/assets/invalid.min.json	invalid on purpose, the file name says so
+23	template	sure	landoop/kafka-helm-charts	0fbf7780be569efa3ce5733580996a98050f7ba6	charts/kafka-connect-kudu-sink/templates/deployment.yaml	error comes from template markup
+24	template	sure	landoop/kafka-helm-charts	0fbf7780be569efa3ce5733580996a98050f7ba6	charts/kafka-connect-jdbc-source/templates/deployment.yaml	error comes from template markup
+25	template	sure	landoop/kafka-helm-charts	89aa09d31e7615a0f229e82067a9ef42120e4b69	charts/lenses/templates/deployment.yaml	error comes from template markup
+26	template	sure	conda-forge/sxs-feedstock	e7db49ff66c4e0a5a7ffecf3d2f702992b7bf0bf	recipe/meta.yaml	error comes from template markup
+27	real	unsure	pytest-dev/cookiecutter-pytest-plugin	12f3cbd90d7b6d4a4266e3cbcdd03776c0c906a8	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+28	template	sure	roboll/helmfile	72e71608b148aa01c7be5436b42c6950b80c4b0a	test/integration/issue.1857.yaml	error comes from template markup
+29	real	sure	pistondevelopers/conrod	0d2eae0e9f7bffef3d224b950983f1c23f3b9012	conrod_core/Cargo.toml	missing opening quote
+30	real	sure	scipy/scipy	b16e122075cf19b220ca49f52d4c3f4dd46e2ce1	.github/workflows/wheels.yml	comment sign without a space before it
+31	real	sure	ansible-community/ara	98849f2962e4f008c659fe2ee49f9260f6928206	tests/test_tasks.yaml	wrong indentation
+32	template	sure	landoop/kafka-helm-charts	ad42c2cc25ed6784744d0bd4a2c797b263fd1654	charts/grafana/templates/job.yaml	error comes from template markup
+33	template	sure	helm/monocular	b1c30fdd59e711fdcff4a85f9f215d33016124e2	deployment/monocular/templates/ingress.yaml	error comes from template markup
+34	other	sure	checkmarx/kics	01568bdafdd4dc8de40161075d415e8cf92c38b8	test/fixtures/minified_jsons/invalid.json	invalid on purpose, the file name says so
+35	real	unsure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	2cdd5f151990bcdc3e519224d4619155ba395f0e	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+36	real	sure	mlaanderson/database-js	5965d70b1d7abbe108338051c4f29f88150dcab0	package.json	two strings without a closing quote
+37	real	unsure	pytest-dev/cookiecutter-pytest-plugin	b1ca6da93d95235a1e1076eb70373c0ee0051e97	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+38	template	sure	conda-forge/gyptis-feedstock	a590ffc4c1abecced6106b264c87e0f87bfc8519	recipe/meta.yaml	error comes from template markup
+39	template	sure	conda-forge/sxs-feedstock	03be2f0e016251181639b849ca16fee1daea6695	recipe/meta.yaml	error comes from template markup
+40	real	unsure	pytest-dev/cookiecutter-pytest-plugin	7afb2ffd50681a63eff16eb5bf61a9f684f29cbb	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+41	template	sure	helm/monocular	a57e47cebff3619e780ad3ca24fff53363088073	chart/monocular/templates/ingress.yaml	error comes from template markup
+42	real	sure	landoop/kafka-helm-charts	116fba5d1aec661b5aa169cdc6286b9e4f08f27e	charts/kafka-connect-jdbc-source/values.yaml	setting repeated by accident
+43	template	sure	landoop/kafka-helm-charts	4296ac5660ab91c4d01d37acbf3d982077c7bb1b	charts/lenses/templates/secrets.yaml	error comes from template markup
+44	template	sure	checkmarx/kics	2f5465c65eee39857bee2f438d7876dc049d2787	test/assets/sample_K8S_CONFIG_FILE.yaml	error comes from template markup
+45	real	sure	landoop/kafka-helm-charts	49db5e56b7a1c3109198daa2556e5dee0e5ad4f2	charts/kafka-connect-coap-sink/values.yaml	setting repeated by accident
+46	template	sure	conda-forge/gyptis-feedstock	a511abac51de5afae3ab64624d0536d4e407863c	recipe/meta.yaml	error comes from template markup
+47	real	unsure	pytest-dev/cookiecutter-pytest-plugin	5a837647a65f67a432b6929483c9750ac30fd06e	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+48	template	sure	landoop/kafka-helm-charts	99bcb98d952cda76c2366e6a59332b9ec4a14d8e	charts/kafka-connect-mqtt-source/templates/deployment.yaml	error comes from template markup
+49	template	sure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	665da52da46000f1ba1278697cc732e0f65f388d	{{cookiecutter.repo_name}}/.travis.yml	error comes from template markup
+50	template	sure	pytest-dev/cookiecutter-pytest-plugin	43b071009d8eb34d3d74e773ced2429bab0129f9	pytest-{{cookiecutter.plugin_name}}/mkdocs.yml	error comes from template markup
+51	real	sure	landoop/kafka-helm-charts	246b9271298fa69f30ddc32ff7841f01f3394931	charts/kafka-connect-cassandra-sink/values.yaml	setting repeated by accident
+52	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-coap-sink/values.yaml	javaHeap repeated by one mass edit
+53	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-documentdb-sink/values.yaml	javaHeap repeated by one mass edit
+54	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-volt-sink/values.yaml	javaHeap repeated by one mass edit
+55	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-kudu-sink/values.yaml	javaHeap repeated by one mass edit
+56	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-coap-source/values.yaml	javaHeap repeated by one mass edit
+57	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-jms-source/values.yaml	javaHeap repeated by one mass edit
+58	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-ftp-source/values.yaml	javaHeap repeated by one mass edit
+59	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-pulsar-source/values.yaml	javaHeap repeated by one mass edit
+60	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-mqtt-sink/values.yaml	javaHeap repeated by one mass edit
+61	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-elastic-sink/values.yaml	javaHeap repeated by one mass edit
+62	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-elastic5s-sink/values.yaml	javaHeap repeated by one mass edit
+63	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-redis-sink/values.yaml	javaHeap repeated by one mass edit
+64	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-influx-sink/values.yaml	javaHeap repeated by one mass edit
+65	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-pulsar-sink/values.yaml	javaHeap repeated by one mass edit
+66	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-cassandra-sink/values.yaml	javaHeap repeated by one mass edit
+67	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-jms-sink/values.yaml	javaHeap repeated by one mass edit
+68	template	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-pulsar-source/templates/deployment.yaml	error comes from template markup
+69	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-hbase-sink/values.yaml	javaHeap repeated by one mass edit
+70	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-rethink-source/values.yaml	javaHeap repeated by one mass edit
+71	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-rethink-sink/values.yaml	javaHeap repeated by one mass edit
+72	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-mongo-sink/values.yaml	javaHeap repeated by one mass edit
+73	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-cassandra-source/values.yaml	javaHeap repeated by one mass edit
+74	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-druid-sink/values.yaml	javaHeap repeated by one mass edit
+75	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-bloomberg-source/values.yaml	javaHeap repeated by one mass edit
+76	template	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-blockchain-source/templates/deployment.yaml	error comes from template markup
+77	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-blockchain-source/values.yaml	javaHeap repeated by one mass edit
+78	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-hazelcast-sink/values.yaml	javaHeap repeated by one mass edit
+79	real	sure	landoop/kafka-helm-charts	77012066c65aeacbabf93571fc3f4bf1341ee231	charts/kafka-connect-mqtt-source/values.yaml	javaHeap repeated by one mass edit
+80	template	sure	conda-forge/sxs-feedstock	9237d1589f4227cc24f6bcec46bacb834099bc29	recipe/meta.yaml	error comes from template markup
+81	real	sure	scipy/scipy	324cbe36cf29925ae285c55b6dd47c9aad84b012	.github/workflows/windows.yml	job header at the wrong indentation, so keys repeat
+82	real	unsure	pytest-dev/cookiecutter-pytest-plugin	0e21aed97da2cd8ef9bec80bc41114bc0a53031a	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+83	other	sure	roboll/helmfile	face92536c42d793e3b8949195204e04ee7c0ff9	test/integration/templates-golden/v2/httpbin/deployment.yaml	recorded output kept as test reference
+84	other	sure	roboll/helmfile	face92536c42d793e3b8949195204e04ee7c0ff9	test/integration/templates-golden/v3/httpbin/deployment.yaml	recorded output kept as test reference
+85	real	unsure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	0db1aa5856a9bbda8486b7c2700a3236618c3613	.travis.yml	cookiecutter markup in the repository's own CI file, which is not rendered; shared fork history
+86	real	unsure	checkmarx/kics	cf1a5e6543fbd6527636c9c0a70669d7aef6be95	assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive7.yaml	list item without its dash in test data that is meant to be insecure, not broken
+87	real	unsure	checkmarx/kics	cf1a5e6543fbd6527636c9c0a70669d7aef6be95	assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive5.yaml	list item without its dash in test data that is meant to be insecure, not broken
+88	real	unsure	checkmarx/kics	cf1a5e6543fbd6527636c9c0a70669d7aef6be95	assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive8.yaml	list item without its dash in test data that is meant to be insecure, not broken
+89	real	unsure	checkmarx/kics	cf1a5e6543fbd6527636c9c0a70669d7aef6be95	assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/negative2.yaml	list item without its dash in test data that is meant to be insecure, not broken
+90	real	unsure	checkmarx/kics	cf1a5e6543fbd6527636c9c0a70669d7aef6be95	assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive6.yaml	list item without its dash in test data that is meant to be insecure, not broken
+91	real	unsure	pytest-dev/cookiecutter-pytest-plugin	522e31713650bfe11b0a3d72ff59281aa8de1c9f	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+92	template	sure	landoop/kafka-helm-charts	197eb7fcf2beef706dd0a13d9c0188c5c80bce23	charts/kafka-connect-coap-sink/templates/deployment.yaml	error comes from template markup
+93	real	unsure	pytest-dev/cookiecutter-pytest-plugin	e8ee80ce6cdebfbee734402090fa18b8454455ca	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+94	real	sure	hacklyc/myagents	c68687d57d1838358bd45aaf0ae6eb7c048b075b	.github/workflows/test.yml	unquoted colon in a run step
+95	template	sure	landoop/kafka-helm-charts	c7998382b66a75ff5c24a6cd90b556a7b1e09024	charts/kafka-connect-coap-source/templates/deployment.yaml	error comes from template markup
+96	other	sure	copier-org/copier	10607b4900d1f6ae74746b8470261cc28e8c1a71	tests/demo_transclude_invalid_multi/copier.yml	test data named invalid, project's own !include
+97	other	sure	copier-org/copier	10607b4900d1f6ae74746b8470261cc28e8c1a71	tests/demo_transclude_invalid/copier.yml	test data named invalid, project's own !include
+98	template	sure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	00a2ee7a52c89d737577593ddb3e7ef08f5ad22c	{{cookiecutter.project_slug}}/appveyor.yml	error comes from template markup
+99	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-influx-sink/values.yaml	topics repeated by one mass edit
+100	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-hazelcast-sink/values.yaml	topics repeated by one mass edit
+101	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-elastic-sink/values.yaml	topics repeated by one mass edit
+102	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-kudu-sink/values.yaml	topics repeated by one mass edit
+103	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-cassandra-sink/values.yaml	topics repeated by one mass edit
+104	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-redis-sink/values.yaml	topics repeated by one mass edit
+105	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-rethink-sink/values.yaml	topics repeated by one mass edit
+106	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-druid-sink/values.yaml	topics repeated by one mass edit
+107	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-hbase-sink/values.yaml	topics repeated by one mass edit
+108	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-documentdb-sink/values.yaml	topics repeated by one mass edit
+109	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-mqtt-sink/values.yaml	topics repeated by one mass edit
+110	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-elastic5s-sink/values.yaml	topics repeated by one mass edit
+111	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-coap-sink/values.yaml	topics repeated by one mass edit
+112	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-mongo-sink/values.yaml	topics repeated by one mass edit
+113	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-volt-sink/values.yaml	topics repeated by one mass edit
+114	real	sure	landoop/kafka-helm-charts	95d8692ea8841e9667c6149464268b8e69f3b8c8	charts/charts/kafka-connect-jms-sink/values.yaml	topics repeated by one mass edit
+115	template	sure	landoop/kafka-helm-charts	6c93f79f91a7a50347ff46e522f24bcc4fc02208	charts/kafka-connect-coap-source/templates/deployment.yaml	error comes from template markup
+116	real	unsure	mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish	06835320ef5930acaa3d3ff0c81d05616496ec84	appveyor.yml	\' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+117	template	sure	pytest-dev/cookiecutter-pytest-plugin	b305dd5966600eaa9f1891dfae4fa14e634addf7	pytest-{{cookiecutter.plugin_name}}/doc_sources/mkdocs/mkdocs.yml	error comes from template markup
+118	template	sure	conda-forge/sxs-feedstock	4161810f488bead5b4345e0fdd63b49c41a4c567	recipe/meta.yaml	error comes from template markup
+119	template	sure	conda-forge/sxs-feedstock	848bb3da135875edfe40d9fe28ab945f6156bd6c	recipe/meta.yaml	error comes from template markup
+120	template	sure	landoop/kafka-helm-charts	f0963278b4570ad7a8eefa4ba08fb761967abcd0	charts/kafka-connect-mqtt-sink/templates/secret.yaml	error comes from template markup
+121	template	sure	landoop/kafka-helm-charts	f0963278b4570ad7a8eefa4ba08fb761967abcd0	charts/kafka-connect-hazelcast-sink/templates/secret.yaml	error comes from template markup
+122	real	unsure	pytest-dev/cookiecutter-pytest-plugin	af4a7018e9dc6fbe840e2e835d2d52d3af5e3f89	pytest-{{cookiecutter.plugin_name}}/appveyor.yml	\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+123	real	sure	landoop/kafka-helm-charts	0ab0950369b4fc136c7e6e0f43e9e977be59a559	charts/kafka-connect-elastic5s-sink/values.yaml	javaHeap repeated by one mass edit
+124	real	sure	landoop/kafka-helm-charts	0ab0950369b4fc136c7e6e0f43e9e977be59a559	charts/kafka-connect-pulsar-sink/values.yaml	javaHeap repeated by one mass edit
+125	real	sure	landoop/kafka-helm-charts	39770a31730e226e51efb91e0fea699af272e6ea	charts/charts/kafka-connect-druid-sink/values.yaml	topics repeated by one mass edit
+126	template	sure	helm/monocular	23bd7bf5e2c1d5519e17396d2f03df94713be9c2	chart/monocular/templates/ui-config.yaml	error comes from template markup
+127	real	sure	landoop/kafka-helm-charts	177bed9157ec66c177dd6e545641462535295da6	charts/kafka-connect-jdbc-source/values.yaml	setting repeated by accident
+128	real	sure	landoop/kafka-helm-charts	02b18c3eb283514e9c4b1f8d5ccb546a0841d234	charts/kafka-connect-coap-sink/values.yaml	setting repeated by accident
+129	real	sure	landoop/kafka-helm-charts	df11ec495f46e0371464e0ccffaa0c06a86c36c8	charts/grafana/values.yaml	existingClaim repeated by accident
+130	template	sure	landoop/kafka-helm-charts	941634b8e665a02f31779f556761d64df48eb06c	charts/kafka-connect-mqtt-sink/templates/deployment.yaml	error comes from template markup

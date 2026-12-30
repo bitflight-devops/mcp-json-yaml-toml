@@ -1,0 +1,16 @@
+import sys,json
+from pathlib import Path
+from multiprocessing import Pool
+from common_q import *
+C=Path(sys.argv[1])
+def one(p):
+    b=p.read_bytes(); rel=p.relative_to(C); d={"p":str(rel),"cat":rel.parts[0],"repo":rel.parts[1],"ext":p.suffix.lower(),"n":len(b)}
+    try: t=b.decode()
+    except UnicodeDecodeError: return d|{"utf8":False,"ok":False,"why":"not UTF-8","mark":False}
+    ok,why=parses(t,p.name)
+    return d|{"utf8":True,"ok":ok,"why":why,"mark":bool(MARK.search(t)),"alt":other(t,p.name) if not ok else None}
+if __name__=="__main__":
+    fs=sorted(p for p in C.rglob("*") if p.is_file())
+    with Pool(4) as P, open(sys.argv[2],"w") as f:
+        for i,r in enumerate(P.imap_unordered(one,fs,16)): f.write(json.dumps(r)+"\n")
+    print(len(fs))

@@ -1,0 +1,10 @@
+from tags3 import *; import collections,pathlib,re
+D=pathlib.Path("EVIDENCE_ROOT/values/repos/data"); c=collections.Counter(); T=collections.Counter(); E=collections.Counter()
+for r in ("frenck_home-assistant-config","ha-arsaboo","ha-ccostan","ha-core"):
+    for f in (D/r).rglob("*.y*ml"):
+        t=f.read_text(errors="ignore")
+        if not re.search(r"(^|\s)![a-z]",t,re.M): continue
+        c["tagged"]+=1
+        try: p,s,n,g=load(t); c["read"]+=1; c["values"]+=sum(n); T.update(x[1] for d in g for x in d)
+        except Exception as e: E[str(e)[:80]]+=1
+print("Home Assistant",dict(c),T.most_common(9),E.most_common(4))

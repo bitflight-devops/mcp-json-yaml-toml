@@ -1,0 +1,21 @@
+"""For a renamed key: does the nearest allowed key (difflib, cutoff 0.6) name the key that was meant?"""
+import json, sys, difflib
+from collections import Counter
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R / "scripts"))
+import jsonschema; from jsonschema.validators import validator_for
+from pick import finish, combined, extras
+val = {}; tot = Counter()
+for f in ("mutants", "held_out"):
+    c = Counter()
+    for m in json.loads((R / f"cases/{f}.json").read_text()):
+        if m["kind"] != "rename": continue
+        s = m["schema"]
+        if s not in val: sc = json.loads((R / f"schemas/{s}.json").read_text()); val[s] = validator_for(sc, default=jsonschema.Draft202012Validator)(sc)
+        es = finish(list(val[s].iter_errors(m["doc"])), combined); new, old = m["truth"][0][-1], m["truth"][1][-1]; r = "no unexpected-key error"
+        for e in es:
+            if e.validator == "additionalProperties" and new in e.instance:
+                got = difflib.get_close_matches(new, [k for k in e.schema.get("properties", {}) if k not in e.instance], 1); r = "meant" if got == [old] else "other: " + got[0] if got else "none";
+                if any(x.validator == "required" and repr(old) in x.message for x in es): r += " (old key also reported missing)"
+        c[r] += 1
+    print(f, dict(c))

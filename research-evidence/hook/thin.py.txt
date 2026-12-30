@@ -1,0 +1,14 @@
+import random
+from pathlib import Path
+EXT={".json",".jsonc",".jsonl",".ndjson",".yaml",".yml",".toml"}
+import json
+tot={}
+for rd in sorted(Path("corpus").glob("*/*")):
+    fs=sorted(p for p in rd.rglob("*") if p.is_file() and not p.is_symlink() and p.suffix.lower() in EXT)
+    ok=[p for p in fs if 0<=p.stat().st_size<=200_000]
+    keep=set(random.Random(1).sample(ok,min(250,len(ok))))
+    tot[str(rd)]=(len(fs),len(keep))
+    for p in rd.rglob("*"):
+        if (p.is_file() or p.is_symlink()) and p not in keep: p.unlink()
+json.dump(tot,open("thin.json","w"))
+print(sum(a for a,b in tot.values()),sum(b for a,b in tot.values()),len(tot))

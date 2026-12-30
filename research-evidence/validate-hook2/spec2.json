@@ -1,0 +1,65 @@
+[
+  [
+    "other",
+    "sure",
+    [7],
+    "scanner test data, keys repeated on purpose to list samples"
+  ],
+  ["real", "sure", [9], "schema property name given twice"],
+  ["real", "sure", [10], "push repeated under on"],
+  ["real", "sure", [11], "line broken by a bad replacement"],
+  ["other", "sure", [22, 34], "invalid on purpose, the file name says so"],
+  [
+    "real",
+    "unsure",
+    [15, 35, 116],
+    "\\' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)"
+  ],
+  [
+    "real",
+    "unsure",
+    [27, 37, 40, 47, 82, 91, 93, 122],
+    "\\' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it"
+  ],
+  ["real", "sure", [29], "missing opening quote"],
+  ["real", "sure", [30], "comment sign without a space before it"],
+  ["real", "sure", [31], "wrong indentation"],
+  ["real", "sure", [36], "two strings without a closing quote"],
+  ["real", "sure", [42, 127], "setting repeated by accident"],
+  ["real", "sure", [45, 128, 51], "setting repeated by accident"],
+  [
+    "real",
+    "sure",
+    [
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 70,
+      71, 72, 73, 74, 75, 77, 78, 79, 123, 124
+    ],
+    "javaHeap repeated by one mass edit"
+  ],
+  [
+    "real",
+    "sure",
+    [
+      99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
+      114, 125
+    ],
+    "topics repeated by one mass edit"
+  ],
+  ["real", "sure", [129], "existingClaim repeated by accident"],
+  ["real", "sure", [81], "job header at the wrong indentation, so keys repeat"],
+  ["other", "sure", [83, 84], "recorded output kept as test reference"],
+  [
+    "real",
+    "unsure",
+    [85],
+    "cookiecutter markup in the repository's own CI file, which is not rendered; shared fork history"
+  ],
+  [
+    "real",
+    "unsure",
+    [86, 87, 88, 89, 90],
+    "list item without its dash in test data that is meant to be insecure, not broken"
+  ],
+  ["real", "sure", [94], "unquoted colon in a run step"],
+  ["other", "sure", [96, 97], "test data named invalid, project's own !include"]
+]

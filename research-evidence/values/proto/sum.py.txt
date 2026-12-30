@@ -1,0 +1,17 @@
+import json,glob,collections
+rows=[json.loads(l) for p in glob.glob('../out/run?.jsonl') for l in open(p)]
+print(f"{'kind':15}{'tagged':>7}{'unread':>7}{'blamed today':>13}{'+dates':>7}{'skip':>6}{'both':>6}{'long':>6}{'valid for sure':>15}{'left open':>10}{'skipped values':>15}")
+T=collections.Counter()
+for k in sorted({r['kind'] for r in rows}):
+    R=[r for r in rows if r['kind']==k]; G=[r for r in R if 'unparsed' not in r and r['tags']]
+    v=[len(G),len(R)-len([r for r in R if 'unparsed' not in r]),sum(bool(r['today']) for r in G),sum(bool(r['dates']) for r in G),sum(bool(r['skip']) for r in G),sum(bool(r.get('skip_both',r['skip'])) for r in G),sum(bool(r['long']) for r in G) if 'long' in G[0] else -1,sum(r['sure'] for r in G),sum(not r['sure'] and not r['skip'] for r in G),sum(r['tags'] for r in G)]
+    print(f"{k:15}"+"".join(f"{x:>{w}}" for x,w in zip(v,(7,7,13,7,6,6,6,15,10,15))))
+c=collections.Counter(r['unparsed'][:90] for r in rows if 'unparsed' in r); print(c.most_common(6))
+for kind in('CloudFormation','SAM','GitLab CI','authentik','Ansible','mkdocs'):
+    c=collections.Counter(); ex={}
+    for r in rows:
+        if r['kind']==kind and r.get('left'):
+            for a,b,x in {(l[0],'',l[2]) for l in r['left']}:
+                key=(a, 'long form' if ('Fn::' in x.split(' / ')[0] or "{'Ref'" in x.split(' / ')[0]) else 'other'); c[key]+=1; ex.setdefault(key,[]).append((r['file'][-50:],x))
+    print(kind,c.most_common(9))
+    for key,_ in c.most_common(5): print('   ',key,ex[key][:4])

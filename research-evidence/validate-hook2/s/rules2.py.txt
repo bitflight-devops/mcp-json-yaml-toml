@@ -1,0 +1,15 @@
+"""Frozen rules. Input per file version: path relative to the repository root, new text, whether it parses and why not,
+status A (new) or M (modified), whether the parent commit's version parsed. Output per rule: True = report."""
+import re
+GH=re.compile(r"\$\{\{.*?\}\}",re.S)
+MARK=re.compile(r"\{\{|\{%|<%|<\$")
+def marks(text): return bool(MARK.search(GH.sub("",text)))
+def tpath(p): return any(x=="templates" for x in p.split("/")[:-1]) or "{{" in p
+def only_repeated_key(path,why): return path.lower().endswith((".yaml",".yml")) and why.startswith("Failed to parse content for validation: Invalid YAML: duplicate key ")
+def verdicts(path,text,ok,why,status,old_ok):
+    if ok: return dict(A=False,B=False,C=False,D=False)
+    m=marks(text); tp=tpath(path)
+    if status=="A": a=not(m and tp); b=c=a; d=not m
+    elif old_ok: a=True; b=c=d=not(m and tp)
+    else: a=b=False; c=d=not m and not only_repeated_key(path,why)
+    return dict(A=a,B=b,C=c,D=d)

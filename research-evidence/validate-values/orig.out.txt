@@ -1,0 +1,3 @@
+2061 skip arm Counter({(True, False): 1039, (True, True): 759, (False, False): 252, (False, True): 11})
+paired 1332 today 750 skip 750 disagree 0
+paired with translation 306 long 153 skip 153 only long 0 only skip 0

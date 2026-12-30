@@ -1,0 +1,7 @@
+from h import *
+n='{"a":1100000000000000001,"b":[1735534123456789012,{"c":-9223372036854775808}],"m":9223372036854775807,"o":1.0,"s":"x","d":{"k":1.5,"n":null}}'
+for e in ['.','.a|line','.a|column','.b[1].c|path','.a|key','.a|parent|keys','.a|style','.a|tag','.a|kind','[..]|length','to_entries','.b[0]|document_index','.a|to_yaml','.a|to_json','.a|@json','.a|to_string|length','.a+1','.m+1','.a*2','.a/1','.a%10','.a-1','','. # c','.a==1100000000000000001','.a==1100000000000000000','select(.a>1100000000000000000)','.d.k','.a|filename','.a|anchor','.a|line_comment','.zz','.a|is_key','with_entries(.value|=tag)','.b|sort','.b[0]|from_unix','.a|test("1")','.. |select(tag=="!!int")','[.b[0]]|contains([1735534123456789012])','del(.a)|keys','.a as $x|$x','.a|to_number','.b[0]|to_string|split("7")|.[0]']:
+    p,f=plain(n,e),F(n,e); print(repr(e),'\n   P',p[0],p[1][:150],p[2][:110],'\n   F',f[0],f[1][:150],f[2][:110])
+print(F('1100000000000000001','.'),F('{"a":1}\n{"a":1100000000000000001}\n[]\n3\n1100000000000000003','.','jsonl'))
+print(plain('{1100000000000000001:1}','.'),J.mark_integers('{1100000000000000001:1}'))
+for x in (1e5,1e6,1e20,1e21,1.5e6,1234567.5,123456789012.5,1e-4,1e-5,1.5e300,5e-324): print(x,goint(x),plain(json.dumps(x),'.')[1],plain(json.dumps(x),'.','yaml')[1])

@@ -1,0 +1,35 @@
+"""Write the fixed set of broken files. fix = (path, texts): what a message must name to be fixable without the schema."""
+import json
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent
+bucket = {"Type": "AWS::S3::Bucket", "Properties": {"BucketNam": "logs"}}
+trap1 = {"oneOf": [
+    {"type": "object", "additionalProperties": False, "required": ["name", "config"], "properties": {"name": {"type": "string"}, "config": {
+        "type": "object", "additionalProperties": False, "properties": {"host": {"type": "string"}, "port": {"type": "integer"}}}}},
+    {"type": "object", "required": ["cloud"], "properties": {"name": {"type": "string"}, "config": {"type": "object"}, "cloud": {"type": "string"}}}]}
+trap2 = {"oneOf": [
+    {"type": "object", "required": ["type", "path"], "properties": {"type": {"const": "file"}, "path": {"type": "string"}}},
+    {"type": "object", "required": ["type", "handler"], "properties": {"type": {"type": "string"}, "handler": {"type": "string"}}}]}
+for n, s in (("trap1", trap1), ("trap2", trap2)):
+    (R / "schemas" / f"{n}.json").write_text(json.dumps({"$schema": "http://json-schema.org/draft-07/schema#", **s}))
+step = {"uses": "actions/checkout@v4"}
+def wf(job): return {"on": "push", "jobs": {"build": job}}
+def hook(h): return {"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [h]}]}}
+CASES = {
+ "1_dependabot_interval": ("dependabot-2.0", {"version": 2, "updates": [{"package-ecosystem": "pip", "directory": "/", "schedule": {"interval": "fortnightly"}}]}),
+ "2_workflow_job_key": ("ghw", wf({"run-on": "ubuntu-latest", "steps": [step]})),
+ "3_workflow_step_key": ("ghw", wf({"runs-on": "ubuntu-latest", "steps": [{**step, "wth": {"ref": "main"}}]})),
+ "4_workflow_uses_and_run": ("ghw", wf({"runs-on": "ubuntu-latest", "steps": [{**step, "run": "make"}]})),
+ "5_hook_key": ("claude-code-settings", hook({"type": "command", "cmd": "make lint"})),
+ "6_hook_type": ("claude-code-settings", hook({"type": "comand", "command": "make lint"})),
+ "7_compose_key": ("compose-spec", {"services": {"web": {"image": "nginx", "enviroment": {"A": "1"}}}}),
+ "8_k8s_type": ("k8s", {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "a"}, "spec": {"replicas": "3", "selector": {"matchLabels": {"a": "b"}}, "template": {"metadata": {"labels": {"a": "b"}}, "spec": {"containers": [{"name": "a", "image": "b"}]}}}}),
+ "9_cfn_property": ("cfn", {"Resources": {"Logs": bucket}}),
+ "10_trap_deep_typo": ("trap1", {"name": "db", "config": {"host": "h", "prot": 5432}}),
+ "11_trap_open_option": ("trap2", {"type": "flie", "path": "a.txt"}),
+}
+idx = {}
+for n, (s, d) in CASES.items():
+    (R / "cases" / f"{n}.json").write_text(json.dumps(d, indent=2) + "\n")
+    idx[n] = s
+(R / "cases" / "index.json").write_text(json.dumps(idx, indent=1))

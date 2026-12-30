@@ -1,0 +1,18 @@
+1164 rows
+tagged 1151 today 543 skip 350 both 282 long 784 of 1088
+Ansible all 7 unparsed 0 tagged 7 today 0 dates 0 skip 0 both 0 long 0 sure 7
+CloudFormation all 247 unparsed 1 tagged 245 today 201 dates 196 skip 152 both 117 long 240 sure 4
+GitLab CI all 11 unparsed 0 tagged 11 today 5 dates 5 skip 1 both 1 long 0 sure 4
+SAM all 854 unparsed 11 tagged 843 today 328 dates 293 skip 196 both 163 long 544 sure 93
+authentik all 30 unparsed 0 tagged 30 today 9 dates 9 skip 1 both 1 long 0 sure 0
+mkdocs all 15 unparsed 0 tagged 15 today 0 dates 0 skip 0 both 0 long 0 sure 14
+mut 2736 Counter({'SAM': 1190, 'CloudFormation': 1169, 'authentik': 180, 'mkdocs': 90, 'GitLab CI': 72, 'Ansible': 35}) Counter({'misspelled key': 925, 'missing key': 925, 'wrong type': 886}) tagged Counter({True: 2061, False: 675})
+  all 2736 before ok [1972, 2438, 940] found (ok->bad) [1162, 1451, 561] after bad [1891, 1738, 1933]
+  tagged 2061 before ok [1332, 1798, 306] found (ok->bad) [750, 1039, 153] after bad [1444, 1291, 1490]
+  skip-before-ok 2438 before ok [1972, 2438, 940] found (ok->bad) [1162, 1451, 561] after bad [1599, 1451, 1653]
+  tagged&skipok 1798 before ok [1332, 1798, 306] found (ok->bad) [750, 1039, 153] after bad [1187, 1039, 1245]
+mutc 2736 Counter({'SAM': 1190, 'CloudFormation': 1169, 'authentik': 180, 'mkdocs': 90, 'GitLab CI': 72, 'Ansible': 35}) Counter({'misspelled key': 925, 'missing key': 925, 'wrong type': 886}) tagged Counter({True: 2061, False: 675})
+  all 2736 before ok [2438, 2438] found (ok->bad) [1451, 1451] after bad [1738, 1738]
+  tagged 2061 before ok [1798, 1798] found (ok->bad) [1039, 1039] after bad [1291, 1291]
+  skip-before-ok 2438 before ok [2438, 2438] found (ok->bad) [1451, 1451] after bad [1451, 1451]
+  tagged&skipok 1798 before ok [1798, 1798] found (ok->bad) [1039, 1039] after bad [1039, 1039]

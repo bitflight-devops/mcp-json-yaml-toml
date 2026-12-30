@@ -1,0 +1,37 @@
+"""The prototype's real hook function on real Git folders, one case per question."""
+import sys,os; sys.dont_write_bytecode=True
+W="EVIDENCE_ROOT/validate-hook"; sys.path.insert(0,W+"/proto/packages")
+import json,subprocess as sp,tempfile,time
+from pathlib import Path
+from mcp_json_yaml_toml.tools import hook
+f=hook.check_changed_files; f=getattr(f,"fn",f)
+ENV={**os.environ,"GIT_AUTHOR_NAME":"a","GIT_AUTHOR_EMAIL":"a@b.c","GIT_COMMITTER_NAME":"a","GIT_COMMITTER_EMAIL":"a@b.c"}
+class R:
+    def __init__(s,title,sub=""):
+        print("\n--",title); s.d=Path(tempfile.mkdtemp(dir=W+"/tmp"))/sub; s.d.mkdir(parents=True,exist_ok=True); s.g("init","-q","-b","main"); s.t=1
+    def g(s,*a,old=True):
+        e=dict(ENV); s.t=getattr(s,"t",0)+1
+        if old: e["GIT_COMMITTER_DATE"]=e["GIT_AUTHOR_DATE"]=f"2026-01-01T00:{s.t:02d}:00Z"
+        sp.run(["git",*a],cwd=s.d,env=e,check=True,capture_output=True)
+    def put(s,n,x): p=s.d/n; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(x)
+    def commit(s,old=True): s.g("add","-A"); s.g("commit","-qm","x",old=old)
+    def edit(s,n,x,say="edit"):
+        s.put(n,x); r=json.loads(f(cwd=str(s.d),file_path=str(s.d/n),duration_ms=5)).get("hookSpecificOutput",{}).get("additionalContext","silent")
+        print(f"   {say:46} -> {r.replace(str(s.d)+'/','')[:170]}")
+os.makedirs(W+"/tmp",exist_ok=True)
+OK="a:\n  b: 1\nc: 2\n"; BAD='a:\n  b: "1\nc: 2\n'; TPL="a:\n{% if x %}\n  b: 1\n{% endif %}\n"
+r=R("several edits before a commit, one stays broken"); r.put("x.yaml",OK); r.commit(); r.edit("x.yaml",BAD,"1 breaks it"); r.edit("x.yaml",BAD+"d: 3\n","2 edit below, still broken"); r.edit("x.yaml","z: 0\n"+BAD,"3 edit above, line numbers move"); r.edit("x.yaml",OK,"4 repaired"); r.edit("x.yaml",BAD,"5 broken again the same way")
+r=R("broken edit is committed, then more edits"); r.put("x.toml","a = 1\n"); r.commit(); r.edit("x.toml",'a = "1\n',"1 breaks it"); r.commit(); r.edit("x.toml",'a = "1\nb = 2\n',"2 after the commit"); r.edit("x.toml",'a = "1\nb = 3 4\n',"3 adds a second mistake")
+r=R("new file edited twice"); r.put("k.json","{}"); r.commit(); r.edit("n.json",'{"a": 1 "b"}',"1 new, broken"); r.edit("n.json",'{"a": 1 "b", "c": 2}',"2 still broken"); r.edit("n.json",'{"a": 1, "b": 2}',"3 repaired")
+r=R("new template outside a templates folder, three edits"); r.put("k.json","{}"); r.commit(); r.edit("recipe/meta.yaml","{% set v=1 %}\na: 1\n","1"); r.edit("recipe/meta.yaml","{% set v=1 %}\na: 1\nb: 2\n","2"); r.edit("recipe/meta.yaml","# note\n{% set v=1 %}\na: 1\nb: 2\n","3")
+r=R("template that never parsed is renamed, then edited"); r.put("recipe/meta.yaml",TPL); r.commit(); r.edit("recipe/meta.yaml",TPL+"d: 1\n","before the rename"); r.g("mv","recipe/meta.yaml","recipe/recipe.yaml"); r.edit("recipe/recipe.yaml",TPL+"d: 2\n","after git mv, not committed")
+r=R("good file renamed, then broken"); r.put("a.yaml",OK); r.commit(); r.g("mv","a.yaml","b.yaml"); r.edit("b.yaml",BAD,"after git mv")
+r=R("branch switched: file is a template on main, plain on the other"); r.put("x.yaml",OK); r.commit(); r.g("branch","old"); r.put("x.yaml",TPL); r.commit(); r.edit("x.yaml",TPL+"d: 1\n","on main"); r.g("checkout","-q","-f","old"); r.edit("x.yaml",TPL+"d: 1\n","same content on the other branch")
+r=R("turned into a template on purpose, four edits"); r.put("x.yaml",OK); r.commit()
+for i in range(1,5): r.edit("x.yaml","a:\n"+"{% if x %}\n  b: 1\n{% endif %}\n"*i,str(i))
+r.commit(); r.edit("x.yaml",TPL+"q: 1\n","after its commit")
+r=R("template committed a moment ago, then edited"); r.put("x.yaml",OK); r.commit(); r.put("x.yaml",TPL); r.commit(old=False); r.edit("x.yaml",TPL+"d: 1\n","1 right away"); time.sleep(3.2); r.edit("x.yaml",TPL+"d: 2\n","2 three seconds later")
+r=R("repository inside a folder named templates; new broken file","templates/app"); r.put("k.json","{}"); r.commit(); r.edit(".github/workflows/ci.yml","on: push\njobs:\n  a:\n    env: ${{ x }}\n     b: 1\n","new broken workflow")
+r=R("same, elsewhere"); r.put("k.json","{}"); r.commit(); r.edit(".github/workflows/ci.yml","on: push\njobs:\n  a:\n    env: ${{ x }}\n     b: 1\n","new broken workflow")
+r=R("trailing comma in package.json"); r.put("package.json",'{"a": 1}'); r.commit(); r.edit("package.json",'{"a": 1,}',"1"); p=sp.run(["node","-e",'JSON.parse(\'{"a": 1,}\')'],capture_output=True,text=True); print("   node says:",[l for l in p.stderr.splitlines() if "Error" in l][:1])
+r=R("comment in package.json"); r.put("package.json",'{"a": 1}'); r.commit(); r.edit("package.json",'{"a": 1 /* x */}',"1")

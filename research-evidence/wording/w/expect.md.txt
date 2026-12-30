@@ -1,0 +1,6 @@
+Written before measuring.
+- State as fact: only if the chosen place is wrong in 0 cases, on schemas and mistakes not used for tuning.
+- State as closest match: if the choice is wrong in some cases, but fewer than it is right, and agents given it do not change correct values more often than with the vague text.
+- Keep vague: if agents given the closest match change correct values more often, or gain nothing.
+- Mixed rule: if a part of the choices can be proved from the schema (all options complain about the place), state these as fact and the rest as a guess.
+- Trial too small: if the 95% intervals of the wordings overlap, say so and do not rank them.

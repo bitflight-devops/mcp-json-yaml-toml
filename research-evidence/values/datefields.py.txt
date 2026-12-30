@@ -1,0 +1,37 @@
+"""For each catalog schema matching *.toml (or yaml): list keys whose schema has a date format or a date-like name/description, with what it allows."""
+import json,re,sys,pathlib,subprocess,concurrent.futures as cf
+ext=sys.argv[1]
+S=pathlib.Path('repos/schemastore/src'); cat=json.loads((S/'api/json/catalog.json').read_text())['schemas']
+pat=r'\.toml' if ext=='toml' else r'\.ya?ml'
+sel=[c for c in cat if any(re.search(pat,m) for m in c.get('fileMatch',[]))]
+ext_dir=pathlib.Path('extschemas'); ext_dir.mkdir(exist_ok=True)
+def load(c):
+    u=c['url']; m=re.match(r'https://(?:www|json)\.schemastore\.org/(.+?)(?:\.json)?$',u)
+    if m and (S/'schemas/json'/(m[1]+'.json')).exists(): return (S/'schemas/json'/(m[1]+'.json')).read_text()
+    f=ext_dir/(re.sub(r'\W+','_',u)[-120:]+'.json')
+    if not f.exists():
+        r=subprocess.run(['curl','-sfL','-m','20',u],capture_output=True)
+        if r.returncode: return None
+        f.write_bytes(r.stdout)
+    return f.read_text()
+with cf.ThreadPoolExecutor(12) as ex: texts=list(ex.map(load,sel))
+ok=0; rows=[]
+D=re.compile(r'(^|_|-)(date|time|timestamp|datetime|expiry|expires?|until|created|updated|obtained|since|at|on)$|(Date|Time|Timestamp|At|Expiry)$')
+DD=re.compile(r'\b(RFC ?3339|ISO[- ]?8601|YYYY-MM-DD|date-?time|timestamp|\bdate\b)',re.I)
+def walk(n,p,name):
+    if isinstance(n,dict):
+        fm=n.get('format')
+        if fm in('date','date-time','time','partial-date-time','partial-time','date-time-local','time-local'): rows.append((name,p,'FORMAT '+fm,n.get('type'),''))
+        else:
+            k=p.split('/')[-1]
+            if '/properties/' in p and p.split('/')[-2]=='properties' and (D.search(k) or DD.search(str(n.get('description','')))) and not n.get('type') in('integer','number','boolean','object','array'):
+                rows.append((name,p,'NOFORMAT',n.get('type'),str({x:n[x] for x in n if x in('pattern','enum','anyOf','oneOf','$ref','examples')})[:100]+' '+str(n.get('description',''))[:110].replace('\n',' ')))
+        for k,v in n.items(): walk(v,p+'/'+k,name)
+    elif isinstance(n,list):
+        for i,v in enumerate(n): walk(v,f'{p}/{i}',name)
+bad=[]
+for c,t in zip(sel,texts):
+    try: walk(json.loads(t),'',c['name']); ok+=1
+    except Exception as e: bad.append(c['url'])
+print('## selected',len(sel),'read',ok,'unread',bad)
+for r in rows: print(' | '.join(map(str,r)))

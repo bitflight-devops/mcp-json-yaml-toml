@@ -1,0 +1,7 @@
+Work in EVIDENCE_ROOT/hook/trial/runs/RUN/project and only there. CHANGES.md lists 12 changes to three config files. Make them.
+
+Change files only with the program ./edit in that folder. It keeps the change log and tells you what the checks say:
+  ./edit replace FILE OLD NEW     replaces OLD, which has to be in the file exactly once
+  ./edit write FILE CONTENT       writes the whole file
+
+Make the changes one at a time, one ./edit call for each change, so that the log has an entry for each. More calls are fine if you need them. The other files in the folder are the project's own. There is no network. When you are done, list in a few lines what you changed.

@@ -1,0 +1,5 @@
+import json,glob,collections
+t=[json.loads(l) for p in glob.glob('EVIDENCE_ROOT/validate-values/../values/out/mut?.jsonl') for l in open(p)]; t=[x for x in t if x['tagged']]
+print(len(t),'skip arm',collections.Counter((x['before'][1],x['after'][1]) for x in t)); b=[x for x in t if x['before'][0] and x['before'][1]]
+print('paired',len(b),'today',sum(not x['after'][0] for x in b),'skip',sum(not x['after'][1] for x in b),'disagree',sum(x['after'][0]!=x['after'][1] for x in b))
+b=[x for x in t if x['before'][2] and x['before'][1]]; print('paired with translation',len(b),'long',sum(x['after'][2] is False for x in b),'skip',sum(not x['after'][1] for x in b),'only long',sum(x['after'][2] is False and x['after'][1] for x in b),'only skip',sum(x['after'][2] and not x['after'][1] for x in b))

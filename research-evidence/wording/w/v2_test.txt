@@ -1,0 +1,51 @@
+
+test n=3143                          right  choice   mixed   vague   wrong  silent
+today (4037832)                       1768       0      28    1333      14       0
+best_match                            1908       0      31    1029     175       0
+prototype 2                           2374       0      58     646      65       0
+prototype 1                           2447     160      61     397      78       0
+facts then prototype 1                2760     171      22     147      43       0
+
+by certainty                         right  choice   mixed   vague   wrong  silent
+('fact', 'others')                    2424     171      19       7       0       0
+('fact', 'swap')                       149       0       3       0      20       0
+('vague', 'swap')                        0       0       0      17       0       0
+('vague', 'others')                      0       0       0     103       0       0
+('guess', 'others')                    185       0       0      18      19       0
+('guess', 'swap')                        4       0       0       2       4       0
+
+by reason (each finding)             right  choice   mixed   vague   wrong  silent
+('fact', 'constant', '')               519       4       0       1       1       0
+('fact', 'common to all', '')          595       0       0       0       0       0
+('fact', 'type', '')                   542       0       0       0       0       0
+('fact', 'constant', 'swap')            16       0       0       0      34       0
+('fact', 'plain', '')                  363       0       8      13     193       0
+('fact', 'common to all', 'swap')       55       0       0       0       1       0
+('vague', 'vague', 'swap')               0       0       0      16       0       0
+('fact', 'one option takes this ty     850       0       0       9       4       0
+('fact', 'one option takes this ty      73       0       0       0       0       0
+('vague', 'narrowed', '')                0       0       0       9       0       0
+('fact', 'one key each', '')             0     167       0       0       7       0
+('guess', 'closest', '')               197       0       0      29      26       0
+('vague', 'vague', '')                   0       0       0      84       0       0
+('fact', 'plain', 'swap')                8       0       0       1       4       0
+('guess', 'closest', 'swap')             4       0       0       2       4       0
+('vague', 'closest', '')                 0       0       0      10       0       0
+('fact', 'type', 'swap')                 0       0       0       0       1       0
+('vague', 'closest', 'swap')             0       0       0       1       0       0
+
+by kind                              right  choice   mixed   vague   wrong  silent
+('facts', 'delete')                    282      79       6      34       0       0
+('facts', 'double')                    486      26       2      16       5       0
+('facts', 'invent')                    328       0       0      17       3       0
+('facts', 'rename')                    417      66       5      18       3       0
+('facts', 'swap')                      153       0       3      19      24       0
+('facts', 'type')                      849       0       3      35       6       0
+('facts', 'word')                      245       0       3       8       2       0
+('prototype 1', 'delete')              268      76       6      51       0       0
+('prototype 1', 'double')              424      26      11      66       8       0
+('prototype 1', 'invent')              300       0       6      39       3       0
+('prototype 1', 'rename')              354      58      13      78       6       0
+('prototype 1', 'swap')                124       0       5      38      32       0
+('prototype 1', 'type')                780       0      16      80      17       0
+('prototype 1', 'word')                197       0       4      45      12       0

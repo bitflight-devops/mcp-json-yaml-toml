@@ -1,0 +1,34 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+"""Mistake at the tag: a mapping is replaced by a scalar tag (Environment: !Ref X), and a tagged list item branch gets a misspelled key."""
+from run import *; import copy
+part=int(sys.argv[1]); R=random.Random(part); todo=collections.defaultdict(list); C=collections.Counter()
+for x in files():
+    if is_tagged(x[1]): todo[x[0]].append(x)
+pick=[]
+for k,v in todo.items(): random.Random(21).shuffle(v); pick+=v[:60]
+def maps(v,p=()):
+    if isinstance(v,dict):
+        for k,w in v.items():
+            if isinstance(w,dict) and w: yield p+(k,)
+            yield from maps(w,p+(k,))
+    elif isinstance(v,list):
+        for i,w in enumerate(v): yield from maps(w,p+(i,))
+def put(d,p,x):
+    d=copy.deepcopy(d); a=d
+    for k in p[:-1]: a=a[k]
+    a[p[-1]]=x; return d
+for kind,f,s in pick[part::4]:
+    try: plain,skip,c,t=load(f.read_text())
+    except Exception: continue
+    base,o,p=three_for(s,plain); S,T=skip[0],plain[0]
+    if not isinstance(S,(dict,list)): continue
+    cut=0
+    if kind in('SAM','CloudFormation'):
+        res=[k for k,r in (S.get('Resources') or {}).items() if isinstance(r,dict)] if isinstance(S.get('Resources'),dict) else []
+        if not res: continue
+        u=R.choice(res); S,T={"Resources":{u:S["Resources"][u]}},{"Resources":{u:T["Resources"][u]}}; cut=3
+    if not(base.is_valid(T) and o.is_valid(S)): C[kind,'unit already blamed']+=1; continue
+    m=[q for q in maps(S) if len(q)>cut]
+    for q in R.sample(m,min(3,len(m))):
+        C[kind,'n']+=1; C[kind,'today finds']+=not base.is_valid(put(T,q,'X')); C[kind,'skip finds']+=not o.is_valid(put(S,q,Unknown('!Ref')))
+print(json.dumps([[*k,v] for k,v in C.items()]))

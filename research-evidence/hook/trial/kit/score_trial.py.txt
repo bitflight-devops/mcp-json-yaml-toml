@@ -1,0 +1,19 @@
+import json,re,yaml,sys
+from pathlib import Path
+import jsonschema
+K=Path(__file__).parent; arms=json.loads((K/"arms.json").read_text())
+sch={"deploy/services.yaml":"services.json","deploy/pipeline.yaml":"pipeline.json"}
+def V(f,d): return [f"{'/'.join(map(str,e.path))}: {e.message}"[:110] for e in jsonschema.Draft202012Validator(json.loads((K/sch[f]).read_text())).iter_errors(d)]
+for arm in("once","every","reminder"):
+  for run in [r for r in arms if arms[r]==arm]:
+    p=K.parent/"runs"/run/"project"; log=json.loads((K.parent/"state"/f"{run}.json").read_text())["log"]
+    s=yaml.safe_load((p/"deploy/services.yaml").read_text()); pi=yaml.safe_load((p/"deploy/pipeline.yaml").read_text()); g=yaml.safe_load((p/"service.yaml").read_text())
+    a,w=s["services"]["api"],s["services"]["worker"]; b=s["services"].get("billing",{}); q={x["name"]:x for x in g["queues"]}
+    st={x["name"]:x for x in pi["stages"]}
+    guess={"log":g["log_level"],"refunds":q.get("refunds",{}).get("workers"),"archive":g.get("archive_after")}
+    shown=[x["shown"] or "" for x in log]; same=sum(x["same"] for x in log)
+    enum=next((i for i,x in enumerate(log) if x["shown"] and "'zone', 'node'" in x["shown"]),None)
+    print(run,arm,"edits",len(log),"same",same,"chars shown",sum(map(len,shown)),"enum shown at",enum)
+    print("   services errs",V("deploy/services.yaml",s),"| mem",a["memory"],b.get("memory"),"spread",a.get("spread"),"repl",a["replicas"],"restart",w.get("restart"),"env",w.get("env"),"probe",b.get("probe"),"owner",b.get("owner"))
+    print("   pipeline errs",V("deploy/pipeline.yaml",pi),"| test",st["test"].get("attempts"),{k:v for k,v in st["deploy"].items() if k not in("name","run","needs")},pi["stages"][-1])
+    print("   guess",guess)

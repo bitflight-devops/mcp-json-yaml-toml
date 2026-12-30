@@ -1,0 +1,15 @@
+"""Does an algorithm blame a correct value? Traps by hand, each also with its options in the other order."""
+import json, sys
+from pathlib import Path
+import jsonschema; R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R / "scripts"))
+from pick import ALGOS
+C = [("deep typo, open option accepts the key", "trap1", {"name": "db", "config": {"host": "h", "prot": 5432}}),
+     ("typo in the constant, open option accepts any", "trap2", {"type": "flie", "path": "a.txt"}),
+     ("open option rejects one value", None, {"kind": "a", "size": "3"})]
+S3 = {"oneOf": [{"properties": {"kind": {"const": "a"}, "size": {"type": "integer"}}}, {"properties": {"kind": {"const": "b"}, "size": {"type": "string"}}}]}
+for t, s, d in C:
+    sc = json.loads((R / f"schemas/{s}.json").read_text()) if s else S3
+    for order in ("as is", "swapped"):
+        for n, f in ALGOS.items():
+            es = list(jsonschema.Draft7Validator(sc).iter_errors(d)); print(f"{t[:38]:38} {order:8} {n:24}", "; ".join(f"{e.json_path}: {e.message}" for e in f(es))[:150])
+        sc = {**sc, "oneOf": sc["oneOf"][::-1]}

@@ -1,0 +1,25 @@
+named template.yaml (the name the catalog knows): 430 today 192 skip 125 both 106 long 352
+without the two test suites 787 today 422 skip 271
+Counter({'only known schema limits': 239, 'number/bool where text': 144, 'has other': 109, 'other': 109, 'untagged long form': 101, 'text where number/bool': 62, 'Rules section missing from schema': 10})
+translator/input/api_rest_paths_with_if_condition_openapi.yaml additionalProperties  'Properties', 'Auth', 'Authorizers', 'MyLambdaAuthUpdated'] 'MyAuthFn / False / re not allowed ('AuthorizerPayloadFormatVersion', 'EnableSimpleResponses' were unexpected)
+/translator/input/capacity_provider_global_with_functions.yaml required ['Resources', 'GlobalCapacityProvider', 'Properties'] equirements': {'ExcludedTypes': ['t2.micro', 't2.small']} / ['VpcConfig'] / 'VpcConfig' is a required property
+ranslator/input/state_machine_with_api_authorizer_maximum.yaml type thorizers', 'MyCognitoAuthMultipleUserPools', 'UserPoolArn'] ['arn:aws:2', 'arn:aws:3'] / 'object'
+les_serverless-patterns/lambda-lambda/nodejs/sam/template.yaml additionalProperties ['Resources', 'ProducerFunction']  that will trigger Destination  / False / Additional properties are not allowed ('Description' was unexpected)
+i_rest_paths_with_if_condition_swagger_no_value_then_case.yaml additionalProperties  'Properties', 'Auth', 'Authorizers', 'MyLambdaAuthUpdated'] 'MyAuthFn / False / re not allowed ('AuthorizerPayloadFormatVersion', 'EnableSimpleResponses' were unexpected)
+/translator/input/function_with_provisioned_poller_config.yaml additionalProperties estination', 'Properties', 'DestinationConfig', 'OnFailure'] fka', 'Destination': 'kafka://topic2'} / False / Additional properties are not allowed ('Type' was unexpected)
+del/tests/translator/input/api_with_any_method_in_swagger.yaml required i', 'Properties', 'Auth', 'Authorizers', 'LambdaAuthorizer'] REQUEST', 'Identity': {'Headers': ['Authorization']}} / ['FunctionArn'] / 'FunctionArn' is a required property
+aws-cloudformation-templates/IoT/amzn2-greengrass-cfn-pkg.yaml additionalProperties ['Resources', 'GroupDeploymentReset'] oup', 'Properties': {'Region': <! / False / Additional properties are not allowed ('DependsOn' was unexpected)
+s-patterns/apigw-rest-regional-lambda/nodejs/sam/template.yaml type rces', 'ApiRegional', 'Properties', 'EndpointConfiguration'] 'REGIONAL' / 'object'
+loudFormation/MacrosExamples/ExecutionRoleBuilder/example.yaml additionalProperties sources', 'ExecutionRoleBuilderMacroTestRole', 'Properties'] issionsBoundar / False / Additional properties are not allowed ('Name', 'Permissions', 'Type' were unexpected)
+translator/input/api_rest_paths_with_if_condition_swagger.yaml additionalProperties  'Properties', 'Auth', 'Authorizers', 'MyLambdaAuthUpdated'] 'MyAuthFn / False / re not allowed ('AuthorizerPayloadFormatVersion', 'EnableSimpleResponses' were unexpected)
+less-patterns/eventbridge-sfn-redrive/nodejs/sam/template.yaml additionalProperties ['Resources', 'ConsumerFunction'] tBridge rule', 'Properties': {' / False / Additional properties are not allowed ('Description' was unexpected)
+rless-patterns/apigw-mutualtls-lambda/nodejs/sam/template.yaml additionalProperties [] zon API Gateway HTTP API, API custo / False / Additional properties are not allowed ('Globals' was unexpected)
+_serverless-patterns/apigw-cloudwatch/python/sam/template.yaml type 'Resources', 'MyApi', 'Properties', 'EndpointConfiguration'] 'REGIONAL' / 'object'
+on-model/tests/translator/input/api_with_auth_all_maximum.yaml type thorizers', 'MyCognitoAuthMultipleUserPools', 'UserPoolArn'] ['arn:aws:2', 'arn:aws:3'] / 'object'
+erless-patterns/cognito-restapi-vpclink/python/sam/network.yml additionalProperties ['Resources', 'rNlbInfo'] 'Properties': {'ServiceToken': <! / False / Additional properties are not allowed ('DependsOn' was unexpected)
+ess-patterns/apigw-domain-edge-lambda/python/sam/template.yaml type rces', 'ApiRegional', 'Properties', 'EndpointConfiguration'] 'REGIONAL' / 'object'
+om-domain-name-cross-account/python/sam/accountA/template.yaml type urces', 'PrivateApi', 'Properties', 'EndpointConfiguration'] 'PRIVATE' / 'object'
+rands-agentcore-smithy/python/sam/infrastructure/template.yaml type esources', 'AgentCoreGateway', 'Properties', 'ProtocolType'] 'MCP' / 'object'
+erless-patterns/appsync-lambda-kendra/python/sam/template.yaml additionalProperties 'KendraDataSource', 'Properties', 'DataSourceConfiguration'] Prefixes': ['documents/']}} / False / Additional properties are not allowed ('S3Configuration' was unexpected)
+-lambda-opensearch-serverless-nextgen/python/sam/template.yaml additionalProperties ces', 'VectorIndex', 'Properties', 'Mappings', 'Properties'] ext': {'Type': 'text'}, 'embedd / False / 'embedding_text' does not match any of the regexes: '^[a-zA-Z0-9]+$'
+-model/tests/translator/input/api_with_identity_intrinsic.yaml type ['Conditions', 'isProd'] True / 'object'

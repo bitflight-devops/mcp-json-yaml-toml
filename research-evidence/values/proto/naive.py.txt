@@ -1,0 +1,8 @@
+"""The simple skip: every rule passes on an unknown value, and nothing else changes."""
+import sys; sys.argv=[sys.argv[0],'9','0']; exec(open(__file__.replace('naive','fuzz')).read().split('n = blame')[0]); from jsonschema import validators
+def r(f): return lambda v,a,x,s: () if isinstance(x,Unknown) else f(v,a,x,s) or ()
+N=validators.extend(V,{k:r(f) for k,f in V.VALIDATORS.items()}); bad=miss=n=cert=0
+for _ in range(30000):
+    s,d=sch(),data(); p=R.choice(list(spots(d))); u=put(d,p,Unknown('!t')); res=[V(s).is_valid(put(d,p,x)) for x in vals]; o=N(s).is_valid(u); q=O(s).is_valid(u)
+    bad+=not o and any(res); cert+=not any(res); miss+=(not any(res)) and q
+print('naive skip: wrong blames',bad,'of 30000 | three-valued: of',cert,'cases where all 13 values fail, not reported',miss)

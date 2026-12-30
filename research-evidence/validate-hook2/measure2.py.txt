@@ -1,0 +1,93 @@
+"""One or more attempts per call, about 45 s; state in attempts.jsonl and data/. Exit 9 when every quota is met or used up."""
+import sys; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook2/s"); import pv
+import re,hashlib,json,shutil,time,os,subprocess as sp
+from pathlib import Path
+from multiprocessing import Pool
+from common_q import parses,other
+W=Path(pv.W); HK=W/"../hook"; V1=W/"../validate-hook"; MORE=int(sys.argv[1]) if len(sys.argv)>1 else 0
+EXT=(".json",".jsonc",".jsonl",".ndjson",".yaml",".yml",".toml"); CAP=2500
+E={**os.environ,"GIT_NO_LAZY_FETCH":"1"}
+Q=[("helm",["cdwv__awesome-helm"],5),("ansible",["ansible-community__awesome-ansible"],5),("cookiecutter",["cookiecutter__cookiecutter","copier-org__copier"],5),
+ ("python",["vinta__awesome-python"],4),("rust",["rust-unofficial__awesome-rust"],4),("node",["sindresorhus__awesome-nodejs"],4),("actions",["sdras__awesome-actions"],4),("feedstock",None,3)]
+seen={l.split()[1].lower() for f in("repos.txt","r2.txt") for l in open(HK/f) if len(l.split())>1}
+seen|={json.loads(l)["repo"].replace("__","/",1).lower() for l in open(HK/"scan.jsonl")}
+seen|={json.loads(l)["repo"].replace("__","/",1).lower() for l in open(V1/"held.jsonl")}
+for f in V1.glob("pick.*.log"): seen|={l.split()[2].lower() for l in open(f) if len(l.split())>2}
+OTHERCORP="nst/jsontestsuite jdorfman/awesome-json-datasets mdn/browser-compat-data grafana/grafana langchain-ai/langchain miloyip/nativejson-benchmark simdjson/simdjson-data vega/vega-datasets schemastore/schemastore redhat-developer/yaml-language-server toml-lang/toml discord/discord-api-spec".split()
+seen|=set(OTHERCORP)
+KEY=lambda x:hashlib.sha256(("heldout-2:"+x).encode()).hexdigest()
+def cands(name,ds):
+    s=set()
+    if name=="feedstock":
+        s={f"{o}/{r}".lower() for o,r in re.findall(r"github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?\s",(W/"lists/gitmodules.txt").read_text())}
+    else:
+        for d in ds:
+            for f in (W/"lists"/d).rglob("*.md"):
+                if ".git/" in str(f): continue
+                for o,r in re.findall(r"github\.com/([\w.-]+)/([\w.-]+)",f.read_text(errors="replace")):
+                    r=r.removesuffix(".git").rstrip("."); s.add(f"{o}/{r}".lower())
+    bad={"sponsors","features","topics","orgs","apps","marketplace","settings"}
+    return sorted((x for x in s-seen if x.split("/")[0] not in bad and x.split("/")[1]),key=KEY)
+def g(d,*a): return sp.run(["git","--git-dir",str(d),*a],capture_output=True,env=E).stdout
+def get(r):
+    d=W/"clones"/(r.replace("/","__")+".git"); shutil.rmtree(d,ignore_errors=True)
+    try: p=sp.run(["git","clone","-q","--bare","--single-branch","--depth","400","--filter=blob:limit=200k","https://github.com/"+r,str(d)],capture_output=True,timeout=55)
+    except sp.TimeoutExpired: return "timeout",0,d
+    if p.returncode: return "refused",0,d
+    mb=int(sp.run(["du","-sm",str(d)],capture_output=True,text=True).stdout.split()[0])
+    if mb>200: return f"too big {mb}M",0,d
+    o=g(d,"log","--no-merges","--no-renames","--raw","--format=").decode(errors="replace")
+    n=sum(1 for l in o.splitlines() if l.startswith(":") and l.split("\t")[0][-1] in "AM" and l.lower().rstrip('"').endswith(EXT))
+    return (f"ok {mb}M" if n>=30 else f"only {n}"),n,d
+def blobs(d,hs):
+    have=set(g(d,"cat-file","--batch-check=%(objectname)","--batch-all-objects").decode().split()); out={h:None for h in hs}
+    p=sp.Popen(["git","--git-dir",str(d),"cat-file","--batch"],stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,env=E)
+    for h in hs&have:
+        p.stdin.write((h+"\n").encode()); p.stdin.flush(); l=p.stdout.readline().split()
+        if len(l)==3: out[h]=p.stdout.read(int(l[2])); p.stdout.read(1)
+    p.stdin.close(); p.wait(); return out
+def events(d):
+    sh=set((d/"shallow").read_text().split()) if (d/"shallow").exists() else set(); out=[]
+    raw=g(d,"log","--no-merges","--no-renames","--raw","--no-abbrev","-z","--format=%x01%H%x02%s%x02%ct%x03").decode(errors="replace")
+    for blk in raw.split("\x01")[1:]:
+        head,rest=blk.split("\x03",1); h,s,t=head.split("\x02",2); f=[x for x in rest.strip("\n\0").split("\0") if x]; cur=[]
+        for i in range(0,len(f)-1,2):
+            m=f[i].strip().lstrip(":").split(); p=f[i+1]
+            if len(m)==5 and m[4] in("A","M") and p.lower().endswith(EXT) and m[1]!="120000": cur.append(dict(c=h,sub=s[:90],t=int(t),p=p,st=m[4],o=m[2],n=m[3]))
+        if h not in sh and len(cur)<=100: out+=cur
+    return out[:CAP],len(out)
+def one(a):
+    ok,why=parses(a[1],"x"+a[0]); return ok,why,None if ok else other(a[1],"x"+a[0])
+def measure(r,lst,d,P):
+    ev,n=events(d); B=blobs(d,{h for e in ev for h in(e["o"],e["n"]) if set(h)!={"0"}}); tx={}
+    for h,b in B.items():
+        try: tx[h]=b.decode() if b is not None and len(b)<200000 else None
+        except UnicodeDecodeError: tx[h]=None
+    X=lambda e:Path(e["p"]).suffix.lower()
+    ks=sorted({(h,X(e)) for e in ev for h in(e["o"],e["n"]) if tx.get(h) is not None}); R=dict(zip(ks,P.map(one,[(k[1],tx[k[0]]) for k in ks],8))); skip=0
+    f=W/"data"/(r.replace("/","__")+".jsonl")
+    with open(f.with_suffix(".tmp"),"w") as o:
+        for e in ev:
+            a=R.get((e["o"],X(e))); b=R.get((e["n"],X(e)))
+            if b is None or (e["st"]=="M" and a is None): skip+=1; continue
+            o.write(json.dumps(dict(repo=r,list=lst,**e,ok=b[0],why=b[1],alt=b[2],old_ok=a[0] if e["st"]=="M" else None))+"\n")
+            if not b[0]:
+                for h in(e["n"],e["o"]):
+                    if tx.get(h) is not None: (W/"texts"/h).write_text(tx[h],newline="")
+    f.with_suffix(".tmp").rename(f); return dict(versions=n,kept=len(ev)-skip,skipped=skip,texts=len(ks))
+if __name__=="__main__":
+    t0=time.time(); A=W/"attempts.jsonl"; log=[json.loads(l) for l in open(A)] if A.exists() else []
+    with Pool(2) as P:
+        for name,ds,want in Q:
+            c=cands(name,ds)
+            while True:
+                mine=[x for x in log if x["list"]==name]; got=sum(x["s"].startswith("ok") for x in mine); done={x["repo"] for x in log}
+                if got>=2*want or len(mine)>=45: break
+                nxt=[r for r in c if r not in done]
+                if not nxt: break
+                if time.time()-t0>40: sys.exit(0)
+                r=nxt[0]; s,n,d=get(r); rec=dict(list=name,cands=len(c),repo=r,s=s,n=n)
+                if s.startswith("ok"): rec|=measure(r,name,d,P)
+                shutil.rmtree(d,ignore_errors=True); log.append(rec)
+                with open(A,"a") as o: o.write(json.dumps(rec)+"\n")
+    sys.exit(9)

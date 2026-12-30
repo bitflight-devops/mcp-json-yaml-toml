@@ -1,0 +1,12 @@
+import json,glob,random
+V='EVIDENCE_ROOT/validate-values'; L={}
+for p in glob.glob(V+'/o/lf?.jsonl'):
+    for l in open(p): r=json.loads(l); L[r['file']]=r
+rows=[json.loads(l) for p in sorted(glob.glob(V+'/../values/out/run?.jsonl')) for l in open(p)]
+G=sorted((r for r in rows if 'unparsed' not in r and r['tags'] and r['skip']),key=lambda r:r['file']); random.Random(20261230).shuffle(G)
+for i,r in enumerate(G[:28]): print(i,r['file'][-60:],L.get(r['file'],{}).get('errors','not CFN'))
+N=[f for f in L if 'cfn-lint/' not in f and '/translator/' not in f]; print('outside the two test suites: blamed',len(N),'with any cfn-lint error',sum(bool(L[f]['errors']) for f in N))
+W={r['file']:r for r in rows}
+# long-translation-only blames
+x=sorted(r['file'] for r in rows if 'unparsed' not in r and r.get('long') and not r['skip']); y=[r for r in rows if 'unparsed' not in r and r['skip'] and not r.get('long',1)]
+print('translation blames, skip does not',len(x),'reverse',len(y)); random.Random(20261231).shuffle(x); json.dump(x,open(V+'/o/longonly.json','w'))

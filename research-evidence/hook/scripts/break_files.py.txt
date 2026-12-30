@@ -1,0 +1,45 @@
+import json,random,re,collections as C
+from pathlib import Path
+from multiprocessing import Pool
+from common_q import *
+def pick(r,t,pat,sub):
+    m=list(re.finditer(pat,t,re.M))
+    if not m: return None
+    x=r.choice(m); return t[:x.start()]+x.expand(sub)+t[x.end():]
+J={"comma lost":lambda r,t:pick(r,t,r",(?=\s*\n)",""),
+ "last bracket lost":lambda r,t:re.sub(r"[\]}]\s*$","",t),
+ "bracket too many":lambda r,t:t.rstrip()+"\n}\n",
+ "quote lost":lambda r,t:pick(r,t,r'"(?=\s*,?\s*$)',""),
+ "quote in text":lambda r,t:pick(r,t,r'(: "[^"\n]*?) (?=[^"\n]*")',r'\1 "x" '),
+ "bracket in middle lost":lambda r,t:pick(r,t,r"^\s*[\]}],?\n","")}
+Y={"line shifted":lambda r,t:pick(r,t,r"^( +)(?=[\w-])",r"\1 "),
+ "tab":lambda r,t:pick(r,t,r"^(  )(?=[\w-])","\t"),
+ "colon in text":lambda r,t:pick(r,t,r"^(\s*(?:- )?[\w.-]+: )(\w[\w ]*)$",r"\1Note: \2"),
+ "quote lost":lambda r,t:pick(r,t,r'(["\'])$',""),
+ "bare template value":lambda r,t:pick(r,t,r"^(\s*(?:- )?[\w.-]+: )\w[\w ]*$",r"\1{{ value }}/x"),
+ "bracket lost":lambda r,t:pick(r,t,r"\]$",""),
+ "block outdented":lambda r,t:pick(r,t,r"^ {2,}([\w-]+: )",r"\1")}
+T={"quote lost":lambda r,t:pick(r,t,r'"$',""),"text without quotes":lambda r,t:pick(r,t,r'= "(\w[^"\n]*)"$',r"= \1"),
+ "key twice":lambda r,t:pick(r,t,r"^([\w-]+ = .*)$",r"\1\n\1"),"bracket lost":lambda r,t:pick(r,t,r"\]$",""),"table twice":lambda r,t:pick(r,t,r"^(\[[\w.-]+\])$",r"\1\nzz = 1\n\1")}
+ALL={"conflict marks":lambda r,t:pick(r,t,r"^(.+)$",r"<<<<<<< HEAD\n\1\n=======\n\1\n>>>>>>> other"),
+ "code fence":lambda r,t:"```\n"+t.rstrip()+"\n```\n"}
+def job(p):
+    t=Path(p).read_text(); e=Path(p).suffix.lower(); out=[]
+    k="json" if e.startswith(".json") else "toml" if e==".toml" else "yaml"
+    for n,f in ({"json":J,"yaml":Y,"toml":T}[k]|ALL).items():
+        r=random.Random(p+n); b=f(r,t)
+        if b is None or b==t: continue
+        ok,why=parses(b,p); d={"p":p,"cat":p.split("/")[1],"fmt":k,"how":n,"parses":ok,"mark":bool(MARK.search(b)),"bare":bare(b),"mark_before":bool(MARK.search(t))}
+        if not ok: d["why"]=why
+        out.append(d)
+    return out
+if __name__=="__main__":
+    S=[json.loads(l) for l in open("scan.jsonl")]; by=C.defaultdict(list)
+    for s in S:
+        if s["ok"] and s["n"]>20 and s["ext"] not in(".jsonl",".ndjson"): by[s["cat"],".json" if s["ext"]==".jsonc" else ".yaml" if s["ext"]==".yml" else s["ext"]].append("corpus/"+s["p"])
+    fs=[]
+    for k in sorted(by): fs+=random.Random(2).sample(sorted(by[k]),min(100,len(by[k])))
+    with Pool(4) as P, open("broken.jsonl","w") as f:
+        for o in P.imap_unordered(job,fs,8):
+            for d in o: f.write(json.dumps(d)+"\n")
+    print(len(fs))

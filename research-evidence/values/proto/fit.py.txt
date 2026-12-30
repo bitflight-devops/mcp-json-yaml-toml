@@ -1,0 +1,21 @@
+"""For each CloudFormation tag alone: does its long form fit the schema where it stands, with all other tags unknown?"""
+from run import *
+import copy
+part, parts, limit = map(int, sys.argv[1:4]); L = [x for x in files() if x[0] in ("CloudFormation","SAM") and is_tagged(x[1])]; R = random.Random(3); R.shuffle(L)
+for kind, f, s in L[:limit][part::parts]:
+    try: plain, skip, counts, tagged = load(f.read_text())
+    except Exception: continue
+    base, o, p = three_for(s, plain)
+    if not isinstance(skip[0], dict): continue
+    t = sorted(tagged[0], key=lambda x: len(x[0])); top = [x for x in t if not any(x[0][:len(y[0])] == y[0] and x is not y for y in t)]
+    whole = translate(plain[0], tagged[0])
+    for path, tag, k in R.sample(top, min(8, len(top))):
+        if not path: continue
+        if path[0] == "Resources" and len(path) > 2: S, W = ({"Resources": {path[1]: x["Resources"][path[1]]}} for x in (skip[0], whole))
+        else: S, W = skip[0], whole
+        if not o.is_valid(S): continue
+        d = copy.deepcopy(S); a, b = d, W
+        for q in path[:-1]:
+            q = int(q) if isinstance(a, list) else q; a = a[q]; b = b[q]
+        q = int(path[-1]) if isinstance(a, list) else path[-1]; a[q] = b[q]
+        print(json.dumps({"kind": kind, "tag": tag, "fits": o.is_valid(d), "where": path[0], "bare": None}), flush=True)

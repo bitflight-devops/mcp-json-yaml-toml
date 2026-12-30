@@ -1,0 +1,322 @@
+"""Task files, prompts and scoring. Run scoring with the repo venv (ruamel, PyYAML from pyenv path)."""
+import json, copy, random, re, subprocess, tomllib
+from pathlib import Path
+Q=Path("EVIDENCE_ROOT/tools")
+YQ=str(Q/"bin/yq")
+
+M1B="""service:
+  name: billing
+  replicas: 2
+  image:
+    repository: registry.example.com/billing
+    tag: 1.4.2
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+ingress:
+  enabled: false
+  host: billing.internal
+  paths:
+    - /api
+    - /health
+logging:
+  level: debug
+  format: json
+features:
+  invoices: true
+  refunds: false
+"""
+M1O="""service:
+  replicas: 6
+  image:
+    tag: 1.5.0
+  resources:
+    limits:
+      memory: 1Gi
+ingress:
+  enabled: true
+  host: billing.example.com
+  paths:
+    - /
+logging:
+  level: warn
+cache:
+  ttl: 300
+"""
+M1E={"service":{"name":"billing","replicas":6,"image":{"repository":"registry.example.com/billing","tag":"1.5.0"},"resources":{"limits":{"cpu":"500m","memory":"1Gi"},"requests":{"cpu":"100m","memory":"128Mi"}}},"ingress":{"enabled":True,"host":"billing.example.com","paths":["/"]},"logging":{"level":"warn","format":"json"},"features":{"invoices":True,"refunds":False},"cache":{"ttl":300}}
+M2B="""# Deploy settings for the shop. Owner: platform team
+shop:
+  # ISO country code of the legal entity
+  country: "NO"
+  currency: NOK
+  opening_time: "08:30"
+files:
+  # Uploads must stay readable for the web user
+  mode: "0644"
+  owner: "1000"
+  path: /srv/uploads
+workers:
+  count: 4  # one per core
+  # Do not raise above 60, the proxy cuts requests at 65
+  timeout: 45
+release: "1.10"
+debug: "off"
+"""
+M2O="""shop:
+  currency: EUR
+files:
+  path: /mnt/uploads
+workers:
+  count: 16
+"""
+M2E={"shop":{"country":"NO","currency":"EUR","opening_time":"08:30"},"files":{"mode":"0644","owner":"1000","path":"/mnt/uploads"},"workers":{"count":16,"timeout":45},"release":"1.10","debug":"off"}
+M3B={"guild":{"id":1100000000000000001,"name":"support","log_channel":1100000000000000123},"roles":{"admin":1099999999999999877,"mod":1099999999999999899},"limits":{"messages":20,"window":10},"prefix":"!"}
+M3O={"guild":{"name":"support-eu"},"roles":{"mod":1123456789012345679},"limits":{"messages":50}}
+M3E={"guild":{"id":1100000000000000001,"name":"support-eu","log_channel":1100000000000000123},"roles":{"admin":1099999999999999877,"mod":1123456789012345679},"limits":{"messages":50,"window":10},"prefix":"!"}
+M4B="""AWSTemplateFormatVersion: "2010-09-09"
+Description: Upload bucket and its queue
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+Conditions:
+  # Only production keeps old versions
+  IsProd: !Equals [!Ref Env, prod]
+Resources:
+  Uploads:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "uploads-${Env}"
+      # Agreed with security in ticket 412
+      VersioningConfiguration:
+        Status: !If [IsProd, Enabled, Suspended]
+  Jobs:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 30
+Outputs:
+  BucketArn:
+    Value: !GetAtt Uploads.Arn
+"""
+M4O="""Resources:
+  Jobs:
+    Properties:
+      VisibilityTimeout: 120
+      MessageRetentionPeriod: 86400
+Outputs:
+  JobsUrl:
+    Value: !Ref Jobs
+"""
+M4E="""AWSTemplateFormatVersion: "2010-09-09"
+Description: Upload bucket and its queue
+Parameters: {Env: {Type: String, Default: dev}}
+Conditions: {IsProd: !Equals [!Ref Env, prod]}
+Resources:
+  Uploads: {Type: "AWS::S3::Bucket", Properties: {BucketName: !Sub "uploads-${Env}", VersioningConfiguration: {Status: !If [IsProd, Enabled, Suspended]}}}
+  Jobs: {Type: "AWS::SQS::Queue", Properties: {VisibilityTimeout: 120, MessageRetentionPeriod: 86400}}
+Outputs: {BucketArn: {Value: !GetAtt Uploads.Arn}, JobsUrl: {Value: !Ref Jobs}}
+"""
+M5B="""title = "ingest"
+
+[server]
+host = "127.0.0.1"
+port = 8000
+tags = ["a", "b"]
+
+[server.tls]
+enabled = false
+min_version = "1.2"
+
+[database]
+url = "postgres://localhost/ingest"
+pool = 5
+timeout = 2.5
+
+[[routes]]
+path = "/v1"
+target = "one"
+
+[[routes]]
+path = "/v2"
+target = "two"
+"""
+M5O="""[server]
+host = "0.0.0.0"
+
+[server.tls]
+enabled = true
+
+[database]
+pool = 20
+
+[metrics]
+interval = 15
+"""
+M5E=tomllib.loads(M5B); M5E["server"]["host"]="0.0.0.0"; M5E["server"]["tls"]["enabled"]=True; M5E["database"]["pool"]=20; M5E["metrics"]={"interval":15}
+C1="""version: 2
+defaults: &defaults
+  retries: 3
+  backoff: exponential
+jobs:
+  - name: import
+    <<: *defaults
+    schedule: every hour
+    steps: [fetch, parse, store]
+  - name: report
+    <<: *defaults
+    retries: 1
+    schedule: every day
+    steps:
+      - collect
+      - send
+notify:
+  email: ops@example.com
+  on_failure: true
+"""
+D={"retries":3,"backoff":"exponential"}
+C1E={"version":2,"defaults":D,"jobs":[{"name":"import","retries":3,"backoff":"exponential","schedule":"every hour","steps":["fetch","parse","store"]},{"name":"report","retries":1,"backoff":"exponential","schedule":"every day","steps":["collect","send"]}],"notify":{"email":"ops@example.com","on_failure":True}}
+C2E={"regions":[{"code":"SE","name":"Sweden","active":True},{"code":"NO","name":"Norway","active":True},{"code":"DK","name":"Denmark","active":False}],"upload":{"mode":"0644","directory_mode":"0755","max_mb":25},"kitchen":{"light":"on","fan":"off","opens":"08:30"},"build":"1.20","commit":"1234567","short_commit":"12e4567"}
+C3E={"name":"edge-proxy","version":"3.1.0","listen":{"address":"0.0.0.0","port":8443,"tls":{"cert":"/etc/ssl/edge.pem","ciphers":["TLS_AES_128_GCM_SHA256","TLS_AES_256_GCM_SHA384"]}},"upstreams":[{"name":"api","weight":0.75,"targets":[{"host":"10.0.0.4","port":9000},{"host":"10.0.0.5","port":9000}]},{"name":"static","weight":0.25,"targets":[{"host":"10.0.1.7","port":8080}]}],"headers":{"X-Frame-Options":"DENY","x.request.id":"on"}}
+C4="""# Channel map of the community bot
+bot:
+  name: greeter
+  owner_id: 1100000000000000001
+channels:
+  welcome: 1100000000000000457
+  rules: 1100000000000000459
+  logs: 1100000000000000461
+welcome_text: |
+  Hello and welcome!
+  Read the rules first.
+cooldown: 1.5
+"""
+C4E={"bot":{"name":"greeter","owner_id":1100000000000000001},"channels":{"welcome":1100000000000000457,"rules":1100000000000000459,"logs":1100000000000000461},"welcome_text":"Hello and welcome!\nRead the rules first.\n","cooldown":1.5}
+def svc(n): return "".join(f"  - name: svc{i}\n    port: {9000+i}\n    cpu: {100+i*10}m\n    env:\n      LOG_LEVEL: info\n      REGION: eu-west-1\n" for i in range(n))
+D1A="cluster:\n  name: north\n  version: 1.29\n  autoscale: true\nservices:\n"+svc(14)+"backup:\n  schedule: daily\n  keep: 7\n"
+D1B=D1A.replace("version: 1.29","version: 1.31").replace("port: 9006","port: 9106").replace("cpu: 210m\n    env:\n      LOG_LEVEL: info","cpu: 210m\n    env:\n      LOG_LEVEL: debug").replace("  keep: 7\n","  keep: 7\n  bucket: north-backup\n").replace("  autoscale: true\n","")
+D1E={"cluster.version","cluster.autoscale","services[6].port","services[11].env.LOG_LEVEL","backup.bucket"}
+D2A={"app":{"name":"desk","port":8080,"workers":4,"hosts":["a.example.com","b.example.com"]},"db":{"host":"db1","pool":{"min":1,"max":10},"ssl":True},"mail":{"from":"desk@example.com","retry":[1,5,15]},"theme":"dark"}
+D2B="""# Same settings for the new deploy system
+theme: dark
+mail:
+  retry: [1, 5, 30]
+  from: desk@example.com
+db:
+  ssl: true
+  pool: {max: 10, min: 1}
+  host: db2
+app:
+  hosts:
+    - a.example.com
+    - b.example.com
+  workers: 4
+  port: "8080"
+  name: desk
+"""
+D2E={"app.port","db.host","mail.retry[2]"}
+r=random.Random(7)
+D3A={"orders":[{"id":1200000000000000000+r.randrange(1,900)*1000+i*2+1,"customer":f"c{i:03}","total":round(20+i*3.35,2)} for i in range(36)]}
+D3B=copy.deepcopy(D3A); D3B["orders"][9]["id"]+=1; D3B["orders"][27]["id"]-=1; D3B["orders"][30]["total"]=99.5
+D3E={"orders[9].id","orders[27].id","orders[30].total"}
+h=[f"node-{i:02}.example.com" for i in range(1,33)]
+a=h+["node-07.example.com"]; b=h[:]; r.shuffle(a); r.shuffle(b)
+D4A="pool: blue\nhosts:\n"+"".join(f"  - {x}\n" for x in a); D4B="pool: blue\nhosts:\n"+"".join(f"  - {x}\n" for x in b)
+K1="servers:\n"+"".join(f"  - name: s{i}\n    environment: {e}\n    address:\n      host: 10.0.0.{i}\n      port: {p}\n" for i,(e,p) in enumerate([("production",8080),("staging",9000),("production",443),("production",9100),("dev",8081),("production",8000),("production",8443)]))
+K1E=["10.0.0.0","10.0.0.3","10.0.0.6"]
+K2X=['.services["api-gateway"].image','.servers[] | select(.environment == "production") | .host','.servers | map(.name','.servers | length','.servers[0].tags // []','.servers[] | select(.port > ) | .name']
+K2C="""services:
+  api-gateway:
+    image: gateway:2.1
+servers:
+  - name: s0
+    environment: production
+    host: 10.0.0.1
+    port: 80
+"""
+J=lambda o: json.dumps(o,indent=2)+"\n"
+OUT="Write the answer to answer.json as "
+KEYS=OUT+'{"changed": [...]}, a list with the path of every key that was changed, added or removed, such as "a.b[0].c".'
+MERGE="Nested mappings are merged, lists are replaced, and {o} wins."
+T={
+"M1":("data_merge",{"base.yaml":M1B,"production.yaml":M1O},"Merge production.yaml into base.yaml and write the result to merged.yaml. "+MERGE.format(o="production.yaml")),
+"M2":("data_merge",{"shop.yaml":M2B,"eu.yaml":M2O},"Merge eu.yaml into shop.yaml and write the result to shop-eu.yaml. "+MERGE.format(o="eu.yaml")),
+"M3":("data_merge",{"bot.json":J(M3B),"bot.eu.json":J(M3O)},"Merge bot.eu.json into bot.json and write the result to merged.json. "+MERGE.format(o="bot.eu.json")),
+"M4":("data_merge",{"template.yaml":M4B,"changes.yaml":M4O},"Merge changes.yaml into template.yaml, in place, so that template.yaml has the result. "+MERGE.format(o="changes.yaml")),
+"M5":("data_merge",{"config.toml":M5B,"live.toml":M5O},"Merge live.toml into config.toml and write the result to merged.toml. "+MERGE.format(o="live.toml")),
+"C1":("data_convert",{"jobs.yaml":C1},"Convert jobs.yaml to JSON and write it to jobs.json."),
+"C2":("data_convert",{"site.json":J(C2E)},"Convert site.json to YAML and write it to site.yaml."),
+"C3":("data_convert",{"proxy.json":J(C3E)},"Convert proxy.json to TOML and write it to proxy.toml."),
+"C4":("data_convert",{"channels.yaml":C4,"channels.json":J({"bot":{"name":"old"},"channels":{}})},"channels.json is out of date. Make it again from channels.yaml."),
+"D1":("data_diff",{"before.yaml":D1A,"after.yaml":D1B},"What changed between before.yaml and after.yaml? "+KEYS),
+"D2":("data_diff",{"config.json":J(D2A),"config.yaml":D2B},"config.yaml should hold the same settings as config.json. Where do they differ? "+KEYS),
+"D3":("data_diff",{"monday.json":J(D3A),"tuesday.json":J(D3B)},"What changed between monday.json and tuesday.json? "+KEYS),
+"D4":("data_diff",{"blue-a.yaml":D4A,"blue-b.yaml":D4B},"Apart from the order, is the hosts list the same in blue-a.yaml and blue-b.yaml? "+OUT+'{"same": true} or {"same": false}.'),
+"K1":("constraint_validate",{"servers.yaml":K1},"Write one yq expression (mikefarah yq v4) that prints the host of every production server with a port above 8000 in servers.yaml. Save only the expression in expr.txt."),
+"K2":("constraint_validate",{"config.yaml":K2C,"expressions.txt":"".join(f"{i+1}. {x}\n" for i,x in enumerate(K2X))},"expressions.txt has six expressions for yq (mikefarah v4) that a script will run on config.yaml. Which of them are valid yq? "+OUT+'{"1": true, "2": false, ...}.'),
+}
+def strict(a,b):
+    if isinstance(a,bool)!=isinstance(b,bool): return False
+    if isinstance(a,dict) and isinstance(b,dict): return a.keys()==b.keys() and all(strict(a[k],b[k]) for k in a)
+    if isinstance(a,list) and isinstance(b,list): return len(a)==len(b) and all(map(strict,a,b))
+    if isinstance(a,(int,float)) and isinstance(b,(int,float)): return a==b
+    return type(a) is type(b) and a==b
+def first_diff(a,b,p=""):
+    if isinstance(a,dict) and isinstance(b,dict):
+        for k in {**a,**b}:
+            if k not in a: return f"{p}.{k} missing"
+            if k not in b: return f"{p}.{k} extra"
+            d=first_diff(a[k],b[k],f"{p}.{k}")
+            if d: return d
+        return None
+    if isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
+        return next((d for i,(x,y) in enumerate(zip(a,b)) if (d:=first_diff(x,y,f"{p}[{i}]"))),None)
+    return None if strict(a,b) else f"{p}: {a!r} != {b!r}"
+def y11(t):
+    import yaml; return yaml.safe_load(t)
+def y12(t):
+    from ruamel.yaml import YAML; return json.loads(json.dumps(YAML(typ="safe",pure=True).load(t)))
+def tagged(t):
+    import yaml
+    def f(n):
+        if isinstance(n,yaml.ScalarNode): return (n.tag,n.value)
+        if isinstance(n,yaml.SequenceNode): return (n.tag,[f(x) for x in n.value])
+        return (n.tag,sorted((f(k),f(v)) for k,v in n.value))
+    return f(yaml.compose(t))
+def norm(p):
+    p=re.sub(r"""\[(['"])(.*?)\1\]""",r".\2",str(p)); return re.sub(r"\.(\d+)(?=\.|$|\[)",r"[\1]",re.sub(r"^(\$|root)?\.?","",p))
+def comments(t): return len(re.findall(r"(?:^|\s)#\s",t))
+def score(t,d):
+    """-> (right, why, comments kept, comments in source)"""
+    d=Path(d); files=T[t][1]; out={"M1":"merged.yaml","M2":"shop-eu.yaml","M3":"merged.json","M4":"template.yaml","M5":"merged.toml","C1":"jobs.json","C2":"site.yaml","C3":"proxy.toml","C4":"channels.json","K1":"expr.txt"}.get(t,"answer.json")
+    for n,c in files.items():
+        if n!=out and (not (d/n).exists() or (d/n).read_text()!=c): return False,f"source {n} was changed",None,None
+    if not (d/out).exists(): return False,"no output file",None,None
+    s=(d/out).read_text(); k=n=None
+    try:
+        if t in("M1","M2"):
+            e={"M1":M1E,"M2":M2E}[t]; n=comments(M2B) if t=="M2" else None; k=comments(s) if n else None
+            w=first_diff(e,y12(s)) ; w11=first_diff(e,y11(s))
+            why=f"YAML 1.2: {w}" if w else f"PyYAML: {w11}" if w11 else ""
+        elif t=="M4":
+            n=comments(M4B);k=comments(s); why="" if tagged(s)==tagged(M4E) else "tags or values differ"
+        elif t in("M3","C1","C4"): why=first_diff({"M3":M3E,"C1":C1E,"C4":C4E}[t],json.loads(s)) or ""
+        elif t in("M5","C3"): why=first_diff({"M5":M5E,"C3":C3E}[t],tomllib.loads(s)) or ""
+        elif t=="C2":
+            w=first_diff(C2E,y12(s)); w11=first_diff(C2E,y11(s)); why=f"YAML 1.2: {w}" if w else f"PyYAML: {w11}" if w11 else ""
+        elif t in("D1","D2","D3"):
+            e={"D1":D1E,"D2":D2E,"D3":D3E}[t]; g={norm(p) for p in json.loads(s)["changed"]}
+            if t=="D2" and "mail.retry" in g: g=(g-{"mail.retry"})|{"mail.retry[2]"}
+            why="" if g==e else f"missed {sorted(e-g)} extra {sorted(g-e)}"
+        elif t=="D4": why="" if json.loads(s)["same"] is False else "says same"
+        elif t=="K1":
+            r=subprocess.run([YQ,s.strip(),str(d/"servers.yaml")],capture_output=True,text=True); g=[x.strip('"- ') for x in r.stdout.split()]
+            why="" if g==K1E else f"{s.strip()!r} -> {g} {r.stderr[:80]}"
+        else:
+            e={str(i+1):subprocess.run([YQ,x,str(d/"config.yaml")],capture_output=True).returncode==0 for i,x in enumerate(K2X)}; g=json.loads(s)
+            why="" if g==e else f"wrong on {[i for i in e if g.get(i)!=e[i]]}"
+    except Exception as x: why=f"unreadable: {type(x).__name__} {str(x)[:100]}"
+    return not why,why,k,n

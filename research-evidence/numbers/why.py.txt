@@ -1,0 +1,18 @@
+import sys; sys.argv=['x']; src=open('realbig.py').read().split("tot=collections")[0]; exec(src)
+def diffs(a,b,p='',o=None):
+    o=[] if o is None else o
+    if type(a)!=type(b) or (not isinstance(a,(dict,list)) and a!=b): o.append((p[-40:],a if not isinstance(a,(dict,list)) else '..',b if not isinstance(b,(dict,list)) else '..'))
+    elif isinstance(a,dict):
+        if a.keys()!=b.keys(): o.append((p,'keys',a.keys()^b.keys()))
+        for k in a.keys()&b.keys(): diffs(a[k],b[k],p+'/'+k,o)
+    elif isinstance(a,list):
+        for i,(x,y) in enumerate(zip(a,b)): diffs(x,y,p+f'/{i}',o)
+    return o
+for p in fs:
+    try: d=load_json_with_comments(p.read_text('utf-8')) if p.suffix!='.ndjson' else [r.value for r in read_json_lines(p).records]
+    except ValueError: continue
+    g=execute_on_file(p,'.',T.JSON,T.JSON)[0].data if p.suffix!='.ndjson' else [json.loads(l) for l in execute_on_file(p,'.',T.JSONL,T.JSONL)[0].stdout.splitlines()]
+    x=diffs(norm(d),g)
+    if not x: continue
+    kinds=collections.Counter('float spelled whole, comes back int' if type(a) is float and type(b) is int and a==b else 'OTHER' for _,a,b in x)
+    print(p.parts[-1],dict(kinds),[y for y in x if not(type(y[1]) is float and type(y[2]) is int and y[1]==y[2])][:3], [y for y in x][:1])

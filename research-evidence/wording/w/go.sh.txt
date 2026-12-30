@@ -1,0 +1,2 @@
+export PYTHONWARNINGS=ignore PYTHONPATH=REPO_ROOT/packages:EVIDENCE_ROOT/wording/w:EVIDENCE_ROOT/wording/old_scripts
+cd EVIDENCE_ROOT/wording/w; exec WORK_ROOT/research-engine/ours_jsonl/.venv/bin/python "$@" 2> >(grep -v "Runtime" >&2)

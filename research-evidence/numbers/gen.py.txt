@@ -1,0 +1,20 @@
+import random,json
+STR=['2024-01-01','2024-01-01T00:00:00Z','yes','no','on','null','~','true','<<','1e3','0x1F','0o17','1_000','.inf','.nan','-','- a','a: b','a #b','#c','','  ',' x ','\t','a\tb','\n','a\nb\n','\r\n','\x01','\x7f','\x85','\u2028','\u2029','\ufeff','😀','"','\\','\\\\"','/','é','=','&a','*a','!t','|','>','%','@','`','{','[','---','...','1100000000000000001','yq-int:1100000000000000001','yq-int-1:5','// x','/* y */',',}','12:30:45','007','\ud7ff','\x00','key*','?']
+def num(r,big):
+    c=r.random()
+    if big and c<.35: return str(r.choice([2**53+1,-2**53-1,10**16-1,2**63-1,-2**63,r.choice([1,-1])*r.randrange(2**53,2**r.randrange(54,64)),r.choice([1,-1])*r.randrange(2**53,2**63)]))
+    return r.choice(['0','-0','1','42','-7','1e3','1E+3','1.10','1.0','-0.0','0.1','1e-7','1.5e300','123456.75','1234567.5','999999999999999','18446744073709551615','9223372036854775808','123456789012345678901234567890','12345678901234','0.12345678901234567',str(r.randrange(10**9)),repr(r.random()*10**r.randrange(-8,20))])
+def s(r):
+    v=r.choice(STR) if r.random()<.6 else ''.join(r.choice(STR) for _ in range(2))
+    j=json.dumps(v,ensure_ascii=r.random()<.5)
+    return j.replace('/','\\/') if r.random()<.2 else j
+def ws(r): return r.choice(['','','',' ','\n','\t','\r\n','  '])
+def val(r,d,big):
+    c=r.random()
+    if d<=0 or c<.45:
+        c=r.random()
+        return num(r,big) if c<.5 else s(r) if c<.85 else r.choice(['true','false','null'])
+    n=r.randrange(0,6)
+    if c<.72: return '['+','.join(ws(r)+val(r,d-1,big)+ws(r) for _ in range(n))+']'
+    ks=[r.choice(['"id"','"k"','"a b"','""','"id"']) if r.random()<.6 else s(r) for _ in range(n)]
+    return '{'+','.join(ws(r)+k+ws(r)+':'+ws(r)+val(r,d-1,big)+ws(r) for k in ks)+'}'

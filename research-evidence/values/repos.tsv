@@ -1,0 +1,28 @@
+folder	url	commit
+ansible-lint	not recorded	not recorded
+ansible_ansible-examples	https://github.com/ansible/ansible-examples	b50586543c6c4be907fdc88f9f78a2b35d2a895f
+authentik	not recorded	not recorded
+aws-cloudformation_cfn-lint	https://github.com/aws-cloudformation/cfn-lint	23ff2e4fcb107a5c10635849e39df1aaf11e7b35
+aws-samples_serverless-patterns	not recorded	not recorded
+aws_aws-sam-cli-app-templates	not recorded	not recorded
+aws_serverless-application-model	not recorded	not recorded
+awslabs_aws-cloudformation-templates	https://github.com/awslabs/aws-cloudformation-templates	a0f43bc6d20813052892546f445037cf84c75b54
+frenck_home-assistant-config	https://github.com/frenck/home-assistant-config	7872e24d2ca88648555b0171138e9457ccfb214c
+geerlingguy_ansible-for-devops	https://github.com/geerlingguy/ansible-for-devops	86e1bf80098239cd995d54217585e8d61117d2e7
+geerlingguy_mac-dev-playbook	https://github.com/geerlingguy/mac-dev-playbook	07e189d3e2bb873d892427771f127cf24dbc626d
+gl-cli	not recorded	not recorded
+gl-gitaly	not recorded	not recorded
+gl-runner	not recorded	not recorded
+gohugoio_hugoDocs	https://github.com/gohugoio/hugoDocs	191ad8f6105e58697581da1ed508bd75d86c9b6a
+ha-arsaboo	not recorded	not recorded
+ha-ccostan	not recorded	not recorded
+ha-core	not recorded	not recorded
+home-assistant_home-assistant.io	not recorded	not recorded
+mkdocs	not recorded	not recorded
+squidfunk_mkdocs-material	not recorded	not recorded
+schemastore	https://github.com/SchemaStore/schemastore	50e00682aeff3489cdde9c856bd0c01b1108b25f
+OpenKnowHow	not recorded	not recorded
+go-feature-flag	not recorded	not recorded
+packaging	not recorded	not recorded
+toml	https://github.com/toml-lang/toml	beacf57367482eeb6dcd6e14f6a234b4f1c38bcf
+yaml-language-server	https://github.com/redhat-developer/yaml-language-server	adef1b00e6c592e5d55d824686c88c67662bd16b

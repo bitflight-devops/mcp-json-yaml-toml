@@ -1,0 +1,14 @@
+import json,glob,collections
+r=[json.loads(l) for p in glob.glob('EVIDENCE_ROOT/validate-values/o/lm?.jsonl') for l in open(p)]
+for lab,g in('missed by skip',[x for x in r if x['after'][1]]),('found by skip',[x for x in r if not x['after'][1]]):
+    ok=[x for x in g if 'exc' not in x]
+    print(lab,len(g),'linted',len(ok),'exc',collections.Counter(x['exc'][:60] for x in g if 'exc' in x).most_common(3))
+    for h in('wrong type','misspelled key','missing key'):
+        h2=[x for x in ok if x['how']==h]; print('  ',h,len(h2),'new cfn-lint error',sum(bool(x['new']) for x in h2))
+    print('   total new error',sum(bool(x['new']) for x in ok))
+import random
+g=[x for x in r if x['after'][1] and x.get('new')]; random.Random(1).shuffle(g); print(collections.Counter(x['new'][0][0] for x in g).most_common(12))
+for x in g[:14]: print(x['how'],'/'.join(map(str,x['path'][-5:])),'->',x['new'][0][0],x['new'][0][2][:110])
+print('--- found by skip, cfn-lint silent')
+g=[x for x in r if not x['after'][1] and x.get('new')==[]]; random.Random(1).shuffle(g)
+for x in g[:8]: print(x['how'],'/'.join(map(str,x['path'][-5:])),x['old'][:60])

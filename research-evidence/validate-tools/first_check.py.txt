@@ -1,0 +1,35 @@
+"""Run again, on fresh files, the first command of each merge, convert and diff job, and score what it gave."""
+import json,subprocess,shutil,collections,re
+import tasks as t
+K=json.load(open(t.Q/"key.json")); S=t.Q/"run/replay-check"; shutil.rmtree(S,ignore_errors=True); T=collections.defaultdict(list); why=collections.Counter()
+OUT={"M1":"merged.yaml","M2":"shop-eu.yaml","M3":"merged.json","M4":"template.yaml","M5":"merged.toml","C1":"jobs.json","C2":"site.yaml","C3":"proxy.toml","C4":"channels.json"}
+B={"yq":[str(t.Q/"bin/yq")],"jq":["/usr/bin/jq"],"python3":[str(t.Q/"pyenv/bin/python")],"jyt":[str(t.Q/"scorenv/bin/python"),'EVIDENCE_ROOT/validate-tools/jyt.py']}
+for r,v in K.items():
+    log=[json.loads(l) for l in open(t.Q/f"logs/{r}.jsonl")]
+    for j,k in enumerate(v["order"],1):
+        if k[0]=="K" or (k[0]=="D" and v["arm"]!="tool"): continue
+        job=f"job{j:02}"; mine=[x for x in log if job in x["d"]+" ".join(x["a"]) and "--help" not in x["a"]]
+        if not mine: T[k,v["arm"]].append("no program"); continue
+        x=mine[0]; root=S/r; d=root/"project"/job; d.mkdir(parents=True); (root/"scratch").mkdir(exist_ok=True)
+        for f,c in t.T[k][1].items(): (d/f).write_text(c)
+        old=f"EVIDENCE_ROOT/tools/trial/runs/{r}"
+        fix=lambda s: s.replace(old,str(root))
+        cwd=fix(x["d"]);
+        if not cwd.startswith(str(root)): cwd=str(root/"project")
+        a=[fix(y) for y in x["a"]]; tmpl=None
+        if "scratch/tmpl-test.yaml" in " ".join(a): (root/"scratch/tmpl-test.yaml").write_text(t.M4B)
+        p=subprocess.run(B[x["p"]]+a,cwd=cwd,capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=30)
+        if k[0]=="D":
+            o=json.loads(p.stdout); T[k,v["arm"]].append(o["summary"]); continue
+        o=d/OUT[k]
+        if x["p"]=="jyt":
+            f=a[a.index("--output_file")+1]; f=(d.parent/f if cwd.endswith("project") else d/f) if f[0]!="/" else t.Path(f)
+            if f!=o: shutil.copy(f,o)
+        elif "-i" not in a and p.stdout.strip() and not (x["p"]=="python3" and o.exists()): o.write_text(p.stdout)
+        ok,w,kept,had=t.score(k,d);
+        if k=="C2" and not ok:
+            y=t.y11(o.read_text()); w="PyYAML "+("wrong" if t.first_diff(t.C2E,y) else "right, 1.2 wrong")
+        T[k,v["arm"]].append(("right" if ok else "WRONG "+w)+(f" {kept}/{had} comments" if had else ""))
+for k in t.T:
+    for a in("without","choice","tool"):
+        if T[k,a]: print(k,a,dict(collections.Counter(T[k,a])))

@@ -1,0 +1,63 @@
+"""Obey each wrong finding by script: does it change or delete a correct value, or only add a key, and does the check then pass?"""
+import json, sys
+from collections import Counter, defaultdict
+from pathlib import Path
+import measure as M, facts as F, pick, corpus as C, jsonschema
+def sample(rule, root, d=0):
+    rule = F.resolve(rule, root)
+    if not isinstance(rule, dict) or d > 4: return "x"
+    if "const" in rule: return rule["const"]
+    if rule.get("enum"): return rule["enum"][0]
+    for u in ("anyOf", "oneOf", "allOf"):
+        if rule.get(u): return sample(rule[u][0], root, d + 1)
+    t = rule.get("type", "string"); t = t[0] if isinstance(t, list) else t
+    return {"string": "x", "integer": 1, "number": 1, "boolean": True, "null": None, "array": []}.get(t) if t != "object" else {k: sample(rule.get("properties", {}).get(k, {}), root, d + 1) for k in rule.get("required", [])}
+def obey(doc, items, v, truth):
+    """Returns what following does to correct data, and whether the check then passes."""
+    eff = set(); d = json.loads(json.dumps(doc))
+    for q, det in items.items():
+        if any(M.pre(q_, list(q)) for q_ in truth): continue
+        try: par = C.at(d, q[:-1]) if q else None
+        except Exception: continue
+        if det[0] in ("missing", "choice"):
+            eff.add("adds")
+            if isinstance(par, dict): par[q[-1]] = "x"
+        elif det[0] == "unknown":
+            eff.add("deletes")
+            if isinstance(par, dict): par.pop(q[-1], None)
+        else:
+            eff.add("changes")
+            if par is not None and det[0] == "value" and det[1]: par[q[-1]] = det[1][0]
+    # an added key gets a value that fits, if one of a few simple ones does
+    ok = v.is_valid(d)
+    if not ok and eff == {"adds"}:
+        for x in ({}, [], 1, True, ["x"], {"x": "x"}):
+            e = json.loads(json.dumps(d))
+            for q, det in items.items():
+                if det[0] in ("missing", "choice"): C.at(e, q[:-1])[q[-1]] = x
+            if v.is_valid(e): ok = True; break
+    return ("deletes or changes a correct value" if eff & {"deletes", "changes"} else "only adds a key" if eff else "nothing"), ok
+def of(es, root):
+    its = {}
+    for e in es:
+        if getattr(e, "choices", None): its |= {(*e.absolute_path, k): ("choice", None) for k in e.choices}
+        elif e.validator in F.UNION and e.context: continue
+        else: its |= {q: d for q, d in F.items(e, root).items() if "*inside*" not in q}
+    return its
+tab = defaultdict(Counter); rt = pick.root_type
+for cf, ff in (("cases.json", 0), ("fresh.json", 1)):
+    if ff: import fresh; val = fresh.validator
+    else: val = C.validator
+    cache = {}
+    for m in json.loads(Path(cf).read_text()):
+        if m["set"] == "dev": continue
+        v = cache.get(m["schema"]) or cache.setdefault(m["schema"], val(m["schema"])); sw = "swap" if m["kind"] == "swap" else "other"
+        g = lambda: sorted(v.iter_errors(m["doc"]), key=lambda e: e.json_path)
+        for n in ("best_match", "prototype 2", "prototype 1"):
+            pick.root_type = M.root0; es = M.OLD[n](g(), v.schema)
+            if M.verdict(M.of_errors(es), m["truth"]) == "wrong": r = obey(m["doc"], of(es, v.schema), v, m["truth"]); tab[n, sw][r] += 1
+        pick.root_type = rt; fs = F.choose(g(), v.schema)
+        for t in ("fact", "guess"):
+            part = [f for f in fs if f["tier"] == t]
+            if part and M.verdict(M.of_findings(part), m["truth"]) == "wrong": r = obey(m["doc"], {q: d for f in part for q, d in f["items"].items()}, v, m["truth"]); tab["mixed rule: " + t, sw][r] += 1
+for k, c in tab.items(): print(k, sum(c.values())); [print("    ", n, *r[:1], "| then passes" if r[1] else "| still fails") for r, n in c.most_common()]

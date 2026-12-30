@@ -1,0 +1,42 @@
+r01 tool program calls {'jyt': 33, 'yq': 11, 'python3': 6}
+r02 tool program calls {'jyt': 28, 'yq': 16, 'python3': 17}
+r03 tool program calls {'jyt': 38, 'python3': 4, 'yq': 18}
+r04 without program calls {'yq': 28, 'jq': 1, 'python3': 14}
+r05 without program calls {'yq': 22, 'jq': 1, 'python3': 13}
+r06 choice program calls {'yq': 21, 'jq': 9, 'python3': 19, 'jyt': 5}
+r07 tool program calls {'jyt': 27, 'python3': 10, 'yq': 10}
+r08 choice program calls {'jyt': 1, 'yq': 25, 'python3': 11}
+r09 choice program calls {'jyt': 1, 'yq': 22, 'jq': 1, 'python3': 17}
+r10 choice program calls {'jyt': 5, 'yq': 20, 'jq': 1, 'python3': 20}
+r11 without program calls {'yq': 32, 'jq': 2, 'python3': 12}
+r12 without program calls {'yq': 19, 'jq': 9, 'python3': 14}
+
+right/runs     without     tool   choice
+M1                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_merge', 'data_merge', 'data_merge', 'data_merge']
+M2                  4/4      1/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_merge', 'data_merge', 'data_merge', 'data_merge']
+M3                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_merge', 'data_merge', 'data_merge', 'data_merge']
+M4                  4/4      3/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_merge', 'data_merge', 'data_merge', 'data_merge']
+M5                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_merge', 'data_merge', 'data_merge', 'data_merge']
+C1                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_convert', 'data_convert', 'data_convert', 'data_convert']
+C2                  2/4      0/4      3/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_convert', 'data_convert', 'data_convert', 'data_convert']
+C3                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_convert', 'data_convert', 'data_convert', 'data_convert']
+C4                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_convert', 'data_convert', 'data_convert', 'data_convert']
+D1                  4/4      4/4      4/4   jyt in choice: ['data_diff', '-', '-', 'data_diff'] | tool: ['data_diff', 'data_diff', 'data_diff', 'data_diff']
+D2                  4/4      4/4      4/4   jyt in choice: ['data_diff?,data_diff', '-', '-', 'data_diff'] | tool: ['data_diff', 'data_diff', 'data_diff', 'data_diff']
+D3                  4/4      4/4      4/4   jyt in choice: ['data_diff', '-', '-', '-'] | tool: ['data_diff', 'data_diff', 'data_diff', 'data_diff,data_diff']
+D4                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['data_diff,data_diff', 'data_diff,data_diff', 'data_diff', 'data_diff,data_diff']
+K1                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate', '-', '-', 'constraint_validate']
+K2                  4/4      4/4      4/4   jyt in choice: ['-', '-', '-', '-'] | tool: ['constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate', '-', '-', 'constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate,constraint_validate']
+all              58/60    52/60    59/60
+comments kept {('M2', 'tool'): ['0/5', '5/5', '0/5', '0/5'], ('M4', 'tool'): ['2/2', '2/2', '2/2', '2/2'], ('M2', 'without'): ['5/5', '5/5', '5/5', '5/5'], ('M4', 'without'): ['2/2', '2/2', '2/2', '2/2'], ('M2', 'choice'): ['5/5', '5/5', '5/5', '5/5'], ('M4', 'choice'): ['2/2', '2/2', '2/2', '2/2']}
+('r01', 'tool', 'M2', "PyYAML: .shop.country: 'NO' != False")
+('r01', 'tool', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r02', 'tool', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r03', 'tool', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r03', 'tool', 'M2', "PyYAML: .shop.country: 'NO' != False")
+('r03', 'tool', 'M4', 'tags or values differ')
+('r04', 'without', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r07', 'tool', 'M2', "PyYAML: .shop.country: 'NO' != False")
+('r07', 'tool', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r09', 'choice', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")
+('r11', 'without', 'C2', "YAML 1.2: .short_commit: '12e4567' != inf")

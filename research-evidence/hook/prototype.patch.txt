@@ -1,0 +1,89 @@
+diff --git a/packages/mcp_json_yaml_toml/services/change_check.py b/packages/mcp_json_yaml_toml/services/change_check.py
+index af45517..05e55a5 100644
+--- a/packages/mcp_json_yaml_toml/services/change_check.py
++++ b/packages/mcp_json_yaml_toml/services/change_check.py
+@@ -175,6 +175,67 @@ def committed_content(path: Path, before: float) -> str | None:
+         return None
+
+
++def is_utf8(raw: bytes) -> bool:
++    try:
++        raw.decode()
++    except UnicodeDecodeError:
++        return False
++    return True
++
++
++def committed_bytes(path: Path, before: float) -> bytes | None:
++    git = shutil.which("git")
++    if git is None:
++        return None
++    try:
++        commit = run_git(path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD").strip()
++        if not commit:
++            return None
++        return subprocess.run([git, *GIT_ARGS, "cat-file", "blob", f"{commit}:./{path.name}"], cwd=path.parent,
++            env={**os.environ, **GIT_ENV}, capture_output=True, check=True, timeout=GIT_SECONDS).stdout
++    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
++        return None
++
++
++TEMPLATE_MARK = re.compile(r"\{\{|\{%|<%")
++
++
++def parse_problem(path: Path, content: str) -> str:
++    file_format = detect_file_format(path)
++    try:
++        if file_format == FormatType.JSONL:
++            if len(content) > MAX_JSON_LINES_BYTES:
++                return ""
++            return parse_json_lines(content.encode()).problem
++        parse_content_for_validation(content, file_format)
++    except (ToolError, YQError) as e:
++        text = str(e).removeprefix("Failed to parse content for validation: ")
++        return " ".join(text.split())[:300]
++    return ""
++
++
++def syntax_error(path: Path, content: str, started: float) -> str | None:
++    problem = parse_problem(path, content)
++    emptied = not content.strip()
++    if not problem and not emptied:
++        return None
++    committed = committed_content(path, started)
++    if emptied:
++        return f"{path} is empty now, and the last commit had content." if committed and committed.strip() else None
++    marks = bool(TEMPLATE_MARK.search(content))
++    if committed is None:
++        if marks and ("templates" in path.parts or any("{{" in part for part in path.parts)):
++            return None
++    elif parse_problem(path, committed):
++        if detect_file_format(path) != FormatType.JSONL:
++            return None
++        old = set(committed.split("\n"))
++        if all(content.split("\n")[n - 1] in old for n in parse_json_lines(content.encode()).bad_lines):
++            return None
++    note = " If it is a template on purpose, leave it as it is." if marks else ""
++    return f"{path} is not valid {detect_file_format(path).value.upper()}: {problem}.{note}"
++
++
+ def document_errors(
+     document: Any, schema: tuple[Validator, Path]
+ ) -> list[ValidationError]:
+@@ -287,6 +348,16 @@ def schema_errors(
+     """
+     try:
+         content = path.read_text(encoding="utf-8")
++    except UnicodeDecodeError as e:
++        raw = committed_bytes(path, started)
++        if raw is not None and not is_utf8(raw):
++            return None
++        return f"{path} cannot be read: it is not UTF-8 (byte {e.start})."
++    except OSError:
++        return None
++    if broken := syntax_error(path, content, started):
++        return broken
++    try:
+         schemas = schema_manager.find_schemas(path)
+     except (OSError, UnicodeDecodeError):
+         return None

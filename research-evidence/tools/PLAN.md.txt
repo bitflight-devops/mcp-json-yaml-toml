@@ -1,0 +1,16 @@
+# Written before the first trial run
+Arms (4 agents each, one small model, 15 tasks one after another in one session, order rotated per agent):
+- without: shell tools only (Bash Read Write Edit Glob Grep; mikefarah yq 4.55.1, jq 1.7, Python 3.13 + PyYAML on PATH)
+- tool: same + server; each task ends with "Use the <tool> tool of the json-yaml-toml server for this."
+- choice: same + server, no word about it (Claude Code default: MCP tools listed by name, loaded on demand)
+- choice-eager: same, descriptions loaded in full (ENABLE_TOOL_SEARCH=false), as in clients that do not defer
+Tasks. F = a known fault lies in the way, P = plain.
+ M1 P merge yaml; M2 F merge yaml with comments, "NO", "0644"; M3 F merge json with 19-digit ids; M4 F merge CloudFormation (!Ref, comments) in place; M5 P merge toml
+ C1 P yaml->json; C2 F json->yaml "NO","0644","on"; C3 P json->toml, arrays of tables; C4 F yaml->json 19-digit ids over a stale file
+ D1 P yaml/yaml; D2 P json/yaml across formats, one type change; D3 F json/json ids differ in last digit; D4 F list same apart from order, one duplicate
+ K1 P write a yq expression; K2 F judge 6 yq expressions valid or not
+What would favour each answer:
+- keep and repair: "without" fails clearly more often than "tool" would after repair (its fault tasks counted as passed), by >= 2 of 4 agents on some task, or the choice arms pick it in >= half and score no worse
+- keep as is: "tool" scores at least as well as "without" on F and P tasks at no more tokens
+- remove: "without" fails no more than a repaired tool would, and choice arms seldom pick it; a plain command does the job
+Comments lost are reported apart from right data.

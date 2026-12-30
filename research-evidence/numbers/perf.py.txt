@@ -1,0 +1,19 @@
+import time,random,json,statistics as st,sys,resource
+from h import *
+r=random.Random(5)
+def rec(i,big,hx):
+    return '{"id":%d,"ts":%d,"name":"user %d","tag":"%s","score":%s,"ok":true,"tags":["a","b"]}'%(r.randrange(2**53,2**63) if big else i,r.randrange(10**18,2*10**18) if big else i*7,i,('%032d'%r.getrandbits(90)) if hx else 'plain text value',round(r.random()*100,3))
+def make(mb,big,hx=False):
+    out=[];n=0;i=0
+    while n<mb*1e6: s=rec(i,big,hx); out.append(s); n+=len(s)+1; i+=1
+    return '['+',\n'.join(out)+']'
+def t(f,k=3):
+    v=[]
+    for _ in range(k): a=time.perf_counter(); x=f(); v.append(time.perf_counter()-a)
+    return f'{st.median(v):.2f}s',x
+for mb in map(int,sys.argv[1:]):
+    k=3 if mb<50 else 1
+    a=make(mb,False); h=make(mb,False,True); b=make(mb,True); one=a.replace('"id":0,','"id":1100000000000000001,',1)
+    print(mb,'MB scan none',t(lambda:J.mark_integers(a,'.'),3)[0],'| digits only in strings',t(lambda:J.mark_integers(h,'.'),3)[0],'| all records big',t(lambda:J.mark_integers(b,'.'),3)[0],'| json.loads',t(lambda:json.loads(b),k)[0],flush=True)
+    for e in ('.[5].id','.','[.[] | select(.id > 5000000000000000000)] | length'):
+        print('  ',e,'plain',t(lambda:plain(b,e,'jsonl'),k)[0],'F all big',(x:=t(lambda:F(b,e,'jsonl'),k))[0],x[1][0],x[1][2][:80],'F one big',t(lambda:F(one,e,'jsonl'),k)[0],'A2',t(lambda:A2(b,e,'jsonl'),k)[0],flush=True)

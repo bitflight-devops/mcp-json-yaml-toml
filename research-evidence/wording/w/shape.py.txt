@@ -1,0 +1,21 @@
+"""Refute: text that YAML turned into a mapping ("a: b" without quotes), where text and a mapping are both allowed."""
+import json, random, sys
+from collections import Counter
+from pathlib import Path
+import corpus as C, facts as F, say
+r = random.Random(2); T = Counter(); cache = {}; seen = set(); ex = []
+for m in json.loads(Path("cases.json").read_text()):
+    k = (m["schema"], m["file"])
+    if k in seen: continue
+    seen.add(k); v = cache.get(m["schema"]) or cache.setdefault(m["schema"], C.validator(m["schema"]))
+    ps = [p for p, x in C.nodes(m["good"]) if isinstance(x, str) and p]; r.shuffle(ps); got = 0
+    for p in ps[:25]:
+        d = json.loads(json.dumps(m["good"])); par = C.at(d, p[:-1]); par[p[-1]] = {par[p[-1]].split()[0] if par[p[-1]].split() else "a": "b"}
+        es = list(v.iter_errors(d))
+        if not any(e.validator in F.UNION and e.context and tuple(e.absolute_path) == p for e in es) or got >= 2: continue
+        got += 1; fs = F.choose(es, v.schema)
+        inner = [f for f in fs if f["tier"] == "fact" and any(len(q) > len(p) and tuple(q[:len(p)]) == p for q in f["places"])]
+        miss = [f for f in inner if any(d_[0] in ("missing", "unknown") for d_ in f["items"].values())]
+        T["n"] += 1; T["fact talks about the mapping's keys"] += bool(miss); T["fact says the type is wrong"] += any(f["why"] == "type" for f in fs)
+        if miss: ex.append(say.message("mixed", es, d, v.schema)[:200])
+print(dict(T)); [print("  ", e) for e in r.sample(ex, min(6, len(ex)))]

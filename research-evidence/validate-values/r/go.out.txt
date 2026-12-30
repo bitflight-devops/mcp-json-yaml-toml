@@ -1,0 +1,30 @@
+yaml.v2        2010-09-09               string:ok "2010-09-09" | time:ok | any:ok string 2010-09-09
+yaml.v2        2024-01-02T03:04:05Z     string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok string 2024-01-02T03:04:05Z
+yaml.v2        2024-1-2                 string:ok "2024-1-2" | time:ok | any:ok string 2024-1-2
+yaml.v2        2024-01-02 03:04:05      string:ok "2024-01-02 03:04:05" | time:ok | any:ok string 2024-01-02 03:04:05
+yaml.v2        "2010-09-09"             string:ok "2010-09-09" | time:ERR "parsing time \"2010-09-09\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"\" as \"T\"" | any:ok string 2010-09-09
+yaml.v3        2010-09-09               string:ok "2010-09-09" | time:ok | any:ok time.Time 2010-09-09 00:00:00 +0000 UTC
+yaml.v3        2024-01-02T03:04:05Z     string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok time.Time 2024-01-02 03:04:05 +0000 UTC
+yaml.v3        2024-1-2                 string:ok "2024-1-2" | time:ok | any:ok time.Time 2024-01-02 00:00:00 +0000 UTC
+yaml.v3        2024-01-02 03:04:05      string:ok "2024-01-02 03:04:05" | time:ok | any:ok time.Time 2024-01-02 03:04:05 +0000 UTC
+yaml.v3        "2010-09-09"             string:ok "2010-09-09" | time:ERR "parsing time \"2010-09-09\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"\" as \"T\"" | any:ok string 2010-09-09
+yaml.v4        2010-09-09               string:ok "2010-09-09" | time:ok | any:ok time.Time 2010-09-09 00:00:00 +0000 UTC
+yaml.v4        2024-01-02T03:04:05Z     string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok time.Time 2024-01-02 03:04:05 +0000 UTC
+yaml.v4        2024-1-2                 string:ok "2024-1-2" | time:ok | any:ok time.Time 2024-01-02 00:00:00 +0000 UTC
+yaml.v4        2024-01-02 03:04:05      string:ok "2024-01-02 03:04:05" | time:ok | any:ok time.Time 2024-01-02 03:04:05 +0000 UTC
+yaml.v4        "2010-09-09"             string:ok "2010-09-09" | time:ERR "yaml: construct errors: line 1: parsing time \"2010-09-09\" as \"2006-01-02T15:04:05Z07:00\": " | any:ok string 2010-09-09
+k8s sigs yaml  2010-09-09               string:ok "2010-09-09" | time:ERR "error unmarshaling JSON: while decoding JSON: parsing time \"2010-09-09\" as \"2006-01-02T15:" | any:ok string 2010-09-09
+k8s sigs yaml  2024-01-02T03:04:05Z     string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok string 2024-01-02T03:04:05Z
+k8s sigs yaml  2024-1-2                 string:ok "2024-1-2" | time:ERR "error unmarshaling JSON: while decoding JSON: parsing time \"2024-1-2\" as \"2006-01-02T15:04" | any:ok string 2024-1-2
+k8s sigs yaml  2024-01-02 03:04:05      string:ok "2024-01-02 03:04:05" | time:ERR "error unmarshaling JSON: while decoding JSON: parsing time \"2024-01-02 03:04:05\" as \"2006-" | any:ok string 2024-01-02 03:04:05
+k8s sigs yaml  "2010-09-09"             string:ok "2010-09-09" | time:ERR "error unmarshaling JSON: while decoding JSON: parsing time \"2010-09-09\" as \"2006-01-02T15:" | any:ok string 2010-09-09
+BurntSushi     2010-09-09               string:ERR "toml: line 1 (last key \"d\"): incompatible types: TOML value has type time.Time; destinatio" "" | time:ok | any:ok time.Time
+BurntSushi     2024-01-02T03:04:05Z     string:ERR "toml: line 1 (last key \"d\"): incompatible types: TOML value has type time.Time; destinatio" "" | time:ok | any:ok time.Time
+BurntSushi     03:04:05                 string:ERR "toml: line 1 (last key \"d\"): incompatible types: TOML value has type time.Time; destinatio" "" | time:ok | any:ok time.Time
+BurntSushi     "2010-09-09"             string:ok "2010-09-09" | time:ERR "toml: line 1 (last key \"d\"): parsing time \"2010-09-09\" as \"2006-01-02T15:04:05Z07:00\": can" | any:ok string
+BurntSushi     "2024-01-02T03:04:05Z"   string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok string
+pelletier/v2   2010-09-09               string:ERR "toml: cannot decode TOML local date into struct field main.S.D of type string" "" | time:ok | any:ok toml.LocalDate
+pelletier/v2   2024-01-02T03:04:05Z     string:ERR "toml: cannot decode TOML datetime into struct field main.S.D of type string" "" | time:ok | any:ok time.Time
+pelletier/v2   03:04:05                 string:ERR "toml: cannot decode TOML local time into struct field main.S.D of type string" "" | time:ok | any:ok toml.LocalTime
+pelletier/v2   "2010-09-09"             string:ok "2010-09-09" | time:ERR "toml: parsing time \"2010-09-09\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"\" as \"T\"" | any:ok string
+pelletier/v2   "2024-01-02T03:04:05Z"   string:ok "2024-01-02T03:04:05Z" | time:ok | any:ok string

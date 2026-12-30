@@ -1,0 +1,46 @@
+import sys,random,re,json,collections
+sys.path.insert(0,'REPO_ROOT/packages'); sys.path.insert(1,'.')
+from pathlib import Path
+from mcp_json_yaml_toml.services.query_operations import query_file
+from mcp_json_yaml_toml.services.get_operations import get_structure
+from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml import json_integers as J
+import gen
+def q(p,e,o=None):
+    try: r=query_file(Path(p),e,output_format=o); return repr(r.result)[:170]+(f'  NOTE {r.advisory}' if r.advisory else '')
+    except Exception as x: return 'ERR '+str(x)[:230]
+def w(n,t): Path('t',n).write_bytes(t.encode()); return f't/{n}'
+# comments and trailing commas put into random JSON
+r=random.Random(4); c=collections.Counter()
+C=['// it\'s "odd 1100000000000000009\n','/* " 1100000000000000009 */','/* \n // */','//\n']
+S=re.compile(r'"(?:\\.|[^"\\])*"|[\[\]{},:]|[^\s"\[\]{},:]+')
+for i in range(500):
+    t=gen.val(r,4,True)
+    if t[0] not in '[{': continue
+    out='';last='['
+    for m in S.finditer(t):
+        k=m[0]
+        if k in ']}' and last not in '[{,' and r.random()<.4: out+=','
+        last=k
+        out+=k+(r.choice(C) if r.random()<.25 else '')
+    d=load_json_with_comments(out); f=w('c.json',out)
+    from mcp_json_yaml_toml.backends.yq import execute_yq
+    norm=lambda v: {k:norm(x) for k,x in v.items()} if isinstance(v,dict) else [norm(x) for x in v] if isinstance(v,list) else v
+    if '"<<"' in out: continue
+    try: g=execute_yq('.',input_file=Path(f),input_format='json',output_format='json').data
+    except Exception as x: c['fail '+str(x)[:60]]+=1; continue
+    c['commented same' if g==norm(d) else 'commented DIFFERENT']+=1
+    if g!=norm(d): print(out[:300],g)
+print(dict(c))
+B='1100000000000000001'
+j=w('a.json','{"id":%s,"u":18446744073709551615,"h":%s,"f":3.14159265358979323846,"b":1.0}'%(B,10**30+1))
+y=w('a.yaml','id: %s\nu: 18446744073709551615\nh: %s\nf: 3.14159265358979323846\nx: 0x7fffffffffffffff\ns: 1_100_000_000_000_000_001\n'%(B,10**30+1))
+t=w('a.toml','id = %s\nmin = -9223372036854775808\nf = 3.14159265358979323846\nx = 0x7fffffffffffffff\n'%B)
+for p in (j,y,t):
+    for e in ('.','.id','.id + 1','.u','.h','.f','.x','.s'):
+        for o in (None,'json','yaml','toml'):
+            if e=='.' or o in(None,'json'): print(p,e,o,q(p,e,o))
+l=w('b.jsonl','{"id":%s}\nnot json\n{"id":1100000000000000002}\n'%B); print(q(l,'.id'),q(l,'select(.id == %s)'%B,'json'))
+print(get_structure(Path(l),None,None,None)); print(get_structure(Path(j),'id',None,None).result)
+print(q(j,'.id | floor'),'\n',q(j,'.id) | (.b'),'\n',q(w('bad.json','{"id":%s,"x":}'%B),'.')); print(q(j,'.id + 9000000000000000000'))
+for n,s in (('esc','{"yq-int:1":%s}'%B),('str','{"a":"yq-int:%s","b":%s}'%(B,B)),('slash','{"a":[%s],"b":"\\\\"}'%B)): print(n,q(w(n+'.json',s),'.','jsonl'))

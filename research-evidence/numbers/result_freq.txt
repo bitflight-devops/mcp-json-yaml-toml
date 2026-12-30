@@ -1,0 +1,64 @@
+JSONTestSuite {'files': 569, 'bytes': 360405, 'prefilter_hit': 20, 'n_above_uint64': 4, 'files_above_uint64': 4, 'n_changed_above_uint64': 3, 'n_le_int64': 16, 'files_le_int64': 9, 'n_changed_le_int64': 15, 'n_le_uint64': 14, 'n_changed_le_uint64': 13, 'files_le_uint64': 9, 'files_float>17digits': 1}
+awesome-json-datasets {'files': 2, 'bytes': 397}
+browser-compat-data {'files': 3165, 'bytes': 27507777, 'prefilter_hit': 12}
+discord-api-spec {'files': 2, 'bytes': 2441116, 'prefilter_hit': 2, 'n_le_int64': 28, 'n_changed_le_int64': 18, 'files_le_int64': 2}
+grafana {'files': 1544, 'bytes': 62168220, 'prefilter_hit': 77, 'files_huge': 3}
+integrations {'files': 17771, 'bytes': 448330796, 'prefilter_hit': 1477, 'n_le_int64': 1395, 'n_changed_le_int64': 1282, 'files_le_int64': 142, 'n_le_uint64': 13, 'n_changed_le_uint64': 13, 'files_le_uint64': 5, 'n_above_uint64': 1, 'n_changed_above_uint64': 1, 'files_above_uint64': 1, 'files_float>17digits': 1}
+langchain {'files': 49, 'bytes': 224528}
+nativejson-benchmark {'files': 66, 'bytes': 4612594, 'prefilter_hit': 7, 'n_le_int64': 201, 'n_changed_le_int64': 175, 'files_le_int64': 5}
+opentelemetry-proto {'files': 7, 'bytes': 47211, 'prefilter_hit': 4}
+schemastore {'files': 4000, 'bytes': 95449268, 'prefilter_hit': 76, 'n_le_int64': 289, 'n_changed_le_int64': 199, 'files_le_int64': 32}
+simdjson-data {'files': 1917, 'bytes': 28525100, 'prefilter_hit': 271, 'n_le_uint64': 2, 'n_changed_le_uint64': 1, 'files_le_uint64': 2, 'files_float>17digits': 52, 'n_le_int64': 447, 'files_le_int64': 22, 'n_above_uint64': 6, 'files_above_uint64': 6, 'n_changed_le_int64': 236, 'n_changed_above_uint64': 4, 'files_huge': 2}
+twitter-api-typescript-sdk {'files': 5, 'bytes': 2292}
+vega-datasets {'files': 53, 'bytes': 22530741, 'prefilter_hit': 10}
+TOTAL {'files': 29150, 'bytes': 692200445, 'prefilter_hit': 1956, 'n_above_uint64': 11, 'files_above_uint64': 11, 'n_changed_above_uint64': 8, 'n_le_int64': 2376, 'files_le_int64': 212, 'n_changed_le_int64': 1925, 'n_le_uint64': 29, 'n_changed_le_uint64': 27, 'files_le_uint64': 16, 'files_float>17digits': 54, 'files_huge': 5}
+{
+"nativejson-benchmark le_int64": [
+"nativejson-benchmark/data/twitter.json",
+"505874924095815700"
+],
+"schemastore le_int64": [
+"schemastore/src/schemas/json/enonic-xp-idprovider-8.0.0.json",
+"-9223372036854775808"
+],
+"JSONTestSuite above_uint64": [
+"JSONTestSuite/test_parsing/i_number_too_big_pos_int.json",
+"100000000000000000000"
+],
+"JSONTestSuite le_int64": [
+"JSONTestSuite/test_transform/number_-9223372036854775808.json",
+"-9223372036854775808"
+],
+"JSONTestSuite le_uint64": [
+"JSONTestSuite/test_transform/number_10000000000000000999.json",
+"10000000000000000999"
+],
+"integrations le_int64": [
+"integrations/packages/jamf_protect/data_stream/alerts/_dev/test/pipeline/test-jamf-protect-alerts-sample-logs.json",
+"1152921500312504800"
+],
+"integrations le_uint64": [
+"integrations/packages/hadoop/data_stream/cluster/_dev/test/pipeline/test-cluster-metrics.json",
+"9223372036854776000"
+],
+"integrations above_uint64": [
+"integrations/packages/aws_bedrock_agentcore/data_stream/runtime_logs/_dev/test/pipeline/test-runtime-logs-formats-sample.log",
+"44444444444444444444444444444444"
+],
+"simdjson-data le_uint64": [
+"simdjson-data/jsonchecker/pass22.json",
+"18446744073709551615"
+],
+"simdjson-data le_int64": [
+"simdjson-data/jsonchecker/pass11.json",
+"4611686018427387904"
+],
+"simdjson-data above_uint64": [
+"simdjson-data/jsonchecker/fail41_toolarge.json",
+"18446744073709551616"
+],
+"discord-api-spec le_int64": [
+"discord-api-spec/specs/openapi.json",
+"18014398509481983"
+]
+}

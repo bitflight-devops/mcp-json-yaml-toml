@@ -1,0 +1,7 @@
+ansible 35 jamescherti/flymake-ansible-lint.el only 16 16
+ansible 35 claude42/tangsible ok 4M 139
+ansible 35 telekom-mms/automated-ansible-role-documentation ok 2M 335
+ansible 35 paradoxxxzero/jinja2-mode only 0 0
+ansible 35 willthames/ansible-inventory-grapher only 11 11
+ansible 35 leucos/ansible-tuto ok 1M 193
+ansible 35 ansible/awx ok 7M 282

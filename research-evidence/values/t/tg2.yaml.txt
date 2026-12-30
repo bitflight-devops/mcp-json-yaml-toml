@@ -1,0 +1,2 @@
+version: "x"
+token_obtained_at: !Sub a

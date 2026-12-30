@@ -1,0 +1,49 @@
+"""Put one mistake in a unit (a CloudFormation resource, or a document) and see whether the check turns from fits to does not fit."""
+import copy, random, json, sys, collections
+from run import *
+from cheap import cheap
+def spots(v, p=()):
+    if isinstance(v, dict):
+        for k in v: yield "key", p + (k,); yield from spots(v[k], p + (k,))
+    elif isinstance(v, list):
+        for i, x in enumerate(v): yield from spots(x, p + (i,))
+    elif not isinstance(v, Unknown): yield "value", p
+def change(doc, p, how):
+    d = copy.deepcopy(doc); a = d
+    for k in p[:-1]: a = a[k]
+    if how == "wrong type": a[p[-1]] = {"zz": 1}
+    elif how == "misspelled key":
+        items = list(a.items()); a.clear(); a.update({(k + "x" if k == p[-1] else k): v for k, v in items})
+    else: del a[p[-1]]
+    return d
+if __name__ == "__main__":
+    part, parts, limit = map(int, sys.argv[1:4]); todo = collections.defaultdict(list); R = random.Random(part)
+    for x in files():
+        todo[x[0]].append(x)
+    pick = []
+    for k, v in todo.items():
+        random.Random(11).shuffle(v)
+        a = [x for x in v if is_tagged(x[1])][:limit]; pick += a
+    for kind, f, s in pick[part::parts]:
+        try: plain, skip, counts, tagged = load(f.read_text())
+        except Exception: continue
+        base, o, p = three_for(s, plain)
+        for i, d in enumerate(skip):
+            if not isinstance(d, dict | list): continue
+            trans = translate(plain[i], tagged[i]) if kind in ("CloudFormation", "SAM") else None
+            units = [None]
+            if trans:
+                res = [k for k, r in d.get("Resources", {}).items() if isinstance(r, dict)] if isinstance(d.get("Resources"), dict) else []
+                units = R.sample(res, min(2, len(res)))
+            for u in units:
+                sub = (lambda x: {"Resources": {u: x["Resources"][u]}}) if u is not None else (lambda x: x)
+                S, T, L = sub(d), sub(plain[i]), sub(trans) if trans else None
+                C = cheap(type(base))(base.schema, registry=base._registry); before = [o.is_valid(S), C.is_valid(S)]
+                cut = 2 if u is not None else 0
+                for how in ("wrong type", "misspelled key", "missing key"):
+                    c = [q for t, q in spots(S) if len(q) > cut and t == ("value" if how == "wrong type" else "key")]
+                    if not c: continue
+                    for q in R.sample(c, min(2, len(c))):
+                        try: M = change(S, q, how); after = [o.is_valid(M), C.is_valid(M)]
+                        except Exception as e: continue
+                        print(json.dumps({"kind": kind, "tagged": has_unknown(S), "how": how, "before": before, "after": after}), flush=True)

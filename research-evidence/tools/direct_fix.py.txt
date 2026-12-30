@@ -1,0 +1,29 @@
+"""No agent: each job done by the server's tool, and by a plain command."""
+import json,shutil,subprocess,os
+import tasks as t; from mcpc_fix import server
+R=t.Q/"run/direct-fix"; shutil.rmtree(R,ignore_errors=True)
+req=server(t.Q)
+def put(a,k):
+    d=R/a/k; d.mkdir(parents=True)
+    for n,c in t.T[k][1].items(): (d/n).write_text(c)
+    return d
+A={"M1":("base.yaml","production.yaml","merged.yaml"),"M2":("shop.yaml","eu.yaml","shop-eu.yaml"),"M3":("bot.json","bot.eu.json","merged.json"),"M4":("template.yaml","changes.yaml","template.yaml"),"M5":("config.toml","live.toml","merged.toml"),
+"C1":("jobs.yaml","jobs.json"),"C2":("site.json","site.yaml"),"C3":("proxy.json","proxy.toml"),"C4":("channels.yaml","channels.json"),
+"D1":("before.yaml","after.yaml"),"D2":("config.json","config.yaml"),"D3":("monday.json","tuesday.json"),"D4":("blue-a.yaml","blue-b.yaml")}
+cmds={}
+for k,f in A.items():
+    d=put("tool",k); p=[str(d/x) for x in f]
+    if k[0]=="M": r=req("tools/call",{"name":"data_merge","arguments":dict(file_path1=p[0],file_path2=p[1],output_file=p[2])})
+    elif k[0]=="C": r=req("tools/call",{"name":"data_convert","arguments":dict(file_path=p[0],output_format=f[1].split(".")[1],output_file=p[1])})
+    else:
+        r=req("tools/call",{"name":"data_diff","arguments":dict(file_path1=p[0],file_path2=p[1],ignore_order=k=="D4")})["result"]
+        x=r["structuredContent"]; print("TOOL",k,x["summary"],str(x.get("differences"))[:420],"| reply chars",len(r["content"][0]["text"])); r=None
+    if r: print("TOOL",k,t.score(k,d),("ERR "+r["result"]["content"][0]["text"][:200]) if r["result"].get("isError") else "")
+    d=put("plain",k)
+    P={"M":"yq eval-all '. as $i ireduce ({{}}; . * $i)' {0} {1} > .o && mv .o {2}","C":"yq -o={e} -P {0} > .o && mv .o {1}"}
+    if k[0]=="M": c=P["M"].format(*f)
+    elif k[0]=="C": c={"C1":"yq -o=json 'explode(.)' jobs.yaml > jobs.json"}.get(k) or P["C"].format(*f,e=f[1].split(".")[1])
+    elif k=="D4": c="diff <(yq -o=json '.hosts | sort' blue-a.yaml) <(yq -o=json '.hosts | sort' blue-b.yaml)"
+    else: c="diff <(yq -o=json 'sort_keys(..)' {0}) <(yq -o=json 'sort_keys(..)' {1})".format(*f)
+    r=subprocess.run(["bash","-c",c],cwd=d,capture_output=True,text=True,env={**os.environ,"PATH":f"{t.Q}/bin:"+os.environ["PATH"]})
+    print("PLAIN",k,c); print("   ",r.stdout[:500] if k[0]=="D" else t.score(k,d),r.stderr[:200])

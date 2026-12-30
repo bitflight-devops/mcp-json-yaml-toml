@@ -1,0 +1,6 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+# mut.py with the same random choices, recording what was changed
+src=open(sys.path[0]+'/mut.py').read()
+src=src.replace('"before": before, "after": after}','"before": before, "after": after, "file": str(f), "doc": i, "unit": u, "path": list(q), "old": repr(at(S,q))[:160]}')
+src=src.replace('if __name__ == "__main__":','def at(d,p):\n    for k in p: d=d[k]\n    return d\nif __name__ == "__main__":',1)
+exec(compile(src,'mutd','exec'))

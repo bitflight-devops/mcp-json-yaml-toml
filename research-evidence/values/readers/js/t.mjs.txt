@@ -1,0 +1,6 @@
+import * as jy from 'js-yaml'; import * as Y from 'yaml'; import {parse as st} from 'smol-toml'; import it from '@iarna/toml';
+const show=x=>x===null?'null':x?.constructor?.name+' '+(x instanceof Date?JSON.stringify(x):String(x));
+const tr=(f)=>{try{return show(f())}catch(e){return 'ERR '+e.message.slice(0,60)}};
+const load=jy.load??jy.default.load;
+for(const v of ['2010-09-09','2024-01-02T03:04:05Z','2024-1-2','"2010-09-09"']) console.log('js-yaml',v,'|',tr(()=>load('d: '+v).d),'| yaml npm core:',tr(()=>Y.parse('d: '+v).d),'| yaml npm 1.1:',tr(()=>Y.parse('d: '+v,{version:'1.1'}).d));
+for(const v of ['2010-09-09','2024-01-02T03:04:05Z','03:04:05']) console.log('toml',v,'| smol',tr(()=>st('d = '+v).d),'| iarna',tr(()=>it.parse('d = '+v).d));

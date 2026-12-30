@@ -1,0 +1,33 @@
+missed by skip 400 linted 396 exc [('AttributeError("\'NoneType\' object has no attribute \'items\'")', 4)]
+   wrong type 80 new cfn-lint error 39
+   misspelled key 76 new cfn-lint error 28
+   missing key 240 new cfn-lint error 32
+   total new error 99
+found by skip 120 linted 118 exc [('AttributeError("\'NoneType\' object has no attribute \'items\'")', 1), ('TypeError("cannot use \'cfnlint.decode.node.create_dict_node_', 1)]
+   wrong type 41 new cfn-lint error 38
+   misspelled key 51 new cfn-lint error 50
+   missing key 26 new cfn-lint error 23
+   total new error 111
+[('E3510', 31), ('E3530', 14), ('E3512', 11), ('E3009', 11), ('E3012', 8), ('E3003', 6), ('E3014', 4), ('E3673', 2), ('E3058', 2), ('E3687', 2), ('E3678', 2), ('E3052', 1)]
+missing key Resources/myInstance1/Properties -> E3673 'ImageId' is a required property
+misspelled key Properties/PolicyDocument/Statement/2/Effect -> E3510 'Effect' is a required property
+missing key Properties/PolicyDocument/Statement/0/Effect -> E3512 'Effect' is a required property
+wrong type Resources/ProcessingWorkflow/Properties/Type -> E3012 {'zz': 1} is not of type 'string'
+missing key InstanceSecurityGroup/Properties/SecurityGroupEgress/0/CidrIp -> E3014 Only one of ['CidrIp', 'CidrIpv6', 'DestinationSecurityGroupId', 'DestinationPrefixListId'] is a required prop
+missing key Resources/VPCFlowLogstoS3/Properties/LogDestination -> E3003 'LogDestination' is a required property
+wrong type 0/PolicyDocument/Statement/0/Effect -> E3510 {'zz': 1} is not of type 'string'
+wrong type MyGraphQLAPI/Properties/Functions/getParentChildrenFunction/CodeUri -> E3012 {'zz': 1} is not of type 'string'
+wrong type 0/PolicyDocument/Statement/0/Effect -> E3510 {'zz': 1} is not of type 'string'
+misspelled key Properties/PolicyDocument/Statement/0/Condition -> E3512 Additional properties are not allowed ('Conditionx' was unexpected. Did you mean 'Condition'?)
+wrong type Properties/AssumeRolePolicyDocument/Statement/0/Sid -> E3530 {'zz': 1} is not of type 'string'
+wrong type AWS::CloudFormation::Init/01_setupCfnHup/commands/01enable_cfn_hup/command -> E3009 {'zz': 1} is not of type 'string', 'array'
+misspelled key 0/PolicyDocument/Statement/1/Effect -> E3510 'Effect' is a required property
+missing key Properties/AssumeRolePolicyDocument/Statement/0/Action -> E3530 Only one of ['Action', 'NotAction'] is a required property
+--- found by skip, cfn-lint silent
+wrong type Resources/GetFromJsonLambdaFunction/Properties/Description 'Lambda function for a CloudFormation custom resource to con
+missing key AppFunction/Properties/Events/ApiEvent/Type 'Api'
+misspelled key Properties/Events/ApiEvents/Properties/Path '/do'
+missing key MyTradingCapability/Properties/Configuration/Edi/TransformerId <!Sub>
+missing key MyLoginUserFunction/Properties/Events/LoginUser/Type 'Api'
+wrong type SendEmailLambdaFunction/Properties/Events/ObjectCreated/Type 'S3'
+wrong type OrderConsumer/Properties/Events/MySQSEvent/Type 'SQS'

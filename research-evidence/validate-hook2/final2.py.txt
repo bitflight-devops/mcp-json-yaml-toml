@@ -1,0 +1,48 @@
+import sys; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook2/s"); import pv
+import json,csv,collections as C
+from pathlib import Path
+from rules2 import verdicts,marks,tpath
+W=Path(pv.W); txt=lambda h:(W/"texts"/h).read_text(newline=""); RS="ABCD"
+ONE=set((W/"wave1.txt").read_text().split()); lab={}
+for w in "12":
+    p=W/f"labels{w}.tsv"
+    if p.exists():
+        for r in csv.DictReader(open(p),delimiter="\t",quoting=csv.QUOTE_NONE): lab[r["repo"],r["commit"],r["path"]]=(r["label"],r["sure"],r["note"],w,r["i"])
+H=[]
+for f in sorted((W/"data").glob("*.jsonl")):
+    v=[json.loads(l) for l in open(f)]; okl={}
+    for h in v:  # newest first: does a later version of the path parse?
+        h["fixed"]=okl.get(h["p"],False); h["wave"]=1 if f.name in ONE else 2
+        if h["ok"]: okl[h["p"]]=True
+        H.append(h)
+bad=[h for h in H if not h["ok"]]
+for h in bad:
+    t=txt(h["n"]); h["v"]=verdicts(h["p"],t,False,h["why"],h["st"],h["old_ok"]); h["m"]=marks(t); h["tp"]=tpath(h["p"])
+    x=lab.get((h["repo"],h["c"],h["p"])); h["lab"],h["sure"],h["note"],h["lw"],h["li"]=x or (None,)*5
+    h["case"]="new" if h["st"]=="A" else "parent parsed" if h["old_ok"] else "parent broken"
+rep=[h for h in bad if any(h["v"].values())]; assert all(h["lab"] for h in rep),[ (h["repo"],h["p"]) for h in rep if not h["lab"]]
+key=lambda h:(h["repo"],h["c"]); com=lambda X:len({key(h) for h in X}); fil=lambda X:len({(h["repo"],h["p"]) for h in X})
+def table(name,X,P):
+    R=[h for h in X if h["lab"]=="real"]
+    print(f"\n== {name}: {len(P)} versions do not parse, {len(X)} reported by some rule, {len(R)} of those real\nrule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c")
+    for r in RS:
+        S=[h for h in X if h["v"][r]]; T=[h for h in S if h["lab"]=="real"]; F=[h for h in S if h["lab"]!="real"]; M=[h for h in R if not h["v"][r]]
+        q=C.Counter(h["lab"] for h in F); t=lambda Y:f"{len(Y)}/{com(Y)}/{fil(Y)}"
+        print(f"{r} | {t(S)} | {t(T)} | {t(F)} ({q['template']},{q['other']}) | {t(M)} | {len(T)}/{len(S)}, {com(T)}/{com(S)}")
+if __name__=="__main__":
+    print("repositories",len({h["repo"] for h in H}),"versions",len(H),"broken",len(bad),"in",len({h["repo"] for h in bad}),"repositories; reported",len(rep),"in",len({h["repo"] for h in rep}))
+    top=C.Counter(h["repo"] for h in rep).most_common(); print("reports per repository",top)
+    table("all",rep,bad)
+    b=top[0][0]; table("without "+b,[h for h in rep if h["repo"]!=b],[h for h in bad if h["repo"]!=b])
+    for w in(1,2): table(f"wave {w}",[h for h in rep if h["wave"]==w],[h for h in bad if h["wave"]==w])
+    table("without feedstocks",[h for h in rep if h["list"]!="feedstock"],[h for h in bad if h["list"]!="feedstock"])
+    table("sure labels only",[h for h in rep if h["sure"]=="sure"],bad)
+    print("\npattern of rules | case | marks | template path | label")
+    for k,n in sorted(C.Counter(("".join(r for r in RS if h["v"][r]),h["case"],h["m"],h["tp"],h["lab"],h["sure"]) for h in rep).items()): print(n,k)
+    print("\nsilent sample labels",C.Counter((h["lw"],h["lab"],h["sure"]) for h in bad if h["lab"] and not any(h["v"].values()))); print("silent pool",{w:len([h for h in bad if h["wave"]==w and not any(h["v"].values())]) for w in(1,2)})
+    for h in bad:
+        if h["lab"]=="real" and not any(h["v"].values()): print("  missed by all:",h["repo"],h["c"][:8],h["p"],h["note"])
+    print("\nfixed later, by label:",C.Counter((h["lab"],h["fixed"]) for h in rep))
+    print("silent, no marks:",C.Counter((h["repo"],h["p"],h["why"][40:100]) for h in bad if not any(h["v"].values()) and not h["m"]).most_common(12))
+    print("\nevery report")
+    for h in sorted(rep,key=lambda h:(h["lab"],h["repo"],h["p"])): print("".join(r for r in RS if h["v"][r]),h["lab"],h["sure"],h["case"],"marks" if h["m"] else "-","tpath" if h["tp"] else "-","fixed-later" if h["fixed"] else "-",f"{h['lw']}#{h['li']}",h["repo"],h["c"][:8],h["p"],"|",h["note"])

@@ -1,0 +1,15 @@
+warning: unused dependency `serde_norway`
+ --> Cargo.toml:8:1
+  |
+8 | serde_norway="*"
+  | ^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde_norway`
+serde_yaml 2010-09-09 String:Ok(S { d: "2010-09-09" }) Value:Ok(Mapping {"d": String("2010-09-09")})
+serde_yaml 2024-01-02T03:04:05Z String:Ok(S { d: "2024-01-02T03:04:05Z" }) Value:Ok(Mapping {"d": String("2024-01-02T03:04:05Z")})
+serde_yaml "2010-09-09" String:Ok(S { d: "2010-09-09" }) Value:Ok(Mapping {"d": String("2010-09-09")})
+toml-rs 2010-09-09 String:Err("TOML parse error at line 1, column 5   | 1 | d = 2010-09-09   |     ^^^^^^^^^^ invalid type: map, expected a string ") | Datetime:Ok(D { d: Datetime { date: Some(Date { year: 2010, month: 9, day: 9 }), time: None, offset: None } }) | json:Ok("{\"d\":{\"$__toml_private_datetime\":\"2010-09-09\"}}")
+toml-rs 2024-01-02T03:04:05Z String:Err("TOML parse error at line 1, column 5   | 1 | d = 2024-01-02T03:04:05Z   |     ^^^^^^^^^^^^^^^^^^^^ invalid type: map, expected a string ") | Datetime:Ok(D { d: Datetime { date: Some(Date { year: 2024, month: 1, day: 2 }), time: Some(Time { hour: 3, minute: 4, second: Some(5), nanosecond: None }), offset: Some(Z) } }) | json:Ok("{\"d\":{\"$__toml_private_datetime\":\"2024-01-02T03:04:05Z\"}}")
+toml-rs 03:04:05 String:Err("TOML parse error at line 1, column 5   | 1 | d = 03:04:05   |     ^^^^^^^^ invalid type: map, expected a string ") | Datetime:Ok(D { d: Datetime { date: None, time: Some(Time { hour: 3, minute: 4, second: Some(5), nanosecond: None }), offset: None } }) | json:Ok("{\"d\":{\"$__toml_private_datetime\":\"03:04:05\"}}")
+toml-rs "2010-09-09" String:Ok(S { d: "2010-09-09" }) | Datetime:Err("TOML parse error at line 1, column 5   | 1 | d = \"2010-09-09\"   |     ^^^^^^^^^^^^ invalid type: string \"2010-09-09\", expected a TOML datetime ") | json:Ok("{\"d\":\"2010-09-09\"}")

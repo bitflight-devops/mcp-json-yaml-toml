@@ -1,0 +1,190 @@
+repositories 67 versions 22870 broken 1992 in 34 repositories; reported 117 in 30
+reports per repository [('landoop/kafka-helm-charts', 47), ('checkmarx/kics', 9), ('pytest-dev/cookiecutter-pytest-plugin', 9), ('aeroaks/cookiecutter-pyqt4', 7), ('mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish', 6), ('elastic/helm-charts', 4), ('roboll/helmfile', 4), ('scipy/scipy', 3), ('storytold/effectcraft', 3), ('copier-org/copier', 2), ('jlandowner/helm-chartsnap', 2), ('salesforce/helm-starter-istio', 2), ('spectralops/teller', 2), ('ansible-community/ara', 1), ('ansible-semaphore/semaphore', 1), ('arhuman/ansible-static-lint', 1), ('conda-forge/gyptis-feedstock', 1), ('conda-forge/isoduration-feedstock', 1), ('conda-forge/r-npflow-feedstock', 1), ('conda-forge/scikit-lego-feedstock', 1), ('conda-forge/sphinx-inline-tabs-feedstock', 1), ('conda-forge/sxs-feedstock', 1), ('dbader/schedule', 1), ('hacklyc/myagents', 1), ('helm/monocular', 1), ('jessicalostinspace/github-action-get-regex-branch', 1), ('mlaanderson/database-js', 1), ('pistondevelopers/conrod', 1), ('sinonjs/sinon', 1), ('thegeeklab/ansible-doctor', 1)]
+
+== all: 1992 versions do not parse, 117 reported by some rule, 85 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 106/55/102 | 74/30/72 | 32/26/31 (19,13) | 11/11/3 | 74/106, 30/55
+B | 97/47/95 | 74/30/72 | 23/18/23 (10,13) | 11/11/3 | 74/97, 30/47
+C | 108/58/95 | 85/41/72 | 23/18/23 (10,13) | 0/0/0 | 85/108, 41/58
+D | 99/50/86 | 85/41/72 | 14/9/14 (1,13) | 0/0/0 | 85/99, 41/50
+
+== without landoop/kafka-helm-charts: 1070 versions do not parse, 70 reported by some rule, 39 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 59/48/57 | 28/24/28 | 31/25/30 (18,13) | 11/11/3 | 28/59, 24/48
+B | 51/41/51 | 28/24/28 | 23/18/23 (10,13) | 11/11/3 | 28/51, 24/41
+C | 62/52/51 | 39/35/28 | 23/18/23 (10,13) | 0/0/0 | 39/62, 35/52
+D | 53/44/42 | 39/35/28 | 14/9/14 (1,13) | 0/0/0 | 39/53, 35/44
+
+== wave 1: 709 versions do not parse, 27 reported by some rule, 13 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 25/21/23 | 11/11/11 | 14/10/13 (8,6) | 2/2/1 | 11/25, 11/21
+B | 20/17/20 | 11/11/11 | 9/6/9 (3,6) | 2/2/1 | 11/20, 11/17
+C | 22/19/20 | 13/13/11 | 9/6/9 (3,6) | 0/0/0 | 13/22, 13/19
+D | 19/16/17 | 13/13/11 | 6/3/6 (0,6) | 0/0/0 | 13/19, 13/16
+
+== wave 2: 1283 versions do not parse, 90 reported by some rule, 72 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 81/34/79 | 63/19/61 | 18/16/18 (11,7) | 9/9/2 | 63/81, 19/34
+B | 77/30/75 | 63/19/61 | 14/12/14 (7,7) | 9/9/2 | 63/77, 19/30
+C | 86/39/75 | 72/28/61 | 14/12/14 (7,7) | 0/0/0 | 72/86, 28/39
+D | 80/34/69 | 72/28/61 | 8/6/8 (1,7) | 0/0/0 | 72/80, 28/34
+
+== without feedstocks: 1779 versions do not parse, 111 reported by some rule, 85 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 100/49/96 | 74/30/72 | 26/20/25 (13,13) | 11/11/3 | 74/100, 30/49
+B | 91/41/89 | 74/30/72 | 17/12/17 (4,13) | 11/11/3 | 74/91, 30/41
+C | 102/52/89 | 85/41/72 | 17/12/17 (4,13) | 0/0/0 | 85/102, 41/52
+D | 99/50/86 | 85/41/72 | 14/9/14 (1,13) | 0/0/0 | 85/99, 41/50
+
+== sure labels only: 1992 versions do not parse, 95 reported by some rule, 63 of those real
+rule | reports v/c/f | real v/c/f | wrong v/c/f (template,other) | real missed v/c/f | right share v, c
+A | 95/48/91 | 63/23/61 | 32/26/31 (19,13) | 0/0/0 | 63/95, 23/48
+B | 86/40/84 | 63/23/61 | 23/18/23 (10,13) | 0/0/0 | 63/86, 23/40
+C | 86/40/84 | 63/23/61 | 23/18/23 (10,13) | 0/0/0 | 63/86, 23/40
+D | 77/32/75 | 63/23/61 | 14/9/14 (1,13) | 0/0/0 | 63/77, 23/32
+
+pattern of rules | case | marks | template path | label
+9 ('A', 'parent parsed', True, True, 'template', 'sure')
+9 ('ABC', 'new', True, False, 'template', 'sure')
+12 ('ABCD', 'new', False, False, 'other', 'sure')
+21 ('ABCD', 'new', False, False, 'real', 'sure')
+8 ('ABCD', 'new', False, False, 'real', 'unsure')
+2 ('ABCD', 'new', False, True, 'real', 'sure')
+1 ('ABCD', 'new', False, True, 'real', 'unsure')
+1 ('ABCD', 'parent parsed', False, False, 'other', 'sure')
+37 ('ABCD', 'parent parsed', False, False, 'real', 'sure')
+3 ('ABCD', 'parent parsed', True, False, 'real', 'sure')
+2 ('ABCD', 'parent parsed', True, False, 'real', 'unsure')
+1 ('ABCD', 'parent parsed', True, False, 'template', 'sure')
+4 ('CD', 'parent broken', False, False, 'real', 'unsure')
+7 ('CD', 'parent broken', False, True, 'real', 'unsure')
+
+silent sample labels Counter({('1', 'template', 'sure'): 40, ('2', 'template', 'sure'): 35, ('2', 'real', 'sure'): 5})
+silent pool {1: 682, 2: 1193}
+  missed by all: landoop/kafka-helm-charts 49db5e56 charts/kafka-connect-coap-sink/values.yaml setting repeated by accident
+  missed by all: landoop/kafka-helm-charts 02b18c3e charts/kafka-connect-coap-sink/values.yaml setting repeated by accident
+  missed by all: landoop/kafka-helm-charts 0ab09503 charts/kafka-connect-elastic5s-sink/values.yaml javaHeap repeated by one mass edit
+  missed by all: landoop/kafka-helm-charts 0ab09503 charts/kafka-connect-pulsar-sink/values.yaml javaHeap repeated by one mass edit
+  missed by all: landoop/kafka-helm-charts 39770a31 charts/charts/kafka-connect-druid-sink/values.yaml topics repeated by one mass edit
+
+fixed later, by label: Counter({('real', True): 51, ('real', False): 34, ('template', False): 18, ('other', False): 13, ('template', True): 1})
+silent, no marks: [(('landoop/kafka-helm-charts', 'charts/kafka-connect-blockchain-source/values.yaml', "Invalid YAML: duplicate key 'javaHeap'"), 12), (('landoop/kafka-helm-charts', 'charts/kafka-connect-coap-sink/values.yaml', "Invalid YAML: duplicate key 'privateKeyFileData'"), 11), (('landoop/kafka-helm-charts', 'charts/kafka-connect-coap-source/values.yaml', "Invalid YAML: duplicate key 'privateKeyFileData'"), 11), (('landoop/kafka-helm-charts', 'charts/kafka-connect-elastic-sink/values.yaml', "Invalid YAML: duplicate key 'clusterName'"), 6), (('landoop/kafka-helm-charts', 'charts/kafka-connect-elastic5-sink/values.yaml', "Invalid YAML: duplicate key 'clusterName'"), 5), (('landoop/kafka-helm-charts', 'charts/kafka-connect-elastic6-sink/values.yaml', "Invalid YAML: duplicate key 'clusterName'"), 4), (('landoop/kafka-helm-charts', 'charts/kafka-connect-jdbc-source/values.yaml', "Invalid YAML: duplicate key 'tasksMax'"), 3), (('aeroaks/cookiecutter-pyqt4', '{{cookiecutter.repo_name}}/.travis.yml', "Invalid YAML: duplicate key 'sudo'"), 2), (('elastic/helm-charts', 'apm-server/values.yaml', "Invalid YAML: duplicate key 'initialDelaySeconds'"), 2), (('landoop/kafka-helm-charts', 'charts/kafka-connect-elastic5s-sink/values.yaml', "Invalid YAML: duplicate key 'clusterName'"), 2), (('landoop/kafka-helm-charts', 'charts/grafana/values.yaml', "Invalid YAML: duplicate key 'existingClaim'"), 2), (('checkmarx/kics', 'assets/queries/common/passwords_and_secrets/test/positive46.yaml', "Invalid YAML: duplicate key 'depends_on'"), 1)]
+
+every report
+ABCD other sure new - - - 1#40 arhuman/ansible-static-lint e6f9d8e1 internal/yamllint/testdata/rules.yml | linter fixture, broken on purpose
+ABCD other sure parent parsed - - - 2#7 checkmarx/kics 5cce3fd8 assets/queries/common/passwords_and_secrets/test/positive44.yaml | scanner test data, keys repeated on purpose to list samples
+ABCD other sure new - - - 2#22 checkmarx/kics ece1f894 test/assets/invalid.min.json | invalid on purpose, the file name says so
+ABCD other sure new - - - 2#34 checkmarx/kics 01568bda test/fixtures/minified_jsons/invalid.json | invalid on purpose, the file name says so
+ABCD other sure new - - - 2#97 copier-org/copier 10607b49 tests/demo_transclude_invalid/copier.yml | test data named invalid, project's own !include
+ABCD other sure new - - - 2#96 copier-org/copier 10607b49 tests/demo_transclude_invalid_multi/copier.yml | test data named invalid, project's own !include
+ABCD other sure new - - - 1#47 jlandowner/helm-chartsnap d7c2b7d3 pkg/api/v1alpha1/testdata/testspec_values_invalid.yaml | test data, broken on purpose or captured output
+ABCD other sure new - - - 1#48 jlandowner/helm-chartsnap d7c2b7d3 pkg/yaml/testdata/input2.yaml | test data, broken on purpose or captured output
+ABCD other sure new - - - 2#83 roboll/helmfile face9253 test/integration/templates-golden/v2/httpbin/deployment.yaml | recorded output kept as test reference
+ABCD other sure new - - - 2#84 roboll/helmfile face9253 test/integration/templates-golden/v3/httpbin/deployment.yaml | recorded output kept as test reference
+ABCD other sure new - - - 1#45 storytold/effectcraft 13470ca1 tests/repros/comp-zero-frame-rate.jsonl | JSON Lines with // comments that the project's own test reader takes
+ABCD other sure new - - - 1#43 storytold/effectcraft 13470ca1 tests/repros/layer-settings-empty-selection.jsonl | JSON Lines with // comments that the project's own test reader takes
+ABCD other sure new - - - 1#44 storytold/effectcraft 13470ca1 tests/repros/new-comp-from-selection-hostile-overlap.jsonl | JSON Lines with // comments that the project's own test reader takes
+ABCD real unsure parent parsed marks - fixed-later 1#55 aeroaks/cookiecutter-pyqt4 0db1aa58 .travis.yml | cookiecutter markup in the repository's own CI file, which is not rendered
+CD real unsure parent broken - - - 1#6 aeroaks/cookiecutter-pyqt4 e11c43d1 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it
+CD real unsure parent broken - - - 1#66 aeroaks/cookiecutter-pyqt4 2cdd5f15 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it
+ABCD real unsure new - - - 1#21 aeroaks/cookiecutter-pyqt4 06835320 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it
+ABCD real sure new - tpath - 1#12 aeroaks/cookiecutter-pyqt4 cd2ce67b {{cookiecutter.project_slug}}/.travis.yml | sudo repeated by accident, stays after rendering
+ABCD real sure new - tpath - 1#63 aeroaks/cookiecutter-pyqt4 e1c717d8 {{cookiecutter.repo_name}}/.travis.yml | sudo repeated by accident, stays after rendering
+ABCD real sure parent parsed marks - fixed-later 2#31 ansible-community/ara 98849f29 tests/test_tasks.yaml | wrong indentation
+ABCD real sure parent parsed marks - fixed-later 1#27 ansible-semaphore/semaphore c93008aa config.schema.yaml | unquoted colon in a description
+ABCD real unsure new - - - 2#89 checkmarx/kics cf1a5e65 assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/negative2.yaml | list item without its dash in test data that is meant to be insecure, not broken
+ABCD real unsure new - - - 2#87 checkmarx/kics cf1a5e65 assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive5.yaml | list item without its dash in test data that is meant to be insecure, not broken
+ABCD real unsure new - - - 2#90 checkmarx/kics cf1a5e65 assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive6.yaml | list item without its dash in test data that is meant to be insecure, not broken
+ABCD real unsure new - - - 2#86 checkmarx/kics cf1a5e65 assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive7.yaml | list item without its dash in test data that is meant to be insecure, not broken
+ABCD real unsure new - - - 2#88 checkmarx/kics cf1a5e65 assets/queries/cloudFormation/aws/efs_volume_with_disabled_transit_encryption/test/positive8.yaml | list item without its dash in test data that is meant to be insecure, not broken
+ABCD real sure parent parsed - - fixed-later 1#50 dbader/schedule 56bc01f6 .travis.yml | wrong indentation
+ABCD real sure parent parsed - - fixed-later 1#13 elastic/helm-charts f57cdc7c apm-server/values.yaml | initialDelaySeconds repeated with two values
+ABCD real sure parent parsed marks - fixed-later 1#9 elastic/helm-charts 147f3177 elasticsearch/examples/upgrade/test/goss.yaml | allow-insecure repeated by accident, stays after rendering
+ABCD real sure parent parsed - - fixed-later 2#94 hacklyc/myagents c68687d5 .github/workflows/test.yml | unquoted colon in a run step
+ABCD real sure parent parsed - - fixed-later 2#9 helm/monocular a8bb6287 src/api/swagger.yml | schema property name given twice
+ABCD real unsure new - - - 1#61 jessicalostinspace/github-action-get-regex-branch 4ed032c3 node_modules/octokit-pagination-methods/.travis.yml | branches repeated, the first is lost; vendored file
+ABCD real sure new - - - 2#103 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-cassandra-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#111 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-coap-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#108 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-documentdb-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#106 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-druid-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#101 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-elastic-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#110 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-elastic5s-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#100 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-hazelcast-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#107 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-hbase-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#99 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-influx-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#114 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-jms-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#102 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-kudu-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#112 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-mongo-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#109 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-mqtt-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#104 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-redis-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#105 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-rethink-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#113 landoop/kafka-helm-charts 95d8692e charts/charts/kafka-connect-volt-sink/values.yaml | topics repeated by one mass edit
+ABCD real sure new - - - 2#129 landoop/kafka-helm-charts df11ec49 charts/grafana/values.yaml | existingClaim repeated by accident
+ABCD real sure parent parsed - - fixed-later 2#77 landoop/kafka-helm-charts 77012066 charts/kafka-connect-blockchain-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#75 landoop/kafka-helm-charts 77012066 charts/kafka-connect-bloomberg-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#51 landoop/kafka-helm-charts 246b9271 charts/kafka-connect-cassandra-sink/values.yaml | setting repeated by accident
+ABCD real sure parent parsed - - fixed-later 2#66 landoop/kafka-helm-charts 77012066 charts/kafka-connect-cassandra-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#73 landoop/kafka-helm-charts 77012066 charts/kafka-connect-cassandra-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#52 landoop/kafka-helm-charts 77012066 charts/kafka-connect-coap-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#56 landoop/kafka-helm-charts 77012066 charts/kafka-connect-coap-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#53 landoop/kafka-helm-charts 77012066 charts/kafka-connect-documentdb-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#74 landoop/kafka-helm-charts 77012066 charts/kafka-connect-druid-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#61 landoop/kafka-helm-charts 77012066 charts/kafka-connect-elastic-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - - 2#62 landoop/kafka-helm-charts 77012066 charts/kafka-connect-elastic5s-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#58 landoop/kafka-helm-charts 77012066 charts/kafka-connect-ftp-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#78 landoop/kafka-helm-charts 77012066 charts/kafka-connect-hazelcast-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#69 landoop/kafka-helm-charts 77012066 charts/kafka-connect-hbase-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#64 landoop/kafka-helm-charts 77012066 charts/kafka-connect-influx-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - - 2#127 landoop/kafka-helm-charts 177bed91 charts/kafka-connect-jdbc-source/values.yaml | setting repeated by accident
+ABCD real sure parent parsed - - fixed-later 2#42 landoop/kafka-helm-charts 116fba5d charts/kafka-connect-jdbc-source/values.yaml | setting repeated by accident
+ABCD real sure parent parsed - - fixed-later 2#67 landoop/kafka-helm-charts 77012066 charts/kafka-connect-jms-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#57 landoop/kafka-helm-charts 77012066 charts/kafka-connect-jms-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#55 landoop/kafka-helm-charts 77012066 charts/kafka-connect-kudu-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#72 landoop/kafka-helm-charts 77012066 charts/kafka-connect-mongo-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#60 landoop/kafka-helm-charts 77012066 charts/kafka-connect-mqtt-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#79 landoop/kafka-helm-charts 77012066 charts/kafka-connect-mqtt-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure new - - fixed-later 2#65 landoop/kafka-helm-charts 77012066 charts/kafka-connect-pulsar-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure new - - fixed-later 2#59 landoop/kafka-helm-charts 77012066 charts/kafka-connect-pulsar-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#63 landoop/kafka-helm-charts 77012066 charts/kafka-connect-redis-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#71 landoop/kafka-helm-charts 77012066 charts/kafka-connect-rethink-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#70 landoop/kafka-helm-charts 77012066 charts/kafka-connect-rethink-source/values.yaml | javaHeap repeated by one mass edit
+ABCD real sure parent parsed - - fixed-later 2#54 landoop/kafka-helm-charts 77012066 charts/kafka-connect-volt-sink/values.yaml | javaHeap repeated by one mass edit
+ABCD real unsure parent parsed marks - fixed-later 2#85 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish 0db1aa58 .travis.yml | cookiecutter markup in the repository's own CI file, which is not rendered; shared fork history
+CD real unsure parent broken - - - 2#15 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish e11c43d1 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+CD real unsure parent broken - - - 2#35 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish 2cdd5f15 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+ABCD real unsure new - - - 2#116 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish 06835320 appveyor.yml | \' is not an escape in a YAML string; AppVeyor's own reader may accept it; same commits as aeroaks/cookiecutter-pyqt4 (shared fork history)
+ABCD real sure parent parsed - - fixed-later 2#36 mlaanderson/database-js 5965d70b package.json | two strings without a closing quote
+ABCD real sure parent parsed - - fixed-later 2#29 pistondevelopers/conrod 0d2eae0e conrod_core/Cargo.toml | missing opening quote
+CD real unsure parent broken - tpath fixed-later 2#40 pytest-dev/cookiecutter-pytest-plugin 7afb2ffd pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#82 pytest-dev/cookiecutter-pytest-plugin 0e21aed9 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#47 pytest-dev/cookiecutter-pytest-plugin 5a837647 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#93 pytest-dev/cookiecutter-pytest-plugin e8ee80ce pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#27 pytest-dev/cookiecutter-pytest-plugin 12f3cbd9 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#122 pytest-dev/cookiecutter-pytest-plugin af4a7018 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+CD real unsure parent broken - tpath fixed-later 2#37 pytest-dev/cookiecutter-pytest-plugin b1ca6da9 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+ABCD real unsure new - tpath fixed-later 2#91 pytest-dev/cookiecutter-pytest-plugin 522e3171 pytest-{{cookiecutter.plugin_name}}/appveyor.yml | \' is not an escape in a YAML string, stays after rendering; AppVeyor's own reader may accept it
+ABCD real sure parent parsed - - fixed-later 2#10 scipy/scipy d93076b9 .github/workflows/linux_intel_oneAPI.yml | push repeated under on
+ABCD real sure parent parsed - - fixed-later 2#30 scipy/scipy b16e1220 .github/workflows/wheels.yml | comment sign without a space before it
+ABCD real sure parent parsed - - fixed-later 2#81 scipy/scipy 324cbe36 .github/workflows/windows.yml | job header at the wrong indentation, so keys repeat
+ABCD real sure parent parsed - - fixed-later 1#41 sinonjs/sinon 1a44dbfe docs/_config.yml | conflict markers committed
+ABCD real sure new - - - 2#11 spectralops/teller 38b9c94a rustwrap.yaml | line broken by a bad replacement
+ABCD real sure new - - fixed-later 1#1 thegeeklab/ansible-doctor 2ec3cc7a .lychee.toml | \. is not an escape in a TOML string
+A template sure parent parsed marks tpath - 1#29 aeroaks/cookiecutter-pyqt4 665da52d {{cookiecutter.repo_name}}/.travis.yml | error comes from template markup
+ABCD template sure parent parsed marks - - 2#44 checkmarx/kics 2f5465c6 test/assets/sample_K8S_CONFIG_FILE.yaml | error comes from template markup
+ABC template sure new marks - - 2#38 conda-forge/gyptis-feedstock a590ffc4 recipe/meta.yaml | error comes from template markup
+ABC template sure new marks - - 1#65 conda-forge/isoduration-feedstock 48a2d59d recipe/meta.yaml | error comes from template markup
+ABC template sure new marks - - 1#64 conda-forge/r-npflow-feedstock a5184ccf recipe/meta.yaml | error comes from template markup
+ABC template sure new marks - - 1#36 conda-forge/scikit-lego-feedstock 473ea9ed recipe/meta.yaml | error comes from template markup
+ABC template sure new marks - - 2#2 conda-forge/sphinx-inline-tabs-feedstock c788e94a recipe/meta.yaml | error comes from template markup
+ABC template sure new marks - - 2#119 conda-forge/sxs-feedstock 848bb3da recipe/meta.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 1#51 elastic/helm-charts a33764a5 elasticsearch/templates/test/test-elasticsearch-health.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 1#26 elastic/helm-charts 17b833e8 elasticsearch/templates/test/test-elasticsearch-health.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 2#32 landoop/kafka-helm-charts ad42c2cc charts/grafana/templates/job.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 2#98 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish 00a2ee7a {{cookiecutter.project_slug}}/appveyor.yml | error comes from template markup
+A template sure parent parsed marks tpath - 2#49 mckaymatt/cookiecutter-pypackage-rust-cross-platform-publish 665da52d {{cookiecutter.repo_name}}/.travis.yml | error comes from template markup
+A template sure parent parsed marks tpath - 2#50 pytest-dev/cookiecutter-pytest-plugin 43b07100 pytest-{{cookiecutter.plugin_name}}/mkdocs.yml | error comes from template markup
+ABC template sure new marks - - 2#28 roboll/helmfile 72e71608 test/integration/issue.1857.yaml | error comes from template markup
+ABC template sure new marks - fixed-later 2#13 roboll/helmfile 7610d8d3 test/integration/secretssops.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 1#59 salesforce/helm-starter-istio 8dadfcdb auth-policy/templates/authorizationPolicy.yaml | error comes from template markup
+A template sure parent parsed marks tpath - 1#58 salesforce/helm-starter-istio 8dadfcdb auth-policy/templates/peerAuthentication.yaml | error comes from template markup
+ABC template sure new marks - - 2#12 spectralops/teller 38b9c94a teller-cli/fixtures/flow_test.yml | error comes from template markup

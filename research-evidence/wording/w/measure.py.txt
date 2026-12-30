@@ -1,0 +1,59 @@
+import json, sys, copy
+from collections import Counter, defaultdict
+from pathlib import Path
+import os
+if os.environ.get("FRESH"): import fresh; from fresh import validator
+else: from corpus import validator
+import pick, old2
+root0 = pick.root_type
+import facts as F
+from judge import blames
+from mcp_json_yaml_toml.services import schema_validation as ours
+from jsonschema.exceptions import best_match
+UN = ("anyOf", "oneOf")
+def pre(a, b): return b[:len(a)] == a
+def verdict(places, truth):
+    """places: (path, vague?, whole?). right: a broken place is named. wrong: only others. vague: no place inside the value, or only a place above the mistake."""
+    r = w = v = 0; ch = [p for p, x in places if x == "choice"]
+    if ch and any(p in truth for p in ch): return "choice"
+    for p, vague in places:
+        if p in truth: r += 1
+        elif vague is True and any(pre(p, t) for t in truth): v += 1
+        elif any(pre(t, p) and len(p) > len(t) for t in truth): r += 1
+        else: w += 1
+    return ("mixed" if w else "right") if r else ("wrong" if w else "vague" if v else "silent")
+WHOLE = {"type", "const", "enum", "pattern", "format", None}
+def of_errors(es):
+    out = []
+    for e in es:
+        if getattr(e, "choices", None): out += [([*e.absolute_path, k], "choice") for k in e.choices]; continue
+        for p, v in blames(e): out.append((p, True if v or (p == list(e.absolute_path) and e.validator not in WHOLE) else False))
+    return out
+def of_findings(fs):
+    out = []
+    for f in fs:
+        for q in f["places"]:
+            d = f["items"].get(tuple(q)); out.append((q, "choice" if d and d[0] == "choice" else True if f["tier"] == "vague" or f.get("vague_part") or d and d[0] in ("other", "many") else False))
+    return out
+OLD = {"today (4037832)": lambda es, sc: ours.blamed(es, sc), "best_match": lambda es, sc: pick.best_each(es), "prototype 2": lambda es, sc: [c for e in es for c in old2.closest(e)], "prototype 1": lambda es, sc: pick.finish(es, pick.combined)}
+if __name__ == "__main__":
+    cases = json.loads(Path(sys.argv[2]).read_text()); which = sys.argv[3]; val = {}; tab = defaultdict(Counter); tiers = defaultdict(Counter); kinds = defaultdict(Counter); rows = []; why = defaultdict(Counter)
+    for m in cases:
+        if m["set"] != which: continue
+        v = val.get(m["schema"]) or val.setdefault(m["schema"], validator(m["schema"])); row = {k: m[k] for k in ("id", "schema", "kind", "truth")}
+        rt = pick.root_type; pick.root_type = root0
+        for n, f in OLD.items():
+            es = sorted(v.iter_errors(m["doc"]), key=lambda e: e.json_path); r = verdict(of_errors(f(es, v.schema)), m["truth"]); tab[n][r] += 1; row[n] = r; kinds[n, m["kind"]][r] += 1
+        pick.root_type = rt; es = sorted(v.iter_errors(m["doc"]), key=lambda e: e.json_path); fs = F.choose(es, v.schema)
+        r = verdict(of_findings(fs), m["truth"]); tab["facts then prototype 1"][r] += 1; row["facts"] = r; kinds["facts", m["kind"]][r] += 1
+        for t in ("fact", "guess", "vague"):
+            part = [f for f in fs if f["tier"] == t]
+            if part: r = verdict(of_findings(part), m["truth"]); tiers[t, "swap" if m["kind"] == "swap" else "others"][r] += 1; row[t] = r
+        for f in fs: why[f["tier"], f["why"], "swap" if m["kind"] == "swap" else ""][verdict(of_findings([f]), m["truth"])] += 1
+        row["findings"] = [{k: ([[list(q), *d] for q, d in x.items()] if k == "items" else x) for k, x in f.items() if k in ("tier", "items", "places", "why", "cond")} for f in fs]; rows.append(row)
+    Path(f"rows_{which}.json").write_text(json.dumps(rows, default=str))
+    H = ("right", "choice", "mixed", "vague", "wrong", "silent")
+    def show(t, T):
+        print(f"\n{t:34}" + "".join(f"{h:>8}" for h in H))
+        for n, c in T.items(): print(f"{str(n)[:34]:34}" + "".join(f"{c[h]:8}" for h in H))
+    show(f"{which} n={len(rows)}", tab); show("by certainty", tiers); show("by reason (each finding)", why); show("by kind", {k: v for k, v in sorted(kinds.items()) if k[0] in ("prototype 1", "facts")})

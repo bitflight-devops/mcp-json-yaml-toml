@@ -1,0 +1,5 @@
+src=open('realbig.py').read().split("tot=collections")[0]; import sys; sys.argv=['x']; exec(src)
+p=[p for p in fs if p.name=='template.ndjson'][0]
+c=read_json_lines(p); d=norm([r.value for r in c.records]); g=[json.loads(l) for l in execute_on_file(p,'.',T.JSONL,T.JSONL)[0].stdout.splitlines()]
+print(len(d),len(g),len(c.bad_lines), sum(a!=b for a,b in zip(d,g)), len(ints(d)),len(ints(g)),[ (x,y) for x,y in zip(ints(d),ints(g)) if x!=y][:3])
+print([re.findall(r'\d\.\d+[eE]\+?\d+|\d+\.0\b',l)[:3] for l in p.read_text().splitlines()][:0], set(re.findall(r':\s*(\d+\.\d*[eE]\+?\d+)',execute_on_file(p,'.',T.JSONL,T.JSONL)[0].stdout)))

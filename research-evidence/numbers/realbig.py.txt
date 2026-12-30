@@ -1,0 +1,70 @@
+"""Real files that hold an integer above 2^53, through the server's own functions. Witnesses: Python json, jq 1.7."""
+import sys,re,json,subprocess,collections,random
+sys.path.insert(0,'REPO_ROOT/packages')
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from mcp_json_yaml_toml.services.query_operations import query_file, execute_on_file
+from mcp_json_yaml_toml.services.get_operations import get_structure
+from mcp_json_yaml_toml.services.outline import outline
+from mcp_json_yaml_toml.backends.base import FormatType as T
+from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml import json_integers as J
+if len(sys.argv)>2 and sys.argv[2]=='off':
+    import mcp_json_yaml_toml.backends.yq_process as P; P.mark_integers=lambda t,e:None
+fs=[]
+for p in Path('corpus').rglob('*'):
+    if p.suffix not in('.json','.jsonl','.ndjson','.jsonc') or not p.is_file() or '.git' in p.parts: continue
+    try: t=p.read_text('utf-8')
+    except UnicodeDecodeError: continue
+    if J.mark_integers(t,'.'): fs.append(p)
+def ints(v,o=None):
+    o=[] if o is None else o
+    if isinstance(v,dict):
+        for x in v.values(): ints(x,o)
+    elif isinstance(v,list):
+        for x in v: ints(x,o)
+    elif type(v) is int: o.append(v)
+    return o
+def norm(v):  # what no route can keep: above 64 bits
+    if isinstance(v,dict): return {k:norm(x) for k,x in v.items()}
+    if isinstance(v,list): return [norm(x) for x in v]
+    return v if type(v) is not float or v!=int(v) or abs(v)>=2**63 else int(v)
+def paths(v,p=()):
+    if isinstance(v,dict):
+        for k,x in v.items(): yield from paths(x,(*p,k))
+    elif isinstance(v,list):
+        for i,x in enumerate(v): yield from paths(x,(*p,i))
+    elif type(v) is int and abs(v)>2**53 and -2**63<=v<2**63: yield p,v
+def one(p):
+    c=collections.Counter()
+    if p.suffix in('.jsonl','.ndjson'):
+        d=[r.value for r in read_json_lines(p).records]
+        got=execute_on_file(p,'.',T.JSONL,T.JSONL)[0].stdout
+        got=[json.loads(l) for l in got.splitlines()]
+    else:
+        try: d=load_json_with_comments(p.read_text('utf-8'))
+        except ValueError: return {'not json':1}
+        got=execute_on_file(p,'.',T.JSON,T.JSON)[0].data
+        j=subprocess.run(['jq','-c','.',str(p)],capture_output=True,text=True)
+        big=lambda s:[x for x in re.findall(r'"(?:\\.|[^"\\])*"|(?<![\w.+-])-?\d{16,19}(?![\w.+-])',s) if x[0]!='"' and -2**63<=int(x)<2**63]
+        if j.returncode==0: c['jq same integers' if big(j.stdout)==big(json.dumps(got)) else 'JQ DIFFERS']+=1
+    has_merge='"<<"' in p.read_text('utf-8')
+    c['whole file '+('equal' if got==norm(d) and ints(got)==ints(norm(d)) else 'merge key' if has_merge else 'DIFFERENT '+str(p))]+=1
+    if p.suffix=='.json':
+        o,_=outline([norm(d)]) ; s=get_structure(p,None,None,None).result
+        c['outline '+('equal' if s==o or s==o[:len(s)] else 'DIFFERENT')]+=1
+        ps=list(paths(d)); random.Random(1).shuffle(ps)
+        for q,v in ps[:3]:
+            k='.'+''.join(f'[{json.dumps(x,ensure_ascii=False)}]' for x in q)
+            if re.search(r'[*?\\]',k): continue
+            for o in ('json','yaml'):
+                r=query_file(p,k,output_format=o).result
+                c[f'path {o} '+('exact' if str(r).strip()==str(v) else 'WRONG')]+=1
+            c['select '+('finds it' if query_file(p,f'[.. | select(. == {v})] | length').result>=1 else 'MISSES')]+=1
+    return c
+tot=collections.Counter()
+with ThreadPoolExecutor(4) as pool:
+    for r in pool.map(one,fs): tot.update(r)
+print(len(fs),'files',collections.Counter(p.parts[1] for p in fs));
+for k,v in sorted(tot.items()): print(v,k)

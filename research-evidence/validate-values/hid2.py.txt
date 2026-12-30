@@ -1,0 +1,33 @@
+import json,collections,logging; logging.disable(50)
+from cfnlint.decode import cfn_yaml
+V='EVIDENCE_ROOT/validate-values'
+T=collections.defaultdict(collections.Counter); tr=[]
+for i in range(4):
+    a,b=json.load(open(f'{V}/o/hid{i}.json')); tr+=b
+    for k,v in a.items(): T[k].update(v)
+for k,c in T.items(): print(k,{x:c[x] for x in('files','keys','keys_seen','values','values_seen')},[(t,n) for t,n in c.most_common(20) if ' ' in t][:7])
+def pl(o):
+    if isinstance(o,dict): return {str(k):pl(v) for k,v in o.items()}
+    if isinstance(o,list): return [pl(v) for v in o]
+    return o if isinstance(o,(int,float,bool)) or o is None else str(o)
+same=dif=err=0; ex=[]
+def fd(a,b,p=''):
+    if type(a)!=type(b): return p,repr(a)[:80],repr(b)[:80]
+    if isinstance(a,dict):
+        if a.keys()!=b.keys(): return p,list(a)[:5],list(b)[:5]
+        for k in a:
+            r=fd(a[k],b[k],p+'/'+k)
+            if r: return r
+    elif isinstance(a,list):
+        if len(a)!=len(b): return p,a[:3],b[:3]
+        for i,(x,y) in enumerate(zip(a,b)):
+            r=fd(x,y,p+f'/{i}')
+            if r: return r
+    elif a!=b: return p,repr(a)[:80],repr(b)[:80]
+for f,j in tr:
+    try: b=pl(cfn_yaml.load(f))
+    except Exception as e: err+=1; continue
+    r=fd(json.loads(j),b)
+    if r: dif+=1; ex.append((f[-60:],r))
+    else: same+=1
+print('translation equals cfn-lint decoder:',same,'differs',dif,'unread by cfn-lint',err); [print(' ',e) for e in ex[:8]]

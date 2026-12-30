@@ -1,0 +1,43 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+"""Unquoted dates: today's check against the proposed rule, on real files and the documentation's own examples."""
+import json, pathlib, datetime, tomlkit, tomllib, re
+from corpus import Q, X, SS
+from jsonschema import validators, Draft202012Validator
+from jsonschema.exceptions import ValidationError
+from jsonschema.validators import validator_for
+from tags3 import load
+D = (datetime.date, datetime.time); FORMATS = {"date", "date-time", "time"}
+class DateText(str): "A TOML date as written"
+def text(v):
+    if isinstance(v, dict): return {k: text(x) for k, x in v.items()}
+    if isinstance(v, list): return [text(x) for x in v]
+    return DateText(v.as_string()) if isinstance(v, D) else v.unwrap() if hasattr(v, "unwrap") else v
+def cls(base):
+    old = base.VALIDATORS["type"]
+    def type_(v, types, x, s):
+        yield from old(v, types, x, s) or ()
+        if isinstance(x, DateText) and "string" in ([types] if isinstance(types, str) else types) and str(s.get("format")).lower() not in FORMATS:
+            open_.append(1)
+    return validators.extend(base, {"type": type_})
+open_ = []
+def go(name, sch, content, ext):
+    s = json.loads(pathlib.Path(sch).read_text()) if not isinstance(sch, dict) else sch; b = validator_for(s, default=Draft202012Validator); open_.clear()
+    today = tomlkit.parse(content) if ext == "toml" else load(content, False)[0][0]; new = text(today) if ext == "toml" else load(content)[0][0]
+    a = [e.json_path for e in b(s).iter_errors(today)]; c = [e.json_path for e in cls(b)(s).iter_errors(new)]
+    print(f"{name:52} today: {'invalid '+str(sorted(set(a)))[:70] if a else 'valid':80} rule: {'invalid '+str(c)[:60] if c else ('ask: %d plain-text dates' % len(open_) if open_ else 'valid')}")
+g = next(X.glob("*go_feature_flag*")); rd = (Q/"repos/tml/go-feature-flag/README.md").read_text()
+block = next(b for b in re.findall(r"```toml.*?\n(.*?)```", rd, re.S) if "2021-03-20T05" in b)
+go("go-feature-flag README, flags in TOML", g, block, "toml")
+go("pylock spec example", SS/"pylock.json", (Q/"repos/tml/packaging/tests/pylock/pylock.spec-example.toml").read_text(), "toml")
+go("Hugo hugo.toml, cascade date (hugo accepts)", SS/"hugo.json", 'baseURL="http://x/"\n[[cascade]]\ndate = 2024-01-02\n', "toml")
+go("oh-my-posh first_roza_date (accepts, by source)", next(p for p in SS.glob("*posh*")) if list(SS.glob("*posh*")) else next(X.glob("*posh*")), 'version=3\n[[blocks]]\ntype="prompt"\nalignment="left"\n[[blocks.segments]]\ntype="ramadan"\nstyle="plain"\n[blocks.segments.options]\nfirst_roza_date = 2024-03-11\n', "toml")
+go("wrangler.toml compatibility_date (rejects)", {"properties": {"compatibility_date": {"type": "string"}}}, 'compatibility_date = 2024-01-02\n', "toml")
+go("uv exclude-newer (rejects)", SS/"uv.json", 'exclude-newer = 2024-01-02\n', "toml")
+go("pixi exclude-newer pattern", next(X.glob("*pixi*")), '[workspace]\nname="x"\nchannels=["c"]\nplatforms=["linux-64"]\nexclude-newer = 2024-01-02\n', "toml")
+import glob
+for k, sc in (("loki/loki.yaml", "loki.json"), ("loki/object-store.yaml", "loki.json"), ("gematik-test-patients/patient.yaml", "gematik-test-patients.json")):
+    p = SS/sc
+    if not p.exists(): p = next(X.glob("*loki*"), None) if "loki" in k else None
+    if p: go("SchemaStore test " + k, p, (Q/"repos/schemastore/src/test"/k).read_text(), "yaml")
+rows = [json.loads(l) for p in glob.glob(str(Q/"out/run?.jsonl")) for l in open(p)]; r = [x for x in rows if "today" in x]
+print("tagged files", len(r), "with a date blamed today", sum(x["today"] != x["dates"] for x in r), "blamed only for the date", sum(bool(x["today"]) and not x["dates"] for x in r))

@@ -1,0 +1,13 @@
+import sys; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook2/s"); import pv
+from rules2 import *; from common_q import parses
+f=lambda *a:"".join(k for k,v in verdicts(*a).items() if v)
+def t(p,x,st,old): ok,why=parses(x,p); return f(p,x,ok,why,st,old)
+C=[("a.yaml","a: 1","A",None,""),("a.yaml","a: [","A",None,"ABCD"),("a.yaml","a: [","M",True,"ABCD"),("a.yaml","a: [","M",False,"CD"),
+("a.yaml","{{ x }}\na: [","A",None,"ABC"),("x/templates/a.yaml","{{ x }}\na: [","A",None,""),("x/templates/a.yaml","a: [","A",None,"ABCD"),
+("x/templates/a.yaml","{{ x }}\na: [","M",True,"A"),("a.yaml","{{ x }}\na: [","M",True,"ABCD"),("a.yaml","{{ x }}\na: [","M",False,""),
+("a.yaml","a: 1\na: 2","M",False,""),("a.yaml","a: 1\na: 2","M",True,"ABCD"),("a.toml","a=1\na=2","M",False,"CD"),("a.yaml","a: ${{ x }}\nb: [","A",None,"ABCD"),
+("a.yaml","a: 1\na: 2\nb: [","M",False,"CD"),("{{cookiecutter.x}}/a.json","{% if x %}{}","A",None,""),("templates.yaml","{{x}}\nb: [","A",None,"ABC"),("a.json","","A",None,"ABCD"),("a.yaml","a: <$x\nb: [","A",None,"ABC")]
+bad=0
+for p,x,s,o,w in C:
+    g=t(p,x,s,o); bad+=g!=w; print("ok " if g==w else "BAD",p,repr(x),s,o,g)
+print("bad",bad)

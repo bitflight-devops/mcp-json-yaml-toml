@@ -1,0 +1,13 @@
+"""Copy the 50 MB log to $1 (tmpfs) and break every 50th line in one of four ways."""
+import json, sys
+src, dst = sys.argv[1:3]
+with open(src) as f, open(dst, "w") as g:
+    for i, l in enumerate(f):
+        if i % 50 == 7:
+            r = json.loads(l); w = (i // 50) % 4
+            if w == 0: r["type"] = "usr"
+            elif w == 1: r.pop("uuid")
+            elif w == 2: r["sessionId"] = 5
+            else: r["message"] = 3
+            l = json.dumps(r) + "\n"
+        g.write(l)

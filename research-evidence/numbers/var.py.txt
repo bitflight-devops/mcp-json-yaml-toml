@@ -1,0 +1,17 @@
+import time
+exec(open('perf.py').read().split("for mb in map")[0])
+b=make(10,True); m,k=J.mark_integers(b); o=make(10,False).replace('"id":0,','"id":1100000000000000001,',1); mo,_=J.mark_integers(o)
+M='"^yq-int:"'
+V={'none':'.','walk only':'[..]|length','F':f'(.. | select(tag == "!!str" and test({M}))) |= (sub({M},"") | . tag = "!!int")',
+'glob':f'(.. | select(. == "yq-int:*")) |= (sub({M},"") | . tag = "!!int")',
+'glob slice':'(.. | select(. == "yq-int:*")) |= (.[7:] | . tag = "!!int")',
+'glob from_yaml':f'(.. | select(. == "yq-int:*")) |= (sub({M},"") | from_yaml)',
+'with':f'with(.. | select(. == "yq-int:*"); . = sub({M},"") | . tag = "!!int")',
+'to_number':f'(.. | select(. == "yq-int:*")) |= (sub({M},"") | to_number)',
+'yaml reader +style':None}
+for n,e in V.items():
+    if e is None: continue
+    for l,x in (('all',m),('one',mo)):
+        try:
+            a=time.perf_counter(); r=yq(x,f'{e} | (.[5].id)' if n not in('none','walk only') else e,'json','jsonl'); print(f'{n:16}{l} {time.perf_counter()-a:.2f}s',r[0],r[1][:40] if len(r[1])<99 else '',r[2][:90],flush=True)
+        except Exception as x: print(n,l,type(x))

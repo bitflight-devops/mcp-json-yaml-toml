@@ -1,0 +1,15 @@
+import json,subprocess,atexit
+from tasks import Q
+def server(cwd):
+    c=json.loads((Q/"mcp.json").read_text())["mcpServers"]["json-yaml-toml"]
+    import os
+    p=subprocess.Popen([c["command"],*c["args"]],env={**os.environ,**c["env"],"PYTHONPATH":""},cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True); atexit.register(p.kill)
+    n=0
+    def req(m,a):
+        nonlocal n; n+=1
+        p.stdin.write(json.dumps({"jsonrpc":"2.0","id":n,"method":m,"params":a})+"\n"); p.stdin.flush()
+        while (r:=json.loads(p.stdout.readline())).get("id")!=n: pass
+        return r
+    req("initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
+    p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    return req

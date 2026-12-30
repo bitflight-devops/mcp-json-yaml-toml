@@ -1,0 +1,2 @@
+#:schema ./s.json
+token_obtained_at = 2024-01-02T03:04:05

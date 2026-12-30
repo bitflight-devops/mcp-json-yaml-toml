@@ -1,0 +1,7 @@
+import json,glob,random
+V='EVIDENCE_ROOT/validate-values'
+rows=[json.loads(l) for p in sorted(glob.glob(V+'/../values/out/run?.jsonl')) for l in open(p)]
+bl=sorted(r['file'] for r in rows if 'unparsed' not in r and r['tags'] and r['skip'] and r['kind'] in('SAM','CloudFormation')); json.dump(bl,open(V+'/o/bl.json','w'))
+t=json.load(open(V+'/o/t.json')); C=('SAM','CloudFormation')
+mi=[x for x in t if x['before'][1] and x['after'][1] and x['kind'] in C]; fo=[x for x in t if x['before'][1] and not x['after'][1] and x['kind'] in C]
+random.Random(5).shuffle(mi); random.Random(5).shuffle(fo); print(len(bl),len(mi),len(fo)); json.dump(mi[:400]+fo[:120],open(V+'/o/mi.json','w'))

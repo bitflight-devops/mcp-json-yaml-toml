@@ -1,0 +1,11 @@
+import sys; sys.path.insert(0,'EVIDENCE_ROOT/validate-values/p')
+import json
+from run import *
+D='EVIDENCE_ROOT/values/repos/data/'
+x=json.load(open('EVIDENCE_ROOT/validate-values/o/longonly.json'))[:14]; M={str(f)[len(D):]:(k,f,s) for k,f,s in files()}
+for n in x:
+    k,f,s=M[n]; plain,skip,c,t=load(f.read_text()); base,o,p=three_for(s,plain); L=translate(plain[0],t[0])
+    print('\n#',k,n); seen=set()
+    for l in leaves(base,L,0):
+        if (l[0],l[2][:40]) in seen or len(seen)>5: continue
+        seen.add((l[0],l[2][:40])); print('  ',l[0],l[1][-90:],'|',l[2][:120])

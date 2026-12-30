@@ -1,0 +1,9 @@
+import json,re,subprocess as sp,difflib,sys,io,contextlib
+with contextlib.redirect_stdout(io.StringIO()): from importlib.machinery import SourceFileLoader as S; m=S("an","an.py").load_module()
+b=lambda r,h: sp.run(["git","--git-dir",f"clones/{r}.git","cat-file","blob",h],capture_output=True).stdout.decode(errors="replace")
+for i,h in enumerate([h for h in m.H if h["v"].startswith("report")]):
+    n=b(h["repo"],h["n"]); print(f"\n#### {i+1} {h['v']} {h['repo']} {h['p']} | {h['why'][40:170]}")
+    k=int((re.search(r"L(\d+)|line (\d+)",h["why"]) or [0,0,0])[1] or (re.search(r"line (\d+)",h["why"]) or [0,1])[1])
+    if h["st"]=="M":
+        d=list(difflib.unified_diff(b(h["repo"],h["o"]).splitlines(),n.splitlines(),lineterm="",n=1)); print("\n".join(x[:120] for x in d[2:26]))
+    else: L=n.splitlines(); print("\n".join(f"{j+1}: {L[j][:120]}" for j in range(max(0,k-7),min(len(L),k+4))))

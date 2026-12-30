@@ -1,0 +1,9 @@
+As ../validate-hook/SELECTION.txt, with these changes, written before anything was fetched.
+Hash: sha256("heldout-2:" + lower(owner/repo)).
+Repositories per list: helm 5, ansible 5, cookiecutter 5, python 4, rust 4, node 4, actions 4 = 31; at most 20 attempts per list.
+Feedstocks: the first set used 8 names picked by hand. Now the first 3 eligible, in hash order, of all links in conda-forge/feedstocks .gitmodules. Reported apart as well.
+Left out: every repository in hook/repos.txt, r2.txt, scan.jsonl; every repository the first held-out set tried, taken or not;
+  the corpora of the other studies beside this one. A repository already taken by an earlier list here is skipped.
+Lists are walked in the order above. Same clone limits, eligibility, unit and parser as before; cap 2500 versions per repository, newest first.
+If fewer than 25 repositories pass, walk on in every list, 10 attempts at a time.
+Silent sample: random.Random(40).sample of all versions that do not parse and that no rule reports, sorted by repo, commit, path; 40 of them.

@@ -1,0 +1,17 @@
+import json,glob,collections,random
+V='EVIDENCE_ROOT/validate-values'
+m=[];same=0
+for i in range(4):
+    a=[json.loads(l) for l in open(f'{V}/o/mutd{i}.jsonl')]; b=[json.loads(l) for l in open(f'{V}/../values/out/mut{i}.jsonl')]
+    print(i,len(a),len(b),'rows equal in order:',sum(all(x[k]==y[k] for k in y) for x,y in zip(a,b))); m+=a
+t=[x for x in m if x['tagged']]
+print('tagged',len(t),collections.Counter((x['before'][1],x['after'][1]) for x in t))
+print('today arm',collections.Counter((x['before'][0],x['after'][0]) for x in t))
+both=[x for x in t if x['before'][0] and x['before'][1]]
+print('units both arms accept first:',len(both),'today found',sum(not x['after'][0] for x in both),'skip found',sum(not x['after'][1] for x in both),'only today',sum(not x['after'][0] and x['after'][1] for x in both),'only skip',sum(x['after'][0] and not x['after'][1] for x in both))
+for k in ('CloudFormation','SAM','GitLab CI','authentik','mkdocs','Ansible'):
+    g=[x for x in t if x['kind']==k]; b=[x for x in g if x['before'][0] and x['before'][1]]
+    print(f"{k:15} n {len(g):5} skip: already blamed {sum(not x['before'][1] for x in g):4} found {sum(x['before'][1] and not x['after'][1] for x in g):4} | today: already blamed {sum(not x['before'][0] for x in g):4} found {sum(x['before'][0] and not x['after'][0] for x in g):4} | paired n {len(b)} today {sum(not x['after'][0] for x in b)} skip {sum(not x['after'][1] for x in b)}")
+for h in ('wrong type','misspelled key','missing key'):
+    g=[x for x in t if x['how']==h and x['before'][1]]; print(h,len(g),'found',sum(not x['after'][1] for x in g))
+json.dump(t,open(V+'/o/t.json','w'))

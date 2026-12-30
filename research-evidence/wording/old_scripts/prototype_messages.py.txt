@@ -1,0 +1,17 @@
+"""The fixed set with the prototype choice of option, one line for the same error, and the nearest allowed key."""
+import difflib, json, sys
+from pathlib import Path
+R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R / "scripts"))
+import jsonschema; from jsonschema.validators import validator_for
+from pick import finish, combined, extras
+from mcp_json_yaml_toml.services import schema_validation as o
+for n, s in json.loads((R / "cases/index.json").read_text()).items():
+    sc = json.loads((R / f"schemas/{s}.json").read_text()); d = json.loads((R / f"cases/{n}.json").read_text())
+    out = []
+    for e in finish(sorted(validator_for(sc, default=jsonschema.Draft202012Validator)(sc).iter_errors(d), key=lambda e: e.json_path), combined):
+        m = o.describe_error(e)
+        if e.validator == "additionalProperties":
+            for k in extras(e):
+                if g := difflib.get_close_matches(k, [p for p in e.schema.get("properties", {}) if p not in e.instance], 1): m += f". Did you mean '{g[0]}'?"
+        out.append(m)
+    print(f"{n}: {'; '.join(out)}")

@@ -1,0 +1,6 @@
+import sys; sys.dont_write_bytecode=True; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook"); import pv
+import mcp_json_yaml_toml as m; print(m.__file__)
+from common_q import *
+import time; t=time.time()
+for x,n in [("a: 1\n","a.yaml"),("a: {{ x }}/y\n","a.yaml"),("a: 1\na: 2\n","a.yaml"),('{"a":1,}',"a.json"),("a=1\na=2","a.toml"),("? [a]\n: b\n","a.yaml")]: print(n,repr(x),parses(x,n),other(x,n))
+print(time.time()-t)

@@ -1,0 +1,105 @@
+"""Texts. alternatives(): what each option that is left asks to change, fewest changes first. Every text is true for its option."""
+import difflib
+import facts as F, pick
+def short(v): r = repr(v); return r if len(r) <= 60 else r[:28] + "..." + r[-28:]
+def alternatives(error, root):
+    opts = {i: es for i, es in F.grouped(error).items()}; fit = {i: es for i, es in opts.items() if F.fits_type(es)}
+    if len(fit) > 1 and (c := F.by_constant(error, fit, root)): fit = {i: fit[i] for i in c[0]}
+    left = pick.meant(error); best = {id(e) for e in left[0]} if len(left) == 1 else set(); out, first = [], []
+    for es in fit.values():
+        if len(es) == 1 and es[0].validator in F.UNION and es[0].context:
+            inner = alternatives(es[0], root); out += inner; first += inner if id(es[0]) in best else []; continue
+        its = {}
+        for e in es:
+            got = F.items(e, root)
+            if any("*inside*" in q for q in got): its[tuple(e.absolute_path)] = ("union", None)
+            else: its |= got
+        out.append(its); first += [its] if es and id(es[0]) in best else []
+    seen, uniq = set(), []
+    for a in [*first[:1], *sorted(out, key=len)]:
+        if (k := repr(a)) not in seen: seen.add(k); uniq.append(a)
+    return uniq
+def value_at(doc, q):
+    for k in q: doc = doc[k]
+    return doc
+def near(word, words):
+    got = difflib.get_close_matches(str(word), [w for w in words if isinstance(w, str)], 1, 0.7); return got[0] if got else None
+def typo_for(q, det, doc):
+    """(wrong word in the file, word that the schema has) if they are nearly the same."""
+    try:
+        par = value_at(doc, q[:-1]) if q else None
+        if det[0] == "missing" and isinstance(par, dict): w = near(q[-1], [k for k in par if k not in det[1]]) if q[-1] in det[1] else None; return (w, q[-1]) if w else None
+        if det[0] == "unknown": w = near(q[-1], [a for a in det[1] if a not in par]); return (q[-1], w) if w else None
+        if det[0] == "value" and isinstance(v := value_at(doc, q), str): w = near(v, det[1]); return (v, w) if w else None
+    except (KeyError, IndexError, TypeError): pass
+    return None
+
+import json
+from mcp_json_yaml_toml.services import schema_validation as ours
+import pick
+def q_(xs): return ", ".join(short(x) for x in xs[:12]) + (f" and {len(xs) - 12} more" if len(xs) > 12 else "")
+def dym(q, det, doc): return f" Did you mean {t[1]!r} instead of {t[0]!r}?" if (t := typo_for(q, det, doc)) else ""
+def change(q, det, doc, base):
+    """What one option asks, as a clause. Paths inside the value are given from the file's root."""
+    at = "" if q[:-1] == base else f" in {F.pt(q[:-1])}"
+    if det[0] == "missing": return f"needs {q[-1]!r}{at}"
+    if det[0] == "unknown": return f"has no {q[-1]!r}{at}"
+    if det[0] == "value": return f"allows only {q_(det[1])} for {F.pt(q)}" if len(det[1]) > 1 else f"needs {F.pt(q)} to be {det[1][0]!r}"
+    if det[0] == "union": return f"does not take the value of {F.pt(q)}"
+    return f"does not take {F.pt(q)}: {ours.cut_middle(str(det[1]), 120)}"
+def fact_text(f, doc):
+    out = []
+    cond = f"with {F.pt(c)} = {short(value_at(doc, c))}, " if f["cond"] and (c := f["cond"][-1]) else ""
+    ch = [q for q, d in f["items"].items() if d[0] == "choice"]
+    if ch: return [f"{F.pt(ch[0][:-1])}: {cond}one of these keys is required: {', '.join(repr(q[-1]) for q in ch)}"]
+    its = dict(f["items"]); pairs = {t: q for q, d in its.items() if d[0] == "missing" and (t := typo_for(q, d, doc))}
+    for q, d in its.items():
+        if d[0] == "unknown" and any(t[0] == q[-1] and w[:-1] == q[:-1] for t, w in pairs.items()): continue
+        if d[0] == "missing": out.append(f"{F.pt(q[:-1])}: {cond}{q[-1]!r} is a required property.{dym(q, d, doc)}")
+        elif d[0] == "unknown": out.append(f"{F.pt(q[:-1])}: {cond}{q[-1]!r} is not allowed.{dym(q, d, doc) or (' Allowed: ' + q_(d[1]) if d[1] else '')}")
+        elif d[0] == "value": out.append(f"{F.pt(q)}: {cond}{short(value_at(doc, q))} is not one of {q_(d[1])}.{dym(q, d, doc)}")
+        else: out.append(f"{F.pt(q)}: {cond}{ours.cut_middle(str(d[1]), 200)}")
+    return out
+def list_text(f, doc, root):
+    p = tuple(f["error"].absolute_path); alts = alternatives(f["error"], root); shown = [a for i, a in enumerate(alts) if len(a) <= 4 or not i][:3]
+    if not shown: return [f"{F.pt(p)}: fits none of the {len(alts)} options that the schema has for it"]
+    parts = [" and ".join(change(q, d, doc, p) + dym(q, d, doc).replace(" Did you mean", " (did you mean").replace("?", "?)") for q, d in a.items()) for a in shown]
+    more = f" {len(alts) - len(shown)} more options need other changes." if len(alts) > len(shown) else ""
+    return [f"{F.pt(p)}: fits none of the {len(alts)} options that the schema has for it. " + ". ".join(f"Option {i} {t}" for i, t in enumerate(parts, 1)) + "." + more]
+def closest_text(e, doc, root):
+    if e.validator not in F.UNION: return [ours.describe_error(e)]
+    left = pick.combined(e)
+    if left == [e]: return [ours.describe_error(e)]
+    p = tuple(e.absolute_path); its = {}
+    for x in left: its |= {q: d for q, d in F.items(x, root).items() if "*inside*" not in q} if not getattr(x, "choices", None) else {}
+    if not its: return [ours.describe_error(x) for x in left]
+    w = {t for q, d in its.items() if d[0] == "missing" and (t := typo_for(q, d, doc))}
+    ks = [(q, d) for q, d in its.items() if not (d[0] == "unknown" and any(t[0] == q[-1] for t in w))]
+    return [f"{F.pt(p)}: Fits no option. The closest one " + " and ".join(change(q, d, doc, p) for q, d in ks) + "." + "".join(dym(q, d, doc) for q, d in ks)]
+def key_of(f):
+    """The value and the constant that several plain findings share."""
+    if f["tier"] != "fact" or not f["cond"] or any(d[0] not in ("missing", "unknown") for d in f["items"].values()): return None
+    ps = {q[:-1] for q in f["items"]}; c = f["cond"][-1]
+    return (c[:-1], c) if ps == {c[:-1]} else None
+def cond_text(k, fs, doc):
+    p, c = k; its = {q: d for f in fs for q, d in f["items"].items()}
+    need = [q for q, d in its.items() if d[0] == "missing"]; extra = [q for q, d in its.items() if d[0] == "unknown"]; hints = []
+    for q in need:
+        if t := typo_for(q, its[q], doc): hints.append(dym(q, its[q], doc)); extra = [x for x in extra if x[-1] != t[0]]
+    hints += [dym(q, its[q], doc) for q in extra]
+    say_ = " and ".join([*(["needs " + ", ".join(repr(q[-1]) for q in need)] if need else []), *(["cannot have " + ", ".join(repr(q[-1]) for q in extra)] if extra else [])])
+    other = F.OTHERS.get(c) or []
+    return f"{F.pt(p)}: with {c[-1]!r} set to {short(value_at(doc, c))} it {say_}.{''.join(hints)}" + (f" Other values for {c[-1]!r}: {q_(other)}." if other else "")
+def message(arm, errors, doc, root):
+    es = sorted(errors, key=lambda e: e.json_path)
+    if arm == "today": out = [ours.describe_error(e) for e in ours.blamed(es, root)]
+    elif arm == "fact": out = [ours.describe_error(e) for e in pick.finish(es, pick.combined)]
+    elif arm == "closest": out = [t for e in es for t in closest_text(e, doc, root)]
+    else:
+        fs = F.choose(es, root); out = []; done = set()
+        for f in fs:
+            if f["tier"] == "fact" and f["cond"] and (k := key_of(f)):
+                if k not in done: done.add(k); out.append(cond_text(k, [g for g in fs if key_of(g) == k], doc))
+                continue
+            out += fact_text(f, doc) if f["tier"] == "fact" else list_text(f, doc, root)
+    return "; ".join(dict.fromkeys(out))

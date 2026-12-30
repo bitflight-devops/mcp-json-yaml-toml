@@ -1,0 +1,75 @@
+"""Break valid files in one place each, and keep the place. Kinds: rename a key, wrong type, wrong word in a closed list, delete a key."""
+import json, random, sys
+from pathlib import Path
+import yaml_load, jsonschema
+from jsonschema.validators import validator_for
+R = Path(__file__).resolve().parent.parent
+H = R / "ours_jsonl"
+def y(p): return yaml_load.load(p)
+def hook(*h): return {"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": list(h)}], "Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}}
+BASE = [("ghw", y(p)) for p in sorted((H / ".github/workflows").glob("*.y*ml"))]
+BASE += [("ghw", {"on": {"push": {"branches": ["main"]}}, "jobs": {"call": {"uses": "a/b/.github/workflows/c.yml@v1", "with": {"x": "1"}, "secrets": "inherit"}, "t": {"runs-on": ["self-hosted"], "strategy": {"matrix": {"os": ["a", "b"]}}, "container": {"image": "node:20", "env": {"A": "b"}}, "steps": [{"run": "make", "shell": "bash"}]}}}),
+ ("claude-code-settings", {"permissions": {"allow": ["Bash(ls:*)"], "defaultMode": "plan"}, "env": {"A": "1"}, **hook({"type": "command", "command": "make", "timeout": 5}, {"type": "prompt", "prompt": "ok?", "model": "haiku"}, {"type": "http", "url": "https://x.test/a"})}),
+ ("compose-spec", {"services": {"web": {"image": "nginx", "ports": ["80:80", {"target": 80, "published": "8080", "protocol": "tcp"}], "environment": {"A": "1"}, "depends_on": {"db": {"condition": "service_healthy"}}, "build": {"context": ".", "args": ["A=1"]}, "deploy": {"replicas": 2, "resources": {"limits": {"cpus": "0.5"}}}, "healthcheck": {"test": ["CMD", "true"], "interval": "5s"}, "volumes": [{"type": "bind", "source": "/a", "target": "/b"}], "ulimits": {"nofile": {"soft": 1, "hard": 2}}}, "db": {"image": "pg", "env_file": [{"path": "a.env", "required": True}]}}, "volumes": {"v": {"external": True}}}),
+ ("dependabot-2.0", {"version": 2, "updates": [{"package-ecosystem": "pip", "directory": "/", "schedule": {"interval": "weekly", "day": "monday"}, "groups": {"a": {"patterns": ["*"]}}, "ignore": [{"dependency-name": "x", "update-types": ["version-update:semver-major"]}]}]}),
+ ("package", {"name": "a", "version": "1.0.0", "bin": {"a": "b.js"}, "exports": {".": {"import": "./a.js", "require": "./b.cjs"}}, "repository": {"type": "git", "url": "u"}, "author": {"name": "a", "email": "a@x.test"}, "bugs": {"url": "https://x.test"}, "funding": [{"type": "x", "url": "https://x.test"}], "engines": {"node": ">=20"}, "type": "module"}),
+ ("pre-commit-config", {"repos": [{"repo": "https://x.test/a", "rev": "v1", "hooks": [{"id": "a", "args": ["x"], "stages": ["pre-commit"]}]}, {"repo": "local", "hooks": [{"id": "b", "name": "b", "entry": "x", "language": "python"}]}]}),
+ ("eslintrc", {"env": {"browser": True}, "rules": {"quotes": ["error", "double"], "semi": 2, "indent": ["error", 2, {"SwitchCase": 1}], "no-console": ["warn", {"allow": ["warn"]}]}, "parserOptions": {"ecmaVersion": 2020, "sourceType": "module"}}),
+ ("tsconfig", {"compilerOptions": {"target": "es2022", "module": "nodenext", "strict": True, "lib": ["dom"], "paths": {"a": ["b"]}}, "include": ["src"]}),
+ ("pyproject", {"project": {"name": "a", "version": "1", "authors": [{"name": "a", "email": "a@x.test"}], "license": {"text": "MIT"}, "readme": {"file": "r.md", "content-type": "text/markdown"}}, "build-system": {"requires": ["hatchling"], "build-backend": "hatchling.build"}}),
+ ("cfn", {"Resources": {"L": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "a", "VersioningConfiguration": {"Status": "Enabled"}, "Tags": [{"Key": "a", "Value": "b"}]}}, "F": {"Type": "AWS::SQS::Queue", "Properties": {"DelaySeconds": 1}}}}),
+]
+HELD = [
+ ("h_github-action", {"name": "a", "description": "b", "inputs": {"x": {"description": "d", "required": True, "default": "1"}}, "outputs": {"o": {"description": "d", "value": "v"}}, "runs": {"using": "composite", "steps": [{"run": "make", "shell": "bash"}, {"uses": "actions/checkout@v4", "with": {"ref": "a"}}]}, "branding": {"icon": "box", "color": "red"}}),
+ ("h_github-action", {"name": "a", "description": "b", "runs": {"using": "docker", "image": "Dockerfile", "args": ["a"], "env": {"A": "b"}}}),
+ ("h_github-action", {"name": "a", "description": "b", "runs": {"using": "node20", "main": "a.js", "post": "b.js"}}),
+ ("h_cargo", {"package": {"name": "a", "version": "0.1.0", "edition": "2021", "authors": ["a"], "readme": "R.md"}, "dependencies": {"serde": {"version": "1", "features": ["derive"], "optional": True}, "x": "1", "g": {"git": "https://x.test/g", "branch": "main"}}, "features": {"a": ["b"]}, "profile": {"release": {"opt-level": 3, "lto": "thin", "strip": True}}, "bin": [{"name": "a", "path": "a.rs"}]}),
+ ("h_task", {"version": "3", "vars": {"A": "b", "B": {"sh": "date"}}, "tasks": {"build": {"desc": "x", "cmds": ["make", {"cmd": "ls", "silent": True}, {"task": "test", "vars": {"X": "1"}}], "deps": ["a", {"task": "b"}], "sources": ["a"], "preconditions": [{"sh": "true", "msg": "m"}]}, "test": "go test", "l": ["a", "b"]}}),
+ ("h_travis", {"language": "python", "os": "linux", "python": ["3.12"], "script": ["make"], "addons": {"apt": {"packages": ["a"], "update": True}}, "deploy": {"provider": "pages", "skip_cleanup": True, "on": {"branch": "main"}}, "notifications": {"email": {"recipients": ["a"], "on_success": "never"}}, "cache": {"directories": ["a"]}}),
+ ("h_babelrc", {"presets": [["@babel/env", {"modules": False}]], "plugins": ["a"], "env": {"test": {"plugins": ["b"]}}, "comments": True, "sourceMaps": "inline"}),
+ ("h_semantic-release", {"branches": ["main", {"name": "next", "prerelease": True}], "plugins": [["a", {"x": 1}], "b"], "ci": True, "tagFormat": "v${version}"}),
+ ("h_mocharc", {"bail": True, "color": True, "extension": ["js"], "reporter": "dot", "timeout": 5000, "spec": ["a"], "ui": "bdd"}),
+ ("h_prettierrc", {"semi": True, "singleQuote": False, "tabWidth": 2, "trailingComma": "all", "overrides": [{"files": "*.md", "options": {"proseWrap": "always"}}]}),
+ ("h_cloudbuild", {"steps": [{"name": "a", "args": ["b"], "env": ["A=1"], "waitFor": ["-"]}], "options": {"machineType": "E2_HIGHCPU_8"}, "timeout": "60s", "images": ["a"]}),
+ ("h_stylelintrc", {"rules": {"color-named": "never", "alpha-value-notation": ["percentage", {"exceptProperties": ["opacity"]}], "at-rule-disallowed-list": ["a"]}, "ignoreFiles": ["a"]}),
+]
+NAME = "mutants"
+if "--held-out" in sys.argv: BASE, NAME = HELD, "held_out"
+def nodes(v, p=()):
+    yield p, v
+    for k, c in (v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ()): yield from nodes(c, (*p, k))
+def at(d, p):
+    for k in p: d = d[k]
+    return d
+rng, out, val = random.Random(7), [], {}
+PER = int(sys.argv[1]) if len(sys.argv) > 1 else 14
+for i, (s, doc) in enumerate(BASE):
+    if s not in val:
+        sc = json.loads((R / f"schemas/{s}.json").read_text()); val[s] = validator_for(sc, default=jsonschema.Draft202012Validator)(sc)
+    try: bad = next(val[s].iter_errors(doc), None)
+    except Exception as e: bad = f"{type(e).__name__} {str(e)[:200]}"
+    if bad: print("base", i, s, "is not valid, left out:", str(getattr(bad, "message", bad))[:160], file=sys.stderr); continue
+    cand = []
+    for p, v in nodes(doc):
+        if not p: continue
+        k = p[-1]
+        if isinstance(k, str): cand += [("rename", p, None), ("delete", p, None)]
+        cand.append(("type", p, None))
+        if isinstance(v, str): cand.append(("word", p, None))
+    rng.shuffle(cand); kept, tries = {"rename": 0, "delete": 0, "type": 0, "word": 0}, 0
+    for kind, p, _ in cand:
+        if kept[kind] >= PER // 4 + 1 or tries > 150: continue
+        tries += 1
+        d = json.loads(json.dumps(doc)); parent, k = at(d, p[:-1]), p[-1]
+        if kind == "rename":
+            new = k[:-2] + k[-1] if len(k) > 3 else k + "x"
+            if new in parent: continue
+            items = [(new if a == k else a, b) for a, b in parent.items()]; parent.clear(); parent.update(items); truth = [[*p[:-1], new], list(p)]
+        elif kind == "delete": del parent[k]; truth = [list(p)]
+        elif kind == "type": parent[k] = 12345 if not isinstance(parent[k], (int, float)) or isinstance(parent[k], bool) else ["x"]; truth = [list(p)]
+        else: parent[k] = parent[k][:-2] + parent[k][-1] if len(parent[k]) > 3 else parent[k] + "x"; truth = [list(p)]
+        if val[s].is_valid(d): continue
+        kept[kind] += 1; out.append({"id": len(out), "schema": s, "kind": kind, "truth": truth, "doc": d})
+(R / f"cases/{NAME}.json").write_text(json.dumps(out))
+from collections import Counter
+print(len(out), Counter(m["schema"] for m in out), Counter(m["kind"] for m in out))

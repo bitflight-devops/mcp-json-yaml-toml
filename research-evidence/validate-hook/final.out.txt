@@ -1,0 +1,12 @@
+outside feedstocks files {'template': 18, 'template with a real slip': 1, 'real': 5, 'rendered fixture': 2} commits {'real': 5, 'template': 9, 'rendered fixture': 2, 'template with a real slip': 1} repos {'real': 3, 'template': 2, 'template with a real slip': 1, 'rendered fixture': 1}
+feedstocks files {'template': 7, 'real': 1} commits {'template': 7, 'real': 1} repos {'template': 3, 'real': 1}
+wrong reports that carry the template note: 22 of 27
+rule as given | original: reports 16 held-out outside feedstocks: {'template': 18, 'template with a real slip': 1, 'real': 5, 'rendered fixture': 2} feedstocks: {'template': 7, 'real': 1}
+rule 1 also spares marks in a template path | original: reports 15 held-out outside feedstocks: {'real': 5, 'rendered fixture': 2} feedstocks: {'template': 7, 'real': 1}
+rule 2 speaks when the file has no marks | original: reports 18 held-out outside feedstocks: {'template': 18, 'template with a real slip': 1, 'new report: config.toml': 4, 'real': 5, 'rendered fixture': 2} feedstocks: {'template': 7, 'real': 1, 'new report: conda_build_config.yaml': 13}
+both | original: reports 17 held-out outside feedstocks: {'new report: config.toml': 4, 'real': 5, 'rendered fixture': 2} feedstocks: {'template': 7, 'real': 1, 'new report: conda_build_config.yaml': 13}
+original, extra under C: [('actions__starter-workflows', 'ci/ruby.yml'), ('docker__awesome-compose', 'nginx-aspnet-mysql/docker-compose.yaml')] dropped under B: [('scientific-python__cookie', '{{cookiecutter.project_name}}/.readthedocs.yaml')]
+scan: unparseable with marks 1077 of them reported if new 280 | in the 20 history repos 39 in the other 42 697
+why, no marks: [(('openai__evals', '3 of 3 lines are not JSON. Line 1: Expecting value at column 1; Line 2: Exp'), 133), (('toml-lang__toml-test', 'Failed to parse content for validation: Control characters (codes less than'), 17), (('biomejs__biome', "Failed to parse content for validation: yq command failed: bad file '-': go"), 10), (('denoland__std', "Failed to parse content for validation: Unexpected character: '\\x00' at lin"), 8), (('prettier__prettier', 'Failed to parse content for validation: Expecting property name enclosed in'), 7), (('denoland__std', 'not UTF-8'), 6)]
+breaks that still parse 478 [(('yaml', 'line shifted'), 182), (('yaml', 'block outdented'), 121), (('yaml', 'quote lost'), 87), (('yaml', 'bracket lost'), 39), (('toml', 'text without quotes'), 24), (('yaml', 'bare template value'), 9), (('toml', 'conflict marks'), 6), (('yaml', 'colon in text'), 6)]
+breaks spared under B: 101

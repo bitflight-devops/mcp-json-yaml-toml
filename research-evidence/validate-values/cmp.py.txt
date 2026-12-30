@@ -1,0 +1,10 @@
+import json,glob
+a={}
+for p in glob.glob('EVIDENCE_ROOT/validate-values/../values/out/run?.jsonl'):
+    for l in open(p): r=json.loads(l); a[r['file']]=r
+n=d=0
+for p in glob.glob('EVIDENCE_ROOT/validate-values/o/run?.jsonl'):
+    for l in open(p):
+        r=json.loads(l); n+=1; o=a.get(r['file'])
+        if o is None or any(r.get(k)!=o.get(k) for k in ('today','dates','skip','long','sure','tags','unparsed')): d+=1; print(r['file'], o is None)
+print('rerun rows',n,'differ from the producer',d)

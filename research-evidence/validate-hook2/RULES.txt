@@ -1,0 +1,9 @@
+Rules, frozen before any repository was fetched. s/rules2.py is the exact form.
+Marks: {{ {% <% <$ in the text after GitHub's ${{ ... }} expressions are taken out.
+Template path: a folder named templates, or {{ in the path, relative to the repository's root.
+A: parent version parsed: report. Parent did not parse: silent. New file: report unless marks and template path.
+B: A, and silent when the parent parsed but the file now has marks and a template path.
+C: B, and when the parent did not parse either, report if the file has no marks and the problem is not only a repeated key in YAML.
+D: C, but a new file with marks is always silent.
+"Only a repeated key" = YAML and the server's parser names "duplicate key" as the problem; it names that only after yq read the whole file.
+"Does not parse" = the server's own parser refuses it, an empty .json file included. "Last commit" = the parent commit's version at the same path.

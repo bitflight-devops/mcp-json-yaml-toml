@@ -1,0 +1,19 @@
+"""The second prototype (research-agents/bench/fix.py), as it was."""
+from collections import defaultdict
+def closest(error):
+    if error.validator not in ("anyOf", "oneOf"): return [error]
+    o = defaultdict(list)
+    for i in error.context:
+        if i.schema_path: o[i.schema_path[0]].append(i)
+    fit = [e for e in o.values() if not any(x.validator in {"type", None} and not x.path for x in e)]
+    if not fit: return [error]
+    if len(fit) > 1:
+        def misfit(es):
+            n = 0
+            for x in es:
+                if not x.path: n += len([k for k in x.instance if k not in x.schema.get("properties", {})]) if x.validator == "additionalProperties" else 1
+            return n
+        s = sorted((misfit(e), i) for i, e in enumerate(fit))
+        if s[0][0] == s[1][0]: return [error]
+        fit = [fit[s[0][1]]]
+    return [c for i in fit[0] for c in closest(i)]

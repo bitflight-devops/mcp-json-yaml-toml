@@ -1,0 +1,12 @@
+cookiecutter 135 shenyushun/cookiecutter-simple-django-cn only 4 4
+cookiecutter 135 mikeckennedy/cookiecutter-pyramid-talk-python-starter only 14 14
+cookiecutter 135 openstack/puppet-openstack-cookiecutter ok 1M 51
+cookiecutter 135 m-x-k/cookiecutter-spring-boot only 7 7
+cookiecutter 135 matheuspoleza/cookiecutter-angular2 ok 1M 37
+cookiecutter 135 dolphinkiss/cookiecutter-django-aws-eb only 8 8
+cookiecutter 135 realpython/cookiecutter-flask-skeleton ok 1M 32
+cookiecutter 135 tkjone/django-starter refused 0
+cookiecutter 135 candidtim/cookiecutter-flask-minimal only 15 15
+cookiecutter 135 audreyfeldroy/cookiecutter refused 0
+cookiecutter 135 tuxredux/cookie-cookie refused 0
+cookiecutter 135 painless-software/painless-continuous-delivery ok 1M 592

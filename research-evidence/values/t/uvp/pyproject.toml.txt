@@ -1,0 +1,7 @@
+[project]
+name="p"
+version="0.1"
+requires-python=">=3.11"
+dependencies=["idna"]
+[tool.uv]
+exclude-newer = "2024-01-02"

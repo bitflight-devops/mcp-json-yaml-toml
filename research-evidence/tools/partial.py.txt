@@ -1,0 +1,6 @@
+import json
+from tasks import Q
+for a in("without","tool","choice","choice-eager"):
+    r=json.load(open(Q/f"run/{a}-1.rows.json")); s=[x for x in r if x["task"]in("M1","C3","D2","K1","M2","C4")]
+    print(a,"jobs",len(r),"right",sum(x["ok"] for x in r),"| first six: calls",sum(len(x["calls"]) for x in s),"output tokens",sum(x["out"] for x in s),"cost $%.4f"%sum(x["cost"] for x in s),"secs",round(sum(x["secs"] for x in s)))
+    for x in r: print("   ",x["task"],x["kept"],[(n,i[:230]) for n,i in x["calls"] if n.startswith("S:") or x["task"]in("M2",)])

@@ -1,0 +1,10 @@
+from jsonschema import Draft202012Validator as D
+from mcp_json_yaml_toml.services.schema_validation import format_errors
+O=lambda **p:{"type":"object","properties":p}
+C={"type":(O(a={"type":"integer"}),{"a":"80"},{"a":"81"}),"type, same value again":(O(a={"type":"integer"}),{"a":"80","b":1},{"a":"80","b":2}),"enum":(O(a={"enum":["x"]}),{"a":"p"},{"a":"q"}),"pattern":(O(a={"pattern":"^x"}),{"a":"p"},{"a":"q"}),
+"required, key put in the wrong place":(O(a={"type":"object","required":["k"]}),{"a":{}},{"a":{},"k":1}),"required, key misspelled":(O(a={"type":"object","required":["key"]}),{"a":{}},{"a":{"kye":1}}),
+"extra key kept, its value changed":(O(a={"type":"object","additionalProperties":False}),{"a":{"z":1}},{"a":{"z":2}}),"anyOf, other wrong value":(O(a={"anyOf":[{"type":"integer"},{"type":"boolean"}]}),{"a":"x"},{"a":"y"}),"minimum":(O(a={"minimum":5}),{"a":1},{"a":2}),
+"dependentRequired":(O(a={"dependentRequired":{"x":["y"]}}),{"a":{"x":1}},{"a":{"x":2}}),"const":(O(a={"const":5}),{"a":1},{"a":2}),"contains":(O(a={"contains":{"const":1}}),{"a":[2]},{"a":[3]}),"not (required)":(O(a={"not":{"required":["x","y"]}}),{"a":{"x":1,"y":1}},{"a":{"x":2,"y":1}})}
+for n,(s,a,b) in C.items():
+    f=lambda d:format_errors(list(D(s).iter_errors(d)),s)
+    print("SILENT" if f(a)==f(b) else "said  ",n,"|",f(b)[:90])

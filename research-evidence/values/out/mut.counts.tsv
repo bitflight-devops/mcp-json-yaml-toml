@@ -1,0 +1,117 @@
+kind	tagged	how	before	after	count
+Ansible	true	missing key	[true, true, null]	[true, true, null]	13
+Ansible	true	misspelled key	[true, true, null]	[false, false, null]	2
+Ansible	true	misspelled key	[true, true, null]	[true, true, null]	11
+Ansible	true	wrong type	[true, true, null]	[false, false, null]	6
+Ansible	true	wrong type	[true, true, null]	[true, true, null]	3
+CloudFormation	false	missing key	[false, false, false]	[false, false, false]	8
+CloudFormation	false	missing key	[true, true, true]	[false, false, false]	25
+CloudFormation	false	missing key	[true, true, true]	[true, true, true]	27
+CloudFormation	false	misspelled key	[false, false, false]	[false, false, false]	8
+CloudFormation	false	misspelled key	[true, true, true]	[false, false, false]	39
+CloudFormation	false	misspelled key	[true, true, true]	[true, true, true]	13
+CloudFormation	false	wrong type	[false, false, false]	[false, false, false]	7
+CloudFormation	false	wrong type	[true, true, true]	[false, false, false]	33
+CloudFormation	false	wrong type	[true, true, true]	[true, true, true]	18
+CloudFormation	true	missing key	[false, false, false]	[false, false, false]	63
+CloudFormation	true	missing key	[false, false, false]	[false, true, false]	4
+CloudFormation	true	missing key	[false, false, false]	[true, true, true]	5
+CloudFormation	true	missing key	[false, true, false]	[false, false, false]	29
+CloudFormation	true	missing key	[false, true, false]	[false, true, false]	58
+CloudFormation	true	missing key	[false, true, false]	[true, true, false]	6
+CloudFormation	true	missing key	[false, true, false]	[true, true, true]	15
+CloudFormation	true	missing key	[true, true, false]	[false, false, false]	68
+CloudFormation	true	missing key	[true, true, false]	[true, true, false]	76
+CloudFormation	true	missing key	[true, true, false]	[true, true, true]	10
+CloudFormation	true	missing key	[true, true, true]	[false, false, false]	2
+CloudFormation	true	missing key	[true, true, true]	[true, true, true]	2
+CloudFormation	true	misspelled key	[false, false, false]	[false, false, false]	72
+CloudFormation	true	misspelled key	[false, true, false]	[false, false, false]	89
+CloudFormation	true	misspelled key	[false, true, false]	[false, true, false]	19
+CloudFormation	true	misspelled key	[true, true, false]	[false, false, false]	126
+CloudFormation	true	misspelled key	[true, true, false]	[true, true, false]	28
+CloudFormation	true	misspelled key	[true, true, true]	[false, false, false]	1
+CloudFormation	true	misspelled key	[true, true, true]	[true, true, true]	3
+CloudFormation	true	wrong type	[false, false, false]	[false, false, false]	71
+CloudFormation	true	wrong type	[false, true, false]	[false, false, false]	80
+CloudFormation	true	wrong type	[false, true, false]	[false, true, false]	19
+CloudFormation	true	wrong type	[true, true, false]	[false, false, false]	115
+CloudFormation	true	wrong type	[true, true, false]	[true, true, false]	26
+CloudFormation	true	wrong type	[true, true, true]	[false, false, false]	1
+CloudFormation	true	wrong type	[true, true, true]	[true, true, true]	3
+GitLab CI	false	missing key	[true, true, null]	[false, false, null]	1
+GitLab CI	false	missing key	[true, true, null]	[true, true, null]	1
+GitLab CI	false	misspelled key	[true, true, null]	[false, false, null]	1
+GitLab CI	false	misspelled key	[true, true, null]	[true, true, null]	1
+GitLab CI	false	wrong type	[true, true, null]	[false, false, null]	2
+GitLab CI	true	missing key	[false, false, null]	[false, false, null]	2
+GitLab CI	true	missing key	[false, true, null]	[false, false, null]	1
+GitLab CI	true	missing key	[false, true, null]	[false, true, null]	7
+GitLab CI	true	missing key	[true, true, null]	[false, false, null]	1
+GitLab CI	true	missing key	[true, true, null]	[true, true, null]	11
+GitLab CI	true	misspelled key	[false, false, null]	[false, false, null]	2
+GitLab CI	true	misspelled key	[false, true, null]	[false, false, null]	5
+GitLab CI	true	misspelled key	[false, true, null]	[false, true, null]	3
+GitLab CI	true	misspelled key	[true, true, null]	[false, false, null]	7
+GitLab CI	true	misspelled key	[true, true, null]	[true, true, null]	5
+GitLab CI	true	wrong type	[false, false, null]	[false, false, null]	2
+GitLab CI	true	wrong type	[false, true, null]	[false, false, null]	7
+GitLab CI	true	wrong type	[false, true, null]	[false, true, null]	1
+GitLab CI	true	wrong type	[true, true, null]	[false, false, null]	9
+GitLab CI	true	wrong type	[true, true, null]	[true, true, null]	3
+SAM	false	missing key	[false, false, false]	[false, false, false]	4
+SAM	false	missing key	[true, true, true]	[false, false, false]	67
+SAM	false	missing key	[true, true, true]	[true, true, true]	93
+SAM	false	misspelled key	[false, false, false]	[false, false, false]	4
+SAM	false	misspelled key	[true, true, true]	[false, false, false]	134
+SAM	false	misspelled key	[true, true, true]	[true, true, true]	26
+SAM	false	wrong type	[false, false, false]	[false, false, false]	4
+SAM	false	wrong type	[true, true, true]	[false, false, false]	110
+SAM	false	wrong type	[true, true, true]	[true, true, true]	49
+SAM	true	missing key	[false, false, false]	[false, false, false]	11
+SAM	true	missing key	[false, false, false]	[true, true, true]	1
+SAM	true	missing key	[false, true, false]	[false, false, false]	7
+SAM	true	missing key	[false, true, false]	[false, true, false]	9
+SAM	true	missing key	[false, true, false]	[true, true, false]	2
+SAM	true	missing key	[false, true, false]	[true, true, true]	4
+SAM	true	missing key	[false, true, true]	[false, true, true]	4
+SAM	true	missing key	[false, true, true]	[true, true, true]	2
+SAM	true	missing key	[true, true, false]	[false, false, false]	42
+SAM	true	missing key	[true, true, false]	[true, true, false]	50
+SAM	true	missing key	[true, true, false]	[true, true, true]	12
+SAM	true	missing key	[true, true, true]	[false, false, false]	25
+SAM	true	missing key	[true, true, true]	[true, true, true]	67
+SAM	true	misspelled key	[false, false, false]	[false, false, false]	12
+SAM	true	misspelled key	[false, true, false]	[false, false, false]	21
+SAM	true	misspelled key	[false, true, false]	[false, true, false]	1
+SAM	true	misspelled key	[false, true, true]	[false, false, false]	6
+SAM	true	misspelled key	[true, true, false]	[false, false, false]	85
+SAM	true	misspelled key	[true, true, false]	[true, true, false]	19
+SAM	true	misspelled key	[true, true, true]	[false, false, false]	62
+SAM	true	misspelled key	[true, true, true]	[true, true, true]	30
+SAM	true	wrong type	[false, false, false]	[false, false, false]	11
+SAM	true	wrong type	[false, false, false]	[false, true, false]	1
+SAM	true	wrong type	[false, true, false]	[false, false, false]	14
+SAM	true	wrong type	[false, true, false]	[false, true, false]	3
+SAM	true	wrong type	[false, true, true]	[false, false, false]	4
+SAM	true	wrong type	[false, true, true]	[false, true, true]	2
+SAM	true	wrong type	[true, true, false]	[false, false, false]	79
+SAM	true	wrong type	[true, true, false]	[true, true, false]	21
+SAM	true	wrong type	[true, true, true]	[false, false, false]	52
+SAM	true	wrong type	[true, true, true]	[true, true, true]	40
+authentik	true	missing key	[false, false, null]	[false, false, null]	2
+authentik	true	missing key	[false, true, null]	[false, false, null]	10
+authentik	true	missing key	[false, true, null]	[false, true, null]	6
+authentik	true	missing key	[true, true, null]	[false, false, null]	12
+authentik	true	missing key	[true, true, null]	[true, true, null]	30
+authentik	true	misspelled key	[false, false, null]	[false, false, null]	2
+authentik	true	misspelled key	[false, true, null]	[false, true, null]	16
+authentik	true	misspelled key	[true, true, null]	[false, false, null]	12
+authentik	true	misspelled key	[true, true, null]	[true, true, null]	30
+authentik	true	wrong type	[false, false, null]	[false, false, null]	2
+authentik	true	wrong type	[false, true, null]	[false, false, null]	16
+authentik	true	wrong type	[true, true, null]	[false, false, null]	42
+mkdocs	true	missing key	[true, true, null]	[false, false, null]	1
+mkdocs	true	missing key	[true, true, null]	[true, true, null]	29
+mkdocs	true	misspelled key	[true, true, null]	[true, true, null]	30
+mkdocs	true	wrong type	[true, true, null]	[true, true, null]	30

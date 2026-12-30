@@ -1,0 +1,17 @@
+from run import *
+from jsonschema import validators
+def r(f): return lambda v,a,x,s: () if isinstance(x,Unknown) else f(v,a,x,s) or ()
+part, parts, lim = map(int, sys.argv[1:4]); c=collections.Counter(); todo=collections.defaultdict(list)
+for x in files():
+    if is_tagged(x[1]): todo[x[0]].append(x)
+pick=[]
+for v in todo.values(): random.Random(7).shuffle(v); pick+=v[:lim]
+for kind,f,s in pick[part::parts]:
+    try: plain,skip,n,t=load(f.read_text())
+    except Exception: continue
+    b,o,p=three_for(s,plain); N=validators.extend(type(b),{k:r(g) for k,g in type(b).VALIDATORS.items()}); N.evolve=type(o).evolve
+    nv=N(b.schema,registry=b._registry)
+    for d in skip:
+        c[kind+" docs"]+=1; x,y=nv.is_valid(d),o.is_valid(d); c[kind+" differ"]+=x!=y
+        if x!=y and c[kind+" differ"]<3: print(f.name,[describe_error(e)[:200] for e in nv.iter_errors(d)][:2])
+print(json.dumps(c))

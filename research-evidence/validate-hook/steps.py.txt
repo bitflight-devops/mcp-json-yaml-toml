@@ -1,0 +1,35 @@
+"""Replay each held-out commit as a run of separate edits (one per changed place, top to bottom), as an agent with a replace tool makes them.
+Counts states before the last edit that do not parse although the commit before and the commit after both parse."""
+import sys; sys.dont_write_bytecode=True; sys.path.insert(0,"EVIDENCE_ROOT/validate-hook"); import pv
+import json,random,difflib,collections as C
+from multiprocessing import Pool
+from common_q import parses
+from held import blobs
+GAP=int(sys.argv[1])
+def places(a,b):
+    ops=[o for o in difflib.SequenceMatcher(None,a,b,autojunk=False).get_opcodes() if o[0]!="equal"]; g=[]
+    for _,i,j,k,l in ops:
+        if g and i-g[-1][1]<=GAP: g[-1][1],g[-1][3]=j,l
+        else: g.append([i,j,k,l])
+    return g
+def job(x):
+    p,o,n,repo=x; a,b=o.splitlines(True),n.splitlines(True)
+    if len(a)>3000 or len(b)>3000: return None
+    g=places(a,b); bad=[]
+    for m in range(1,len(g)):
+        i,k=g[m-1][1],g[m-1][3]
+        ok,why=parses("".join(b[:k]+a[i:]),"x"+p[p.rindex("."):])
+        if not ok: bad.append(why[40:130])
+    return repo,p,len(g),bad
+if __name__=="__main__":
+    H=[json.loads(l) for l in open("held.jsonl")]; by=C.defaultdict(list)
+    for h in H:
+        if h["st"]=="M" and h["old_ok"] and h["ok"]: by[h["repo"]].append(h)
+    J=[]
+    for r,hs in sorted(by.items()):
+        s=random.Random(9).sample(hs,min(90,len(hs))); B=blobs(f"clones/{r}.git",{x for h in s for x in(h["o"],h["n"])})
+        J+=[(h["p"],B[h["o"]].decode(),B[h["n"]].decode(),r) for h in s]
+    with Pool(4) as P: R=[r for r in P.imap_unordered(job,J,4) if r]
+    mult=[r for r in R if r[2]>1]; st=sum(r[2]-1 for r in mult)
+    print("gap",GAP,"commits' files",len(R),"with 2+ separate edits",len(mult),"states in between",st,"that do not parse",sum(len(r[3]) for r in R),"in files",sum(bool(r[3]) for r in R),C.Counter(r[0] for r in R if r[3]))
+    [print("  ",r[0],r[1],r[2],r[3][0].replace("\n"," ")) for r in R if r[3]][:12]
