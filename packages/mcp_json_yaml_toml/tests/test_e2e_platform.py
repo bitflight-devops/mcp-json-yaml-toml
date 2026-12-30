@@ -455,6 +455,40 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templ
     assert "It may be a template." in check(config, marked)
 
 
+def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    folder = home / "shop"
+    config = folder / "app.json"
+    config.parent.mkdir()
+    config.write_text('{"port": 80}\n', encoding="utf-8")
+    for args in (
+        ["init", "-q"],
+        ["add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"],
+    ):
+        subprocess.run(
+            ["git", *args],
+            cwd=folder,
+            env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"},
+            check=True,
+        )
+    link = home / "link.json"
+    link.symlink_to(config)
+    server = start_server("--hook")
+
+    def check(file: Path, content: str) -> str:
+        file.write_text(content, encoding="utf-8")
+        arguments = {"cwd": str(home), "file_path": str(file)}
+        answer = server.call_tool("check_changed_files", arguments)
+        return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    commented = '{\n  // why\n  "port": 80\n}\n'
+    assert "add `/app.json linguist-language=" in check(link, commented)
+    assert not check(config, commented)
+    assert "is empty, and the last commit had content" in check(link, "")
+
+
 def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:

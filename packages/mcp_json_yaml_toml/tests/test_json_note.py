@@ -578,6 +578,21 @@ def test_note_when_a_repository_names_a_program_to_watch_files_then_does_not_run
     assert not ran.exists()
 
 
+def test_validate_when_the_server_inherits_another_repository_then_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        git(tmp_path / name, "init", "-q")
+    write(tmp_path, "a/.gitattributes", "* linguist-language=jsonc\n")
+    path = write(tmp_path, "b/app.json", COMMENTS)
+
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "a/.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "a"))
+
+    assert "has comments" in validate(path)["note"]
+
+
 def test_check_when_the_file_is_outside_a_repository_then_leaves_out_that_choice(
     tmp_path: Path,
 ) -> None:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["run_git"]
+__all__ = ["REPOSITORY_VARIABLES", "run_git"]
 
 GIT_SECONDS = 5
 
@@ -19,6 +19,9 @@ GIT_SECONDS = 5
 # settings. These keep Git from running them.
 GIT_ARGS = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
 GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+
+# These name the repository to use, whatever the folder. Git sets them for its hooks
+REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
 
 def run_git(folder: Path, *args: str) -> bytes:
@@ -31,10 +34,15 @@ def run_git(folder: Path, *args: str) -> bytes:
     git = shutil.which("git")
     if git is None:
         raise FileNotFoundError("git")
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in REPOSITORY_VARIABLES
+    }
     return subprocess.run(
         [git, *GIT_ARGS, *args],
         cwd=folder,
-        env={**os.environ, **GIT_ENV},
+        env={**inherited, **GIT_ENV},
         capture_output=True,
         check=True,
         timeout=GIT_SECONDS,
