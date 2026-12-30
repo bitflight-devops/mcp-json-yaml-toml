@@ -91,6 +91,7 @@ The same rules apply to JSON, YAML, and TOML:
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
 - A path that matches nothing gives `null`, as text unless the output is JSON. In YAML and TOML output, a quoted key with `*` or `?` that matches nothing gives an empty text.
+- A negative index before the start of a list gives an error. So does `[-1]` on an empty list or on a key that does not exist.
 - A key path is not a yq expression. To use one, call [`data_query`](#data_query).
 
 ### Reply
