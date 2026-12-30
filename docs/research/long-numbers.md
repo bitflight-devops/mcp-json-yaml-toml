@@ -19,7 +19,7 @@ We counted 29,150 JSON files from 13 public repositories. 212 of the files hold 
 
 We first chose to hide the numbers. [Other projects](other-projects.md#what-others-do-better) showed that most JSON readers keep them, and Python's is one of these. So the server has no need to send a plain path through `yq`.
 
-The choice has a price. Of the same 61 expressions, it gives an exact result for 26, and 34 others come back rounded with a note. We took it because the code is smaller and a rounded number is never silent.
+The choice has a price. Of the same 61 expressions, it gives an exact result for 26, and 34 others come back rounded with a note. We took it because plain paths become faster, the text needs no marks, and in none of the 61 expressions was a number rounded in silence.
 
 ## The choice
 
@@ -41,7 +41,7 @@ We froze 61 expressions and their exact results before the change. "In silence" 
 | Rounded in silence    | 49     | 0                | 0              |
 | Error, as expected    | 1      | 1                | 1              |
 
-We also compared the results, without the notes, before and after the change in 2,244 cases, made from 17 files, 48 expressions, and 8 output formats. 35 of them differ. Each difference is a rounded number that is now exact.
+We also compared the results, without the notes, before and after the change in 2,244 cases. Each of 17 files had 48 expressions in 2 output formats, and 6 expressions in 6 other formats. 35 cases differ. Each difference is a rounded number that is now exact.
 
 Plain paths are also faster. The table has the medians of 3 runs on a file of 45 MB, on a machine with other work. Memory is the peak of Python and `yq` together.
 

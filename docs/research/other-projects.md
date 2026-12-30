@@ -14,7 +14,7 @@ For which hard parts does another project do better than this server?
 | [yaml/yamlschema](https://github.com/yaml/yamlschema), a schema language of the YAML organization                         | source      |
 | [TOML Schema](https://github.com/brunoborges/toml-schema) 1.0.0-rc.2, three implementations                               | run         |
 | [asdf](https://github.com/asdf-format/asdf) 6.0.0, the Python library for a format of scientific data on top of YAML      | run         |
-| jq 1.7, gojq, jaq 3.3.0, dasel 2.8.2, and yq 4.55.1                                                                       | run         |
+| jq 1.7, gojq (the newest on 2026-12-30), jaq 3.3.0, dasel 2.8.2, and yq 4.55.1                                            | run         |
 | Ajv 8, `check-jsonschema` 0.40.0, sourcemeta `jsonschema` 17.3.4, the JSON service of VS Code, and `jsonschema-rs` 0.68.0 | run         |
 
 ## What others do better

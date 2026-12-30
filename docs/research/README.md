@@ -34,7 +34,7 @@ Each page also lists what we do not know about its own choice.
 
 1. **Freeze the rules before you see the data.** Write down the rules, how you pick the files, and how you label them. Save their hashes.
 2. **Use repositories that the rule has never seen.** A rule that was written after a look at the data describes that data.
-3. **Break the thing on purpose.** A check that passes a broken version measures nothing. One check for long numbers passed a version that ignored 16-digit numbers, because the made files almost never had one. We added them and ran everything again.
+3. **Break the thing on purpose.** A check that passes a broken version measures nothing. One check for long numbers passed a version that ignored 16-digit numbers, because our test files almost never had one. We added them and ran everything again. That was for the design with hidden numbers, which we later dropped.
 4. **Let a second reader rerun the numbers.** The reader looks for what the number counts. That is how the last figure in the next section was caught.
 
 No experiment here met all four. Each decision page says which steps are missing. The survey of [other tools](ecosystem.md) and the comparison with [other projects](other-projects.md) had no frozen rules and no second reader.
