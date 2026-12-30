@@ -4,14 +4,14 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
 1. Install [mikefarah/yq](https://github.com/mikefarah/yq#install) with one of these commands:
 
+   Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use.
+
    | System          | Command                                        |
    | --------------- | ---------------------------------------------- |
    | macOS and Linux | `brew install yq`                              |
    | Windows         | `winget install --id MikeFarah.yq`             |
    | Windows         | `choco install yq`                             |
    | Any, with Go    | `go install github.com/mikefarah/yq/v4@latest` |
-
-   Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use.
 
 2. Print the version:
 
@@ -21,9 +21,9 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
    The output names `https://github.com/mikefarah/yq/` and a version.
 
-3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, you are done.
+3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, the server does not download yq. A copy that the server downloaded earlier still comes first. To use yours, follow step 4.
 
-4. If your version is older, or if your client starts the server with another `PATH`, name the file in the settings of your client:
+4. If your version is older, if your client starts the server with another `PATH`, or if the server already has a download, name the file in the settings of your client:
 
    ```json
    {
@@ -41,4 +41,4 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
    The server then uses that file without a check of its version. A version older than the one that the server needs can fail or give wrong results.
 
-For a computer without a network, download the file for its system from the [release page of yq](https://github.com/mikefarah/yq/releases) on another computer. Copy it over, and set `YQ_BINARY_PATH`. On Linux and macOS, also make the file executable with `chmod +x`.
+For a computer without a network or without these package managers, download the file for its system from the [release page of yq](https://github.com/mikefarah/yq/releases). Copy it to the computer, and set `YQ_BINARY_PATH`. On Linux and macOS, also make the file executable with `chmod +x`.

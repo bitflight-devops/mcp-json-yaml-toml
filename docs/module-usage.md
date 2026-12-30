@@ -1,28 +1,36 @@
-# Why the server has these dependencies
+# Why the server has each dependency
 
-Each dependency does something that yq and the standard library of Python do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions.
+Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions.
 
-| Dependency           | Why the server has it                                                                                                                    |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `yq`                 | Runs the expressions of `data_query`, converts between formats, and reads and writes all YAML. It is a program and not a Python package. |
-| `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                       |
-| `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                         |
-| `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                              |
-| `tomlkit`            | Writes TOML. It also reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. |
-| `deepdiff`           | Compares two files for `data_diff`.                                                                                                      |
-| `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                  |
-| `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                        |
-| `loguru`             | Writes the log file, one JSON object for each line.                                                                                      |
+| Dependency           | Why the server has it                                                                                                                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `yq`                 | Runs the expressions of `data_query`, converts between formats, and reads and writes all YAML. It is a program and not a Python package.                                                           |
+| `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                 |
+| `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                   |
+| `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                        |
+| `tomlkit`            | Reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`. |
+| `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                |
+| `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                            |
+| `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                  |
+| `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                |
 
-## TOML
+## Why yq does not write TOML
 
-yq reads TOML, but its writer has three faults. It drops nulls. It writes `1.0` as `1` when the data comes from JSON. It writes control characters in a form that TOML does not allow. So `tomlkit` writes TOML.
+yq changes data when it writes TOML:
 
-`tomlkit` accepts text that other programs refuse, such as a table that an earlier key already filled. So `tomllib` decides whether a file is TOML.
+- It drops a null, or writes it as `""` in a list.
+- It writes `1.0` as `1` when the data comes from JSON.
+- It writes control characters as `\x01`, which TOML has allowed only since version 1.1.
 
-## YAML
+So `tomlkit` writes TOML.
 
-The server has no YAML library. It used `ruamel.yaml` up to version 0.11.0. That library parses in Python, which was slow for large files, and it rejected some YAML that yq accepts.
+yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
+
+`tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1, so the server ignores what it says about syntax that only TOML 1.1 has.
+
+## Why yq reads and writes YAML
+
+The server has no YAML library. Version 0.11.0 of the server was the last one with `ruamel.yaml`. That library parses in Python, which was slow for large files, and it rejected some YAML that yq accepts.
 
 We compared five compiled libraries with yq in December 2026. [Issue #92](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/92) has the test.
 
@@ -36,9 +44,10 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It writes dates as text and fails on infinity. `yaml_utils.py` marks those values first and restores their types afterward. It also refuses four kinds of YAML that yq accepts:
+yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. `yaml_utils.py` marks those values first and restores their types afterward. `yaml_utils.py` also refuses five kinds of YAML that yq accepts:
 
 - A list or a mapping as a key. yq writes such a key to JSON as an empty string.
 - A value that contains itself. yq cuts it off after a few levels.
-- Aliases that stand for more than 1,000,000 values. In a test, yq reached its limit of 30 seconds before it wrote that many.
+- An alias whose anchor is in an earlier document of the file. yq uses that anchor, although YAML does not allow it.
+- Aliases that stand for more than 1,000,000 values. In a test, yq did not write that many within 30 seconds, the limit that the server sets.
 - A repeated key. JSON readers use one of the values and drop the other.
