@@ -317,11 +317,13 @@ class UncertainCheck:
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
     ) -> list[ValidationError]:
         """Apply a rule with every uncertain value counted as one that fits."""
+        # A rule of the same kind can run inside this one, and must not end the count
+        before = self.uncertain_fits
         self.uncertain_fits = True
         try:
             return list(rule(validator, value, data, schema) or ())
         finally:
-            self.uncertain_fits = False
+            self.uncertain_fits = before
 
     def unevaluated(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
