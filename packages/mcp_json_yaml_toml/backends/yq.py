@@ -111,17 +111,6 @@ def evaluate_to_python(
     return decode_json_values(result.stdout)
 
 
-def load_documents(path: Path, input_format: FormatType) -> list[Any]:
-    """Load each document in a file as Python data, keeping dates typed.
-
-    Raises:
-        YQExecutionError: If the file cannot be parsed.
-    """
-    return evaluate_to_python(
-        ".", input_data=None, input_file=path, input_format=input_format
-    )
-
-
 def is_unsupported_toml_date(error: YQExecutionError, input_format: FormatType) -> bool:
     """Check whether yq failed because the TOML input has a local date or time."""
     return input_format == FormatType.TOML and "unsupported type Local" in error.stderr
@@ -261,4 +250,4 @@ def execute_yq(
     return result
 
 
-__all__ = ["execute_yq", "load_documents", "parse_yq_error"]
+__all__ = ["execute_yq", "parse_yq_error"]

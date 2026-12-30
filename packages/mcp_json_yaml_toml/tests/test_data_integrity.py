@@ -5,23 +5,15 @@ from __future__ import annotations
 import json
 import tomllib
 from contextlib import nullcontext
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import pytest
 import tomlkit
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import load_documents
 from mcp_json_yaml_toml.json_utils import dump_json
-from mcp_json_yaml_toml.server import (
-    data,
-    data_convert,
-    data_diff,
-    data_merge,
-    data_query,
-    data_schema,
-)
+from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -115,18 +107,6 @@ def test_data_diff_when_later_yaml_document_differs_then_reports_change(
     assert result.statistics == {"values_changed": 1}
 
 
-@pytest.mark.integration
-def test_data_convert_when_many_yaml_documents_to_json_then_raises(
-    tmp_path: Path,
-) -> None:
-    """Several documents do not make a valid JSON file."""
-    source = tmp_path / "source.yaml"
-    source.write_text("a: 1\n---\nb: 2\n", encoding="utf-8")
-
-    with pytest.raises(ToolError, match="2 YAML documents"):
-        data_convert(str(source), "json")
-
-
 KEY_PATH_FORMATS = ["json", "yaml", "toml"]
 WRITERS = {"json": json.dumps, "yaml": json.dumps, "toml": tomlkit.dumps}
 
@@ -141,12 +121,6 @@ def write_document(folder: Path, suffix: str, document: dict[str, object]) -> Pa
 def fails_if(is_error: bool) -> AbstractContextManager[object]:
     """Expect a tool error, or none."""
     return pytest.raises(ToolError) if is_error else nullcontext()
-
-
-def read_document(source: Path) -> object:
-    """Read the only document of a file."""
-    (document,) = load_documents(source, FormatType(source.suffix.removeprefix(".")))
-    return document
 
 
 @pytest.mark.integration
@@ -240,62 +214,6 @@ def test_data_when_key_has_special_characters_then_reads_exactly_that_key(
     assert response["result"] == 9
 
 
-@pytest.mark.integration
-def test_data_merge_when_overlay_exceeds_argument_limit_then_merges(
-    tmp_path: Path,
-) -> None:
-    """Large files can be merged."""
-    base = tmp_path / "base.json"
-    base.write_text('{"a": {"x": 1, "y": [1, 2]}}', encoding="utf-8")
-    overlay = tmp_path / "overlay.json"
-    overlay.write_text(
-        json.dumps({"a": {"y": [3]}, "big": LONGER_THAN_ONE_ARGUMENT}), encoding="utf-8"
-    )
-
-    result = data_merge(str(base), str(overlay)).result
-
-    assert json.loads(str(result)) == {
-        "a": {"x": 1, "y": [3]},
-        "big": LONGER_THAN_ONE_ARGUMENT,
-    }
-
-
-@pytest.mark.integration
-def test_data_merge_when_toml_then_keeps_value_types(tmp_path: Path) -> None:
-    """Dates and floats of both files keep their types."""
-    base = tmp_path / "base.toml"
-    base.write_text("released = 2024-01-01\n[a]\nratio = 1.0\n", encoding="utf-8")
-    overlay = tmp_path / "overlay.toml"
-    overlay.write_text("[a]\nstarted = 07:32:00\nn = 2\n", encoding="utf-8")
-
-    result = data_merge(str(base), str(overlay)).result
-
-    assert tomllib.loads(str(result)) == tomllib.loads(
-        "released = 2024-01-01\n[a]\nratio = 1.0\nstarted = 07:32:00\nn = 2\n"
-    )
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("name", "content", "message"),
-    [
-        ("list.json", "[]", "mapping at the top level"),
-        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 documents"),
-    ],
-)
-def test_data_merge_when_file_is_not_one_mapping_then_raises(
-    tmp_path: Path, name: str, content: str, message: str
-) -> None:
-    """Content that cannot be merged is an error instead of being dropped."""
-    base = tmp_path / name
-    base.write_text(content, encoding="utf-8")
-    overlay = tmp_path / "overlay.json"
-    overlay.write_text('{"q": 1}', encoding="utf-8")
-
-    with pytest.raises(ToolError, match=message):
-        data_merge(str(base), str(overlay))
-
-
 TAGGED_YAML = (
     "base: &base {x: 1, y: 2, z: 3}\n"
     "copy: *base\n"
@@ -323,24 +241,11 @@ def tagged_yaml(tmp_path: Path) -> Path:
 @pytest.mark.integration
 def test_convert_when_yaml_has_custom_tags_then_keeps_values(tagged_yaml: Path) -> None:
     """JSON and TOML have no tags, so only the values carry over."""
-    as_json = data_convert(str(tagged_yaml), "json").result
-    as_toml = data_convert(str(tagged_yaml), "toml").result
+    as_json = data_query(str(tagged_yaml), ".", output_format=FormatType.JSON).result
+    as_toml = data_query(str(tagged_yaml), ".", output_format=FormatType.TOML).result
 
-    assert json.loads(str(as_json)) == UNTAGGED
+    assert as_json == UNTAGGED
     assert tomllib.loads(str(as_toml)) == UNTAGGED
-
-
-@pytest.mark.integration
-def test_data_merge_when_yaml_has_custom_tags_then_merges_values(
-    tagged_yaml: Path, tmp_path: Path
-) -> None:
-    """Custom tags do not stop a merge."""
-    overlay = tmp_path / "overlay.json"
-    overlay.write_text('{"id": "Other"}', encoding="utf-8")
-
-    result = data_merge(str(tagged_yaml), str(overlay), output_format="json").result
-
-    assert json.loads(str(result)) == {**UNTAGGED, "id": "Other"}
 
 
 @pytest.mark.integration
@@ -364,93 +269,39 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("output_format", ["json", "toml"])
-@pytest.mark.parametrize("yaml_first", [True, False])
-@pytest.mark.parametrize("key", ["1", "true", "null", "2024-01-01T10:00:00Z"])
-def test_data_merge_when_yaml_key_is_not_a_string_then_matches_json_key(
-    tmp_path: Path, key: str, yaml_first: bool, output_format: Literal["json", "toml"]
-) -> None:
-    """The same key in YAML and JSON is merged, whatever its YAML type."""
-    yaml_file = tmp_path / "a.yaml"
-    yaml_file.write_text(f"{key}: {{a: 1}}\n", encoding="utf-8")
-    json_file = tmp_path / "b.json"
-    json_file.write_text(json.dumps({key: {"b": 2}}), encoding="utf-8")
-    files = [str(yaml_file), str(json_file)]
-
-    result = data_merge(
-        *(files if yaml_first else reversed(files)), output_format=output_format
-    ).result
-
-    parse = json.loads if output_format == "json" else tomllib.loads
-    assert parse(str(result)) == {key: {"a": 1, "b": 2}}
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("content", "output_format", "expected"),
-    [
-        ("t: 2024-01-01T10:00:00Z\n", "json", '{\n  "t": "2024-01-01T10:00:00Z"\n}\n'),
-        ("t: 2024-01-01T10:00:00Z\n", "yaml", "t: 2024-01-01T10:00:00Z\n"),
-        ("t: |\n  if x:\n    y\n", "yaml", "t: |\n  if x:\n    y\n"),
-        ("a: &x [1]\nb: *x\n", "yaml", "a:\n  - 1\nb:\n  - 1\n"),
-        ("t: !!binary aGk=\n", "json", '{\n  "t": "aGk="\n}\n'),
-        ("t: !!binary 1234\n", "json", '{\n  "t": "1234"\n}\n'),
-    ],
-    ids=[
-        "utc-json",
-        "utc-yaml",
-        "block-text",
-        "repeated-value",
-        "binary",
-        "binary-digits",
-    ],
-)
-def test_data_merge_when_writing_values_then_uses_standard_form(
-    tmp_path: Path, content: str, output_format: Literal["json", "yaml"], expected: str
-) -> None:
-    """Merging does not change how a value is written."""
-    base = tmp_path / "base.json"
-    base.write_text("{}", encoding="utf-8")
-    overlay = tmp_path / "overlay.yaml"
-    overlay.write_text(content, encoding="utf-8")
-
-    result = data_merge(str(base), str(overlay), output_format=output_format).result
-
-    assert result == expected
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize(
     "text", ["a\r\nb", "a\n\x01", " a\nb", "a \nb", "\n\na", "a\n\n", "\ufeffa\nb"]
 )
-def test_data_merge_when_text_does_not_fit_a_block_then_keeps_it_exact(
+def test_convert_when_text_does_not_fit_a_block_then_keeps_it_exact(
     tmp_path: Path, text: str
 ) -> None:
     """YAML blocks cannot hold every character, so other quoting is used."""
-    base = tmp_path / "base.json"
-    base.write_text(json.dumps({"t": text}), encoding="utf-8")
-    overlay = tmp_path / "overlay.json"
-    overlay.write_text("{}", encoding="utf-8")
-    merged = tmp_path / "merged.yaml"
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps({"t": text}), encoding="utf-8")
+    converted = tmp_path / "converted.yaml"
 
-    data_merge(str(base), str(overlay), output_format="yaml", output_file=str(merged))
+    as_yaml = data_query(str(source), ".", output_format=FormatType.YAML).result
+    converted.write_text(as_yaml, encoding="utf-8", newline="")
 
-    assert json.loads(str(data_convert(str(merged), "json").result)) == {"t": text}
+    result = data_query(str(converted), ".", output_format=FormatType.JSON).result
+    assert result == {"t": text}
 
 
 @pytest.mark.integration
-def test_data_merge_when_keys_are_equal_only_in_python_then_keeps_both(
+def test_merge_when_query_loads_the_overlay_then_keeps_comments_and_tags(
     tmp_path: Path,
 ) -> None:
-    """Python treats 1 and True as one key, but YAML does not."""
     base = tmp_path / "base.yaml"
-    base.write_text("true: base\n", encoding="utf-8")
+    base.write_text(
+        '# app\nid: !Ref Name # keep\ncountry: "NO"\ndb:\n  host: a\n  port: 1\n',
+        encoding="utf-8",
+    )
     overlay = tmp_path / "overlay.yaml"
-    overlay.write_text("1: overlay\n", encoding="utf-8")
+    overlay.write_text("db:\n  port: 2\n", encoding="utf-8")
 
-    result = data_merge(str(base), str(overlay), output_format="json").result
+    result = data_query(str(base), f'. * load("{overlay.as_posix()}")').result
 
-    assert json.loads(str(result)) == {"true": "base", "1": "overlay"}
+    assert result == base.read_text(encoding="utf-8").replace("port: 1", "port: 2")
 
 
 @pytest.mark.integration

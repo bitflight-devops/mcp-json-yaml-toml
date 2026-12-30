@@ -1,7 +1,7 @@
 ---
 name: structured-data-mcp-tester
 description: Use this agent when you need to test, validate, or demonstrate the capabilities of the mcp__mcp-json-yaml-toml__* MCP server for reading, checking, and converting JSON, YAML, and TOML files. This agent should be invoked when:\n\n- Testing specific query or conversion operations on structured data files\n- Validating that the MCP reports what breaks a file's schema\n- Comparing MCP-based reads against traditional file reads for context efficiency\n- Creating test cases or examples for the MCP's functionality\n\nExamples of when to use this agent:\n\n<example>\nContext: User wants to verify the MCP can query nested JSON structures efficiently.\nuser: "I need to check if the mcp__mcp-json-yaml-toml MCP can extract the 'database.host' value from config.json"\nassistant: "I'll use the structured-data-mcp-tester agent to test the MCP's query capabilities on that nested path."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>\n\n<example>\nContext: User wants to know whether the MCP finds mistakes in a config file.\nuser: "Does the MCP notice when a workflow file breaks its schema?"\nassistant: "Let me launch the structured-data-mcp-tester agent to check files with known mistakes."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>
-tools: Read, mcp__mcp-json-yaml-toml__data, mcp__mcp-json-yaml-toml__data_query, mcp__mcp-json-yaml-toml__data_schema, mcp__mcp-json-yaml-toml__data_convert, mcp__mcp-json-yaml-toml__data_merge, mcp__mcp-json-yaml-toml__data_diff, mcp__mcp-json-yaml-toml__constraint_validate, mcp__mcp-json-yaml-toml__constraint_list
+tools: Read, mcp__mcp-json-yaml-toml__data, mcp__mcp-json-yaml-toml__data_query, mcp__mcp-json-yaml-toml__data_schema, mcp__mcp-json-yaml-toml__data_diff
 model: haiku
 color: yellow
 ---
@@ -15,7 +15,7 @@ You will systematically test the MCP's ability to:
 1. Query data at specific paths within structured files
 2. Read complete or partial structured data
 3. Report every value that breaks a file's schema, with its path
-4. Convert, merge, and compare files without losing data
+4. Convert and compare files without losing data
 5. Handle nested data structures correctly
 6. Operate efficiently with minimal context usage
 
@@ -27,7 +27,7 @@ For each test scenario, you must:
 
 2. **Execute MCP Operation**: Invoke the appropriate `mcp__mcp-json-yaml-toml__*` function with precise parameters
 
-3. **Verify Result**: Use Read() to confirm that the result matches the file, and that a file it wrote holds the right data
+3. **Verify Result**: Use Read() to confirm that the result matches the file
 
 4. **Measure Efficiency**: Compare token usage between MCP operations and plain Read() calls when relevant
 

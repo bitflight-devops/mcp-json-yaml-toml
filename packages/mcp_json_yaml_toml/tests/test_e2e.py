@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import json
-import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -42,40 +42,28 @@ def test_query_when_expression_filters_then_returns_value(
     assert result["result"].strip() == "80"
 
 
-def test_convert_when_yaml_to_toml_then_writes_file(
-    mcp_client_module: MCPClient, app_yaml: Path, tmp_path: Path
+SAME_DATA = {
+    "json": '{"server": {"port": 80, "host": "a"}}',
+    "jsonl": '{"server":{"port":80,"host":"a"}}\n',
+    "toml": '[server]\nport = 80\nhost = "a"\n',
+    "yaml": "server:\n  port: 80\n  host: a\n",
+}
+
+
+@pytest.mark.parametrize(("source", "target"), itertools.permutations(SAME_DATA, 2))
+def test_query_when_output_format_differs_then_converts_the_file(
+    mcp_client_module: MCPClient, tmp_path: Path, source: str, target: str
 ) -> None:
-    """The converted file holds the same data."""
-    target = tmp_path / "converted.toml"
+    path = tmp_path / f"app.{source}"
+    path.write_text(SAME_DATA[source], encoding="utf-8")
 
-    mcp_client_module.call_tool(
-        "data_convert",
-        {
-            "file_path": str(app_yaml),
-            "output_format": "toml",
-            "output_file": str(target),
-        },
-    )
-
-    assert tomllib.loads(target.read_text(encoding="utf-8")) == {
-        "server": {"port": 80, "host": "a"}
-    }
-
-
-def test_merge_when_formats_differ_then_overlay_wins(
-    mcp_client_module: MCPClient, app_yaml: Path, app_toml: Path
-) -> None:
-    """A TOML file can override values of a YAML file."""
     result = mcp_client_module.call_tool(
-        "data_merge",
-        {
-            "file_path1": str(app_yaml),
-            "file_path2": str(app_toml),
-            "output_format": "json",
-        },
+        "data_query",
+        {"file_path": str(path), "expression": ".", "output_format": target},
     )
 
-    assert json.loads(result["result"]) == {"server": {"port": 81, "host": "a"}}
+    expected = SAME_DATA[target]
+    assert result["result"] == (json.loads(expected) if target == "json" else expected)
 
 
 def test_diff_when_values_differ_then_reports_them(
@@ -111,35 +99,6 @@ def test_schema_when_value_is_invalid_then_names_its_path(
 
     assert result["schema_check"] == "invalid"
     assert "$.server.port" in result["schema_message"]
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (".users[0]", {"valid": True}),
-        (".users[", {"valid": False, "is_partial": True}),
-        (".a..b", {"valid": False, "is_partial": False}),
-    ],
-)
-def test_constraint_when_validated_then_tells_partial_from_invalid(
-    mcp_client_module: MCPClient, value: str, expected: dict[str, Any]
-) -> None:
-    """Unfinished input is told apart from input that can never be valid."""
-    result = mcp_client_module.call_tool(
-        "constraint_validate", {"constraint_name": "YQ_PATH", "value": value}
-    )
-
-    assert {key: result.get(key) or False for key in ("valid", *expected)} == expected
-
-
-def test_constraint_list_when_called_then_includes_patterns(
-    mcp_client_module: MCPClient,
-) -> None:
-    """Clients can read the patterns to steer generation."""
-    result = mcp_client_module.call_tool("constraint_list", {})
-
-    patterns = {c["name"]: c.get("pattern") for c in result["constraints"]}
-    assert patterns["YQ_PATH"]
 
 
 def test_diff_when_value_changes_type_then_names_both_types(

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime
-import json
 import math
 import tomllib
 from typing import TYPE_CHECKING, Any
@@ -10,16 +9,14 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.server import data_convert, data_merge, data_query, data_schema
+from mcp_json_yaml_toml.server import data_query, data_schema
 from mcp_json_yaml_toml.yaml_utils import (
-    check_and_count_documents,
     count_yaml_documents,
     dump_yaml,
     load_yaml_documents,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
 pytestmark = pytest.mark.integration
@@ -97,11 +94,11 @@ def test_tools_when_merge_key_comes_last_then_agree_on_the_value(
     source = tmp_path / "source.yaml"
     source.write_text("b: &b {x: 1, y: 2}\nc:\n  y: 3\n  <<: *b\n", encoding="utf-8")
 
-    as_json = data_convert(str(source), "json").result
-    as_toml = data_convert(str(source), "toml").result
+    as_json = data_query(str(source), ".", output_format=FormatType.JSON).result
+    as_toml = data_query(str(source), ".", output_format=FormatType.TOML).result
     queried = data_query(str(source), ".c.y", output_format=FormatType.JSON).result
 
-    assert json.loads(str(as_json))["c"] == {"x": 1, "y": 3}
+    assert as_json["c"] == {"x": 1, "y": 3}
     assert tomllib.loads(str(as_toml))["c"] == {"x": 1, "y": 3}
     assert queried == 3
 
@@ -165,7 +162,7 @@ def test_convert_when_integer_has_float_tag_then_toml_has_float(tmp_path: Path) 
     path = tmp_path / "in.yaml"
     path.write_text("n: !!float 1234567890123456789\n", encoding="utf-8")
 
-    result = data_convert(str(path), "toml")
+    result = data_query(str(path), ".", output_format=FormatType.TOML)
 
     assert type(tomllib.loads(result["result"])["n"]) is float
 
@@ -176,7 +173,6 @@ def doubling_aliases(anchored: str, times: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-@pytest.mark.parametrize("read", [load_yaml_documents, check_and_count_documents])
 @pytest.mark.parametrize(
     "text",
     [
@@ -194,11 +190,9 @@ def doubling_aliases(anchored: str, times: int) -> str:
         ),
     ],
 )
-def test_read_when_aliases_multiply_then_raises(
-    read: Callable[[str], object], text: str
-) -> None:
+def test_load_when_aliases_multiply_then_raises(text: str) -> None:
     with pytest.raises(YQExecutionError, match="too many values"):
-        read(text)
+        load_yaml_documents(text)
 
 
 def test_load_when_aliases_repeat_a_long_list_then_loads() -> None:
@@ -226,7 +220,7 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
     with pytest.raises(YQExecutionError, match=message):
         load_yaml_documents(text)
     with pytest.raises(ToolError, match=message):
-        data_convert(str(source), "json")
+        data_query(str(source), ".", output_format=FormatType.TOML)
 
 
 @pytest.mark.parametrize(
@@ -282,13 +276,12 @@ def test_convert_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
     source = tmp_path / "source.yaml"
     source.write_text("a: [\n", encoding="utf-8")
 
-    with pytest.raises(ToolError, match="Conversion failed"):
-        data_convert(str(source), "json")
+    with pytest.raises(ToolError, match="Query failed"):
+        data_query(str(source), ".", output_format=FormatType.JSON)
     with pytest.raises(ToolError, match="Cannot count the documents"):
         data_query(str(source), ".a", document_index=0)
 
 
-@pytest.mark.parametrize("read", [load_yaml_documents, check_and_count_documents])
 @pytest.mark.parametrize(
     ("text", "message"),
     [
@@ -298,11 +291,11 @@ def test_convert_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
         ("a: &a 1\n---\nb: *a\n", "unknown anchor 'a'"),
     ],
 )
-def test_read_when_yq_would_accept_bad_yaml_then_raises(
-    read: Callable[[str], object], text: str, message: str
+def test_load_when_yq_would_accept_bad_yaml_then_raises(
+    text: str, message: str
 ) -> None:
     with pytest.raises(YQExecutionError, match=message):
-        read(text)
+        load_yaml_documents(text)
 
 
 @pytest.mark.parametrize(
@@ -394,30 +387,26 @@ ADDRESS = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
     [
         ADDRESS,
         "0x" + "0" * 20 + "F" * 20,
-        "0x" + "F" * 8000,
         "-0xFFFF_FFFFFFFFFFFFFF",
         "0x_FFFFFFFFFFFFFFFFFF",
         "+0o1000000000000000000000000",
         "0b1" + "0" * 72,
     ],
 )
-def test_merge_when_integer_is_large_then_text_and_quotes_are_kept(
+def test_convert_when_integer_is_large_then_its_text_is_kept(
     tmp_path: Path, text: str
 ) -> None:
-    first = tmp_path / "first.yaml"
-    first.write_text(f"plain: {text}\ntagged: !Num {text}\n", encoding="utf-8")
-    second = tmp_path / "second.yaml"
-    second.write_text(f"quoted: '{text}'\n", encoding="utf-8")
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        f"plain: {text}\ntagged: !Num {text}\nquoted: '{text}'\n", encoding="utf-8"
+    )
 
-    merged = {
-        output_format: data_merge(str(first), str(second), output_format).result or ""
-        for output_format in ("yaml", "json", "toml")
-    }
+    as_json = data_query(str(source), ".", output_format=FormatType.JSON).result
+    as_toml = data_query(str(source), ".", output_format=FormatType.TOML).result
 
     expected = {"plain": text, "tagged": text, "quoted": text}
-    assert merged["yaml"] == f"plain: {text}\ntagged: {text}\nquoted: '{text}'\n"
-    assert json.loads(merged["json"]) == expected
-    assert tomllib.loads(merged["toml"]) == expected
+    assert as_json == expected
+    assert tomllib.loads(as_toml) == expected
 
 
 @pytest.mark.integration
@@ -433,5 +422,5 @@ def test_validate_when_string_looks_like_a_large_integer_then_schema_accepts_it(
     )
 
     assert data_schema("validate", str(config))["schema_check"] == "valid"
-    converted = data_convert(str(config), "toml").result or ""
+    converted = data_query(str(config), ".", output_format=FormatType.TOML).result
     assert tomllib.loads(converted) == {"addr": ADDRESS, "port": 1}

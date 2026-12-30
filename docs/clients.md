@@ -276,10 +276,7 @@ Create `.mcp.json` in your project root:
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uv",
-      "args": ["run", "mcp-json-yaml-toml"],
-      "env": {
-        "YQ_DEBUG": "true"
-      }
+      "args": ["run", "mcp-json-yaml-toml"]
     }
   }
 }
@@ -297,7 +294,6 @@ All clients support passing environment variables to customize behavior:
 | ----------------------- | ----------------------------- | ------------------------- |
 | `MCP_CONFIG_FORMATS`    | Enable specific formats       | `"json,yaml"`             |
 | `MCP_SCHEMA_CACHE_DIRS` | Additional schema directories | `"/schemas:/app/schemas"` |
-| `YQ_DEBUG`              | Enable debug output           | `"true"`                  |
 
 ### Example with Multiple Variables
 
@@ -325,8 +321,10 @@ All clients support passing environment variables to customize behavior:
 1. **Check Installation**:
 
    ```bash
-   uvx mcp-json-yaml-toml --help
+   uvx mcp-json-yaml-toml
    ```
+
+   The server waits for a client. Press Ctrl+C to stop it.
 
 2. **Verify Configuration Path**:
    - Ensure config file is in correct location
@@ -428,8 +426,5 @@ Set specific working directory for file operations:
    uvx mcp-json-yaml-toml
    ```
 
-3. **Enable debug mode**:
-   Add `"YQ_DEBUG": "true"` to environment variables
-
-4. **Report issues**:
+3. **Report issues**:
    <https://github.com/bitflight-devops/mcp-json-yaml-toml/issues>

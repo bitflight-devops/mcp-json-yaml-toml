@@ -15,20 +15,14 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.models.responses import SchemaResponse
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.tools.constraints import (
-    complete_argument,
-    constraint_list,
-    constraint_validate,
-    convert_to_schema,
-    explain_config,
-    get_constraint_definition,
-    list_all_constraints,
-    suggest_improvements,
-)
-from mcp_json_yaml_toml.tools.convert import data_convert, data_merge
 from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.diff import data_diff
 from mcp_json_yaml_toml.tools.hook import check_changed_files
+from mcp_json_yaml_toml.tools.prompts import (
+    convert_to_schema,
+    explain_config,
+    suggest_improvements,
+)
 from mcp_json_yaml_toml.tools.query import data_query
 from mcp_json_yaml_toml.tools.schema import data_schema, set_up_schemas
 from mcp_json_yaml_toml.version import __version__
@@ -36,7 +30,7 @@ from mcp_json_yaml_toml.version import __version__
 mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
-    description="Check, query, convert, merge, and diff JSON, JSON Lines, YAML, and TOML files.",
+    description="Check, query, convert, and compare JSON, JSON Lines, YAML, and TOML files.",
     # Clients may show only this text until an agent searches for the tools, so it has
     # to say when to use them
     instructions=(
@@ -51,39 +45,20 @@ mcp = FastMCP(
     ),
     website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
     mask_error_details=False,
-    tools=[
-        constraint_validate,
-        constraint_list,
-        data_convert,
-        data_merge,
-        data,
-        data_diff,
-        data_query,
-        data_schema,
-    ],
+    tools=[data, data_diff, data_query, data_schema],
 )
-for resource in (list_all_constraints, get_constraint_definition):
-    mcp.add_resource(resource)
 for prompt in (explain_config, suggest_improvements, convert_to_schema, set_up_schemas):
     mcp.add_prompt(prompt)
-mcp.completion(complete_argument)
 mcp.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "skills"))
 
 __all__ = [
     "SchemaResponse",
-    "complete_argument",
-    "constraint_list",
-    "constraint_validate",
     "convert_to_schema",
     "data",
-    "data_convert",
     "data_diff",
-    "data_merge",
     "data_query",
     "data_schema",
     "explain_config",
-    "get_constraint_definition",
-    "list_all_constraints",
     "main",
     "mcp",
     "schema_manager",

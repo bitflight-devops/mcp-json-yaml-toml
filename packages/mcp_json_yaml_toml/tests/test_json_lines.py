@@ -9,14 +9,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.server import (
-    data,
-    data_convert,
-    data_diff,
-    data_merge,
-    data_query,
-    data_schema,
-)
+from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
 from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -301,20 +294,11 @@ def test_validate_when_the_check_takes_too_long_then_says_how_far_it_came(
     assert "Only the first 1 lines, out of 3, were checked" in result["schema_message"]
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        lambda path: data_convert(path, "yaml"),
-        lambda path: data_merge(path, path),
-        lambda path: data_diff(path, path),
-    ],
-    ids=["convert", "merge", "diff"],
-)
-def test_tool_when_it_needs_one_document_then_refuses_json_lines(
-    log: Path, call: Callable[[str], Any]
-) -> None:
+def test_diff_when_file_is_json_lines_then_refuses_it(log: Path) -> None:
+    path = write(log, USER)
+
     with pytest.raises(ToolError, match="is a JSON Lines file"):
-        call(write(log, USER))
+        data_diff(path, path)
 
 
 @pytest.mark.parametrize(("formats", "allowed"), [("json", True), ("yaml", False)])
