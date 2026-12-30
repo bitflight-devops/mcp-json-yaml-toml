@@ -24,7 +24,7 @@ yq can change data when it writes TOML:
 
 The expression `.` returns a TOML file unchanged. For any other result that is a table, the server also writes it with `tomlkit`. If the file is TOML and Python's `tomllib` reads the same data from both outputs, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. From Python 3.15 on, `tomllib` reads `\x01` too, so the output from yq can contain it.
 
-TOML has no null. If the result of `data_query` holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
+TOML has no null. If the result of `data_query` is a table that holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
 
 yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
 
@@ -46,7 +46,7 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. When the server itself needs the data, as for the schema check and for `data_diff`, `yaml_utils.py` marks those values first and restores their types afterward. A `data_query` with JSON output goes straight to yq, so there a date is text and infinity is an error.
+yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. When the server itself needs the data, as for the schema check and for `data_diff`, `yaml_utils.py` marks those values first and restores their types afterward. `data_query` does not do that for JSON output, so there a date is text and infinity is an error.
 
 When `yaml_utils.py` loads YAML, it also refuses six kinds that yq accepts:
 
