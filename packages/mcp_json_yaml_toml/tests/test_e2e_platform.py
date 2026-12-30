@@ -315,6 +315,64 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
     assert "80 is not of type 'string'" in check()
 
 
+def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templates(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    folder = home / "templates" / "shop"
+    config = folder / "app.yaml"
+    template = folder / "chart" / "templates" / "web.yaml"
+    template.parent.mkdir(parents=True)
+    for file in (config, template):
+        file.write_bytes(b"web:\r\n  port: 80\r\n")
+    for args in (
+        ["init", "-q"],
+        ["add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"],
+    ):
+        subprocess.run(
+            ["git", *args],
+            cwd=folder,
+            env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"},
+            check=True,
+        )
+    server = start_server("--hook")
+
+    def check(file: Path, content: bytes) -> str:
+        file.write_bytes(content)
+        arguments = {"cwd": str(folder), "file_path": str(file)}
+        answer = server.call_tool("check_changed_files", arguments)
+        return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    broken = check(config, b"web:\r\n  port: 80\r\n   host: a\r\n")
+    assert broken.startswith(f"{config} cannot be parsed as YAML: ")
+    assert "L3.C" in broken
+    assert "is empty," in check(config, b"")
+    marked = b"web:\r\n{{ if .Values.x }}\r\n  port: 80\r\n{{ end }}\r\n"
+    assert not check(template, marked)
+    assert "It may be a template." in check(config, marked)
+
+
+def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    (home / "schema.json").write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = home / "app.yaml"
+    head = "# yaml-language-server: $schema=schema.json\nport: 80\n"
+    server = start_server("--hook")
+
+    def check(command: str) -> str:
+        arguments = {"cwd": str(home), "command": command}
+        answer = server.call_tool("check_changed_files", arguments)
+        return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    config.write_text(head, encoding="utf-8")
+    assert check("cp old.yaml app.yaml").startswith(f"{config} breaks its schema (")
+    assert not check("cat app.yaml")
+    config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
+    left = "$.port: 80 is not of type 'string'."
+    assert check("cp new.yaml app.yaml").endswith(f" still breaks its schema: {left}")
+
+
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:

@@ -1,0 +1,86 @@
+"""What a check of a changed file finds, and how an agent is told about it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from mcp_json_yaml_toml.services.schema_validation import MAX_ERRORS, cut_middle
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+__all__ = ["CheckedFile", "Finding", "full_report", "reminder"]
+
+MAX_REMINDER_CHARS = 300
+MAX_REMINDER_PATH_CHARS = 120
+CUT_CHARS = len(" [...] ")
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """Something wrong with a file: it is broken, breaks its schema, or was not checked.
+
+    Attributes:
+        path: The file.
+        state: What is wrong, as words that follow the path.
+        detail: More about it, for the full report only.
+        problems: What is wrong in each place. Empty if it is the file as a whole.
+        note: A sentence at the end.
+        is_repeated: Whether an edit that leaves it as it is brings a reminder.
+    """
+
+    path: Path
+    state: str
+    detail: str = ""
+    problems: tuple[str, ...] = ()
+    note: str = ""
+    is_repeated: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedFile:
+    """What a check of a file found.
+
+    Attributes:
+        edited: When the file was last written, in nanoseconds.
+        findings: What is wrong with it. Broken lines and wrong values can stand
+            together in a JSON Lines file.
+    """
+
+    edited: int
+    findings: tuple[Finding, ...]
+
+
+def full_report(findings: Sequence[Finding]) -> str:
+    """Describe what is wrong with a file."""
+    lines = []
+    for finding in findings:
+        problems = list(finding.problems[:MAX_ERRORS])
+        if len(finding.problems) > MAX_ERRORS:
+            problems.append(f"and {len(finding.problems) - MAX_ERRORS:,} more")
+        listed = f": {'; '.join(problems)}" if problems else ""
+        lines.append(
+            f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
+        )
+    return "\n".join(lines)
+
+
+def reminder(findings: Sequence[Finding]) -> str:
+    """Name the first problem that an edit left as it was, and count the others."""
+    left = [finding for finding in findings if finding.is_repeated]
+    if not left:
+        return ""
+    first = left[0]
+    problems = sum(len(finding.problems) for finding in left)
+    others = problems - len(first.problems[:1])
+    more = f" (and {others:,} more)" if others > 0 else ""
+    start = (
+        f"{cut_middle(str(first.path), MAX_REMINDER_PATH_CHARS)} still {first.state}"
+    )
+    end = f"{more}.{first.note}"
+    if not first.problems:
+        return start + end
+    room = MAX_REMINDER_CHARS - len(start) - len(": ") - len(end) - CUT_CHARS
+    return f"{start}: {cut_middle(first.problems[0], room)}{end}"

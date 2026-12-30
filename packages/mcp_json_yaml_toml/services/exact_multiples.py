@@ -27,27 +27,19 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
 
-def as_written(number: float) -> Fraction:
-    """Get the exact value of the shortest decimal that a number stands for."""
-    return Fraction(number if isinstance(number, int) else repr(number))
-
-
 def is_multiple(number: float, step: float) -> bool:
     """Tell whether a number is a multiple of a step. Infinity and NaN never are."""
     if isinstance(number, float) and not math.isfinite(number):
         return False
-    exact = as_written(number)
-    unit = as_written(step)
+    # The shortest decimal of a float is what a person wrote
+    unit = Fraction(step if isinstance(step, int) else repr(step))
+    exact = Fraction(number)
     nearest = round(exact / unit) * unit
-    if nearest == exact or isinstance(number, int):
+    if isinstance(number, int):
         return nearest == exact
-    # A float keeps only 15 digits of what the file says. With more, it can stand for
-    # the multiple too: 1999999999999999.75 becomes 1999999999999999.8.
-    has_more_digits = Fraction(f"{number:.15g}") != exact
-    # The nearest multiple of a number near the largest float can be beyond it
-    if not has_more_digits or abs(nearest) > sys.float_info.max:
-        return False
-    return Fraction(float(nearest)) == Fraction(number)
+    # A float stands for every number that rounds to it, and one of them is in the file.
+    # The nearest multiple of a number near the largest float can be beyond it.
+    return abs(nearest) <= sys.float_info.max and Fraction(float(nearest)) == exact
 
 
 def multiple_of(
