@@ -96,6 +96,28 @@ def attribute_pattern(path: Path) -> str | None:
     )
 
 
+def way_to_record(path: Path, language: str | None) -> str | None:
+    """Say how to give a file the language, or None if that does not work.
+
+    Args:
+        path: The file.
+        language: What Git says about its language, or None without a repository.
+    """
+    if language is None:
+        return None
+    if language != "unspecified":
+        # A line at the top can lose against the one that is there, such as in a subfolder
+        return (
+            "change the `linguist-language` that `.gitattributes` gives the file to "
+            "`JSON-with-Comments`"
+        )
+    pattern = attribute_pattern(path)
+    return pattern and (
+        f"add `{pattern} linguist-language=JSON-with-Comments` to `.gitattributes` "
+        "at the top of the repository"
+    )
+
+
 def found_in(outside: OutsideJson) -> list[tuple[str, int]]:
     """Name what a file holds beyond JSON, with the line that each starts on."""
     lines = [
@@ -126,21 +148,14 @@ def json_note(path: Path, outside: OutsideJson, schema_file: Path | None) -> str
         return ""
     has = " and ".join(f"{name} (first on line {line})" for name, line in found)
     named = " and ".join(name for name, _ in found)
-    pattern = attribute_pattern(path) if language is not None else None
-    return f"has {has}. {advice(pattern, named)}"
-
-
-def advice(pattern: str | None, named: str) -> str:
-    """Say that programs disagree about what a file holds, and name the choices."""
-    choices = []
-    if pattern is not None:
-        choices.append(
-            f"to record that the {named} are intended, add "
-            f"`{pattern} linguist-language=JSON-with-Comments` to `.gitattributes`, "
-            "which turns this note off"
+    choices = ["rename the file to `.jsonc`", f"take the {named} out"]
+    if record := way_to_record(path, language):
+        choices.insert(
+            0,
+            f"to record that the {named} are intended, {record}, "
+            "which turns this note off",
         )
-    choices += ["rename the file to `.jsonc`", f"take the {named} out"]
     return (
-        "The JSON standard has none, so whether this file can be read depends on the "
-        f"program. Make the choice explicit: {'; or '.join(choices)}."
+        f"has {has}. The JSON standard has none, so whether this file can be read "
+        f"depends on the program. Make the choice explicit: {'; or '.join(choices)}."
     )

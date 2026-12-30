@@ -502,7 +502,7 @@ The server reads comments and trailing commas in every JSON file. Other programs
 
 If a file whose name ends in `.json` has them, `action="validate"` adds a `note`. It names the line of the first comment and the line of the first trailing comma. It also lists these choices and recommends none of them:
 
-- Record in `.gitattributes` that they are intended. The note gives the line to add, and that line turns the note off for this file. Outside a Git repository, the note leaves this choice out.
+- Record in `.gitattributes` that they are intended. The note says what to add or change there, and that turns the note off for this file. Outside a Git repository, the note leaves this choice out.
 - Rename the file to `.jsonc`.
 - Take them out.
 

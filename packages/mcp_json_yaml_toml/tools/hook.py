@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from fastmcp.tools import tool
@@ -31,23 +30,13 @@ MAX_NAMES_CHARS = 500
 CHECK_SECONDS = 6
 
 
-@dataclass(frozen=True, slots=True)
-class LastCheck:
-    """What the next check of a file has to know about the one before.
+# When each file was edited and a hash of what was wrong with it, from its last check,
+# unless that report was left out. Only a hash, because every line can have a fault.
+last_checks: dict[Path, tuple[int, int]] = {}
 
-    Attributes:
-        edited: When the file was last written, in nanoseconds.
-        findings: A hash of what was wrong. Only that, as every line can have a fault.
-        settled: The comments and trailing commas that the next check need not name.
-    """
-
-    edited: int
-    findings: int
-    settled: OutsideJson
-
-
-# The last check of each file, by its path without links, unless its report was left out
-last_checks: dict[str, LastCheck] = {}
+# The comments and trailing commas that the next check of a file need not name, by its
+# path without links
+settled: dict[str, OutsideJson] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -68,11 +57,10 @@ def check_changed_files(
             unread.append(path.name)
             continue
         real_path = os.path.realpath(path)
-        last = last_checks.get(real_path)
-        settled = last.settled if last else OutsideJson()
-        checked = check_file(path, schema_manager, started, settled)
+        known = settled.get(real_path, OutsideJson())
+        checked = check_file(path, schema_manager, started, known)
         # The note is said only once, so it is never cut
-        report = shorten(news(checked, last), MAX_FILE_CHARS)
+        report = shorten(news(checked, last_checks.get(path)), MAX_FILE_CHARS)
         text = "\n".join(filter(None, (report, checked.note)))
         if text:
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
@@ -80,9 +68,8 @@ def check_changed_files(
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_checks[real_path] = LastCheck(
-            checked.edited, hash(checked.findings), checked.settled
-        )
+        last_checks[path] = (checked.edited, hash(checked.findings))
+        settled[real_path] = checked.settled
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -98,12 +85,15 @@ def check_changed_files(
     })
 
 
-def news(checked: CheckedFile, last: LastCheck | None) -> str:
+def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
     """Say what is wrong with a file, or only remind of it if that was said before."""
-    if last is None or hash(checked.findings) != last.findings:
+    if last is None:
+        return full_report(checked.findings)
+    edited, findings = last
+    if hash(checked.findings) != findings:
         return full_report(checked.findings)
     # A command can name a file that it only reads
-    return "" if checked.edited == last.edited else reminder(checked.findings)
+    return "" if checked.edited == edited else reminder(checked.findings)
 
 
 def shorten(text: str, limit: int) -> str:

@@ -59,6 +59,9 @@ DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
 # Covers the time between the end of the command and this check
 MTIME_MARGIN_SECONDS = 2.0
 
+# How the mode of a file starts that is no link, in what git ls-tree prints
+REGULAR_FILE = b"100"
+
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
 
@@ -128,6 +131,14 @@ def changed_files(
     return changed
 
 
+def read_git(folder: Path, *args: str) -> bytes | None:
+    """Run a Git command that only reads, and return what it prints, or None."""
+    try:
+        return run_git(folder, *args)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def committed_content(path: Path, before: float) -> bytes | None:
     """Read the version of a file in the last commit from before a time.
 
@@ -136,20 +147,18 @@ def committed_content(path: Path, before: float) -> bytes | None:
     Returns:
         None if there is no such version, or if Git cannot read it.
     """
+    folder = path.parent
+    printed = read_git(folder, "rev-list", "-1", f"--min-age={int(before)}", "HEAD")
+    commit = printed.decode().strip() if printed else ""
     if path.is_symlink():
-        # A commit has only the path that the link leads to
-        path = path.resolve()
-    try:
-        commit = run_git(
-            path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
-        )
-        # Without a commit, Git would read the file that is staged
-        if not commit:
-            return None
-        file = f"{commit.decode().strip()}:./{path.name}"
-        return run_git(path.parent, "cat-file", "blob", file)
-    except (OSError, subprocess.SubprocessError):
+        entry = read_git(folder, "ls-tree", commit, "--", path.name) if commit else None
+        if not entry or not entry.startswith(REGULAR_FILE):
+            # Of a link, a commit has only the path that it leads to
+            return committed_content(path.resolve(), before)
+    # Without a commit, Git would read the file that is staged
+    if not commit:
         return None
+    return read_git(folder, "cat-file", "blob", f"{commit}:./{path.name}")
 
 
 @dataclass(frozen=True)
