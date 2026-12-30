@@ -256,7 +256,7 @@ The reply keeps the two results apart:
 
 - `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
-- `note` stands beside those two and changes neither: it says that a `.json` file holds comments or trailing commas. A file that fits its schema is still `valid`. See [JSON with comments](#json-with-comments).
+- `note` says that a `.json` file has comments or trailing commas. It does not change the two results. See [JSON with comments](#json-with-comments).
 
 For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
 
@@ -496,16 +496,21 @@ The server automatically detects file format from extensions:
 
 ### JSON with comments
 
-The server reads comments and trailing commas in every JSON file. Programs disagree about them: prettier reads them, while Python's own reader, `check-jsonschema` and the `yq` binary itself refuse them. So for a file whose name ends in `.json`, `validate` and the check after an edit say in a `note` what the file holds, on which line it starts, and the choices: record in `.gitattributes` that it is intended, rename the file to `.jsonc`, or take it out. They never say which choice to take.
+The server reads comments and trailing commas in every JSON file. Other programs differ. Prettier reads them. Python's `json` module, `check-jsonschema`, and the `yq` program refuse them.
 
-There is no note for:
+If a file whose name ends in `.json` has them, `action="validate"` adds a `note`. It names the line of the first comment and the line of the first trailing comma. It also lists these choices and recommends none of them:
 
-- a name that ends in `.jsonc`, or in anything but `.json`
-- a file that `git check-attr linguist-language` answers with `JSON-with-Comments` or `jsonc`, in any mix of cases. The line counts as soon as it stands in `.gitattributes`; GitHub itself counts it once it is committed.
-- a file whose schema sets `allowComments: true`, for comments, or `allowTrailingCommas: true`, for trailing commas, at its top or in an `allOf` of it. VS Code reads those two keys there, and takes the first answer it finds. A schema that is only a guess counts too.
-- a file that does not parse for another reason. It gets its `parse_error` instead.
+- Record in `.gitattributes` that they are intended. The note gives the line to add, and that line turns the note off for this file. Outside a Git repository, the note leaves this choice out.
+- Rename the file to `.jsonc`.
+- Take them out.
 
-Outside a Git repository a `.gitattributes` line says nothing, so the note leaves that choice out. After an edit, the check names only what the edit brought into the file, compared with the last commit from before it, and it never repeats the note as a reminder.
+There is no note in these cases:
+
+- `git check-attr linguist-language` prints `JSON-with-Comments` or `jsonc` for the file, in capital or small letters. You do not have to commit the line in `.gitattributes` first.
+- The schema of the file allows them, at its top or in its `allOf`. `allowComments: true` allows comments. `allowTrailingCommas: true` and `allowsTrailingCommas: true` allow trailing commas.
+- The file does not parse for another reason. `parse_error` gives that reason.
+
+The check after an edit sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check or in the last Git commit. It skips a file whose extension has capital letters, such as `.JSON`.
 
 ### JSON Lines
 
