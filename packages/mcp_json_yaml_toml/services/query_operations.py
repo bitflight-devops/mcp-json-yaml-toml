@@ -102,8 +102,8 @@ def execute_on_file(
         if len(digits) > MAX_DIGITS:
             digits = f"{digits[:MAX_DIGITS]}..."
         note += (
-            f" yq may have rounded the integer {digits} here. Only a plain path, such"
-            " as .items[].id, returns it exactly."
+            f" yq may have rounded the integer {digits} here. A plain path, such as"
+            " .items[].id, returns it exactly in JSON and JSON Lines output."
         )
     return result, note.strip()
 

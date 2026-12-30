@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tomllib
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends import yq_process
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
 
@@ -45,36 +43,24 @@ def query(tmp_path: Path) -> Any:
 @pytest.mark.parametrize(
     ("content", "expression", "expected"),
     [
+        (RECORDS, ".", json.loads(RECORDS)),
         (RECORDS, ".items[].id", [ID, OTHER_ID]),
         (RECORDS, '.["items"][-1].id', OTHER_ID),
-        (RECORDS, f".items[] | select(.id == {OTHER_ID}) | .n", "b"),
-        (RECORDS, f".items[] | select(.id > {ID}) | .n", "b"),
-        (RECORDS, ".items | sort_by(.id) | reverse | .[0].id", OTHER_ID),
-        (RECORDS, "[.items[].id] | max", OTHER_ID),
-        (RECORDS, ".items | group_by(.id) | length", 2),
-        (RECORDS, ".items[0].id + 1", ID + 1),
-        (RECORDS, ".items[0].id % 10", 1),
-        (RECORDS, ".items[0].id | tag", "!!int"),
-        (RECORDS, ".items[0].id | length", 19),
-        (RECORDS, ".items[0].id | to_string", str(ID)),
-        (RECORDS, '"id-\\(.items[0].id)"', f"id-{ID}"),
-        (RECORDS, ".items[0].id # the first", ID),
-        (f"[{ID}, {OTHER_ID}]", "first", ID),
-        (f"[{ID}, {OTHER_ID}]", f"first == {ID}", True),
-        (f"[{ID}, {OTHER_ID}]", "# all of them", [ID, OTHER_ID]),
+        (RECORDS, ".items[0]", {"id": ID, "n": "a"}),
+        (RECORDS, ".items[]", json.loads(RECORDS)["items"]),
+        (RECORDS, ".items[0].missing", None),
+        (f"[{ID}, {OTHER_ID}]", ".[]", [ID, OTHER_ID]),
+        (f"[{ID}, {OTHER_ID}]", ".[1]", OTHER_ID),
         (f"[{10**16 + 1}, {10**17 + 1}]", ".[]", [10**16 + 1, 10**17 + 1]),
         (str(ID), ".", ID),
-        (str(ID), ". - 1", ID - 1),
         (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", ".[]", [-ID, MAX_64_BIT, -(2**63)]),
-        (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", "sort | .[1]", -ID),
-        (f"[{2**53 + 1}, {10**16 - 1}]", ".[] | . + 0", [2**53 + 1, 10**16 - 1]),
         (f'// {ID}\n{{"id": {ID}, /* {ID}: */}}', ".id", ID),
-        (f'{{"id": {ID}, /* {ID}: */}}', ".id + 1", ID + 1),
-        (str(ID), 'select(strenv(PATH) != "") | . + 1', ID + 1),
         (f'{{"id": {ID} // the id: it is long\n}}', ".id", ID),
+        (f'{{"big": {ABOVE_64_BIT}}}', ".big", ABOVE_64_BIT),
+        (f'{{"a": {{"big": {-ABOVE_64_BIT}}}}}', ".a.big", -ABOVE_64_BIT),
     ],
 )
-def test_query_when_json_has_long_integers_then_result_is_exact(
+def test_query_when_a_path_leads_to_long_integers_then_result_is_exact(
     query: Any, content: str, expression: str, expected: Any
 ) -> None:
     response = query(content, expression)
@@ -83,58 +69,35 @@ def test_query_when_json_has_long_integers_then_result_is_exact(
     assert response["advisory"] is None
 
 
-@pytest.mark.parametrize("expression", [".", "select(true)"])
 def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
-    query: Any, expression: str
+    query: Any,
 ) -> None:
     content = (
         f'{{"id": {ID}, "{ID}": "{ID}", "text": "a \\"{ID}\\": {ID}, // {ID}",'
         ' "time": 1767000000000001, "part": 0.12345678901234567, "big": 1.5e300}'
     )
 
-    result = query(content, expression, output_format=FormatType.JSON)["result"]
+    result = query(content, ".", output_format=FormatType.JSON)["result"]
 
     assert result == json.loads(content)
-
-
-@pytest.mark.parametrize("path", [".big", ".", ".list[0].big"])
-def test_query_when_plain_path_leads_to_more_than_64_bits_then_result_is_exact(
-    query: Any, path: str
-) -> None:
-    content = f'{{"big": {ABOVE_64_BIT}, "list": [{{"big": {-ABOVE_64_BIT}}}]}}'
-    expected = json.loads(content)
-
-    response = query(content, path)
-
-    values = {
-        ".": expected,
-        ".big": expected["big"],
-        ".list[0].big": expected["list"][0]["big"],
-    }
-    assert response["result"] == values[path]
-    assert response["advisory"] is None
 
 
 @pytest.mark.parametrize(
     ("content", "expression", "rounded", "result"),
     [
-        # yq has no integers above 64 bits
-        (f'{{"a": {ABOVE_64_BIT}}}', ".a | . + 0", ABOVE_64_BIT, float(ABOVE_64_BIT)),
+        # Any expression but a path runs on the file as yq reads it
+        (f'{{"a": {ID}}}', ".a + 0", ID, float(ID)),
+        (f'{{"a": {ID}}}', ".a | tostring", ID, str(ID - 1)),
+        (f'{{"a": {ID}}}', "[.a] | max", ID, float(ID)),
+        (f'{{"a": {ID}}}', ".a # the one", ID, float(ID)),
+        (f'{{"a": {ID}}}', ".a | select(. > 0)", ID, float(ID)),
+        (f'{{"a": {ID}}}', "to_entries | .[0].value", ID, float(ID)),
+        (f'{{"a": {ID}, "b": 5}}', ".a, .b", ID, [float(ID), 5]),
         (f'{{"a": {MAX_64_BIT}}}', ".a + 1", MAX_64_BIT, float(2**63)),
-        (f'{{"a": {2**63}}}', ".a | . + 0", 2**63, float(2**63)),
-        # yq cannot reach the first of two values that have the same key
-        (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value + 1", ID, ID),
-        (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value | tag", ID, "!!int"),
-        (f'{{"a": {ID}, /* 1 */ "a": 5}}', "to_entries | length", ID, 2),
-        (f'[{{"a": {{"b": {ID}, "b": 5}}}}, {{}}]', ".[0].a.b | . + 0", ID, 5),
-        # yq reads both keys as U+FFFD
-        (
-            rf'{{"\ud83d": {ID}, "\ude00": 5}}',
-            "to_entries | .[0].value | tag",
-            ID,
-            "!!int",
-        ),
-        (f"[{ID}]", f".[0] | . + 0 #{'x' * 40_000}", ID, ID - 1),
+        (f'{{"a": {ABOVE_64_BIT}}}', ".a + 0", ABOVE_64_BIT, float(ABOVE_64_BIT)),
+        # A path on a file that no mapping can hold also goes to yq
+        (f'{{"a": {ID}, "a": 5}}', ".a", ID, 5),
+        (rf'{{"\ud83d": {ID}, "b": 5}}', ".b", ID, 5),
     ],
 )
 def test_query_when_yq_has_to_round_then_response_names_the_integer(
@@ -154,107 +117,14 @@ def test_query_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
         query(f"[{ID}, {OTHER_ID}]", expression)
 
 
-@pytest.mark.parametrize("expression", [".", "select(true)"])
-def test_query_when_output_is_xml_then_long_attribute_keeps_its_quotes(
-    query: Any, expression: str
-) -> None:
-    content = f'{{"a": {{"+@id": {ID}, "b": {ID}}}}}'
-
-    result = query(content, expression, output_format=FormatType.XML)["result"]
-
-    assert result == f'<a id="{ID}">\n  <b>{ID}</b>\n</a>\n'
-
-
-@pytest.mark.parametrize(
-    "expression", ["[filename]", "{filename: 1}", "[eval(.query)]"]
-)
+@pytest.mark.parametrize("expression", ["[filename]", "{filename: 1}"])
 def test_query_when_expression_reads_the_filename_then_result_has_it(
     query: Any, tmp_path: Path, expression: str
 ) -> None:
-    response = query(f'{{"id": {ID}, "query": "filename"}}', expression)
+    response = query(f'{{"id": {ID}}}', expression)
 
     assert str(tmp_path / "a.json") in response["result"]
     assert f"rounded the integer {ID} here" in response["advisory"]
-
-
-def test_query_when_exact_run_takes_too_long_then_only_a_path_waits_for_it(
-    query: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(yq_process, "EXACT_RUN_SECONDS", 0)
-
-    response = query(f'{{"id": {ID}}}', ".id | . + 0")
-
-    assert response["result"] == ID - 1
-    assert f"rounded the integer {ID} here" in response["advisory"]
-    assert query(f'{{"id": {ID}}}', ".id")["result"] == ID
-
-
-@pytest.fixture
-def yq_runs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Collect the command of every run of yq, to see what a query costs."""
-    commands: list[list[str]] = []
-    run = yq_process.run_yq_subprocess
-
-    def collect(command: list[str], *arguments: Any, **options: Any) -> Any:
-        commands.append(command)
-        return run(command, *arguments, **options)
-
-    monkeypatch.setattr(yq_process, "run_yq_subprocess", collect)
-    return commands
-
-
-def test_query_when_file_is_over_the_size_limit_then_no_exact_run_is_tried(
-    query: Any, yq_runs: list[list[str]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(yq_process, "MAX_EXACT_CHARS", 10)
-
-    response = query(RECORDS, ".items[0].id | . + 0")
-
-    assert response["result"] == ID - 1
-    assert f"rounded the integer {ID} here" in response["advisory"]
-    assert len(yq_runs) == 1
-
-
-def test_query_when_file_is_over_the_size_limit_then_a_path_is_still_exact(
-    query: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(yq_process, "MAX_EXACT_CHARS", 10)
-
-    response = query(RECORDS, ".items[].id")
-
-    assert response["result"] == [ID, OTHER_ID]
-    assert response["advisory"] is None
-
-
-@pytest.mark.parametrize("word", ["filename", "eval"])
-def test_query_when_a_string_holds_filename_or_eval_then_result_is_exact(
-    query: Any, word: str
-) -> None:
-    content = f'{{"items": [{{"id": {ID}, "n": "a {word} b"}}]}}'
-
-    response = query(content, f'.items[] | select(.n == "a {word} b") | .id')
-
-    assert response["result"] == ID
-    assert response["advisory"] is None
-
-
-def test_query_when_a_path_takes_too_long_then_fails_at_the_first_limit(
-    query: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    limits = []
-
-    def time_out(command: list[str], *_: object, timeout: int, **__: object) -> None:
-        limits.append(timeout)
-        raise subprocess.TimeoutExpired(command, timeout)
-
-    monkeypatch.setattr(yq_process.subprocess, "run", time_out)
-    # Finding yq can run it too, to get its version
-    monkeypatch.setattr(yq_process, "get_yq_binary_path", lambda: "yq")
-
-    with pytest.raises(ToolError, match="timed out after 30 seconds"):
-        query(f'{{"id": {ID}}}', ".id")
-
-    assert limits == [30]
 
 
 def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
@@ -264,8 +134,9 @@ def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
 
     response = query(content, ".a | select(true)", output_format=FormatType.TOML)
 
-    assert tomllib.loads(response["result"]) == {"id": ID, "big": float(ABOVE_64_BIT)}
-    assert f"rounded the integer {ABOVE_64_BIT} here" in response["advisory"]
+    expected = {"id": float(ID), "big": float(ABOVE_64_BIT)}
+    assert tomllib.loads(response["result"]) == expected
+    assert f"rounded the integer {ID} here" in response["advisory"]
 
 
 def test_query_when_rounded_integer_is_very_long_then_response_shows_its_start(
@@ -276,18 +147,25 @@ def test_query_when_rounded_integer_is_very_long_then_response_shows_its_start(
     assert f"{'7' * 40}... here" in response["advisory"]
 
 
-@pytest.mark.parametrize("expression", [".items[0]", '.items[] | select(.n == "a")'])
-def test_query_when_output_is_yaml_or_toml_then_long_integer_is_a_number(
-    query: Any, expression: str
+def test_query_when_output_is_toml_then_a_path_keeps_the_long_integer(
+    query: Any,
 ) -> None:
-    as_yaml = query(RECORDS, expression, output_format=FormatType.YAML)["result"]
-    as_toml = query(RECORDS, expression, output_format=FormatType.TOML)["result"]
+    response = query(RECORDS, ".items[0]", output_format=FormatType.TOML)
 
-    assert as_yaml == f"id: {ID}\nn: a\n"
-    assert tomllib.loads(as_toml) == {"id": ID, "n": "a"}
+    assert tomllib.loads(response["result"]) == {"id": ID, "n": "a"}
+    assert response["advisory"] is None
 
 
-@pytest.mark.parametrize("expression", [".", ".[] | select(.id > 0)"])
+def test_query_when_output_is_not_json_then_yq_writes_it_and_may_round(
+    query: Any,
+) -> None:
+    response = query(RECORDS, ".items[0]", output_format=FormatType.YAML)
+
+    assert response["result"] == f"id: {ID - 1}\nn: a\n"
+    assert f"rounded the integer {ID} here" in response["advisory"]
+
+
+@pytest.mark.parametrize("expression", [".", ".[]"])
 def test_query_when_result_has_pages_then_every_long_integer_is_exact(
     query: Any, expression: str
 ) -> None:
@@ -323,8 +201,9 @@ def test_query_when_json_lines_have_long_integers_then_each_line_is_exact(
     path = write(tmp_path / "log.jsonl", lines)
 
     assert data_query(path, ".id")["result"] == f"{ID}\n{OTHER_ID}\n"
-    found = data_query(path, f"select(.id == {OTHER_ID}) | .n")["result"]
-    assert found.strip() == '"b"'
+    found = data_query(path, f"select(.id == {OTHER_ID}) | .n")
+    assert found["result"] == ""
+    assert f"rounded the integer {ID} here" in found["advisory"]
 
 
 @pytest.mark.parametrize("key", ['a"b', "a\\b"])
@@ -339,16 +218,16 @@ def test_data_when_key_is_escaped_then_more_than_64_bits_are_exact(
     assert response["advisory"] is None
 
 
-def test_data_when_key_has_a_wildcard_then_long_integer_is_exact(
+def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
     tmp_path: Path,
 ) -> None:
-    content = f'{{"a*": {{"id": {ID}, "big": {ABOVE_64_BIT}}}}}'
+    content = f'{{"a*": {{"id": {ID}}}}}'
     path = write(tmp_path / "a.json", content)
 
-    assert data(path, key_path='"a*".id')["result"] == ID
-    outline = data(path, key_path='"a*"', return_type="keys")
-    assert f".id  number, 1x, 19 chars, values: {ID}" in outline["result"]
-    assert f"rounded the integer {ABOVE_64_BIT} here" in outline["advisory"]
+    response = data(path, key_path='"a*".id')
+
+    assert response["result"] == ID - 1
+    assert f"rounded the integer {ID} here" in response["advisory"]
 
 
 def test_outline_when_json_has_long_integers_then_values_are_exact(
@@ -374,26 +253,6 @@ def test_diff_when_only_a_long_id_differs_then_files_are_different(
     assert response["differences"] == {
         "values_changed": {"root[0]": {"old_value": ID, "new_value": OTHER_ID}}
     }
-
-
-def test_diff_when_system_stops_yq_then_files_are_not_called_identical(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    first = write(tmp_path / "a.json", f"[{ID}]")
-    second = write(tmp_path / "b.json", f"[{OTHER_ID}]")
-    run = yq_process.run_yq_subprocess
-
-    def stop_first_run(
-        command: list[str], input_data: str | None, *options: Any
-    ) -> subprocess.CompletedProcess[bytes]:
-        if input_data is not None:
-            return subprocess.CompletedProcess(command, -9, b"", b"")
-        return run(command, input_data, *options)
-
-    monkeypatch.setattr(yq_process, "run_yq_subprocess", stop_first_run)
-
-    with pytest.raises(ToolError, match="Diff failed"):
-        data_diff(first, second)
 
 
 @pytest.mark.parametrize(

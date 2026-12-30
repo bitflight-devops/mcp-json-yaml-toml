@@ -509,16 +509,11 @@ If the lines have several shapes, let each shape name its constant, such as `"ty
 
 ### Long integers in JSON
 
-yq alone rounds JSON integers above 2^53, such as an ID with 19 digits. This server keeps them exact in JSON and JSON Lines files.
+yq's JSON reader makes a 64-bit float of every number, so it rounds an integer above 2^53, such as an ID with 19 digits. This server answers a plain path on JSON and JSON Lines in Python instead, which keeps the integer of the file, whatever its length.
 
-- `data`, `data_diff`, and `validate` use the exact integers. So does `data_query` with a plain path, such as `.items[].id`. An integer can have up to 1,000 digits.
-- Any other expression has exact integers up to 64 bits. Where that is not enough, or where yq cannot use the exact integers, the expression runs on the file as yq reads it, and the `advisory` names an integer that may be rounded. A plain path stays exact in every one of these cases, and so does `data`, unless its `key_path` has a key with `*` or `?`. The cases are:
-  - The file holds an integer above 64 bits, or the calculation passes 64 bits, such as `max + 1`.
-  - The file is longer than 25 million characters. The exact run of such a file does not finish in the time a tool has.
-  - The exact run takes over 20 seconds, as on a log with very many short lines.
-  - The expression uses `filename` or `eval` outside a string. The exact run gives yq the text of the file in place of the file, and that text has no name.
-  - The expression is longer than 16,000 characters, or holds a NUL character.
-  - An object in the file has the same key twice.
+- A plain path is keys, quoted keys, indexes, `[]`, and `.`, as in `.items[].id` or `.["items"][0]`. `data`, `data_diff` and `validate` read a file that way, so they use the exact integers, and so does `data_query` with such an expression and `json` or `jsonl` output.
+- Any other expression goes to yq, which rounds. The `advisory` then names the first integer above 2^53 that the file holds. So does a plain path with another output format, because yq writes those formats. The cases are `|`, `..`, `select`, `keys`, a calculation, a comparison, a slice, a comment, a key with `*` or `?` in `data`, and a `document_index`.
+- A file that yq reads its own way also goes to yq: an object with the same key twice, a number no 64-bit float can hold, half of a surrogate pair, or text that is not JSON.
 - TOML output cannot hold an integer above 64 bits, so a plain path to one gives an error.
 - In YAML, integers are exact up to 64 bits. So `data_diff` reports a longer one as different from the same integer in JSON.
 - A division, or a calculation with a fraction, gives a 64-bit float, which is exact to about 16 digits. A number that is written with a fraction or an exponent is such a float too. The `advisory` does not mention these.

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
 from mcp_json_yaml_toml.json_utils import load_json
 
-__all__ = ["load_json_with_comments", "without_comments"]
+__all__ = ["decode_json_values", "load_json_with_comments", "without_comments"]
 
 # An unterminated string or comment is matched to the end, so it is scanned only once
 STRING = r'"(?:\\.|[^"\\])*+"?'
@@ -61,3 +62,26 @@ def load_json_with_comments(source: str | bytes) -> Any:
         if plain == text:
             raise
         return load_json(plain)
+
+
+def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> list[Any]:
+    """Decode consecutive JSON values, which is how yq prints several results.
+
+    Args:
+        text: The JSON text.
+        decoder: Decoder to use in place of the standard one.
+
+    Raises:
+        json.JSONDecodeError: If the text is not JSON.
+    """
+    decoder = decoder or json.JSONDecoder()
+    values: list[Any] = []
+    text = text.rstrip()
+    position = 0
+    while position < len(text):
+        if text[position].isspace():
+            position += 1
+            continue
+        value, position = decoder.raw_decode(text, position)
+        values.append(value)
+    return values

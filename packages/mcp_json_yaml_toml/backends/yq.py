@@ -19,12 +19,11 @@ from mcp_json_yaml_toml.backends.base import (
     YQResult,
 )
 from mcp_json_yaml_toml.backends.yq_process import (
-    decode_json_values,
     parse_json_output,
     parse_yq_error,
     run_yq,
 )
-from mcp_json_yaml_toml.json_text import without_comments
+from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
 
