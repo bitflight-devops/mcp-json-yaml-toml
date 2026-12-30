@@ -20,7 +20,7 @@ __all__ = ["first_long_integer", "long_integers_as_text", "shorten_digits"]
 MAX_DIGITS = 40
 MAX_FLOAT_INTEGER = 2**53
 # From 16 digits that start with 9. A fraction, an exponent, or quotes make it no integer.
-LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,999})(?![\w.+-])'
+LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,}+)(?![\w.+-])'
 # Quick to run, so that the slower search below only runs on text that can hold one
 LONG_NUMBER = re.compile(LONG)
 # A number used as a key is left as it is, so that yq still refuses the file
@@ -40,7 +40,10 @@ def first_long_integer(text: str) -> str | None:
         return None
     for match in LONG_INTEGER.finditer(text):
         digits = match["integer"]
-        if digits is not None and abs(int(digits)) > MAX_FLOAT_INTEGER:
+        if digits is None:
+            continue
+        # Python refuses to read an integer of more than 4,300 digits
+        if len(digits) > MAX_DIGITS or abs(int(digits)) > MAX_FLOAT_INTEGER:
             return digits
     return None
 
