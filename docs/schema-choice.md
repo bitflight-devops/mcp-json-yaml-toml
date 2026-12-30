@@ -86,7 +86,7 @@ If a schema has a URL, the server looks for a local copy before it downloads the
 
 - The directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas).
 - The directories that the last [`scan`](tools.md#scan) found.
-- The directory of each extension of VS Code, Cursor, and similar editors, and the directory in which a JetBrains editor keeps schemas. They need no setup.
+- The directory of each extension of VS Code, Cursor, and similar editors. These directories need no setup.
 
 Many schemas share a file name, so the server uses a local copy only if one of these is true:
 
