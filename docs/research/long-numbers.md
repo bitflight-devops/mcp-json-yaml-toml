@@ -19,11 +19,13 @@ We counted 29,150 JSON files from 13 public repositories. 212 of the files hold 
 
 We first chose to hide the numbers. [Other projects](other-projects.md#what-others-do-better) showed that most JSON readers keep them, and Python's is one of these. So the server has no need to send a plain path through `yq`.
 
+The choice has a price. Of the same 61 expressions, it gives an exact result for 26, and 34 others come back rounded with a note. We took it because the code is smaller and a rounded number is never silent.
+
 ## The choice
 
 This covers JSON and JSON Lines:
 
-1. Answer a plain path, such as `.items[].id`, in Python. A plain path is `.`, or it has only keys, quoted keys, indexes, and `[]`. Brackets around the whole path are allowed too, as in `[.items[].id]`.
+1. Answer a plain path, such as `.items[].id`, in Python. A plain path is `.`, or it has only keys, quoted keys, indexes, and `[]`. Brackets around the whole path are allowed too, as in `[.items[].id]`. A key with `*` or `?` is not plain, because `yq` reads it as a pattern.
 2. Give any other expression to `yq`. If the file holds a whole number above 2^53, name the first one in the reply and say that `yq` may have rounded it.
 3. Give a plain path to `yq` too, if `yq` would read the file in another way than Python. An example is an object that has the same key twice.
 
@@ -54,6 +56,7 @@ Plain paths are also faster. The table has the medians of 3 runs on a file of 45
 
 - **Filters round.** `.items[] | select(.id == 1100000000000000001)` still compares rounded numbers, so it can find the wrong item or none. The reply has a note, and the agent has to read it.
 - **The note can be a false alarm.** It depends on the file and not on the result. 8 of the 61 expressions have a note and an exact result.
+- **Other expressions can still take too long.** The server stops `yq` after 30 seconds.
 - **Other output formats round.** Python answers only when the output is JSON too. For any other output, such as YAML or CSV, `yq` writes the result, and the reply has the note.
 - **Fractions with more than 17 digits** come back as the nearest float. 54 of the 29,150 files have one, and 52 of those are in the test data of simdjson.
 - We chose the 13 repositories for variety. The counts describe them and not JSON files in general.
