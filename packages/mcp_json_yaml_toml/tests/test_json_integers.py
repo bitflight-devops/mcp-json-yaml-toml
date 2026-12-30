@@ -255,6 +255,35 @@ def test_diff_when_only_a_long_id_differs_then_files_are_different(
     }
 
 
+@pytest.mark.parametrize("ignore_order", [False, True])
+@pytest.mark.parametrize(
+    ("integer", "number"), [(10**21, "1e21"), (10**19, "10000000000000000000.0")]
+)
+def test_diff_when_equal_long_numbers_are_written_differently_then_files_are_identical(
+    tmp_path: Path, integer: int, number: str, ignore_order: bool
+) -> None:
+    first = write(tmp_path / "a.json", f'{{"wei": [{integer}, 1]}}')
+    second = write(tmp_path / "b.json", f'{{"wei": [{number}, 1]}}')
+
+    response = data_diff(first, second, ignore_order=ignore_order)
+
+    assert response["has_differences"] is False
+
+
+@pytest.mark.parametrize(("other_id", "different"), [(ID, True), (OTHER_ID, False)])
+def test_diff_when_yq_had_to_round_then_response_names_the_file_and_integer(
+    tmp_path: Path, other_id: int, different: bool
+) -> None:
+    rounded = write(tmp_path / "a.json", f'{{"k": 1, "k": 1, "id": {ID}}}')
+    start = '"k": 1, ' if different else '"k": 1, "k": 1, '
+    second = write(tmp_path / "b.json", f'{{{start}"id": {other_id}}}')
+
+    response = data_diff(rounded, second)
+
+    assert response["has_differences"] is different
+    assert f"{ID} of {rounded}" in response["advisory"]
+
+
 @pytest.mark.parametrize(
     ("rule", "right", "wrong"),
     [

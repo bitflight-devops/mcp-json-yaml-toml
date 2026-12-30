@@ -128,6 +128,9 @@ def test_look_up_when_expression_is_no_plain_path_then_yq_answers_it(
         '{"a": 1, "a": 2}',
         '{"a": "\\ud800"}',
         "[" * 2000 + "]" * 2000,
+        '{"a": 1}\u00a0',
+        '\f{"a": 1}',
+        '{"a": 1}\u2028{"a": 2}',
     ],
 )
 def test_look_up_when_yq_reads_the_file_its_own_way_then_yq_answers_it(
