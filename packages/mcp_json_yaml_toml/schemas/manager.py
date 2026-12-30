@@ -320,6 +320,9 @@ def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     filename = schema_filename(schema_url)
     if filename in GENERIC_SCHEMA_FILENAMES:
         return None
+    # A path with a folder means that one file, and not another one of its name
+    if not is_url(schema_url) and ("/" in schema_url or "\\" in schema_url):
+        return None
     # Elsewhere, unrelated files share names such as package.json and config.schema.json
     for user_dir in get_user_schema_dirs():
         schema = try_load_local_schema(user_dir / filename)
@@ -674,7 +677,8 @@ class SchemaManager:
         if linked:
             # The other file can hold a local copy
             cache_path = cache_path.with_name(f"linked-{cache_path.name}")
-        if is_cache_valid(cache_path):
+        # What a path or a name finds on this machine can change at any time
+        if is_url(url) and is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
             except (OSError, ValueError):
