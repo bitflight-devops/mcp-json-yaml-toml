@@ -313,7 +313,7 @@ Check that a file parses, and check its content against its schema:
 
 The reply keeps the two results apart:
 
-- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason.
+- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
 
 For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.

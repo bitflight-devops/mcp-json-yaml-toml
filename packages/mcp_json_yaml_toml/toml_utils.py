@@ -1,19 +1,83 @@
-"""TOML serialization with tomlkit.
+"""TOML serialization with tomlkit, and the judgement of TOML text.
 
 yq reads TOML, but its writer drops nulls, turns ``1.0`` into ``1`` when the
 source is JSON, and emits invalid escapes for control characters. tomlkit writes
 TOML correctly.
+
+tomlkit keeps a file's layout, and for that it reads text that other programs refuse.
+The standard library's ``tomllib`` says what is TOML, so it judges the text.
 """
 
 from __future__ import annotations
 
+import re
+import tomllib
 from collections.abc import Mapping
+from functools import cache
 from typing import Any
 
 import tomlkit
 
 MIN_INTEGER = -(2**63)
 MAX_INTEGER = 2**63 - 1
+
+# TOML allows a tab, a line feed, and a carriage return before a line feed. Every other
+# control character is outside the language, in a comment and in a string as well.
+OUTSIDE_TOML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)")
+
+# A comma after the last value of an inline table, and a time without seconds
+TOML_1_1 = "a = {b = 1,}\nc = 07:32\n"
+
+# What tomllib says when a file fills a key or a table twice. TOML 1.1 forbids that as
+# much as TOML 1.0, so a tomllib that stops at TOML 1.0 is right about it.
+FILLED_TWICE = (
+    "Cannot declare",
+    "Cannot mutate immutable namespace",
+    "Cannot overwrite a value",
+    "Duplicate inline table key",
+)
+
+
+@cache
+def reads_toml_1_1() -> bool:
+    """Tell whether this Python's tomllib reads TOML 1.1, as the one of 3.15 does."""
+    try:
+        tomllib.loads(TOML_1_1)
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
+
+
+def judges_toml(error: tomllib.TOMLDecodeError, content: str) -> bool:
+    """Tell whether this Python's tomllib is right that TOML text has a fault.
+
+    Before Python 3.15 it refuses TOML 1.1, so what it says about syntax holds only for
+    the Python that runs the server. It still judges a key or a table that a file fills
+    twice, and a character that the language allows nowhere.
+    """
+    return (
+        reads_toml_1_1()
+        or str(error).startswith(FILLED_TWICE)
+        or OUTSIDE_TOML.search(content) is not None
+    )
+
+
+def check_toml(content: str) -> None:
+    """Raise if TOML text has a fault, and say where the first one is.
+
+    tomlkit reads a form feed and a lone carriage return where only a space or a line
+    break belongs, counts a lone return as a line break in the position it names, and a
+    table that a key earlier in the file already filled it either takes in silence or
+    refuses only once that table is read. So tomllib says whether the text is TOML.
+
+    Raises:
+        TOMLDecodeError: If the text is not TOML.
+    """
+    try:
+        tomllib.loads(content)
+    except tomllib.TOMLDecodeError as e:
+        if judges_toml(e, content):
+            raise
 
 
 def to_toml_value(value: Any, path: str = "") -> Any:
