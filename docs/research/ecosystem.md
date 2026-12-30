@@ -1,0 +1,105 @@
+# How other tools check data files
+
+Many tools check JSON, YAML, and TOML files against a schema. They disagree on which schema applies, on what a value means, and on which error to name. This page explains how they work, where they disagree, and what we took from that.
+
+We ran the tools marked "run" and read the source or docs of the others in December 2026. Each version is the one that we used.
+
+## What already checks the files that agents edit
+
+An agent that edits a file with its own tools gets no feedback unless something looks at the file afterwards. These programs do.
+
+| Tool                                                                                                                                        | How the agent hears about an error                  | How we know |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----------- |
+| yaml-language-server 2.0.0, through a [Claude Code plugin](https://github.com/boostvolt/claude-code-lsps/tree/351b4e0/yaml-language-server) | The editor protocol sends diagnostics after an edit | run         |
+| [v8r](https://github.com/chris48s/v8r) 6.1.0                                                                                                | A command. It picks the schema by file name         | run         |
+| [check-jsonschema](https://github.com/python-jsonschema/check-jsonschema/tree/3f03cf6) 0.40.0                                               | A command. The user names the schema                | run         |
+| [Serena](https://github.com/oraios/serena/tree/8fbaa08) (commit 8fbaa08)                                                                    | Its own edit tools return diagnostics               | source      |
+| [cli-lsp-client](https://github.com/jgoz/cli-lsp-client/tree/bd5f6f9) (commit bd5f6f9)                                                      | A hook around YAML and JSON language servers        | source      |
+| [json-explorer-mcp](https://www.npmjs.com/package/json-explorer-mcp) 1.1.0                                                                  | An MCP server that outlines and validates JSON      | run         |
+
+Agents also bring checks of their own. Aider lints every file that it edits, and accepts any command for it. [OpenCode](https://github.com/anomalyco/opencode/tree/8027bc3) (commit 8027bc3) documents a YAML server that is off by default. We read both and ran neither. The version of Aider was not recorded, so treat that claim as unverified.
+
+### Does this server earn its place?
+
+Yes, but not everywhere. In a Claude Code 2.1.358 terminal, 27 lines of settings for three language servers caught the errors that we put into a workflow, `pyproject.toml`, `package.json`, and `tsconfig.json`. For a wrong value in a workflow, the YAML plugin's message had 180 characters and named the expected type. The message of this server's 2.1.2 release had 545 characters and did not name the cause.
+
+The server did three things that the language servers did not:
+
+- **It checks files that a shell command changed.** The language servers, and a hook that listens only to edit tools, said nothing.
+- **It works where language servers do not start.** [Claude Code's docs](https://code.claude.com/docs/en/plugins/code-intelligence.md) say that cloud sessions do not start them, and our run in remote mode gave nothing.
+- **It names the candidates for an ambiguous file.** yaml-language-server mixed three schemas and demanded a key from the wrong one.
+
+The test used a stand-in for the model's API. It shows which text reaches the agent. It does not show whether the agent acts on it.
+
+## How tools choose a schema
+
+yaml-language-server looks first for a schema that the file names, then at the user's settings, and last for a match between the file's name and the [SchemaStore](https://www.schemastore.org) catalog. Other tools leave out some of these steps. They also differ when the catalog has more than one match, or when a schema is missing.
+
+| Tool                                                                                                                                                                 | Reads a schema named in the file                  | Several schemas match equally                     | A schema cannot be found   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------- | -------------------------- |
+| [yaml-language-server](https://github.com/redhat-developer/yaml-language-server/blob/adef1b0/src/languageservice/services/yamlSchemaService.ts) 2.0.0                | yes, first of all sources                         | applies all of them                               | not recorded               |
+| [vscode-json-languageservice](https://github.com/microsoft/vscode-json-languageservice/blob/51f7edb/src/services/jsonSchemaService.ts) (commit 51f7edb, source only) | not recorded                                      | joins them with `allOf`                           | not recorded               |
+| [v8r](https://github.com/chris48s/v8r/blob/3dc7fe7/src/catalogs.js) 6.1.0                                                                                            | no                                                | refuses, also when one entry has several versions | not recorded               |
+| [Taplo](https://github.com/tamasfe/taplo/blob/08f343b/crates/taplo-common/src/schema/associations.rs) 0.9.0                                                          | not recorded                                      | one wins silently                                 | the run fails              |
+| [Tombi](https://github.com/tombi-toml/tombi/blob/5229de0/docs/src/routes/docs/json-schema.mdx) 1.12.11                                                               | not recorded                                      | not recorded                                      | a warning, and exit code 0 |
+| [check-jsonschema](https://github.com/python-jsonschema/check-jsonschema/blob/3f03cf6/src/check_jsonschema/catalog.py) 0.40.0                                        | no discovery, the user names it                   | does not apply                                    | not recorded               |
+| [kubeconform](https://github.com/yannh/kubeconform/blob/0563200/pkg/validator/validator.go) (commit 0563200)                                                         | picks by `kind` and `apiVersion` in each document | does not apply                                    | not recorded               |
+
+### Where they disagree
+
+- **Equal matches.** A Bukkit `plugin.yml` got errors from the BungeeCord and PocketMine schemas in yaml-language-server, because all three claim that name. We refuse to choose, and list the candidates. No tool that we read does better.
+- **Name patterns.** Catalog entries match file names with patterns such as `**/*.yml`. We compared our matcher at commit `daaf5a7` with `minimatch`, the library that v8r uses. In 99 public repositories with 155,621 data files, it skipped 255 GitHub issue forms, and it chose a schema for 671 files where `minimatch` finds none. We chose the rule that already matches the project's own map. In a prototype, it agreed with `minimatch` on 3,274 of 3,275 patterns.
+- **Versions.** A catalog entry's main address is the [latest version](https://github.com/SchemaStore/schemastore/blob/master/CONTRIBUTING.md), and 129 entries with file patterns list several. A correct file for an older version looks wrong. A `skaffold/v2beta29` file failed against version 3 and passed its own.
+- **Turning the check off.** The yaml-language-server [README](https://github.com/redhat-developer/yaml-language-server/blob/main/README.md) and source on its main branch accept `# yaml-language-server: $schema=none` and `# $schema: none`, in any letter case. The file then has no schema, and the later sources are not asked.
+- **A silent pass.** Tombi ends with success when the schema is missing. Our rule is to answer "not checked", with the reason.
+
+We picked the 99 repositories by hand, so the counts show that a problem exists and not how common it is.
+
+## What a value means
+
+Tools also disagree about the values in a file. These pages have the details:
+
+- [An unquoted date](dates.md) is text for some YAML readers and a date for others. For TOML, Taplo 0.9.3 and check-jsonschema 0.40.0 accept it as text, and Tombi 1.12.11 gives an error.
+- [A YAML tag](yaml-tags.md) is an error in yaml-language-server until the user lists it. check-jsonschema refuses the file.
+- [A long whole number](long-numbers.md) is rounded by `yq` 4.55.1 and kept by `jq` 1.7.
+
+## Which error they name
+
+A schema often allows several forms for one value. When the value fits none, a tool has to choose which form to complain about.
+
+| Tool                                                                                                                               | How it chooses                                           | Where that goes wrong                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [jsonschema](https://raw.githubusercontent.com/python-jsonschema/jsonschema/v4.26.0/jsonschema/exceptions.py) 4.26.0, `best_match` | The deepest error. It stops on a tie                     | It blames a correct constant when the real error is at the same depth                                 |
+| [VS Code's JSON service](https://raw.githubusercontent.com/microsoft/vscode-json-languageservice/main/src/parser/jsonParser.ts)    | The most matching constants, then the most matching keys | On a tie, the first form wins. The result can change when the schema lists the forms in another order |
+| [hyperjump json-schema-errors](https://raw.githubusercontent.com/hyperjump-io/json-schema-errors/main/src/error-handlers/oneOf.js) | Drops a form that fails a key which another form accepts | It fails when a loose form accepts a value with a typo inside                                         |
+| Ajv, better-ajv-errors 3.0.3, and santhosh-tekuri/jsonschema v6                                                                    | List every form                                          | One CloudFormation error gave 387,000 to 624,000 characters                                           |
+
+The links to VS Code and hyperjump point to a main branch, so the code there can change. The version of Ajv was not recorded.
+
+We put one error into each of 314 copies of 29 real YAML files. yaml-language-server named the faulty key in 314, check-jsonschema in 312, and this server's 2.1.2 release in 112. 274 of the 314 use the workflow schema. [Errors under `anyOf` and `oneOf`](union-errors.md) has the wider test and the rule we chose.
+
+## Which engine checks the schema
+
+We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It gave the same verdict on all 4,836 cases of the official test suite that we ran. We do not replace `jsonschema` with it, for these reasons:
+
+- One dead link makes the whole schema unusable.
+- An endless `$ref` passes as valid.
+- TOML and YAML dates raise an error.
+
+The combination of both is an idea and not a decision.
+
+## What we left out
+
+- **Language servers in place of this server.** The user has to install three programs and list the JSON schemas by hand.
+- **Kubernetes by `kind`.** kubeconform does it well. For us it would be a new feature that also needs a cluster version.
+- **`sourcemeta/jsonschema`.** It has the only lock file with hashes that we found. Its license is AGPL-3.0, so we do not depend on it.
+
+## What we could not check
+
+- The documentation site of OpenCode. It was blocked, so we read the repository.
+- IntelliJ's rules for choosing a schema. Its site was blocked, and we did not find the source.
+- Codex, Cline, and Pi. We found no official source for the first and did not check the other two.
+- json-explorer-mcp and v8r on more than a few files.
+- The timings are 5 runs or fewer on a machine with other work.
+
+The scripts of this survey are not in the evidence branch. It holds the scripts for the decisions that the other pages describe.
