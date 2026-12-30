@@ -6,17 +6,14 @@ For client setup instructions, see [clients.md](clients.md). For configuration o
 
 ## Overview
 
-The server provides 7 focused tools optimized for LLM interaction with JSON, JSON Lines, YAML, and TOML files:
+The server provides these tools for JSON, JSON Lines, YAML, and TOML files:
 
-| Tool                                          | Purpose                          | Key Features                                   |
-| --------------------------------------------- | -------------------------------- | ---------------------------------------------- |
-| [`data`](#data)                               | Get a value or an outline        | Outline of a large file on one page            |
-| [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries          |
-| [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management |
-| [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                        |
-| [`data_merge`](#data_merge)                   | Merge two files                  | Deep merge with environment overrides          |
-| [`constraint_validate`](#constraint_validate) | Input constraint validation      | Partial match for guided generation            |
-| [`constraint_list`](#constraint_list)         | List available constraints       | Discover and document requirements             |
+| Tool                          | Purpose                          | Key Features                                    |
+| ----------------------------- | -------------------------------- | ----------------------------------------------- |
+| [`data`](#data)               | Get a value or an outline        | Outline of a large file on one page             |
+| [`data_query`](#data_query)   | Advanced data extraction         | yq expressions, and conversion between formats  |
+| [`data_schema`](#data_schema) | Schema validation and management | **Automatic detection** and catalog management  |
+| [`data_diff`](#data_diff)     | Compare two files                | Works across formats, and can ignore list order |
 
 ---
 
@@ -99,12 +96,13 @@ Extract and transform data using yq expressions (jq-compatible syntax).
 
 ### Parameters
 
-| Parameter       | Type   | Required | Description                                     |
-| --------------- | ------ | -------- | ----------------------------------------------- |
-| `file_path`     | string | Yes      | Path to JSON, JSON Lines, YAML, or TOML file    |
-| `expression`    | string | Yes      | yq expression (e.g., `.items[]`, `.data.users`) |
-| `output_format` | enum   | No       | Output format: `json`, `jsonl`, `yaml`, `toml`  |
-| `cursor`        | string | No       | Pagination cursor for large results             |
+| Parameter        | Type    | Required | Description                                                            |
+| ---------------- | ------- | -------- | ---------------------------------------------------------------------- |
+| `file_path`      | string  | Yes      | Path to JSON, JSON Lines, YAML, or TOML file                           |
+| `expression`     | string  | Yes      | yq expression (e.g., `.items[]`, `.data.users`)                        |
+| `output_format`  | enum    | No       | Output format: `json`, `jsonl`, `yaml`, `toml`                         |
+| `cursor`         | string  | No       | Pagination cursor for large results                                    |
+| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0 |
 
 ### Examples
 
@@ -148,6 +146,67 @@ Returns production server hosts
   "file_path": "k8s-deployment.yaml",
   "expression": ".spec.template.spec.containers[0].image"
 }
+```
+
+### Convert a file
+
+The expression `.` with an `output_format` returns the whole file in another format. JSON, JSON Lines, YAML, and TOML convert to each other:
+
+```json
+{
+  "file_path": "pyproject.toml",
+  "expression": ".",
+  "output_format": "yaml"
+}
+```
+
+The tool returns the result and does not write a file. A result over 10KB comes in [pages](#pagination), so join them before you save the text.
+
+These things change or stop a conversion:
+
+| From                                 | To             | What happens                                                                                                                                                                         |
+| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                  |
+| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                           |
+| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
+| YAML                                 | JSON           | A repeated key, or a list used as a key, gives a result with an `advisory` that names the first such key and says what JSON holds in its place.                                      |
+| YAML                                 | Any            | An alias that no anchor in the same document matches, that contains itself, or that multiplies to millions of values gives an error. A file over 1 MB is not checked for these.      |
+| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
+| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
+| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
+| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
+| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                       |
+
+That `advisory` costs a second read of the whole file, which grows with its size. So the keys are only looked at for a file of up to 100,000 bytes, on the first page of a JSON result, and in the document that `document_index` asks for. A larger file is not looked at.
+
+### Merge two files
+
+yq's `load` reads a second file, and `*c` merges it into the first one. Values of the second file win, and its lists replace those of the first:
+
+```json
+{
+  "file_path": "base-config.yaml",
+  "expression": "explode(.) *c (load(\"/path/to/production-override.yaml\") | explode(.) | (.. | select(kind != \"scalar\")) style=\"\")"
+}
+```
+
+The result keeps most comments of a YAML file, and replaces aliases by their values. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. The second file cannot be JSON with comments, because `load` puts the text of a comment into the next key, without an error. `load` refuses JSON that writes an emoji as `\ud83d\ude00`. Use an absolute path, because a relative one starts in the server's working directory.
+
+The expression runs on every document of a YAML file with several documents, and on every line of a JSON Lines file. To merge one document, pass its `document_index`: the result is then that document alone. A JSON Lines file has no `document_index`.
+
+No operator is right about the tags of both files, so read the result of a merge of tagged YAML:
+
+| In the first file                                 | `*c`                                                                               | `*`                                                                                                        |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| A mapping that the second file only adds a key to | loses its tag: `!Policy {x: 1}` becomes `!!map`                                    | keeps `!Policy`, and hides a tag that the second file gives the mapping                                    |
+| A tagged value that the second file replaces      | takes the tag of the second file, or an explicit `!!str` or `!!int` if it has none | keeps the old tag: `!Ref my-bucket` and `other-bucket` give `!Ref other-bucket`, which is another resource |
+
+So use `*c`, and `*` when the first file tags mappings that the second one only adds keys to. With `*`, read every value that the second file replaces.
+
+Two JSON files need another program when a number matters. JSON output writes `1.0` as `1` and `2.50` as `2.5`, in every value of the result and not only in the merged ones, and it rounds whole numbers above 2^53. jq 1.7 keeps all of them:
+
+```bash
+jq -s '.[0] * .[1]' base.json override.json
 ```
 
 ---
@@ -351,115 +410,44 @@ Show current schema configuration:
 
 ---
 
-## `data_convert`
+## `data_diff`
 
-Convert JSON, YAML, or TOML files between formats.
-
-### Parameters
-
-| Parameter       | Type   | Required | Description                                   |
-| --------------- | ------ | -------- | --------------------------------------------- |
-| `file_path`     | string | Yes      | Source file path                              |
-| `output_format` | enum   | Yes      | Target format: `json`, `yaml`, `toml`         |
-| `output_file`   | string | No       | Output file path (returns content if omitted) |
-
-### Supported Conversions
-
-| From | To   | Supported |
-| ---- | ---- | --------- |
-| JSON | YAML | ✅        |
-| JSON | TOML | ✅        |
-| YAML | JSON | ✅        |
-| YAML | TOML | ✅        |
-| TOML | JSON | ✅        |
-| TOML | YAML | ✅        |
-
-> **Note:** TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location. A YAML file with several documents cannot be converted to JSON or TOML.
-
-### Examples
-
-#### Convert TOML to YAML
-
-```json
-{
-  "file_path": "pyproject.toml",
-  "output_format": "yaml"
-}
-```
-
-#### Convert TOML to JSON
-
-```json
-{
-  "file_path": "pyproject.toml",
-  "output_format": "json"
-}
-```
-
-#### Convert YAML to JSON
-
-```json
-{
-  "file_path": "docker-compose.yml",
-  "output_format": "json"
-}
-```
-
-#### Convert JSON to YAML and save
-
-```json
-{
-  "file_path": "config.json",
-  "output_format": "yaml",
-  "output_file": "config.yaml"
-}
-```
-
----
-
-## `data_merge`
-
-Deep merge two JSON, YAML, or TOML files.
+Compare the data of two JSON, YAML, or TOML files. The files can have different formats. Comments, layout, and the order of keys do not count.
 
 ### Parameters
 
-| Parameter       | Type   | Required | Description                                      |
-| --------------- | ------ | -------- | ------------------------------------------------ |
-| `file_path1`    | string | Yes      | Base file (JSON, YAML, or TOML)                  |
-| `file_path2`    | string | Yes      | Overlay file (JSON, YAML, or TOML)               |
-| `output_format` | enum   | No       | Output format (defaults to format of first file) |
-| `output_file`   | string | No       | Output file path (returns content if omitted)    |
+| Parameter      | Type    | Required | Description                                       |
+| -------------- | ------- | -------- | ------------------------------------------------- |
+| `file_path1`   | string  | Yes      | First file, the old state                         |
+| `file_path2`   | string  | Yes      | Second file, the new state                        |
+| `ignore_order` | boolean | No       | Ignore the order of list items (default: `false`) |
 
-### Examples
-
-#### Merge two files
+### Example
 
 ```json
 {
-  "file_path1": "base-config.yaml",
-  "file_path2": "production-override.yaml"
+  "file_path1": "staging.yaml",
+  "file_path2": "production.toml"
 }
 ```
 
-#### Merge and save
+If the port changed from 80 to 81 and `host` is missing in the second file, the reply has these fields:
 
 ```json
 {
-  "file_path1": "default.json",
-  "file_path2": "custom.json",
-  "output_file": "merged.json"
+  "has_differences": true,
+  "summary": "1 values changed, 1 items removed",
+  "differences": {
+    "values_changed": {
+      "root['server']['port']": { "new_value": 81, "old_value": 80 }
+    },
+    "dictionary_item_removed": { "root['server']['host']": "a" }
+  },
+  "statistics": { "values_changed": 1, "dictionary_item_removed": 1 }
 }
 ```
 
-#### Merge with format conversion
-
-```json
-{
-  "file_path1": "base.toml",
-  "file_path2": "override.toml",
-  "output_format": "yaml"
-}
-```
+`root` stands for the whole file. If the files hold the same data, `has_differences` is `false` and the reply has no `differences`.
 
 ---
 
@@ -522,7 +510,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. On
 - `validate` checks each line against the one schema of the file. It says how many lines do not fit, and shows the first line with each kind of error, for up to 8 kinds. Line numbers are those of the file, from 1, and blank lines count. If some lines are not JSON, `parses` is `false`, `parse_error` names them, and the other lines are still checked.
 - After 40 seconds, `validate` stops and says how many lines it checked.
 - A `$schema` key in a line belongs to that line's data, so it does not choose the schema of the file. Use [another way](#how-a-schema-is-chosen), such as a project schema association with `logs/*.jsonl`.
-- `document_index`, `data_convert`, `data_merge`, and `data_diff` do not work with these files.
+- `document_index` and `data_diff` do not work with these files.
 
 If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
 
@@ -640,212 +628,7 @@ Configure server behavior:
 - The file was not checked. The message gives the reason
 - Give the file another schema: see [Set up schema checks](../packages/mcp_json_yaml_toml/skills/set-up-schemas/SKILL.md)
 
-### Debug Mode
-
-Enable debug output by setting environment variable:
-
-```bash
-export YQ_DEBUG=true
-```
-
-This will show yq command execution details in server logs.
-
 ---
-
-## `constraint_validate`
-
-Validate input values against LMQL-style constraints with support for partial matching.
-
-This tool is designed to help LLMs generate valid inputs for the other tools. It detects not only complete matches but also partial matches that could become valid with more characters.
-
-### Parameters
-
-| Parameter         | Type   | Required | Description                                 |
-| ----------------- | ------ | -------- | ------------------------------------------- |
-| `constraint_name` | string | Yes      | Name of constraint (e.g., `YQ_PATH`, `INT`) |
-| `value`           | string | Yes      | Value to validate against the constraint    |
-
-### Response
-
-Returns a validation result with:
-
-| Field                | Type    | Description                                                          |
-| -------------------- | ------- | -------------------------------------------------------------------- |
-| `valid`              | boolean | Whether the input fully satisfies the constraint                     |
-| `constraint`         | string  | Name of the constraint used                                          |
-| `value`              | string  | The validated value                                                  |
-| `error`              | string  | Error message (only if invalid)                                      |
-| `is_partial`         | boolean | True if input could become valid with more characters                |
-| `remaining_pattern?` | string  | Regex pattern for valid continuations; present only when is_partial  |
-| `suggestions?`       | array   | Suggested completions; present for enum constraints or partial match |
-
-### Examples
-
-#### Validate a yq path
-
-```json
-{
-  "constraint_name": "YQ_PATH",
-  "value": ".users[0].name"
-}
-```
-
-Returns:
-
-```json
-{
-  "valid": true,
-  "constraint": "YQ_PATH",
-  "value": ".users[0].name"
-}
-```
-
-#### Partial match detection
-
-```json
-{
-  "constraint_name": "YQ_PATH",
-  "value": "."
-}
-```
-
-Returns:
-
-```json
-{
-  "valid": false,
-  "constraint": "YQ_PATH",
-  "value": ".",
-  "is_partial": true,
-  "remaining_pattern": "[a-zA-Z_][a-zA-Z0-9_]*...",
-  "error": "Incomplete yq path - needs identifier after dot"
-}
-```
-
-#### Invalid input with suggestions
-
-```json
-{
-  "constraint_name": "YQ_PATH",
-  "value": "users"
-}
-```
-
-Returns:
-
-```json
-{
-  "valid": false,
-  "constraint": "YQ_PATH",
-  "value": "users",
-  "error": "yq paths must start with '.'",
-  "suggestions": [".users"]
-}
-```
-
-> [!NOTE]
-> For a technical deep dive on how to use these constraints for LLM steering, see [Deep Dive: LMQL Constraints](#deep-dive-lmql-constraints).
-
-### Use Cases
-
-1. **Guided Generation**: Use partial match detection to guide LLM token generation toward valid inputs.
-2. **Early Error Detection**: Validate inputs before calling data tools to provide better error messages.
-3. **Autocomplete**: Use suggestions and remaining patterns to offer completion options in UI tools.
-
----
-
-## `constraint_list`
-
-List all available LMQL constraints with their descriptions and patterns.
-
-### Parameters
-
-None required.
-
-### Response
-
-Returns a list of all registered constraints:
-
-```json
-{
-  "constraints": [
-    {
-      "name": "YQ_PATH",
-      "description": "Valid yq path expression starting with '.'",
-      "pattern": "\\.[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*|\\[\\d+\\]|\\[\\*\\])*",
-      "examples": [".name", ".users[0]", ".data.items[*]"]
-    },
-    {
-      "name": "CONFIG_FORMAT",
-      "description": "Valid file format: json, yaml, or toml",
-      "allowed_values": ["json", "yaml", "toml"]
-    }
-    // ... more constraints
-  ],
-  "usage": "Use constraint_validate(constraint_name, value) to validate inputs."
-}
-```
-
-### Example
-
-```json
-{}
-```
-
-Returns all constraint definitions for the LLM to understand available validation options.
-
----
-
-## Deep Dive: LMQL Constraints
-
-The `constraint_validate` tool exposes server-side validation in the style of [LMQL](https://lmql.ai). While traditional validation is binary (valid/invalid), LMQL constraints support **partial validation**, which is crucial for modern AI agent workflows.
-
-### Partial Validation & `remaining_pattern`
-
-When an AI agent is halfway through generating a string (e.g., to be used as a `key_path`), it can use `constraint_validate` to check if the string-so-far can still lead to a valid result.
-
-If `is_partial` is `true`, the `remaining_pattern` field contains a Regex pattern describing exactly what characters are allowed to follow.
-
-| Field               | Description                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `is_partial`        | `true` if the input is syntactically correct so far but incomplete.                           |
-| `remaining_pattern` | A regex pattern for the _continuation_ of the string.                                         |
-| `suggestions`       | For `Enum` or `Regex` constraints, a list of strings that would make the current input valid. |
-
-### Guided Generation Flow
-
-AI agents can use this tool iteratively:
-
-1. **Thought**: "I need to query the database host from `config.yaml`."
-2. **Partial Call**: `constraint_validate(constraint_name="YQ_PATH", value=".db")`
-3. **Response**: `is_partial=true`, `remaining_pattern="[a-zA-Z0-9_]*..."`
-4. **Agent Action**: Continues generating `.db.host`, knowing `.db` is a valid start.
-
-### Full List of Built-in Constraints
-
-| Name            | Description                                | Regex Pattern (Simplified)                                    |
-| --------------- | ------------------------------------------ | ------------------------------------------------------------- |
-| `YQ_PATH`       | Strict yq path starting with `.`           | `\.[a-zA-Z_][\w]*(\.[\w]*\|\[\d+\]\|\[\*\])*`                 |
-| `YQ_EXPRESSION` | Full yq expression with pipes              | `\.[@a-zA-Z_][\w\.\[\]\*]*(\s*\|\s*[a-zA-Z_][\w]*(\(.*\))?)*` |
-| `CONFIG_FORMAT` | Supported file formats                     | `(json\|yaml\|toml)`                                          |
-| `KEY_PATH`      | [Key path](#key-paths) for the `data` tool | `\.?(key\|\[-?[0-9]+\])(\.key\|\[-?[0-9]+\]\|\["key"\])*`     |
-| `INT`           | Strictly digits (optional minus)           | `-?\d+`                                                       |
-| `JSON_VALUE`    | Any valid JSON fragment                    | (State machine based)                                         |
-| `FILE_PATH`     | Valid file path characters                 | `[~./]?[\w./-]+`                                              |
-
----
-
-## MCP Resources
-
-The server also provides MCP resources for constraint discovery:
-
-| Resource URI                | Description                        |
-| --------------------------- | ---------------------------------- |
-| `lmql://constraints`        | List all constraint definitions    |
-| `lmql://constraints/{name}` | Get specific constraint definition |
-
-Both resources return JSON. MCP clients can read them to understand available constraints before making tool calls.
-Clients that support argument completion get constraint name suggestions for `{name}`.
 
 ## MCP Skills
 

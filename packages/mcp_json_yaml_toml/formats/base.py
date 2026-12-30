@@ -22,7 +22,11 @@ from mcp_json_yaml_toml.backends.base import (
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml
-from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import (
+    count_yaml_documents,
+    load_yaml_documents,
+    select_document,
+)
 
 
 class MultiDocumentYaml(UserList[Any]):
@@ -195,10 +199,7 @@ def validate_document_index_for_file(
 
 def wrap_expression_for_document(expression: str, document_index: int | None) -> str:
     """Wrap a yq expression to target a specific document index."""
-    validated_index = validate_document_index(document_index)
-    if validated_index is None:
-        return expression
-    return f"select(documentIndex == {validated_index}) | ({expression})"
+    return select_document(expression, validate_document_index(document_index))
 
 
 def check_input_file(
