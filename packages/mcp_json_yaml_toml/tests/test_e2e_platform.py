@@ -101,6 +101,16 @@ def test_start_when_the_log_file_starts_with_a_tilde_then_the_home_holds_it(
     assert (home / "logs" / "server.jsonl").is_file()
 
 
+def test_start_when_the_home_after_a_tilde_is_unknown_then_one_message_names_the_setting(
+    home: Path,
+) -> None:
+    path = "~no-such-user/server.jsonl"
+
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_FILE": path})
+
+    assert f"MCP_JYT_LOG_FILE is '{path}'" in message
+
+
 def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
     unusable: Path, tmp_path: Path, start_server: Callable[..., MCPClient]
 ) -> None:

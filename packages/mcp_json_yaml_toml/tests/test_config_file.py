@@ -175,7 +175,7 @@ def test_save_when_the_disk_is_full_then_the_saved_settings_stay(
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "write_bytes", write_half)
-        with pytest.raises(OSError, match=r"schema_config\.json .*No space left"):
+        with pytest.raises(OSError, match=r"not saved.*schema_config\.json .*No space"):
             data_schema("disassociate", file_path=str(app))
 
     assert data_schema("validate", file_path=str(app))["schema_check"] == "invalid"
