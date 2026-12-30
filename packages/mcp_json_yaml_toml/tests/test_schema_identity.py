@@ -128,22 +128,6 @@ def test_schema_when_the_copy_in_an_added_folder_changes_then_counts_at_once(
     ]
 
 
-@pytest.mark.parametrize("name", [URL, "config.schema.json"], ids=["url", "name"])
-def test_schema_when_the_copy_in_an_added_folder_breaks_then_says_so(
-    home: Path, name: str
-) -> None:
-    """Any other schema of that URL would give a verdict that nobody expects."""
-    copy = save(home / "added" / "config.schema.json", {"$id": URL})
-    SchemaManager().add_custom_dir(copy.parent)
-    copy.write_text(f'{{"$id": "{URL}", "required": ["name"}}')
-    config = save(home / "project" / "settings.json", {"$schema": name})
-
-    reply = get_schema(config, SchemaManager())
-
-    assert not reply.success
-    assert str(copy) in str(reply.message)
-
-
 def test_schema_when_a_broken_copy_has_a_good_one_beside_it_then_uses_that(
     home: Path,
 ) -> None:

@@ -69,9 +69,6 @@ GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 # Files that hold no schema and can be large
 RECORD_SUFFIXES = frozenset({".jsonl", ".log", ".ndjson"})
 
-# Extensions of files that hold JSON
-JSON_SUFFIXES = frozenset({".json", ".jsonc", ".jsonschema"})
-
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 MAX_CACHE_STEM_CHARS = 50
 
@@ -352,50 +349,25 @@ def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     return max(copies, key=operator.itemgetter(0))[1] if copies else None
 
 
-def is_broken_copy(path: Path, schema_url: str) -> bool:
-    """Check whether a file cannot be used, but was meant to hold a schema.
-
-    Args:
-        path: A file with the name of the schema.
-        schema_url: The URL of the schema, or its bare name.
-    """
-    if not file_exists(path) or try_load_local_schema(path) is not None:
-        return False
-    if not is_url(schema_url):
-        return path.suffix in JSON_SUFFIXES
-    address = schema_url.partition("://")[2].removesuffix("#")
-    try:
-        return address.encode() in path.read_bytes()
-    except OSError:
-        return True
-
-
 def find_user_copy(schema_url: str) -> Path | None:
-    """Find the file of a schema in the folders that the user named.
-
-    Without a copy that can be used, this returns a broken one. The published schema
-    would give a verdict that the user does not expect.
-    """
+    """Find the file of a schema in the folders that the user named."""
     folders = get_user_schema_dirs()
     for folder in folders:
         for path in find_copies(folder, schema_url):
             return path
 
-    name = schema_url.partition("#")[0]
-    if is_url(schema_url):
-        names = [schema_filename(schema_url)]
-    elif "/" in name or "\\" in name or name in GENERIC_SCHEMA_NAMES:
-        return None
-    else:
-        names = [name, f"{name}.json"]
-    files = [folder / name for folder in folders for name in names]
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.
-    if not is_url(schema_url):
-        for path in files:
-            if try_load_local_schema(path) is not None:
-                return path
-    return next((path for path in files if is_broken_copy(path, schema_url)), None)
+    if is_url(schema_url) or "/" in schema_url or "\\" in schema_url:
+        return None
+    name = schema_url.partition("#")[0]
+    if name in GENERIC_SCHEMA_NAMES:
+        return None
+    for folder in folders:
+        for filename in (name, f"{name}.json"):
+            if try_load_local_schema(folder / filename) is not None:
+                return folder / filename
+    return None
 
 
 def is_cache_valid(path: Path) -> bool:

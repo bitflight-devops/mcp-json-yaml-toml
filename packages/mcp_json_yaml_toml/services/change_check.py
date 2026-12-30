@@ -23,7 +23,7 @@ from mcp_json_yaml_toml.json_text import (
     holds_trailing_comma,
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
-from mcp_json_yaml_toml.schemas.manager import find_user_copy, is_url
+from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import (
     Version,
@@ -271,8 +271,6 @@ def open_schema(
     local = schema.url.startswith("file://") or not is_url(schema.url)
     try:
         schema_path = schema_manager.get_schema_path(schema)
-        # The user can have a copy of the schema of a URL
-        local = local or schema_path == find_user_copy(schema.url)
         return read_validator(schema_path), schema_path
     except (OSError, YQBinaryNotFoundError):
         return None
