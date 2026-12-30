@@ -223,3 +223,34 @@ def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
         assert "80 is not of type 'string'" in errors(whole)
     for whole in ("./schemas/my%20c%23.json", schema.as_uri()):
         assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
+
+
+def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_not(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    entry = {
+        "name": "app",
+        "url": "../schemas/app.json",
+        "fileMatch": ["config/*.yaml"],
+    }
+    files = {
+        ".schemas/catalog.json": json.dumps({"schemas": [entry]}),
+        "schemas/app.json": PORT_MUST_BE_TEXT,
+        "config/app.yaml": "port: 80\n",
+    }
+    for name, content in files.items():
+        file = home / "first" / name
+        file.parent.mkdir(parents=True)
+        file.write_text(content, encoding="utf-8")
+    shutil.move(home / "first", home / "clone")
+    other = home / "other" / "config" / "app.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_text("port: 80\n", encoding="utf-8")
+    server = start_server()
+
+    def check(path: Path) -> str:
+        arguments = {"action": "validate", "file_path": str(path)}
+        return server.call_tool("data_schema", arguments)["schema_check"]
+
+    assert check(home / "clone" / "config" / "app.yaml") == "invalid"
+    assert check(other) == "not checked"

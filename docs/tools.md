@@ -186,15 +186,39 @@ The server uses the first of these that gives a schema:
 | 1. `schema_url` in the call                                                     | Chosen |
 | 2. An association saved with `associate`                                        | Chosen |
 | 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen |
-| 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
-| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
+| 4. The project's map, `.schemas/catalog.json`                                   | Chosen |
+| 5. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
+| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
 
 Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
-If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
+If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
 - Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.
 - Save it for the file with the action `associate`.
+
+#### The project's map
+
+A project can map its files to schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:
+
+```json
+{
+  "schemas": [
+    {
+      "name": "Service settings",
+      "url": "../contracts/settings.schema.json",
+      "fileMatch": ["services/*/settings.json"]
+    }
+  ]
+}
+```
+
+The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have a map, the closest one that fits the file is used.
+
+- `url` is a web address or a path that starts in the `.schemas` folder.
+- `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**/app.json` matches in every folder.
+
+If the map cannot be read, `validate` does not check the project's files that name no schema themselves, and `schema_message` says so.
 
 #### Local copies of schemas
 
@@ -575,7 +599,7 @@ Configure server behavior:
 **"The schema for this file could not be used"**
 
 - The file was not checked. The message gives the reason
-- Follow the steps for that reason in the [Unusable schema playbook](../packages/mcp_json_yaml_toml/skills/schema-checks/playbooks/unusable-schema.md)
+- Give the file another schema: see [Set up schema checks](../packages/mcp_json_yaml_toml/skills/set-up-schemas/SKILL.md)
 
 ### Debug Mode
 
@@ -786,12 +810,11 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `schema-checks`. It teaches an agent to have the schema check each JSON, YAML and TOML file that it reads or changes. The entry point says which call checks the file in each case. It leads to playbooks, which an agent opens only when their case comes up.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add config files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
 
-| Resource URI                                         | Content                                                  |
-| ---------------------------------------------------- | -------------------------------------------------------- |
-| `skill://schema-checks/SKILL.md`                     | The entry point                                          |
-| `skill://schema-checks/playbooks/unusable-schema.md` | Give a file a working schema when its own cannot be used |
-| `skill://schema-checks/_manifest`                    | The skill's files, with the size and hash of each one    |
+| Resource URI                       | Content                                               |
+| ---------------------------------- | ----------------------------------------------------- |
+| `skill://set-up-schemas/SKILL.md`  | The steps                                             |
+| `skill://set-up-schemas/_manifest` | The skill's files, with the size and hash of each one |
 
 Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.

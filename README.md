@@ -98,6 +98,15 @@ Add this to your client's MCP configuration:
 
 ---
 
+## Set Up Your Schemas
+
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add config files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for several files. Commit the changes, and the files are checked for everyone who works on the project.
+
+In Claude Code, the prompt is a command. Its name depends on how you installed the server:
+
+- With `claude mcp add` as above: `/mcp__mcp-json-yaml-toml__set_up_schemas`
+- As a plugin: `/mcp__plugin_json-yaml-toml_json-yaml-toml__set_up_schemas`
+
 ## Schema Discovery & Recognition
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
@@ -105,10 +114,11 @@ The server automatically identifies the correct JSON schema for your files using
 1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
 2.  **Directives**: Recognizes `# yaml-language-server: $schema=...` and `#:schema ...` directives.
 3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
-4.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
-5.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
+4.  **The Project's Map**: Matches the file's path against `.schemas/catalog.json` in the project.
+5.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
+6.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
 
-Schemas from 1 to 4 were chosen by somebody. A schema from 5 is a guess, and a reply that lists its errors says so. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
+Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a reply that lists its errors says so. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
 
 ---
 

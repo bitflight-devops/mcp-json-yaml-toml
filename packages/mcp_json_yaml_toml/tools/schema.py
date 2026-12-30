@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.exceptions import ToolError
+from fastmcp.prompts import prompt
 from fastmcp.tools import tool
 from pydantic import Field
 
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+SET_UP_SKILL = Path(__file__).parents[1] / "skills/set-up-schemas/SKILL.md"
 CHECK_THE_CHOICE = (
     "A file can pass the check of a wrong schema, so choose one only if its "
     "description or files show that it is for this kind of file"
@@ -429,3 +431,11 @@ def data_schema(
         "find": lambda: handle_schema_find(schema_name, schema_manager),
     }
     return handlers[action]()
+
+
+@prompt
+def set_up_schemas() -> str:
+    """Give each config file of this project its schema, once or as a refresh."""
+    skill = SET_UP_SKILL.read_text(encoding="utf-8")
+    without_frontmatter = skill.split("---\n", 2)[2]
+    return without_frontmatter.strip()

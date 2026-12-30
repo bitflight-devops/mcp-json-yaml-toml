@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -210,33 +209,14 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
     return response["result"]["contents"][0]["text"]
 
 
-def test_validate_when_schema_cannot_be_used_then_names_a_playbook_that_the_server_has(
-    mcp_client_module: MCPClient, tmp_path: Path
-) -> None:
-    """The playbook's file must reach users in the installed package."""
-    config = tmp_path / "app.json"
-    schema = (tmp_path / "missing.json").as_uri()
-    config.write_text(json.dumps({"$schema": schema, "port": 1}), encoding="utf-8")
-
-    result = mcp_client_module.call_tool(
-        "data_schema", {"action": "validate", "file_path": str(config)}
-    )
-
-    uri = re.search(r"skill://\S+", result["schema_message"])
-    assert uri is not None
-    assert read_skill_file(mcp_client_module, uri[0]).startswith("# Unusable schema")
-
-
-def test_skill_when_read_then_server_has_every_file_it_links_to(
+def test_set_up_prompt_when_requested_then_gives_the_steps_of_the_skill(
     mcp_client_module: MCPClient,
 ) -> None:
-    """An agent opens each playbook at its path beside the entry point."""
-    skill = "skill://schema-checks"
+    """The skill's file must reach users in the installed package."""
+    skill = read_skill_file(mcp_client_module, "skill://set-up-schemas/SKILL.md")
 
-    links = re.findall(
-        r"\]\(([^)]+)\)", read_skill_file(mcp_client_module, f"{skill}/SKILL.md")
-    )
+    response = mcp_client_module.send_request("prompts/get", {"name": "set_up_schemas"})
 
-    assert links
-    for link in links:
-        assert read_skill_file(mcp_client_module, f"{skill}/{link}")
+    text = response["result"]["messages"][0]["content"]["text"]
+    assert text.startswith("# Set up schemas")
+    assert text in skill

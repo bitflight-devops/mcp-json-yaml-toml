@@ -28,6 +28,7 @@ from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     best_matches,
     extract_schema_url_from_content,
+    match_from_top,
     normalize_schema_url,
 )
 from mcp_json_yaml_toml.schemas.models import (
@@ -64,6 +65,10 @@ DOWNLOAD_SECONDS = 10.0
 
 # A server that does not answer costs DOWNLOAD_SECONDS, so each lookup must not try again
 RETRY_SECONDS = 60
+
+# Where a project keeps the catalog that maps its files to schemas
+PROJECT_MAP = Path(".schemas/catalog.json")
+BROKEN_MAP = "broken map"
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
@@ -407,6 +412,36 @@ class SchemaManager:
             catalogs = executor.map(self.load_catalog, uris)
             return [catalog for catalog in catalogs if catalog]
 
+    def match_project_map(self, file_path: Path) -> list[SchemaInfo]:
+        """Find the schemas that a project's own map gives a file.
+
+        The map applies to the files below its project's folder, up to the top of a Git
+        repository. Of several maps, the closest one that fits the file counts. A map
+        that cannot be read is returned in place of a schema, so that no other schema
+        takes over.
+        """
+        path = file_path.resolve()
+        for folder in path.parents:
+            map_path = folder / PROJECT_MAP
+            if file_exists(map_path):
+                raw_catalog = try_load_local_schema(map_path)
+                catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
+                if catalog is None:
+                    uri = map_path.as_uri()
+                    return [SchemaInfo("The project's map", uri, BROKEN_MAP, False)]
+                for entry in catalog.schemas:
+                    entry.url = resolve_reference(entry.url, map_path)
+                found = best_matches(
+                    path.relative_to(folder),
+                    catalog_schemas(catalog, guessed=False),
+                    match_from_top,
+                )
+                if found:
+                    return found
+            if (folder / ".git").exists():
+                break
+        return []
+
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
 
@@ -426,9 +461,15 @@ class SchemaManager:
             Path to the schema file. A missing file that the user named is returned.
 
         Raises:
-            UnusableSchemaError: If the schema cannot be downloaded, a catalog names a
-                file that is missing, or the URL names only a part of a schema.
+            UnusableSchemaError: If the project's map is broken, the schema cannot be
+                downloaded, a catalog names a file that is missing, or the URL names
+                only a part of a schema.
         """
+        if schema.source == BROKEN_MAP:
+            raise UnusableSchemaError(
+                "this map of the project's files to schemas is not a catalog in the "
+                "format of SchemaStore.org"
+            )
         if names_part(schema.url):
             raise UnusableSchemaError(
                 "it names a part of a schema, and only a whole schema can be used"
@@ -447,7 +488,8 @@ class SchemaManager:
         """Find the schemas that a file could have.
 
         A schema that somebody chose comes before any guess: in this call, in an
-        association, in the file, or in a catalog that the user added.
+        association, in the file, in the project's map, or in a catalog that the user
+        added.
 
         Args:
             file_path: File to find schemas for.
@@ -470,6 +512,10 @@ class SchemaManager:
         if content_url:
             url = resolve_reference(content_url, file_path)
             return [SchemaInfo("In-file $schema", url, "content", False)]
+
+        mapped = self.match_project_map(file_path)
+        if mapped:
+            return mapped
 
         added = (
             catalog_schemas(catalog, guessed=False)
