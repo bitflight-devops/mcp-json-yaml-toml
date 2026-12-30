@@ -302,6 +302,13 @@ def check_file(path: Path, schema_manager: SchemaManager, started: float) -> lis
     )
     if broken and not isinstance(now.data, JsonLines):
         return [broken]
+    if now.size_limit:
+        return [
+            (
+                f"{path} was not checked. It is over {now.size_limit} MB. "
+                'Check it with data_schema action="validate".'
+            )
+        ]
     return [text for text in (broken, schema_errors(change, schema_manager)) if text]
 
 

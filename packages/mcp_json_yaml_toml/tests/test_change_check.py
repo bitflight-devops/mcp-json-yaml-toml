@@ -342,6 +342,23 @@ def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
     assert check_changed_files(str(tmp_path), file_path="a.yaml") == "{}"
 
 
+def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "log.jsonl"
+    log.write_text(f'{{"text": "{"x" * 1_000_000}"}}\n', "utf-8")
+
+    first = report(check_changed_files(str(tmp_path), file_path=str(log)))
+    log.touch()
+    second = check_changed_files(str(tmp_path), file_path=str(log))
+
+    assert first == (
+        f"{log} was not checked. It is over 1 MB. "
+        'Check it with data_schema action="validate".'
+    )
+    assert second == "{}"
+
+
 def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
