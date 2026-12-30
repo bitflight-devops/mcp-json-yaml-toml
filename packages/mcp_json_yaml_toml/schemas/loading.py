@@ -53,16 +53,14 @@ def extract_from_yaml(content: str) -> str | None:
     """Extract $schema from YAML content.
 
     Supports:
-    - yaml-language-server modeline at the top: # yaml-language-server: $schema=URL
+    - A comment at the top: # yaml-language-server: $schema=URL or # $schema: URL
     - Top-level $schema key
     """
-    modeline_match = re.search(
-        r"#\s*yaml-language-server:\s*\$schema=(\S+)",
-        header_comments(content),
-        re.IGNORECASE,
-    )
-    if modeline_match:
-        return modeline_match.group(1)
+    for comment in header_comments(content).splitlines():
+        if re.match(
+            r"#+(?:\s*yaml-language-server\s*:|\s+\$schema:)", comment, re.IGNORECASE
+        ) and (named := re.search(r"\$schema(?:=|:\s*)(\S+)", comment, re.IGNORECASE)):
+            return named.group(1)
 
     # A backslash may be part of an escaped spelling of the key
     if "$schema" not in content and "\\" not in content:
