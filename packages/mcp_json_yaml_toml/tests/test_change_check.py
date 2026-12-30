@@ -183,6 +183,8 @@ BROKEN = 'a:\n  b: "1\n'
 TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
 REPEATED = "a: 1\na: 2\n"
 MAYBE_TEMPLATE = "It may be a template."
+# The last table is the one that the first line already filled
+TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
 
 
 @pytest.mark.parametrize(
@@ -191,6 +193,9 @@ MAYBE_TEMPLATE = "It may be a template."
         pytest.param("a.json", '{"a": 1}', '{"a": 1 "b"}', "line 1", id="json"),
         pytest.param("a.yaml", FINE, BROKEN, "L2.C6", id="yaml"),
         pytest.param("a.toml", "a = 1\n", "a = 1\nb = \n", "line 2", id="toml"),
+        pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
         pytest.param("a.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="became-a-template"),
         pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
         pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
@@ -207,7 +212,11 @@ MAYBE_TEMPLATE = "It may be a template."
         pytest.param("a.yaml", NEW, f"<% x %>\n{BROKEN}", "", id="new-erb"),
         pytest.param("a.json", NEW, '{"a": <$ x $>}', "", id="new-dollar-template"),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
-        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "line 2", id="repeated-in-toml"),
+        # Without a last line break, tomllib places the fault at the end of the file
+        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "overwrite", id="repeated-toml"),
+        pytest.param(
+            "a.toml", "a=1\n", "a=1\na=3\n", "line 2", id="repeated-toml-line"
+        ),
         pytest.param("a.json", '{"a": 1}', "", "is empty,", id="json-emptied"),
         pytest.param("a.yaml", FINE, "\n", "is empty,", id="yaml-emptied"),
         pytest.param("a.yaml", NEW, "", "", id="new-empty-yaml"),
@@ -372,17 +381,18 @@ def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
     assert second == "{}"
 
 
-def test_check_when_the_committed_file_was_too_large_then_reports_a_break(
-    tmp_path: Path,
+@pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
+def test_check_when_the_committed_file_was_too_large_then_still_spares_a_template(
+    tmp_path: Path, after: str, reported: bool
 ) -> None:
     path = tmp_path / "a.yaml"
     path.write_text(f'a: "{"x" * 1_000_000}"\n', "utf-8")
     commit(tmp_path)
-    path.write_text(BROKEN, "utf-8")
+    path.write_text(after, "utf-8")
 
     result = check_changed_files(str(tmp_path), file_path=str(path))
 
-    assert "cannot be parsed" in report(result)
+    assert ("cannot be parsed" in result) is reported
 
 
 def test_check_when_many_lines_are_broken_then_names_ten_and_counts_the_rest(

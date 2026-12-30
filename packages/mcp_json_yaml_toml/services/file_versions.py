@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
+    text_to_check,
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, parse_json_lines
 
@@ -96,10 +96,9 @@ def read_version(path: Path, content: bytes) -> Version:
     """Parse the content that a file has or had."""
     file_format = detect_file_format(path)
     try:
-        text = io.StringIO(content.decode(), newline=None).read()
-    except UnicodeDecodeError as e:
-        why = f"it is not UTF-8 text (byte {e.start})"
-        return Version(None, faults=(Fault(why, known_by="encoding"),))
+        text = text_to_check(content, file_format)
+    except ToolError as e:
+        return Version(None, faults=(Fault(str(e), known_by="encoding"),))
     if len(content) > MAX_MB[file_format] * 1_000_000:
         return Version(text, is_read=False, size_limit=MAX_MB[file_format])
     if file_format == FormatType.JSONL:
