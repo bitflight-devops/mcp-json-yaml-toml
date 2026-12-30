@@ -29,8 +29,9 @@ MAX_ARGUMENT_CHARS = 16_000
 RUN_SECONDS = 30
 EXACT_RUN_SECONDS = 20
 
-# yq does not know the name of a file whose text it gets
-FILENAME = re.compile(r"(?<![.\w\"-])filename\b")
+# yq does not know the name of a file whose text it gets. eval can run an expression
+# from the file that asks for it.
+NEEDS_FILE = re.compile(r"(?<![.\w\"-])(?:filename|eval)\b")
 
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
@@ -237,7 +238,7 @@ def run_yq(
     # turn it back into a number
     if marked.is_path or (
         is_argument(expression)
-        and not FILENAME.search(expression)
+        and not NEEDS_FILE.search(expression)
         and not can_repeat_a_key(text)
     ):
         try:

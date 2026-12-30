@@ -165,11 +165,13 @@ def test_query_when_output_is_xml_then_long_attribute_keeps_its_quotes(
     assert result == f'<a id="{ID}">\n  <b>{ID}</b>\n</a>\n'
 
 
-@pytest.mark.parametrize("expression", ["[filename]", "{filename: 1}"])
+@pytest.mark.parametrize(
+    "expression", ["[filename]", "{filename: 1}", "[eval(.query)]"]
+)
 def test_query_when_expression_reads_the_filename_then_result_has_it(
     query: Any, tmp_path: Path, expression: str
 ) -> None:
-    response = query(f'{{"id": {ID}}}', expression)
+    response = query(f'{{"id": {ID}, "query": "filename"}}', expression)
 
     assert str(tmp_path / "a.json") in response["result"]
     assert f"rounded the integer {ID} here" in response["advisory"]

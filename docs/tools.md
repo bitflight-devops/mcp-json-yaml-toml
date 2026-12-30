@@ -512,7 +512,7 @@ If the lines have several shapes, let each shape name its constant, such as `"ty
 yq alone rounds JSON integers above 2^53, such as an ID with 19 digits. This server keeps them exact in JSON and JSON Lines files.
 
 - `data`, `data_diff`, and `validate` use the exact integers. So does `data_query` with a plain path, such as `.items[].id`. An integer can have up to 1,000 digits.
-- Any other expression has exact integers up to 64 bits. If the file has a longer one, or if yq cannot use the exact integers, the `advisory` names an integer that may be rounded. That is so if `max + 1` passes 64 bits, if the expression reads the `filename`, or if the exact calculation takes over 20 seconds, as on a large log. A plain path stays exact there. This also applies to `data` when the `key_path` has a key with `*` or `?`.
+- Any other expression has exact integers up to 64 bits. If the file has a longer one, or if yq cannot use the exact integers, the `advisory` names an integer that may be rounded. That is so if `max + 1` passes 64 bits, if the expression uses `filename` or `eval`, or if the exact calculation takes over 20 seconds, as on a large log. A plain path stays exact there. This also applies to `data` when the `key_path` has a key with `*` or `?`.
 - TOML output cannot hold an integer above 64 bits, so a plain path to one gives an error.
 - In YAML, integers are exact up to 64 bits. So `data_diff` reports a longer one as different from the same integer in JSON.
 - A division, or a calculation with a fraction, gives a 64-bit float, which is exact to about 16 digits. A number that is written with a fraction or an exponent is such a float too. The `advisory` does not mention these.
