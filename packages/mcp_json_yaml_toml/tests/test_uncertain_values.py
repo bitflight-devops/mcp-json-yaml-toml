@@ -143,17 +143,45 @@ def test_validate_when_toml_date_has_another_format_then_does_not_advise_quotes(
         {"not": {"properties": {"v": DAY}}},
         {"oneOf": [{"properties": {"v": DAY}}, {"properties": {"other": TEXT}}]},
         {"if": {"properties": {"v": DAY}}, "then": False},
+        {
+            "if": {"properties": {"v": DAY}},
+            "then": {"properties": {"v": {}}},
+            "else": {"properties": {"v": {}, "n": {}}},
+            "unevaluatedProperties": False,
+        },
+        {"$schema": DRAFT_3, "disallow": [{"properties": {"v": DAY}}]},
     ],
-    ids=["not", "oneOf", "if"],
+    ids=["not", "oneOf", "if", "unevaluatedProperties", "disallow"],
 )
 def test_validate_when_a_rule_refuses_what_a_toml_date_fits_as_text_then_waits(
     tmp_path: Path, schema: Any
 ) -> None:
     """The date fits the format as text, and the rule above it then refuses the file."""
-    result, message = check(tmp_path, "a.toml", "v = 2024-01-02\n", schema)
+    result, message = check(tmp_path, "a.toml", "v = 2024-01-02\nn = 1\n", schema)
 
     assert result == "not checked"
     assert "1 date or time without quotes was not checked ($.v)" in message
+
+
+@pytest.mark.parametrize(
+    ("items", "limits", "expected"),
+    [
+        (f'["{DATE}", {DATE}]', {"maxContains": 1}, "not checked"),
+        (f'["{DATE}", "2024-01-03", {DATE}]', {"maxContains": 1}, "invalid"),
+        (f'["{DATE}", {DATE}]', {"maxContains": 2}, "valid"),
+        (f'["{DATE}", {DATE}]', {"minContains": 2}, "valid"),
+        (f"[{DATE}, 1]", {"minContains": 2}, "invalid"),
+    ],
+)
+def test_validate_when_a_toml_date_has_the_format_in_contains_then_only_a_maximum_waits(
+    tmp_path: Path, items: str, limits: dict[str, int], expected: str
+) -> None:
+    """The format asks for a date, so the date counts as a match where that helps."""
+    schema = with_key({"contains": DAY} | limits)
+
+    result, _ = check(tmp_path, "a.toml", f"v = {items}\n", schema)
+
+    assert result == expected
 
 
 @pytest.mark.parametrize(
