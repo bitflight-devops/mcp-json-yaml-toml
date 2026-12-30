@@ -466,6 +466,17 @@ def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
     assert check().count("cannot be parsed") == 2
 
 
+def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+
+    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+
+    assert report(result) == "1 file needs a look: a.yaml"
+
+
 def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
     tmp_path: Path,
 ) -> None:
