@@ -21,7 +21,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from pytest_mock import MockerFixture
 
@@ -459,6 +459,23 @@ def test_check_when_data_is_nested_very_deeply_then_the_process_lives() -> None:
     message = check({"items": {"$ref": "#"}}, nested(30_000))
 
     assert "references itself without end" in message
+
+
+def called_from(depth: int, act: Callable[[], str]) -> str:
+    """Call a function with more functions waiting for it."""
+    return act() if depth == 0 else called_from(depth - 1, act)
+
+
+def test_check_when_a_schema_is_endless_then_says_so_from_each_depth() -> None:
+    """On Python 3.11, some depths reach the limit inside code that is not Python."""
+    schema = {
+        "$ref": "#/$defs/x~1y",
+        "$defs": {"a": {"if": {"$ref": "#/$defs/%61"}}, "x/y": {"$ref": "#/$defs/%61"}},
+    }
+
+    messages = {called_from(depth, lambda: check(schema, 1)) for depth in range(20)}
+
+    assert messages == {"Schema references itself without end: rules.json"}
 
 
 class PanicException(BaseException):
