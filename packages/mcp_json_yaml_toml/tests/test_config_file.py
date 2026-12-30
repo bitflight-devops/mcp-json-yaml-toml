@@ -77,6 +77,14 @@ def test_find_when_saved_choices_are_broken_then_searches_the_rest_and_says_so(
     assert f"{config.as_uri()}: " in found["not_searched"]
 
 
+def test_schema_search_when_the_cache_folder_is_relative_then_still_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert SchemaManager(Path("cache")).load_custom_catalogs() == []
+
+
 def test_validate_when_choices_are_saved_for_the_first_time_then_file_is_not_broken(
     config: Path, app: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

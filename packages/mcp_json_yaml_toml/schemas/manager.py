@@ -366,7 +366,7 @@ class SchemaManager:
         Args:
             cache_dir: Optional custom cache directory. Defaults to schema_cache_dir()
         """
-        self.cache_dir = cache_dir or schema_cache_dir()
+        self.cache_dir = (cache_dir or schema_cache_dir()).absolute()
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
         self.ide_provider = IDESchemaProvider()
