@@ -76,21 +76,32 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Write the body of a squash commit for the people who read the release. git-cliff copies the body of each `feat`, `fix`, `perf`, `revert`, and breaking commit into the release notes.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
+- Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
+- Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
+- A message to an agent states the fact and names each option with its steps. The agent chooses. Give advice only on what the server controls.
+- Test an open point now, or open an issue and link it where you mention the point.
+- Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
 
 ### What enforces each rule
 
 When the maintainer corrects you, fix the mistake and add the rule here. If the rule was already here, make something enforce it in the same change. Remove a rule once its mistake cannot happen.
 
-| Rule                                                 | Enforced by                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------- |
-| No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
-| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
-| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
-| Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
-| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
-| Evidence before a pull request                       | Review                                                              |
-| Claims are checked, and transient facts are left out | Review                                                              |
+| Rule                                                 | Enforced by                                                          |
+| ---------------------------------------------------- | -------------------------------------------------------------------- |
+| No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI  |
+| Tests of links and pipes run on every system         | `.github/scripts/check_platform_tests.py`, in the commit hook and CI |
+| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                              |
+| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail            |
+| Commit messages follow the convention                | The `conventional-pre-commit` hook                                   |
+| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it      |
+| Evidence before a pull request                       | Review                                                               |
+| Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`         |
+| A regex reads only text of a known form              | Review                                                               |
+| Messages leave the choice to the agent               | Review                                                               |
+| An open point has a test or an issue                 | Review                                                               |
+| A review skill ran on the current head               | Review. `main` has no required checks                                |
+| Claims are checked, and transient facts are left out | Review                                                               |
 
 ---
 
@@ -164,7 +175,7 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
 
-**Test Scope**: Unit tests run once, on Linux. Behavior that depends on the operating system needs an end-to-end test (`-m e2e`), because only those run on macOS and Windows.
+**Test Scope**: Unit tests run once, on Linux. Behavior that depends on the operating system needs the marker `e2e`, because only tests with that marker run on macOS and Windows.
 
 </quality_gates>
 
