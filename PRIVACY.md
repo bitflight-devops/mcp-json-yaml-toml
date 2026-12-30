@@ -12,7 +12,10 @@ The server makes these requests. Each one tells the other side your IP address a
 | The list of schemas of SchemaStore.org | [SchemaStore.org](https://www.schemastore.org)                                                                                                                            | When a tool looks for the schema of a file that has none chosen. The server keeps a copy for 24 hours.             |
 | A schema, and the schemas it links to  | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it. The server keeps a copy for 24 hours.                                                        |
 
-The check after each edit makes these requests too. To check a file without a download, [use a schema on your computer](docs/schema-choice.md).
+The check after each edit makes these requests too. A check downloads nothing if both of these are true:
+
+- The computer has a version of yq that fits.
+- The file has [a schema on your computer](docs/schema-choice.md), and that schema links to no `http` or `https` address.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
