@@ -59,6 +59,12 @@ We chose this rule:
 
 The reminder names the error because the agent may never have seen the first report. Another agent may have received it, or it may have left the agent's memory. We did not measure whether reminders help agents. The trial that should have shown it is one of the dropped experiments.
 
+## Comments and trailing commas
+
+The JSON standard allows neither. Rule D still accepts them in a `.json` file, because some programs do. In a test, the server's parser objected to 0 of 108 files with an added trailing comma, and a strict parser objected to all 108.
+
+We chose a note in place of an error. It names the line of the first comment or trailing comma, and three ways to make the choice explicit. A line in `.gitattributes` turns the note off. The other two are the name `.jsonc` and a file without them. It does not say which way is right, because only the project knows which program reads the file.
+
 ## The limits
 
 - **No second reader.** The rules were frozen, and the repositories were new to them. But one reader wrote the labels and knew the rules, and nobody has checked them. 22 of the 85 "real" labels are marked unsure. If all 22 are wrong, B and D are level.
@@ -69,7 +75,6 @@ The reminder names the error because the agent may never have seen the first rep
 
 ## What stays open
 
-- **Trailing commas and comments in `.json` files.** The server reads JSON leniently, and this rule does not change that.
 - **Test data.** All 14 wrong reports of rule D are in folders named `test`, `tests`, `testdata`, or `fixtures`. So are 7 of its real ones. A softer message there is an idea from after the test.
 - **Harm to templates.** Nobody has measured whether an agent "repairs" a correct template after a report.
 

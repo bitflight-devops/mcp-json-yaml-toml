@@ -2,7 +2,7 @@
 
 Modules:
     models: Pure dataclass definitions (SchemaInfo, SchemaEntry, etc.)
-    config_file: Reading and changing the saved schema choices
+    config_file: Reading and changing the saved schema settings
     loading: Content extraction functions (extract_from_json, etc.)
     scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
