@@ -72,6 +72,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
+- Write the `## Why` section of a pull request for the people who read the release. The release job copies that section into the release notes, under the generated list of changes.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
