@@ -431,3 +431,32 @@ def test_validate_when_the_call_names_none_then_says_that_it_is_no_schema(
     result = data_schema("validate", path, schema_url="none")
 
     assert "(none)" in result["schema_message"]
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# $schema: ./named.json",
+        "# yaml-language-server: $schema: ./named.json",
+        "# Ours\n# $schema: ./named.json",
+    ],
+)
+def test_file_when_a_short_schema_comment_names_a_schema_then_it_is_checked_with_it(
+    tmp_path: Path, comment: str
+) -> None:
+    write(tmp_path / "named.json", '{"required": ["port"]}')
+    path = write(tmp_path / "docker-compose.yml", f"{comment}\nv: 1\n")
+
+    assert data_schema("validate", path)["schema_check"] == "invalid"
+    assert "'port' is a required property" in hook_report(path)
+
+
+def test_file_when_a_short_schema_comment_says_none_then_no_schema_is_used(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path / "docker-compose.yml", "# $schema: none\nservices: 1\n")
+
+    result = data_schema("validate", path)
+
+    assert result["schema_check"] == "not checked"
+    assert "turns its schema off" in result["schema_message"]

@@ -181,20 +181,20 @@ The `data_schema` tool acts as the central hub for schema management.
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                     | Kind   |
-| ------------------------------------------------------------------------------- | ------ |
-| 1. `schema_url` in the call                                                     | Chosen |
-| 2. An association saved with `associate`                                        | Chosen |
-| 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen |
-| 4. The project's map, `.schemas/catalog.json`                                   | Chosen |
-| 5. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
-| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
+| Where the schema comes from                                                                                     | Kind   |
+| --------------------------------------------------------------------------------------------------------------- | ------ |
+| 1. `schema_url` in the call                                                                                     | Chosen |
+| 2. An association saved with `associate`                                                                        | Chosen |
+| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Chosen |
+| 4. The project's map, `.schemas/catalog.json`                                                                   | Chosen |
+| 5. A catalog that you added with `add_catalog`, by the file's name                                              | Chosen |
+| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name                                    | Guess  |
 
 Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
 In row 3, a comment counts only at the top of the file, before the first value. Further down it can be part of a text, such as another file in a Kubernetes ConfigMap.
 
-A YAML file with the comment `# yaml-language-server: $schema=none` turns its schema off. Rows 4 to 6 are then not used, and the file is `not checked`.
+A YAML file with the comment `# yaml-language-server: $schema=none` or `# $schema: none` turns its schema off. Rows 4 to 6 are then not used, and the file is `not checked`.
 
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 

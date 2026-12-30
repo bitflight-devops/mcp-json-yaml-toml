@@ -44,7 +44,7 @@ AI coding tools often destroy structured data files:
 - **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them what breaks the schema.
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
-- **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
+- **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
 - **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
 - **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
@@ -114,7 +114,7 @@ In Claude Code, the prompt is a command. Its name depends on how you installed t
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
 
 1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
-2.  **Directives**: Recognizes `# yaml-language-server: $schema=...` and `#:schema ...` directives.
+2.  **Directives**: Recognizes `# yaml-language-server: $schema=...`, `# $schema: ...` and `#:schema ...` directives.
 3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
 4.  **The Project's Map**: Matches the file's path against `.schemas/catalog.json` in the project.
 5.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
