@@ -38,8 +38,8 @@ def compute_diff(
 ) -> dict[str, Any]:
     """Compute structured diff between two data structures.
 
-    yq turns an integer that 64 bits cannot hold into a float. Where the other side has
-    the same number as an integer, both are compared as integers.
+    yq turns an integer that 64 bits cannot hold into a float. Where either side has
+    the same number as an integer, it is compared as an integer everywhere.
 
     Args:
         data1: First (base) data structure.
@@ -50,14 +50,12 @@ def compute_diff(
         DeepDiff result as a plain dict (via ``to_dict()``).
         Empty dict when data is identical.
     """
-    integers1, integers2 = (
-        {number for number in long_numbers(data) if isinstance(number, int)}
-        for data in (data1, data2)
-    )
-    if integers2:
-        data1 = floats_as_integers(data1, integers2)
-    if integers1:
-        data2 = floats_as_integers(data2, integers1)
+    integers = {
+        number for number in long_numbers([data1, data2]) if isinstance(number, int)
+    }
+    if integers:
+        data1 = floats_as_integers(data1, integers)
+        data2 = floats_as_integers(data2, integers)
     diff = DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
     for change in diff.get("type_changes", {}).values():
         change["old_type"] = change["old_type"].__name__

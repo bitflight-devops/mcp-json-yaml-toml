@@ -33,6 +33,8 @@ MAX_FLOAT_INTEGER = 2**53
 LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,}+)(?![\w.+-])'
 # Quick to run, so that the slower search below only runs on text that can hold one
 LONG_NUMBER = re.compile(LONG)
+# yq reads such an integer in YAML as a float if 64 bits cannot hold it
+YAML_INTEGER = re.compile(r'(?<![\w.+"-])[+-]?[0-9][0-9_]{19,}+(?![\w.+-])')
 # A number used as a key is left as it is, so that yq still refuses the file
 LONG_INTEGER = re.compile(
     rf"{STRING}|{LINE_COMMENT}|{BLOCK_COMMENT}"
@@ -77,9 +79,10 @@ def rounded_integer(text: str, value: Any) -> str | None:
     floats = {number for number in long_numbers(value) if isinstance(number, float)}
     if not floats:
         return None
-    for match in LONG_NUMBER.finditer(text):
-        number = float(match[0])
-        if number in floats and int(number) != int(match[0]):
+    for match in YAML_INTEGER.finditer(text):
+        digits = match[0].replace("_", "")
+        number = float(digits)
+        if number in floats and int(number) != int(digits):
             return match[0]
     return None
 

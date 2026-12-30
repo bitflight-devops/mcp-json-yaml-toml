@@ -79,7 +79,8 @@ def data_diff(
     ):
         digits = result.rounded
         if file_format == FormatType.YAML:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            # Without the zero bytes, the digits in UTF-16 are the same as in UTF-8
+            text = path.read_bytes().replace(b"\0", b"").decode(errors="replace")
             digits = rounded_integer(text, result.data)
         if digits:
             rounded.append(f"{shorten_digits(digits)} of {path}")

@@ -508,7 +508,7 @@ yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. To
 - `data_diff` with `ignore_order` gives an error for an integer of more than 308 digits.
 - yq reads a named pipe, and no `advisory` names an integer in it.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
-- In YAML, yq reads an integer that 64 bits cannot hold as a float. `data_diff` can then report it as different from the same integer in JSON. The `advisory` names the integer if it lost digits.
+- In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can then report it as different from the same integer in JSON. The `advisory` names the integer if it lost digits.
 
 ### Error Handling
 
