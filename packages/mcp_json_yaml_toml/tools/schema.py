@@ -20,10 +20,12 @@ from mcp_json_yaml_toml.formats.base import (
     text_to_check,
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
     SchemaCheck,
     check_document,
@@ -72,7 +74,7 @@ def handle_schema_validate(
 
     response: dict[str, Any] = {"file": str(path), "format": input_format}
     try:
-        data = parse_file(path, input_format)
+        data, outside = parse_file(path, input_format)
     except (YQExecutionError, ToolError) as e:
         return response | {
             "parses": False,
@@ -84,27 +86,46 @@ def handle_schema_validate(
         response |= {"parses": False, "parse_error": data.problem}
 
     if schema_paths:
-        return response | check_with_schema_paths(data, schema_paths, document_index)
-    if schema_path:
+        checked = check_with_schema_paths(data, schema_paths, document_index)
+    elif schema_path:
         file = resolve_file_path(schema_path)
         check = check_data(data, file, document_index)
-        return response | check_fields(check) | {"schema_file": str(file)}
-
-    schemas = schema_manager.find_schemas(path, schema_url)
-    if len(schemas) == 1:
-        return response | check_with_found_schema(
+        checked = check_fields(check) | {"schema_file": str(file)}
+    elif len(schemas := schema_manager.find_schemas(path, schema_url)) == 1:
+        checked = check_with_found_schema(
             data, schemas[0], document_index, schema_manager
         )
-    message = (
-        several_schemas_message(schemas)
-        if schemas
-        else no_schema_message(path, schema_manager.catalog_problems)
-    )
-    return response | check_fields(SchemaCheck("not checked", message))
+    else:
+        message = (
+            several_schemas_message(schemas)
+            if schemas
+            else no_schema_message(path, schema_manager.catalog_problems)
+        )
+        checked = check_fields(SchemaCheck("not checked", message))
+    return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
-def parse_file(path: Path, input_format: FormatType) -> Any:
+def note_fields(
+    path: Path, outside: OutsideJson, schema_file: str | None
+) -> dict[str, str]:
+    """Say what a ``.json`` file holds that JSON has not, if there is a note to make.
+
+    Args:
+        path: The file.
+        outside: What its text holds that JSON has not.
+        schema_file: The schema that the file was checked against, if there is one.
+    """
+    note = json_note(path, outside, Path(schema_file) if schema_file else None)
+    if note is None:
+        return {}
+    return {"note": f"`{path}` {note.has}. {note.advice}"}
+
+
+def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
     """Parse a file for the check of its content.
+
+    Returns:
+        The parsed content, and where JSON text holds what JSON has not.
 
     Raises:
         ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
@@ -114,7 +135,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
         lines = read_json_lines(path)
         if lines.bad_lines and not lines.records:
             raise ToolError(lines.problem)
-        return lines
+        return lines, OutsideJson()
     text = text_to_check(path.read_bytes(), input_format)
     # yq can need over 30 seconds for 0.2 MB of TOML, and refuses inf, nan and 0b11
     if input_format != FormatType.TOML:

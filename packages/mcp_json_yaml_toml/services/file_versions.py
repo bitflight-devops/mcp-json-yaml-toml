@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.formats.base import (
     text_to_check,
 )
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.findings import Finding
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ class Version:
         faults: What cannot be parsed. Without any, the version can still be unread.
         is_read: Whether it was parsed. False if it is too large or yq did not work.
         size_limit: The number of MB that it is too large for, or 0.
+        outside_json: Where JSON text holds what the JSON standard has not.
     """
 
     text: str | None
@@ -73,6 +75,7 @@ class Version:
     faults: tuple[Fault, ...] = ()
     is_read: bool = True
     size_limit: int = 0
+    outside_json: OutsideJson = field(default_factory=OutsideJson)
 
     @property
     def is_blank(self) -> bool:
@@ -113,7 +116,8 @@ def read_version(path: Path, content: bytes) -> Version:
 def read_documents(text: str, file_format: FormatType) -> Version:
     """Parse JSON, YAML or TOML, where one fault makes the whole text unreadable."""
     try:
-        return Version(text, parse_content_for_validation(text, file_format))
+        data, outside = parse_content_for_validation(text, file_format)
+        return Version(text, data, outside_json=outside)
     except ToolError as e:
         cause = e.__cause__
     # A code that is not positive means that yq did not run to its end

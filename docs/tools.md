@@ -256,6 +256,7 @@ The reply keeps the two results apart:
 
 - `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
+- `note` stands beside those two and changes neither: it says that a `.json` file holds comments or trailing commas. A file that fits its schema is still `valid`. See [JSON with comments](#json-with-comments).
 
 For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
 
@@ -492,6 +493,19 @@ The server automatically detects file format from extensions:
 - `.jsonl`, `.ndjson` → JSON Lines
 - `.yaml`, `.yml` → YAML
 - `.toml` → TOML
+
+### JSON with comments
+
+The server reads comments and trailing commas in every JSON file. Programs disagree about them: yq and prettier read them, while Python's own reader and `check-jsonschema` refuse them. So for a file whose name ends in `.json`, `validate` and the check after an edit say in a `note` what the file holds, on which line it starts, and the choices: record in `.gitattributes` that it is intended, rename the file to `.jsonc`, or take it out. They never say which choice to take.
+
+There is no note for:
+
+- a name that ends in `.jsonc`, or in anything but `.json`
+- a file that `git check-attr linguist-language` answers with `JSON-with-Comments` or `jsonc`, in any mix of cases. The line counts as soon as it stands in `.gitattributes`; GitHub itself counts it once it is committed.
+- a file whose schema sets `allowComments: true`, for comments, or `allowTrailingCommas: true`, for trailing commas, at its top or in an `allOf` of it. VS Code reads those two keys there, and takes the first answer it finds. A schema that is only a guess counts too.
+- a file that does not parse for another reason. It gets its `parse_error` instead.
+
+Outside a Git repository a `.gitattributes` line says nothing, so the note leaves that choice out. After an edit, the check names only what the edit brought into the file, compared with the last commit from before it, and it never repeats the note as a reminder.
 
 ### JSON Lines
 

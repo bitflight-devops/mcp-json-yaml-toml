@@ -6,7 +6,6 @@ import contextlib
 import itertools
 import os
 import re
-import shutil
 import subprocess
 import time
 from collections import Counter
@@ -18,11 +17,14 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
 from mcp_json_yaml_toml.formats.json_lines import JsonLines
+from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import Version, find_break, read_version
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
+from mcp_json_yaml_toml.services.git_reads import run_git
+from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
     blamed,
@@ -55,13 +57,6 @@ MTIME_MARGIN_SECONDS = 2.0
 
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
-
-GIT_SECONDS = 5
-
-# A repository can hold a folder that Git takes for another repository, whose settings
-# name a program to fetch missing objects with. These keep Git from running it.
-GIT_ARGS = ("-c", "safe.bareRepository=explicit")
-GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
 
 def config_paths(command: str) -> list[str]:
@@ -127,26 +122,6 @@ def changed_files(
         except (OSError, RuntimeError):  # Such as a name that is too long
             continue
     return changed
-
-
-def run_git(folder: Path, *args: str) -> bytes:
-    """Run a Git command that only reads, and return what it prints.
-
-    Raises:
-        OSError: If there is no Git.
-        subprocess.SubprocessError: If Git fails or takes too long.
-    """
-    git = shutil.which("git")
-    if git is None:
-        raise FileNotFoundError("git")
-    return subprocess.run(
-        [git, *GIT_ARGS, *args],
-        cwd=folder,
-        env={**os.environ, **GIT_ENV},
-        capture_output=True,
-        check=True,
-        timeout=GIT_SECONDS,
-    ).stdout
 
 
 def committed_content(path: Path, before: float) -> bytes | None:
@@ -306,7 +281,49 @@ def check_file(
         found.append(not_checked(path, f"{size}. {call}"))
     elif not broken or isinstance(now.data, JsonLines):
         found.append(check_schema(change, schema_manager))
+    found.append(check_json_text(change, schema_manager))
     return CheckedFile(edited, tuple(filter(None, found)))
+
+
+def new_outside(now: OutsideJson, before: Version | None) -> OutsideJson:
+    """Leave out what a file held in the last commit from before the change.
+
+    Args:
+        now: What it holds now that JSON has not.
+        before: What it held in the last commit, or None if it was not there.
+    """
+    if before is None or not before.is_read:
+        return now
+    held = before.outside_json
+    return OutsideJson(
+        0 if held.comment_line else now.comment_line,
+        0 if held.comma_line else now.comma_line,
+    )
+
+
+def check_json_text(change: Change, schema_manager: SchemaManager) -> Finding | None:
+    """Say that a change brought the first comment or trailing comma into a file.
+
+    Returns:
+        None unless the file is a ``.json`` file that holds one of them, and the last
+        commit from before the change held none of that kind.
+    """
+    if not may_hold_more(change.path, change.now.outside_json):
+        return None
+    outside = new_outside(change.now.outside_json, change.before)
+    note = json_note(change.path, outside, file_schema(change.path, schema_manager))
+    if note is None:
+        return None
+    return Finding(change.path, note.has, note=f" {note.advice}", is_repeated=False)
+
+
+def file_schema(path: Path, schema_manager: SchemaManager) -> Path | None:
+    """Get the one schema of a file on this machine, if it has one that can be read."""
+    with contextlib.suppress(OSError, UnicodeDecodeError, UnusableSchemaError):
+        schemas = schema_manager.find_schemas(path)
+        if len(schemas) == 1:
+            return schema_manager.get_schema_path(schemas[0])
+    return None
 
 
 def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | None:

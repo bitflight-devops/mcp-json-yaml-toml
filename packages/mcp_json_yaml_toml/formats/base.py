@@ -20,7 +20,7 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
 )
 from mcp_json_yaml_toml.config import require_format_enabled
-from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
@@ -72,35 +72,39 @@ def text_to_check(content: bytes, fmt: FormatType) -> str:
     return io.StringIO(text, newline=None).read()
 
 
-def parse_content(content: str, fmt: FormatType) -> Any | None:
+def parse_content(content: str, fmt: FormatType) -> tuple[Any | None, OutsideJson]:
     """Parse content with the parser for its format.
 
     A single YAML document is returned directly; several become a
-    ``MultiDocumentYaml``. Returns None for empty YAML and unsupported formats.
+    ``MultiDocumentYaml``. The value is None for empty YAML and unsupported formats.
+
+    Returns:
+        The parsed value, and where JSON text holds what the JSON standard has not.
     """
     match fmt:
         case FormatType.JSON:
-            return load_json_with_comments(content)
+            return read_json_with_comments(content)
         case FormatType.YAML:
             documents = load_yaml_documents(content)
             if len(documents) > 1:
-                return MultiDocumentYaml(documents)
-            return documents[0] if documents else None
+                return MultiDocumentYaml(documents), OutsideJson()
+            return (documents[0] if documents else None), OutsideJson()
         case FormatType.TOML:
-            return tomlkit.parse(content)
+            return tomlkit.parse(content), OutsideJson()
         case _:
-            return None
+            return None, OutsideJson()
 
 
 def parse_content_for_validation(
     content: str, input_format: FormatType | str
-) -> Any | None:
+) -> tuple[Any | None, OutsideJson]:
     """Parse content string into data structure for schema validation.
 
     tomlkit reads TOML that other programs refuse, so tomllib judges TOML text first.
 
     Returns:
-        Parsed data structure or None if format not recognized
+        The parsed data structure, or None if the format is not recognized, and where
+        JSON text holds what the JSON standard has not.
 
     Raises:
         ToolError: If parsing fails
@@ -112,7 +116,7 @@ def parse_content_for_validation(
             else input_format
         )
     except ValueError:
-        return None
+        return None, OutsideJson()
 
     try:
         if fmt == FormatType.TOML:

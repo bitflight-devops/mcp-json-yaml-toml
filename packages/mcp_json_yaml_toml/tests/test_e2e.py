@@ -113,6 +113,25 @@ def test_schema_when_value_is_invalid_then_names_its_path(
     assert "$.server.port" in result["schema_message"]
 
 
+def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
+    mcp_client_module: MCPClient, tmp_path: Path
+) -> None:
+    """A ``.json`` file that holds a comment is read, and the note says so.
+
+    Whether a ``.gitattributes`` line is one of the choices depends on Git and on
+    where the file stands, so the note is checked on a real server process.
+    """
+    path = tmp_path / "app.json"
+    path.write_text('{\n  // why\n  "port": 80\n}\n', encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data_schema", {"action": "validate", "file_path": str(path)}
+    )
+
+    assert result["parses"] is True
+    assert "has comments (first on line 2)." in result["note"]
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
