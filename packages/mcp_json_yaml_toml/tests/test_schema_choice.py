@@ -335,12 +335,25 @@ def test_file_when_it_or_the_user_names_other_schemas_then_the_map_is_in_between
     assert manager.find_schemas(Path(named))[0].url == "named.json"
 
 
+def test_file_when_the_map_has_comments_then_its_schema_is_found(
+    tmp_path: Path,
+) -> None:
+    entry = '{"name": "mine", "url": "mine.json", "fileMatch": ["one.json"]}'
+    text = f'{{\n  // Our own files\n  "schemas": [{entry}],\n}}'
+    write(tmp_path / ".schemas" / "catalog.json", text)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    [schema] = manager.find_schemas(tmp_path / "one.json")
+
+    assert schema.url == "mine.json"
+
+
 def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_used(
     tmp_path: Path,
 ) -> None:
     project = tmp_path / "outer" / "project"
     write_map(project.parent, "**/*.json", "outer.json")
-    write(project / ".schemas" / "catalog.json", '{"schemas": [],}')
+    write(project / ".schemas" / "catalog.json", '{"schemas": [')
     path = write(project / "one.json", '{"v": 5}')
 
     result = data_schema("validate", path)

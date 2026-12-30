@@ -23,6 +23,7 @@ import httpx
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -55,7 +56,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Names that many unrelated schemas use, so a match on the name alone proves nothing.
-GENERIC_SCHEMA_FILENAMES = frozenset({"schema.json"})
+GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
+
+# Files that hold no schema and can be large
+RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 MAX_CACHE_STEM_CHARS = 50
@@ -183,7 +187,7 @@ def download_json(url: str) -> Schema:
             # The timeout of httpx starts again with each piece of the body
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{url} took longer than {DOWNLOAD_SECONDS} seconds")
-    data: Schema = load_json(body.decode(json.detect_encoding(body)))
+    data: Schema = load_json_with_comments(body.decode(json.detect_encoding(body)))
     return data
 
 
@@ -262,7 +266,7 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
         bytes_data = schema_path.read_bytes()
         if not bytes_data:
             return None
-        data = load_json(bytes_data)
+        data = load_json_with_comments(bytes_data)
     except (OSError, ValueError):
         return None
 
@@ -289,7 +293,7 @@ def search_hash_based_cache(cache_dir: Path, schema_url: str) -> Schema | None:
         return None
     for entry in entries:
         try:
-            if not entry.is_file():
+            if not entry.is_file() or entry.suffix in RECORD_SUFFIXES:
                 continue
         except OSError:
             continue
@@ -317,19 +321,18 @@ def fetch_from_ide_cache(schema_url: str) -> Schema | None:
                     f.cancel()
                 return result
 
-    filename = schema_filename(schema_url)
-    if filename in GENERIC_SCHEMA_FILENAMES:
+    # Files of the same name can have nothing to do with a URL, or with a path that has
+    # a folder. Only a bare name asks for any file of that name.
+    if is_url(schema_url) or "/" in schema_url or "\\" in schema_url:
         return None
-    # A path with a folder means that one file, and not another one of its name
-    if not is_url(schema_url) and ("/" in schema_url or "\\" in schema_url):
+    name = schema_url.partition("#")[0]
+    if name in GENERIC_SCHEMA_NAMES:
         return None
-    # Elsewhere, unrelated files share names such as package.json and config.schema.json
     for user_dir in get_user_schema_dirs():
-        schema = try_load_local_schema(user_dir / filename)
-        if schema is not None and not (
-            is_url(schema_url) and is_url(declared_id(schema))
-        ):
-            return schema
+        for filename in (name, f"{name}.json"):
+            schema = try_load_local_schema(user_dir / filename)
+            if schema is not None:
+                return schema
     return None
 
 

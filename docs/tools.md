@@ -222,11 +222,10 @@ If the map cannot be read, `validate` does not check the project's files that na
 
 #### Local copies of schemas
 
-Many schemas share a file name, so a local copy replaces the download only if one of these is true:
+Many files share a name, so a local copy replaces the download of a URL only if one of these is true:
 
 - The copy's `$id` (`id` in Draft 4) is the schema's URL or URN.
 - VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
-- The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
 
 If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the file is not checked. Only for a name without a folder, such as `app.schema.json`, does the server then look for a file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
 
@@ -236,7 +235,7 @@ If several files in a directory have the schema's `$id`, the server uses the one
 
 These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
 
-To use a copy with another `$id`, `associate` the file with the copy's `file://` URL.
+To use a copy with another `$id`, or with none, `associate` the file with the copy's `file://` URL.
 
 #### `validate`
 
@@ -310,7 +309,7 @@ Search for schema directories:
 
 #### `add_dir`
 
-Add a directory to search for downloaded schemas:
+Add a directory with schemas. A schema in it is found by its `$id`, or by its file name if a file names it without a folder:
 
 ```json
 {
