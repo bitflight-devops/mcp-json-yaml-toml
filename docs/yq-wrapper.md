@@ -7,7 +7,7 @@ The server runs [mikefarah/yq](https://github.com/mikefarah/yq), a single progra
 Each release of the server names the yq version that it was tested with, in `DEFAULT_YQ_VERSION` in [`backends/binary_manager.py`](../packages/mcp_json_yaml_toml/backends/binary_manager.py). Without `YQ_VERSION`, this command prints that version for the newest release of the server:
 
 ```bash
-uvx --from mcp-json-yaml-toml python -c "from mcp_json_yaml_toml.backends.binary_manager import get_yq_version; print(get_yq_version())"
+uvx --from mcp-json-yaml-toml@latest python -c "from mcp_json_yaml_toml.backends.binary_manager import get_yq_version; print(get_yq_version())"
 ```
 
 A workflow looks for a new yq release every Monday. If the tests pass with it, the workflow opens a pull request that changes the version.

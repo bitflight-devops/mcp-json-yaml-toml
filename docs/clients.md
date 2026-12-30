@@ -129,7 +129,7 @@ Quit Claude Desktop and start it again after you change the file.
 
 ## Change the settings of the server
 
-Set the [environment variables](environment-variables.md) in the place that your client reads, and restart the client. These examples turn JSON off.
+Set the [environment variables](environment-variables.md) in the place that your client reads, and restart the client. Most of these examples turn JSON off.
 
 ### Claude Code settings
 
@@ -197,7 +197,7 @@ To try a change to the server, clone this repository and start the server from t
       "command": "uv",
       "args": [
         "run",
-        "--directory",
+        "--project",
         "/path/to/mcp-json-yaml-toml",
         "mcp-json-yaml-toml"
       ]

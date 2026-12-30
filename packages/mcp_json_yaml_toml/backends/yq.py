@@ -26,7 +26,13 @@ from mcp_json_yaml_toml.backends.yq_process import (
 )
 from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import dump_yaml, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import check_aliases, dump_yaml, load_yaml_documents
+
+# The check is a second yq pass over the whole file, and its cost grows faster than that of a query.
+# Measured for a query of one key, without and with the check: 0.1 s and 1.8 s for
+# 0.7 MB, 0.75 s and 11.8 s for 8.4 MB, 1.75 s and over 30 s for 28.6 MB. Aliases that
+# multiply need only a few hundred bytes. A larger file is not checked.
+MAX_ALIAS_CHECK_BYTES = 1_000_000
 
 
 def validate_execute_args(
@@ -111,17 +117,6 @@ def evaluate_to_python(
     return decode_json_values(result.stdout)
 
 
-def load_documents(path: Path, input_format: FormatType) -> list[Any]:
-    """Load each document in a file as Python data, keeping dates typed.
-
-    Raises:
-        YQExecutionError: If the file cannot be parsed.
-    """
-    return evaluate_to_python(
-        ".", input_data=None, input_file=path, input_format=input_format
-    )
-
-
 def is_unsupported_toml_date(error: YQExecutionError, input_format: FormatType) -> bool:
     """Check whether yq failed because the TOML input has a local date or time."""
     return input_format == FormatType.TOML and "unsupported type Local" in error.stderr
@@ -197,6 +192,23 @@ def query_as_toml(
     return YQResult(stdout=content)
 
 
+def check_small_input_aliases(
+    input_data: str | None, input_file: Path | str | None
+) -> None:
+    """Refuse aliases that yq cannot expand, unless the input is too large to check.
+
+    yq needs gigabytes of memory for aliases that multiply, and invents data for an
+    alias that it cannot resolve.
+
+    Raises:
+        YQExecutionError: If the YAML has such an alias, or is not valid.
+    """
+    source = input_data or "" if input_file is None else Path(input_file)
+    size = source.stat().st_size if isinstance(source, Path) else len(source)
+    if size <= MAX_ALIAS_CHECK_BYTES:
+        check_aliases(source)
+
+
 def execute_yq(
     expression: str,
     input_data: str | None = None,
@@ -235,6 +247,8 @@ def execute_yq(
                 input_file=input_file,
                 input_format=input_format,
             )
+        if input_format == FormatType.YAML and not null_input:
+            check_small_input_aliases(input_data, input_file)
         result = run_yq(
             expression,
             input_data=input_data,
@@ -261,4 +275,4 @@ def execute_yq(
     return result
 
 
-__all__ = ["execute_yq", "load_documents", "parse_yq_error"]
+__all__ = ["execute_yq", "parse_yq_error"]
