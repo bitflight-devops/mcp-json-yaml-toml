@@ -199,6 +199,8 @@ def test_query_when_a_path_takes_too_long_then_fails_at_the_first_limit(
         raise subprocess.TimeoutExpired(command, timeout)
 
     monkeypatch.setattr(yq_process.subprocess, "run", time_out)
+    # Finding yq can run it too, to get its version
+    monkeypatch.setattr(yq_process, "get_yq_binary_path", lambda: "yq")
 
     with pytest.raises(ToolError, match="timed out after 30 seconds"):
         query(f'{{"id": {ID}}}', ".id")
