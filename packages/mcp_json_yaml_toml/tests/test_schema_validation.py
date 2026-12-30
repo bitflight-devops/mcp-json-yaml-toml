@@ -705,6 +705,51 @@ def test_validate_when_the_schema_list_cannot_be_loaded_then_says_why(
 
 
 @pytest.mark.integration
+def test_data_when_the_file_names_a_missing_schema_then_does_not_blame_the_catalog(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    requested: list[str] = []
+
+    def respond(url: str) -> httpx.Response:
+        requested.append(url)
+        return httpx.Response(503)
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("# yaml-language-server: $schema=./gone.json\n", "utf-8")
+
+    message = data(str(config), data_type="schema")["message"]
+
+    assert "schemastore.org" not in message
+    assert requested == []
+
+
+@pytest.mark.integration
+def test_validate_when_the_cache_is_not_writable_then_loads_the_catalog_once(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    requested: list[str] = []
+
+    def respond(url: str) -> httpx.Response:
+        requested.append(url)
+        return httpx.Response(200, json={"schemas": []})
+
+    answer_http(mocker, respond)
+    blocker = tmp_path / "blocker"
+    blocker.touch()
+    manager = SchemaManager(cache_dir=blocker / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+
+    data_schema("validate", str(config))
+
+    assert len(requested) == 1
+
+
+@pytest.mark.integration
 def test_validate_when_only_a_local_catalog_is_missing_then_names_it(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:

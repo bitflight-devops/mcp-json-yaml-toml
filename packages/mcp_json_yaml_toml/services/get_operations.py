@@ -79,7 +79,7 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     return SchemaResponse(
         success=False,
         file=str(path),
-        message=no_schema_message(schema_manager.unavailable_catalogs()),
+        message=no_schema_message({} if schemas else schema_manager.catalog_problems),
     )
 
 

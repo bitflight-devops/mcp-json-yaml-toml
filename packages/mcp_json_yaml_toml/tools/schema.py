@@ -105,7 +105,7 @@ def handle_schema_validate(
         validation_results["schema_message"] = several_schemas_message(schemas)
     elif not named:
         validation_results["schema_message"] = no_schema_message(
-            schema_manager.unavailable_catalogs()
+            schema_manager.catalog_problems
         )
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (

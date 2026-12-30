@@ -370,6 +370,8 @@ class SchemaManager:
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
+        # Why each catalog that the last lookup needed was unavailable, by its URL
+        self.catalog_problems: dict[str, str] = {}
 
     def save_config(self) -> None:
         """Save schema configuration to file."""
@@ -382,33 +384,19 @@ class SchemaManager:
         """Load a schema catalog from a URL, a file URL, or a file path.
 
         Returns:
-            The catalog, or None if it is unavailable and no copy is cached.
+            The catalog, or None if it is unavailable and no copy is cached. Then
+            ``catalog_problems`` says why.
         """
-        if not uri.startswith(("http://", "https://")):
-            local = try_load_local_schema(local_path(uri))
-            return None if local is None else parse_catalog(local)
-
-        catalog_path = self.catalog_cache_path(uri)
-        if is_cache_valid(catalog_path):
-            try:
-                return parse_catalog(load_json(catalog_path.read_bytes()))
-            except ValueError:
-                pass  # Invalid cache, re-fetch
-
-        failed_at, _ = self.failed_catalog_requests.get(uri, (-math.inf, None))
-        if time.monotonic() - failed_at > RETRY_SECONDS:
-            try:
-                catalog = download_catalog(uri)
-            except DOWNLOAD_ERRORS as e:
-                self.failed_catalog_requests[uri] = (time.monotonic(), e)
-            else:
-                self.write_cache(catalog_path, catalog)
-                return parse_catalog(catalog)
-
-        try:
-            return parse_catalog(load_json(catalog_path.read_bytes()))
-        except (OSError, ValueError):
-            return None
+        raw_catalog = self.get_raw_catalog(uri)
+        catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
+        if catalog is None:
+            _, error = self.failed_catalog_requests.get(uri, (0.0, None))
+            self.catalog_problems[uri] = (
+                download_problem(error) if error else NOT_A_CATALOG
+            )
+        else:
+            self.catalog_problems.pop(uri, None)
+        return catalog
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
@@ -418,15 +406,6 @@ class SchemaManager:
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = executor.map(self.load_catalog, uris)
             return [catalog for catalog in catalogs if catalog]
-
-    def unavailable_catalogs(self) -> dict[str, str]:
-        """Say for each catalog that cannot be loaded why not."""
-        problems = {}
-        for uri in (*self.config.custom_catalogs.values(), SCHEMA_STORE_CATALOG_URL):
-            if self.load_catalog(uri) is None:
-                _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-                problems[uri] = download_problem(error) if error else NOT_A_CATALOG
-        return problems
 
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
@@ -569,6 +548,40 @@ class SchemaManager:
             self.save_config()
             return True
         return False
+
+    def get_raw_catalog(self, uri: str) -> Schema | None:
+        """Get a catalog, using the cache if it was downloaded before.
+
+        Returns:
+            Parsed catalog dict if available, None if fetch fails and no cache exists.
+        """
+        if not uri.startswith(("http://", "https://")):
+            return try_load_local_schema(local_path(uri))
+
+        catalog_path = self.catalog_cache_path(uri)
+        if is_cache_valid(catalog_path):
+            try:
+                cached: Schema = load_json(catalog_path.read_bytes())
+            except ValueError:
+                pass  # Invalid cache, re-fetch
+            else:
+                return cached
+
+        failed_at, _ = self.failed_catalog_requests.get(uri, (-math.inf, None))
+        if time.monotonic() - failed_at > RETRY_SECONDS:
+            try:
+                catalog = download_catalog(uri)
+            except DOWNLOAD_ERRORS as e:
+                self.failed_catalog_requests[uri] = (time.monotonic(), e)
+            else:
+                self.write_cache(catalog_path, catalog)
+                return catalog
+
+        try:
+            stale: Schema = load_json(catalog_path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        return stale
 
     def catalog_cache_path(self, url: str) -> Path:
         """Get the cache path for a catalog URL."""
@@ -739,5 +752,6 @@ class SchemaManager:
         self.config.custom_catalogs[name] = uri
         self.save_config()
         self.failed_catalog_requests.pop(uri, None)
+        self.catalog_problems.clear()
         with contextlib.suppress(OSError):
             self.catalog_cache_path(uri).unlink(missing_ok=True)
