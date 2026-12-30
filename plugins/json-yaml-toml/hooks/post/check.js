@@ -11,7 +11,7 @@ const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 const START_MS = 8_000;
 // The server can take 10 seconds to download a schema
 const CHECK_MS = 12_000;
-const CONFIG_FILE = /\.(jsonc?|ya?ml|toml)\b/;
+const DATA_FILE = /\.(jsonc?|ya?ml|toml)\b/;
 const TOO_SLOW =
   "The schema check of JSON, YAML and TOML files took too long. " +
   "This change was not checked, and the check is off until the session ends.";
@@ -149,7 +149,7 @@ export default function (agent) {
     if (!["bash", "edit", "write"].includes(event.toolName)) return undefined;
     // The edit tool of OMP takes a script that names the files
     const { path = "", input = "", command = input } = event.input;
-    if (!CONFIG_FILE.test(`${path}\n${command}`)) return undefined;
+    if (!DATA_FILE.test(`${path}\n${command}`)) return undefined;
 
     const server = getServer();
     if (!server) return undefined;

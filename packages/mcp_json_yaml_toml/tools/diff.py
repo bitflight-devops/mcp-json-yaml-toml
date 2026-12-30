@@ -1,4 +1,4 @@
-"""The ``data_diff`` tool -- structured comparison of configuration files."""
+"""The ``data_diff`` tool -- structured comparison of data files."""
 
 from __future__ import annotations
 
@@ -36,9 +36,9 @@ def data_diff(
         bool, Field(description="Ignore list/array ordering in comparison")
     ] = False,
 ) -> DiffResponse:
-    """Compare two configuration files and return structured differences.
+    """Compare two data files and return structured differences.
 
-    Performs a deep comparison of two configuration files (JSON, YAML, TOML)
+    Performs a deep comparison of two data files (JSON, YAML, TOML)
     and returns a structured diff with statistics and a human-readable summary.
     Supports cross-format comparison (e.g. JSON vs YAML).
 
