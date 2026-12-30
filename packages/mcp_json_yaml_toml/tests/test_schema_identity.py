@@ -89,17 +89,22 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
 
 
 @pytest.mark.parametrize(
-    "path", ["../missing/config.schema.json", "C:\\schemas/config.schema.json"]
+    ("path", "used"),
+    [
+        ("config.schema.json", True),
+        ("./config.schema.json", False),
+        ("../missing/config.schema.json", False),
+        ("C:\\schemas/config.schema.json", False),
+    ],
 )
-def test_schema_when_config_names_a_missing_path_then_uses_the_file_of_that_name(
-    home: Path, monkeypatch: pytest.MonkeyPatch, path: str
+def test_schema_when_a_missing_file_is_named_then_only_a_bare_name_finds_another(
+    home: Path, monkeypatch: pytest.MonkeyPatch, path: str, used: bool
 ) -> None:
-    """A path cannot be downloaded, or compared with the URL in $id."""
     schema = {**LOCAL, "$id": URL}
     folder = save(home / "schemas" / "config.schema.json", schema).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
-    assert schema_for(home, path) == schema
+    assert schema_for(home, path) == (schema if used else None)
 
 
 @pytest.mark.parametrize(
@@ -204,8 +209,8 @@ def test_schema_when_a_part_is_named_of_one_in_an_added_folder_then_it_is_not_us
     shared = save(home / "shared" / "tool.json", LOCAL)
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(shared.parent))
 
-    assert schema_for(home, "./tool.json") == LOCAL
-    assert schema_for(home, "./tool.json#/$defs/port") is None
+    assert schema_for(home, "tool.json") == LOCAL
+    assert schema_for(home, "tool.json#/$defs/port") is None
 
 
 @pytest.mark.parametrize("end", ["", "#"])

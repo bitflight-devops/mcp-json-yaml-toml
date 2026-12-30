@@ -218,7 +218,7 @@ The server finds the map by itself. It applies to the files in the folder that h
 - `url` is a web address or a path that starts in the `.schemas` folder.
 - `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**/app.json` matches in every folder.
 
-If the map cannot be read, `validate` does not check the project's files that name no schema themselves, and `schema_message` says so.
+If the map cannot be read, `validate` does not check the project's files that name no schema themselves and have no saved association, and `schema_message` says so.
 
 #### Local copies of schemas
 
@@ -228,7 +228,7 @@ Many schemas share a file name, so a local copy replaces the download only if on
 - VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
 - The copy has the file name from the URL, is in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, and has no URL in its `$id`. The name `schema.json` is too common to count.
 
-If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the server uses the file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
+If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the file is not checked. Only for a name without a folder, such as `app.schema.json`, does the server then look for a file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
 
 Only a whole schema can be used. If the path or URL names a part, such as `s.json#/$defs/port`, the file is not validated, and the reply says so.
 
