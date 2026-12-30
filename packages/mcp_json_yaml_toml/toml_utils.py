@@ -118,7 +118,7 @@ def dump_toml(data: Mapping[Any, Any]) -> str:
 
 
 def serialize(data: Mapping[str, Any]) -> str:
-    """Write TOML text, and check that a file can hold it before one is opened.
+    """Write TOML text, and check that UTF-8 can hold it.
 
     Raises:
         ValueError: If a string has half of a surrogate pair.

@@ -92,28 +92,6 @@ class ServerInfoResponse(ToolResponse):
     start_time_epoch: float = 0.0
 
 
-class ConvertResponse(ToolResponse):
-    """Response for data_convert tool."""
-
-    input_file: str = ""
-    input_format: str = ""
-    output_format: str = ""
-    result: str | None = None
-    output_file: str | None = None
-    message: str | None = None
-
-
-class MergeResponse(ToolResponse):
-    """Response for data_merge tool."""
-
-    file1: str = ""
-    file2: str = ""
-    output_format: str = ""
-    result: str | None = None
-    output_file: str | None = None
-    message: str | None = None
-
-
 class DiffResponse(ToolResponse):
     """Response for data_diff tool."""
 
@@ -125,31 +103,6 @@ class DiffResponse(ToolResponse):
     summary: str = ""
     differences: dict[str, Any] | None = None  # DeepDiff to_dict() output
     statistics: dict[str, int] | None = None  # Count of changes by type
-
-
-class ConstraintValidateResponse(DictAccessMixin, BaseModel):
-    """Response for constraint_validate tool.
-
-    Does NOT inherit ToolResponse -- different shape from the validation API.
-    Uses ``extra="allow"`` so dynamic fields from ``ValidationResult.to_dict()``
-    (e.g. ``suggestions``, ``remaining_pattern``) are preserved.
-    """
-
-    model_config = {"extra": "allow"}
-
-    valid: bool
-    constraint: str = ""
-    value: str = ""
-    error: str | None = None
-    is_partial: bool | None = None
-    hint: str | None = None
-
-
-class ConstraintListResponse(DictAccessMixin, BaseModel):
-    """Response for constraint_list tool."""
-
-    constraints: list[dict[str, Any]] = []
-    usage: str = ""
 
 
 class SchemaResponse(DictAccessMixin, BaseModel):
@@ -170,12 +123,8 @@ class SchemaResponse(DictAccessMixin, BaseModel):
 
 
 __all__ = [
-    "ConstraintListResponse",
-    "ConstraintValidateResponse",
-    "ConvertResponse",
     "DataResponse",
     "DiffResponse",
-    "MergeResponse",
     "SchemaResponse",
     "ServerInfoResponse",
     "ToolResponse",

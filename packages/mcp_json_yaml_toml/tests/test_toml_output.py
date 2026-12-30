@@ -11,7 +11,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.server import data, data_convert, data_diff, data_query
+from mcp_json_yaml_toml.server import data, data_diff, data_query
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -43,22 +43,21 @@ LOCAL_DATE_TOML = "released = 2024-01-01\nversion = 1.0\n"
         "empty",
     ],
 )
-def test_data_convert_when_json_to_toml_then_keeps_every_value(
+def test_convert_when_json_to_toml_then_keeps_every_value(
     tmp_path: Path, content: dict[str, Any]
 ) -> None:
     """Every value and its type survives the conversion."""
     source = tmp_path / "source.json"
     source.write_text(json.dumps(content), encoding="utf-8")
-    target = tmp_path / "target.toml"
 
-    data_convert(str(source), "toml", output_file=str(target))
+    result = data_query(str(source), ".", output_format=FormatType.TOML).result
 
-    converted = tomllib.loads(target.read_text(encoding="utf-8"))
+    converted = tomllib.loads(result)
     assert json.dumps(converted, sort_keys=True) == json.dumps(content, sort_keys=True)
 
 
 @pytest.mark.integration
-def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
+def test_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
     tmp_path: Path,
 ) -> None:
     """Aliases and merge keys are expanded, and dates stay dates."""
@@ -71,9 +70,8 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
         encoding="utf-8",
     )
 
-    result = data_convert(str(source), "toml").result
+    result = data_query(str(source), ".", output_format=FormatType.TOML).result
 
-    assert result is not None
     converted = tomllib.loads(result)
     assert converted == {
         "base": {"image": "nginx", "port": 80},
@@ -90,32 +88,27 @@ def test_data_convert_when_yaml_to_toml_then_resolves_anchors_and_keeps_dates(
     [
         ("null.json", '{"a": {"b": null}}', r"null \(at 'a\.b'\)"),
         ("null_item.json", '{"a": [1, null]}', r"null \(at 'a\[1\]'\)"),
-        ("list.json", "[1, 2]", "mapping at the top level"),
-        ("scalar.json", "42", "mapping at the top level"),
-        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 documents"),
-        ("null_document.json", "null", "mapping at the top level"),
+        ("list.json", "[1, 2]", "table at the top level"),
+        ("documents.yaml", "a: 1\n---\nb: 2\n", "2 results"),
         ("recursive.yaml", "v: &x [*x]\n", "contains it"),
         ("same_key.yaml", 'a: {1: x, "1": y}\n', "duplicate key"),
         ("list_key.yaml", "a:\n  ? [1, 2]\n  : x\n", r"as a key \(at 'a'\)"),
         ("large.json", '{"a": 9223372036854775808}', r"64 bits \(at 'a'\)"),
     ],
 )
-def test_data_convert_when_toml_cannot_store_data_then_writes_nothing(
+def test_convert_when_toml_cannot_store_data_then_raises(
     tmp_path: Path, name: str, content: str, message: str
 ) -> None:
-    """Data TOML cannot hold is reported, not dropped, and no file is written."""
+    """Data TOML cannot hold is reported, not dropped."""
     source = tmp_path / name
     source.write_text(content, encoding="utf-8")
-    target = tmp_path / "target.toml"
 
     with pytest.raises(ToolError, match=message):
-        data_convert(str(source), "toml", output_file=str(target))
-
-    assert not target.exists()
+        data_query(str(source), ".", output_format=FormatType.TOML)
 
 
 @pytest.mark.integration
-def test_data_convert_when_yaml_keys_are_not_strings_then_matches_json_output(
+def test_convert_when_yaml_keys_are_not_strings_then_matches_json_output(
     tmp_path: Path,
 ) -> None:
     """A key has the same spelling in TOML as in JSON."""
@@ -125,10 +118,10 @@ def test_data_convert_when_yaml_keys_are_not_strings_then_matches_json_output(
         encoding="utf-8",
     )
 
-    as_toml = data_convert(str(source), "toml").result
-    as_json = data_convert(str(source), "json").result
+    as_toml = data_query(str(source), ".", output_format=FormatType.TOML).result
+    as_json = data_query(str(source), ".", output_format=FormatType.JSON).result
 
-    assert tomllib.loads(str(as_toml)) == json.loads(str(as_json))
+    assert tomllib.loads(as_toml) == as_json
 
 
 @pytest.mark.integration
@@ -253,16 +246,9 @@ def test_query_string_as_toml_when_it_looks_like_yaml_then_returns_text(
 
 
 @pytest.mark.integration
-def test_write_toml_when_text_is_not_valid_unicode_then_keeps_the_file(
-    tmp_path: Path,
-) -> None:
-    """The output file is not opened until its content is known to be writable."""
+def test_convert_when_text_is_not_valid_unicode_then_raises(tmp_path: Path) -> None:
     source = tmp_path / "source.json"
     source.write_text(r'{"s": "\ud800"}', encoding="utf-8")
-    target = tmp_path / "target.toml"
-    target.write_text("keep = 1\n", encoding="utf-8")
 
     with pytest.raises(ToolError, match="surrogates"):
-        data_convert(str(source), "toml", output_file=str(target))
-
-    assert target.read_text(encoding="utf-8") == "keep = 1\n"
+        data_query(str(source), ".", output_format=FormatType.TOML)
