@@ -945,7 +945,7 @@ def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_a
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("version", [1, 1.0, 2**70])
+@pytest.mark.parametrize("version", [1, 1.0, 10**400])
 def test_catalog_when_its_version_is_any_number_then_applies(
     tmp_path: Path, mocker: MockerFixture, version: float
 ) -> None:
