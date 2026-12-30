@@ -350,6 +350,8 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         ("**/!(old|new)/a.json", "new/a.json", False),
         ("", "a.json", False),
         ("**/", "app/a.json", False),
+        ("**/**/", "app/a.json", False),
+        ("*/", "app/a.json", False),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
@@ -1302,7 +1304,7 @@ def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
         ("4.5", "2", "invalid"),
         ("0", "0.01", "valid"),
         ("1e308", "0.5", "valid"),
-        ("1e308", "0.123456789", "invalid"),
+        ("1e308", "0.123456789", "valid"),
         ("1e308", "1e-308", "valid"),
         # No float holds the nearest multiple
         ("1.7976931348623157e308", "1e308", "invalid"),
@@ -1313,6 +1315,9 @@ def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
         # The file says more digits than a float keeps
         ("1999999999999999.75", "0.25", "valid"),
         ("1999999999999999.75", "1", "invalid"),
+        ("98332048054025.91", "0.19", "valid"),
+        ("808387432082368.05", "0.15", "valid"),
+        ("6273650568532419.9", "0.3", "valid"),
         ("0.30000000000000004", "0.1", "invalid"),
         ("true", "2", "valid"),
         ('"19.995"', "0.01", "valid"),
@@ -1768,3 +1773,73 @@ def test_validate_when_the_allowed_values_are_many_then_the_message_stays_short(
 
     assert "$[1]: 'TCH' is not one of ['R0', 'R1'" in message
     assert len(message) < 1000
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("value", ["inf", "nan", "0b11", "18446744073709551616"])
+def test_validate_when_yq_cannot_read_a_toml_value_then_the_file_still_parses(
+    tmp_path: Path, value: str
+) -> None:
+    config = tmp_path / "app.toml"
+    config.write_text(f"x = {value}\n", encoding="utf-8")
+
+    assert data_schema("validate", str(config))["parses"]
+
+
+# A table that a key earlier in the file filled, a form feed, and a lone return
+BROKEN_TOML = [
+    pytest.param(b"a.b = 1\n[a.c]\nx = 0\n[a]\ny = 0\n", "twice", id="table-twice"),
+    pytest.param(
+        b"a.b = 80\n[a.c]\nx = 0\n[a.b]\ny = 0\n", "overwrite", id="key-twice"
+    ),
+    pytest.param(b"a = 1\x0c\n", "line 1", id="form-feed"),
+    pytest.param(b"a = 1\rb = 2\n", "line 1", id="lone-return"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("content", "expected"), BROKEN_TOML)
+def test_validate_when_toml_is_broken_then_it_does_not_parse(
+    tmp_path: Path, content: bytes, expected: str
+) -> None:
+    """tomlkit reads TOML that no other program does, so tomllib judges the text."""
+    config = tmp_path / "app.toml"
+    config.write_bytes(content)
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"type": "object"}), encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(rules))
+
+    assert result["parses"] is False
+    assert expected in result["parse_error"]
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ["app.toml", "app.json", "app.yaml"])
+def test_validate_when_a_file_is_not_utf_8_then_it_does_not_parse(
+    tmp_path: Path, name: str
+) -> None:
+    config = tmp_path / name
+    config.write_bytes(
+        b'{"name": "caf\xe9"}\n' if "json" in name else b'name = "caf\xe9"'
+    )
+
+    result = data_schema("validate", str(config))
+
+    assert result["parses"] is False
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+def test_validate_when_tomllib_stops_at_toml_1_0_then_only_syntax_is_its_word(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Python reads TOML 1.1 from 3.15. Before that, a 1.1 file is not broken."""
+    mocker.patch("mcp_json_yaml_toml.toml_utils.reads_toml_1_1", return_value=False)
+    config = tmp_path / "app.toml"
+
+    config.write_bytes(b"a = {b = 1,}\nc = 07:32\n")
+    assert data_schema("validate", str(config))["parses"] is True
+    config.write_bytes(b"a.b = 1\n[a.c]\nx = 0\n[a]\ny = 0\n")
+    assert data_schema("validate", str(config))["parses"] is False

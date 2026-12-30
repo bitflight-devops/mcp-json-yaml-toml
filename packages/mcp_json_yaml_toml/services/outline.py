@@ -106,7 +106,7 @@ def inner_keys(value: Any) -> set[str]:
 def is_collection(fields: dict[str, list[Found]]) -> bool:
     """Tell whether objects hold similar entries, and are not records.
 
-    The keys of a collection are names, such as the projects in a settings file. Its
+    The keys of a collection are names, such as the packages in a lock file. Its
     entries are described together. They are alike if most of the keys in them are keys
     that at least half of them have. Plain values have no keys. A few odd entries do
     not matter.

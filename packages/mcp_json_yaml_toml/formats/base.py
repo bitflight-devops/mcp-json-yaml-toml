@@ -6,6 +6,7 @@ Extracted from server.py to complete ARCH-02.
 
 from __future__ import annotations
 
+import io
 from collections import UserList
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from mcp_json_yaml_toml.backends.base import (
 )
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.toml_utils import check_toml
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -47,6 +49,29 @@ def detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
+def not_utf8(error: UnicodeDecodeError) -> str:
+    """Say that a file is not UTF-8 text, and where it stops being so."""
+    return f"it is not UTF-8 text (byte {error.start})"
+
+
+def text_to_check(content: bytes, fmt: FormatType) -> str:
+    """Decode what a file holds into the text to check.
+
+    A line break is syntax in TOML, so TOML text keeps the breaks of the file. The
+    readers of the other formats take a lone carriage return for a line break.
+
+    Raises:
+        ToolError: If the content is not UTF-8 text.
+    """
+    try:
+        text = content.decode()
+    except UnicodeDecodeError as e:
+        raise ToolError(not_utf8(e)) from e
+    if fmt == FormatType.TOML:
+        return text
+    return io.StringIO(text, newline=None).read()
+
+
 def parse_content(content: str, fmt: FormatType) -> Any | None:
     """Parse content with the parser for its format.
 
@@ -72,6 +97,8 @@ def parse_content_for_validation(
 ) -> Any | None:
     """Parse content string into data structure for schema validation.
 
+    tomlkit reads TOML that other programs refuse, so tomllib judges TOML text first.
+
     Returns:
         Parsed data structure or None if format not recognized
 
@@ -88,6 +115,8 @@ def parse_content_for_validation(
         return None
 
     try:
+        if fmt == FormatType.TOML:
+            check_toml(content)
         return parse_content(content, fmt)
     except Exception as e:
         raise ToolError(f"Failed to parse content for validation: {e}") from e
@@ -207,9 +236,11 @@ __all__ = [
     "check_input_file",
     "check_single_document_file",
     "detect_file_format",
+    "not_utf8",
     "parse_content_for_validation",
     "resolve_file_path",
     "should_fallback_toml_to_json",
+    "text_to_check",
     "validate_document_index_for_file",
     "wrap_expression_for_document",
 ]
