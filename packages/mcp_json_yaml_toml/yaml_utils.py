@@ -38,6 +38,8 @@ DATE_WITH_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+[0-9]")
 # Base 16, 8, or 2. yq reads such a number as text if it does not fit in 64 bits.
 BASED_INTEGER = "[-+]?0(?:x_*[0-9a-fA-F][0-9a-fA-F_]*|o_*[0-7][0-7_]*|b_*[01][01_]*)"
 BASED_INTEGER_RE = re.compile(BASED_INTEGER)
+# A line that is only a comment, which can hold no tag, in or out of a long scalar
+COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#[^\n]*")
 
 
 def yq_is_text_like(pattern: str) -> str:
@@ -265,22 +267,28 @@ def mark_with_tag(marker: str, tag: str) -> str:
     return f'{{"{marker}": {tag} + " " + to_string}}'
 
 
-def tagged_values_marked(marker: str) -> list[str]:
-    """Write the yq steps that mark each value with a tag that YAML does not define.
+def can_hold_a_tag(text: str) -> bool:
+    """Tell whether YAML text can hold a tag, which costs a walk of the file to find."""
+    return "!" in COMMENT_LINE_RE.sub("", text)
+
+
+def tagged_values_marked(marker: str) -> str:
+    """Write the yq step that marks each value with a tag that YAML does not define.
 
     A mapping with such a tag on a key is marked too, because its keys are not known.
+    One step, because each one walks the whole file.
     """
     is_unknown = (
         'test("^(!|!!(str|int|float|bool|null|timestamp|map|seq|merge))$") | not'
     )
     unknown_keys = f"(to_entries | map(.key | tag | select({is_unknown})))"
-    return [
-        (
-            f'(.. | select(kind == "map" and ({unknown_keys} | length) > 0))'
-            f' |= {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}}'
-        ),
-        f'(.. | select(tag | {is_unknown})) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}',
-    ]
+    # "and" stops at a value that is no mapping, which has no entries to read
+    has_unknown_key = f'kind == "map" and ({unknown_keys} | length) > 0'
+    return (
+        f"(.. | select((tag | {is_unknown}) or ({has_unknown_key})))"
+        f' |= (if (tag | {is_unknown}) then {{"{marker}": "{UNKNOWN_TAG} " + tag}}'
+        f' else {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}} end)'
+    )
 
 
 def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
@@ -296,9 +304,10 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     if BASED_INTEGER_RE.search(text):
         typed.append(yq_is_text_like(BASED_INTEGER))
     steps = ["explode(.)"]
-    if "!" in text and for_check:
-        steps += tagged_values_marked(marker)
-    if "!" in text:
+    tagged = can_hold_a_tag(text)
+    if tagged and for_check:
+        steps.append(tagged_values_marked(marker))
+    if tagged:
         custom = (
             '.. | select(kind == "scalar" and (tag | '
             'test("^!!(str|int|float|bool|null|timestamp)$") | not))'

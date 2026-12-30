@@ -644,3 +644,34 @@ def test_check_when_schemas_are_random_then_no_result_is_wrong_for_any_meaning()
             assert False not in fits, case
         results["wrong" if errors else "open" if undecided else "right"] += 1
     assert min(results["wrong"], results["open"], results["right"]) > 50
+
+
+def test_validate_when_comments_hold_a_bang_then_still_skips_the_tagged_values(
+    tmp_path: Path,
+) -> None:
+    content = (
+        "# a comment about !Ref\n"
+        "v: !Ref a # and !Sub here\n"
+        "  # one more about !env\n"
+        "w: 'text with # and !Ref inside'\n"
+    )
+
+    result, message = check(tmp_path, "a.yaml", content, with_key(TEXT))
+
+    assert result == "not checked"
+    assert "1 value with a tag was not checked (!Ref)" in message
+
+
+def test_validate_when_a_key_next_to_a_tagged_value_fits_no_part_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    schema = with_key({
+        "allOf": [{"properties": {"a": TEXT}}],
+        "unevaluatedProperties": False,
+    })
+
+    result, message = check(tmp_path, "a.yaml", "v: {a: !Ref a, x: 1}\n", schema)
+
+    assert result == "invalid"
+    assert "'x' was unexpected" in message
+    assert "1 value with a tag was not checked (!Ref)" in message
