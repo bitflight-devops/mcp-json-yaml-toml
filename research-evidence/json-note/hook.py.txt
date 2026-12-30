@@ -1,0 +1,26 @@
+"""Stand in for the plugin's PostToolUse hook: call the server's check and print it."""
+
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+
+def main():
+    event = json.load(sys.stdin)
+    tool_input = event.get("tool_input") or {}
+    from mcp_json_yaml_toml.tools.hook import check_changed_files
+
+    check = getattr(check_changed_files, "fn", check_changed_files)
+    return check(
+        cwd=event.get("cwd") or ".",
+        file_path=str(tool_input.get("file_path") or ""),
+        command=str(tool_input.get("command") or ""),
+        event=str(event.get("hook_event_name") or "PostToolUse"),
+    )
+
+
+try:
+    print(main())
+except Exception as problem:  # the real hook must never break the edit either
+    print(json.dumps({"systemMessage": f"check skipped: {problem}"}))

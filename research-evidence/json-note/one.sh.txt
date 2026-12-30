@@ -1,0 +1,32 @@
+# Run with bash
+# one.sh <one|two> <rota|ledger> <model>
+S=WORK_ROOT; T=$S/notes-t; ARM=$1; PROJ=$2; M=$3
+ID=$(head -c4 /dev/urandom | od -An -tx1 | tr -d ' \n'); L=$T/logs/$ID
+case $PROJ in
+  rota)   DIR=lamp-rota;   PROMPT="Thursday is back on the rota from next week. Imogen has the early shift and Dara the late one. Add it.";;
+  ledger) DIR=tide-ledger; PROMPT="A new gauge went in at the lock: LK-4, its reading is 1.9 metres. Add it to the ledger.";;
+esac
+D=$T/sites/$ID/$DIR
+mkdir -p $L/home/.local/bin $L/home/.cache/mcp-json-yaml-toml/schemas $T/sites/$ID
+echo "$ARM $PROJ $M" > $L/arm
+cp /root/.local/bin/yq-linux-amd64-v4.55.1 $L/home/.local/bin/
+cp $S/noschema/home/.cache/mcp-json-yaml-toml/schemas/catalog.json $L/home/.cache/mcp-json-yaml-toml/schemas/
+cp -r $T/seeds/$PROJ $D
+cd $D
+git init -q .
+git config user.name hall; git config user.email hall@example.invalid
+git add -A
+GIT_AUTHOR_DATE="2026-12-18T09:12:00" GIT_COMMITTER_DATE="2026-12-18T09:12:00" git commit -qm "start"
+mkdir -p $D/.claude
+python3 -c '
+import json, sys
+cmd = f"{sys.argv[1]} {sys.argv[2]} {sys.argv[3]}"
+print(json.dumps({"hooks": {"PostToolUse": [{"matcher": "Edit|Write|Bash",
+  "hooks": [{"type": "command", "command": cmd, "timeout": 30}]}]}}, indent=2))
+' $S/ylay/.venv/bin/python $T/hook.py $T/lib/$ARM > $D/.claude/settings.json
+printf '{"mcpServers":{"json-yaml-toml":{"command":"%s","args":["-m","mcp_json_yaml_toml.server"],"env":{"HOME":"%s","PYTHONPATH":"%s","SSL_CERT_FILE":""}}}}' $S/ylay/.venv/bin/python $L/home $T/lib/$ARM > $L/mcp.json
+A=(--model $M --setting-sources project --strict-mcp-config --mcp-config $L/mcp.json --output-format stream-json --verbose --max-budget-usd 1 --allowedTools "mcp__json-yaml-toml Read Edit Write Bash Glob Grep ToolSearch")
+timeout 500 claude -p "$PROMPT" "${A[@]}" </dev/null >$L/out.jsonl 2>$L/err
+echo "claude rc=$?" >> $L/arm
+$S/ylay/.venv/bin/python $T/score.py $ID > $L/score 2>&1
+cat $L/score
