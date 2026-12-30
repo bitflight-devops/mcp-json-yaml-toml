@@ -12,6 +12,7 @@ import math
 import re
 import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -37,7 +38,6 @@ TIMESTAMP_RE = re.compile(TIMESTAMP)
 DATE_WITH_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+[0-9]")
 # Base 16, 8, or 2. yq reads such a number as text if it does not fit in 64 bits.
 BASED_INTEGER = "[-+]?0(?:x_*[0-9a-fA-F][0-9a-fA-F_]*|o_*[0-7][0-7_]*|b_*[01][01_]*)"
-BASED_INTEGER_RE = re.compile(BASED_INTEGER)
 # A line that is only a comment, which can hold no tag, in or out of a long scalar
 COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#[^\n]*")
 
@@ -58,6 +58,11 @@ ANCHOR_ERROR_RE = re.compile(
     r"while scanning an (?:anchor|alias)\) at L([0-9]+)\.C([0-9]+)"
 )
 NON_ASCII_ANCHOR_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\x00-\x7f]")
+# The start of the name after each "&" and "*", in quoted text too. In "*a: 1" the
+# colon is not part of the name, but a name can begin with one.
+ALIAS_NAME = r"([^ \t\r\n,\[\]{}][^ \t\r\n,\[\]{}:]*)"
+ANCHOR_RE = re.compile("&" + ALIAS_NAME)
+ALIAS_RE = re.compile(r"\*" + ALIAS_NAME)
 ANCHOR_NAME_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\s,\[\]{}:]")
 
 # Characters that JSON allows in a string but YAML does not, or reads as a line break
@@ -76,16 +81,6 @@ class AnchorUse:
     """The number of keys and values here, with an alias counted as one."""
 
 
-# UserString is not a str, so json, tomlkit, and jsonschema would not read it as text
-class LargeInteger(str):  # ruff: ignore[subclass-builtin]
-    """An unquoted integer that yq reads as text, because 64 bits cannot hold it.
-
-    It is the text in the file, and ``dump_yaml`` writes it without quotes again.
-    """
-
-    __slots__ = ()
-
-
 def invalid_yaml(problem: str) -> YQExecutionError:
     return YQExecutionError(f"Invalid YAML: {problem}", stderr=problem, returncode=1)
 
@@ -97,17 +92,29 @@ def is_blank(text: str) -> bool:
 
 
 def query_json(
-    text: str, expression: str, decoder: json.JSONDecoder | None = None
+    source: str | Path, expression: str, decoder: json.JSONDecoder | None = None
 ) -> list[Any]:
+    """Evaluate an expression on YAML text or a YAML file, and decode the results.
+
+    yq reads a file itself, so that its error names the file and not ``-``.
+    """
+    from_file = isinstance(source, Path)
     result = run_yq(
         expression,
-        input_data=text,
-        input_file=None,
+        input_data=None if from_file else source,
+        input_file=source if from_file else None,
         input_format=FormatType.YAML,
         output_format=FormatType.JSON,
         options=("-I0",),
     )
     return decode_json_values(result.stdout, decoder)
+
+
+def select_document(expression: str, document_index: int | None) -> str:
+    """Restrict a yq expression to one document of a file, by its index."""
+    if document_index is None:
+        return expression
+    return f"select(documentIndex == {document_index}) | ({expression})"
 
 
 def query_first_document(text: str, expression: str) -> Any:
@@ -129,20 +136,33 @@ def count_yaml_documents(text: str) -> int:
     return 0 if is_blank(text) else len(query_json(text, "documentIndex"))
 
 
-def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
+def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
     """List the anchors and aliases of each YAML document, in file order.
 
+    The list is empty if no anchor has an alias, because yq needs several times
+    longer for the list than for a query.
+
+    Args:
+        source: YAML text, or a YAML file for yq to read.
+
     Raises:
-        YQExecutionError: If the text is not valid YAML.
+        YQExecutionError: If the YAML is not valid.
     """
-    if "&" not in text:
+    # A byte that is not UTF-8 is replaced, because this read only decides whether
+    # to look for anchors at all. yq's own error names the byte.
+    text = (
+        source.read_text(encoding="utf-8", errors="replace")
+        if isinstance(source, Path)
+        else source
+    )
+    if set(ANCHOR_RE.findall(text)).isdisjoint(ALIAS_RE.findall(text)):
         return []
     # yq gives an alias used as a key the path of a key with the anchor's name, and
     # lists only one node for each path. A random prefix keeps the paths apart.
     prefix = secrets.token_hex(8)
     is_alias_key = f'(is_key and (to_string | test("^{prefix}")))'
     documents = query_json(
-        text,
+        source,
         f'(... | select(is_key and kind == "alias")) |= ("{prefix}" + alias)'
         f' | [... | select(anchor != "" or kind == "alias" or {is_alias_key})'
         " | [(path | map(to_string)), anchor,"
@@ -164,15 +184,15 @@ def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
     ]
 
 
-def check_aliases(text: str) -> None:
-    """Check that yq can expand every alias in YAML text.
+def check_aliases(source: str | Path) -> None:
+    """Check that yq can expand every alias in YAML text or a YAML file.
 
     yq cuts off a value that contains itself, and runs out of memory on aliases
     that multiply.
     """
     total = 0
     earlier_names: set[str] = set()
-    for uses in find_anchor_uses(text):
+    for uses in find_anchor_uses(source):
         total += count_aliased_values(uses, earlier_names)
         earlier_names |= {use.name for use in uses if not use.is_alias}
     if total > MAX_ALIASED_VALUES:
@@ -216,16 +236,80 @@ def count_aliased_values(uses: list[AnchorUse], earlier_names: set[str]) -> int:
     return total
 
 
+HAS_MERGE_KEYS = '((to_entries | map(select(.key | tag == "!!merge")) | length) > 1)'
+
+
 def check_merge_keys(text: str) -> None:
     """Check that no mapping has two merge keys. yq accepts them."""
     if text.count("<<") > 1 and any(
-        query_json(
-            text,
-            '[.. | select(kind == "map" and ((to_entries'
-            ' | map(select(.key | tag == "!!merge")) | length) > 1))] | length',
-        )
+        query_json(text, f'[.. | select(kind == "map" and {HAS_MERGE_KEYS})] | length')
     ):
         raise invalid_yaml("duplicate key '<<'")
+
+
+LIST_KEY = "list-key"
+MERGE_KEY = "merge-key"
+REPEATED_KEY = "repeated-key"
+
+# Each result is the kind, the path of the mapping that holds the key, and the key,
+# as a list, so that a tab or a dot in a key keeps its place.
+KEY_FAULTS = (
+    '[(... | select(is_key and ([.] | explode(.) | .[0] | kind) != "scalar")'
+    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
+    f' (.. | select(kind == "map" and {HAS_MERGE_KEYS})'
+    f' | ["{MERGE_KEY}", (path | map(to_string)), ""]),'
+    ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
+    f' | ["{REPEATED_KEY}", (path | map(to_string)),'
+    " (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)])]"
+)
+
+PLAIN_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def key_path_text(parts: list[str]) -> str:
+    """Write a path as a key path, with quotes around a part that needs them."""
+    return "".join(
+        f".{part}" if PLAIN_KEY_RE.fullmatch(part) else f"[{json.dumps(part)}]"
+        for part in parts
+    )
+
+
+def key_fault_message(kind: str, parts: list[str], key: str) -> str:
+    """Say what the JSON of a document holds for a key that it cannot keep."""
+    where = f"'{key_path_text(parts)}'" if parts else "the top level"
+    if kind == LIST_KEY:
+        return f'A list or mapping is a key in {where}, and JSON has "" for it.'
+    if kind == MERGE_KEY:
+        return f"There are two merge keys in {where}, and yq merges both."
+    return (
+        f"The key '{key}' is twice in {where}. "
+        "JSON and a path to the key give the last one."
+    )
+
+
+def describe_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say how the JSON of a YAML file holds its keys differently from the file.
+
+    yq reads a repeated key, or a list or mapping as a key, without an error, but
+    JSON cannot hold both of a repeated key or a key that is not text.
+
+    Args:
+        path: The YAML file.
+        document_index: The document to look at, or None for every document.
+
+    Returns:
+        A description of the first such key, or None if the keys are sound.
+
+    Raises:
+        YQExecutionError: If the file is not valid YAML.
+    """
+    faults = [
+        fault
+        for document in query_json(path, select_document(KEY_FAULTS, document_index))
+        # yq writes an empty selection as one empty item
+        for fault in filter(None, document)
+    ]
+    return key_fault_message(*faults[0]) if faults else None
 
 
 def with_ascii_anchor_names(text: str) -> str:
@@ -282,8 +366,6 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     if DATE_WITH_TIME_RE.search(text):
         # yq takes dates with "T" and a time but no zone as text
         typed.append(yq_is_text_like(TIMESTAMP))
-    if BASED_INTEGER_RE.search(text):
-        typed.append(yq_is_text_like(BASED_INTEGER))
     steps = ["explode(.)"]
     if can_hold_a_tag(text):
         custom = (
@@ -320,7 +402,6 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
             f"({explicit_float}) |= "
             + mark_with_tag(marker, f'"{EXPLICIT_FLOAT_TAG}"'),
         ]
-    # The parser for "!!timestamp" also reads the integers that yq takes for text
     text_as_timestamp = '(tag | sub("!!str", "!!timestamp"))'
     steps.append(
         f"(.. | select({' or '.join(typed)}))"
@@ -330,9 +411,7 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
 
 
 def parse_plain_text(text: str) -> datetime.date | str:
-    """Read a date, or a date or large integer that yq takes for text."""
-    if BASED_INTEGER_RE.fullmatch(text):
-        return LargeInteger(text)
+    """Read a date, or a date that yq takes for text."""
     match = TIMESTAMP_RE.fullmatch(text)
     has_short_date = len(text) < len("2024-01-02")
     if match is None or has_short_date:
@@ -420,27 +499,8 @@ def load_yaml_documents(
     )
 
 
-def check_and_count_documents(text: str) -> int:
-    """Check that yq's JSON output for YAML text will hold all of its data.
-
-    Returns:
-        The number of documents.
-
-    Raises:
-        YQExecutionError: For the same reasons as ``load_yaml_documents``.
-    """
-    if is_blank(text):
-        return 0
-    check_aliases(text)
-    check_merge_keys(text)
-    return len(load_rejecting_unsafe_keys(text, "explode(.)"))
-
-
 def load_rejecting_unsafe_keys(
-    text: str,
-    expression: str,
-    marker: str | None = None,
-    parsers: dict[str, Callable[[str], Any]] = PARSERS,
+    text: str, expression: str, marker: str, parsers: dict[str, Callable[[str], Any]]
 ) -> list[Any]:
     has_empty_key = False
 
@@ -497,8 +557,6 @@ def reject_collection_keys(text: str) -> None:
 
 
 def quote_text(text: str) -> str:
-    if isinstance(text, LargeInteger):
-        return text
     if AMBIGUOUS_TEXT_RE.fullmatch(text):
         # ``dump_yaml`` keeps single quotes and lets yq drop the others
         return f"'{text}'"
@@ -583,10 +641,12 @@ def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
 
 __all__ = [
     "AnchorUse",
-    "check_and_count_documents",
+    "check_aliases",
     "count_yaml_documents",
+    "describe_key_faults",
     "dump_yaml",
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
+    "select_document",
 ]

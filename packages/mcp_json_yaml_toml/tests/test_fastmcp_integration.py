@@ -6,25 +6,20 @@ These tests verify the server's behavior through the FastMCP client interface.
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 import pytest_asyncio
 from fastmcp import Client
-from fastmcp.exceptions import McpError
-from mcp.types import (
-    PromptReference,
-    ResourceTemplateReference,
-    TextContent,
-    TextResourceContents,
-)
+from mcp.types import TextContent
 
 from mcp_json_yaml_toml.server import mcp
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
 
     from fastmcp.client.client import CallToolResult
 
@@ -116,54 +111,17 @@ async def test_data_schema_get_via_mcp_protocol_then_uses_schema_key(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("uri", "expected_key"),
-    [("lmql://constraints", "constraints"), ("lmql://constraints/INT", "pattern")],
-)
-async def test_constraint_resource_when_read_then_returns_json(
-    client: Client[Any], uri: str, expected_key: str
-) -> None:
-    """Constraint resources are readable and declare a JSON MIME type."""
-    [content] = await client.read_resource(uri)
-
-    assert isinstance(content, TextResourceContents)
-    assert content.mime_type == "application/json"
-    assert expected_key in json.loads(content.text)
-
-
-@pytest.mark.asyncio
-async def test_constraint_resource_when_unknown_name_then_lists_available(
+async def test_tools_when_listed_then_manifest_and_reference_have_the_same_ones(
     client: Client[Any],
 ) -> None:
-    """An unknown constraint name reports the valid names."""
-    with pytest.raises(McpError, match=r"Unknown constraint: 'NOPE'.*YQ_PATH"):
-        await client.read_resource("lmql://constraints/NOPE")
+    repository = Path(__file__).parents[3]
+    manifest = json.loads((repository / "manifest.json").read_text(encoding="utf-8"))
+    reference = (repository / "docs" / "tools.md").read_text(encoding="utf-8")
 
+    offered = sorted(tool.name for tool in await client.list_tools())
 
-@pytest.mark.asyncio
-async def test_constraint_name_when_completed_then_suggests_matching_names(
-    client: Client[Any],
-) -> None:
-    """The constraint template completes its ``name`` parameter, ignoring case."""
-    ref = ResourceTemplateReference(
-        type="ref/resource", uri="lmql://constraints/{name}"
-    )
-
-    completion = await client.complete(ref, {"name": "name", "value": "yq"})
-
-    assert completion.values == ["YQ_PATH", "YQ_EXPRESSION"]
-
-
-@pytest.mark.asyncio
-async def test_unknown_reference_when_completed_then_suggests_nothing(
-    client: Client[Any],
-) -> None:
-    """Arguments without known candidates complete to an empty list."""
-    ref = PromptReference(type="ref/prompt", name="explain_config")
-
-    completion = await client.complete(ref, {"name": "file_path", "value": ""})
-
-    assert completion.values == []
+    assert sorted(tool["name"] for tool in manifest["tools"]) == offered
+    assert sorted(re.findall(r"^## `(\w+)`$", reference, re.MULTILINE)) == offered
 
 
 @pytest.mark.asyncio

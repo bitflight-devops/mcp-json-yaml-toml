@@ -13,15 +13,13 @@ AI agents working in this repository follow these instructions for consistency, 
 **Core Components**:
 
 - `server.py` - Composes the server from the components in `tools/`
-- `tools/` - Tools, resources, and prompts
+- `tools/` - Tools and prompts
 - `services/` - Operations behind the tools
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery
 - `formats/` - Format detection and parsing
 - `key_paths.py` - Key path rules for JSON, YAML, and TOML
 - `uncertain_values.py` - Values that a schema can only partly check: TOML dates and tagged YAML values
-- `lmql_constraints.py` - LMQL-style constraint validation
-- `regex_prefix.py` - Patterns that continue unfinished text
 
 **Design Principles**:
 
@@ -178,8 +176,6 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 
 **DRY & SRP**: Extract common patterns into base classes
 
-Example: `RegexConstraint` base class eliminates duplication across constraint types.
-
 **Unified Tool Design**: Use parameterized tools (`data`, `data_schema`) with operation parameters instead of creating separate tools per operation.
 
 **Format Libraries**:
@@ -208,7 +204,7 @@ Scope: Mandatory (component or area affected)
 ```text
 feat(server): add cursor-based pagination for large YAML files
 fix(yq): handle binary download on arm64 macOS
-test(constraints): add regex pattern validation tests
+test(schemas): add tests for a schema that names a missing file
 ```
 
 ---
