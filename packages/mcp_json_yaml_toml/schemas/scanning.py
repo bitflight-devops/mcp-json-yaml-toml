@@ -59,7 +59,7 @@ def expand_ide_patterns() -> list[Path]:
             if parent.exists():
                 locations.extend(
                     matched_path
-                    for matched_path in parent.glob(glob_pattern)
+                    for matched_path in sorted(parent.glob(glob_pattern), reverse=True)
                     if matched_path.is_dir()
                 )
         elif pattern_path.exists() and pattern_path.is_dir():
@@ -97,7 +97,11 @@ def get_user_schema_dirs() -> list[Path]:
 
 
 def get_ide_schema_locations() -> list[Path]:
-    """Get every directory to search for schemas, including those that IDEs use."""
+    """Get every directory to search for schemas, in the order in which they count.
+
+    Those that the user named go first, and those of the editors last. An old version of
+    an extension can stay on the disk, so of two versions the later name goes first.
+    """
     return [
         *get_user_schema_dirs(),
         *get_saved_schema_dirs("discovered_dirs"),

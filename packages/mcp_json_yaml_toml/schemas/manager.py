@@ -12,7 +12,7 @@ import math
 import os
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -300,20 +300,10 @@ def search_hash_based_cache(cache_dir: Path, schema_url: str) -> Schema | None:
 
 def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     """Find a schema that an editor or the user already has on this machine."""
-    cache_dirs = get_ide_schema_locations()
-
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        futures = {
-            executor.submit(search_hash_based_cache, cache_dir, schema_url)
-            for cache_dir in cache_dirs
-        }
-
-        for future in as_completed(futures):
-            result = future.result()
-            if result is not None:
-                for f in futures:
-                    f.cancel()
-                return result
+    for cache_dir in get_ide_schema_locations():
+        found = search_hash_based_cache(cache_dir, schema_url)
+        if found is not None:
+            return found
 
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.
