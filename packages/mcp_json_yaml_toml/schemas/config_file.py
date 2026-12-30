@@ -109,8 +109,8 @@ def explain_failed_save(path: Path) -> Generator[None]:
         yield
     except OSError as e:
         raise OSError(
-            f"Nothing was saved, because the schema settings in {path} cannot be "
-            f"written ({e}). Start the server with {WRITABLE_HOME}"
+            f"The setting was not saved, because {path} cannot be written ({e}). "
+            f"Start the server with {WRITABLE_HOME}"
         ) from e
 
 

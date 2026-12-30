@@ -53,7 +53,8 @@ def configure_logging() -> None:
     Idempotent -- safe to call multiple times.
 
     Raises:
-        SystemExit: If the level is unknown or the log file cannot be written.
+        SystemExit: If the level or the home folder in the path of the log file is
+            unknown, or the log file cannot be written.
     """
     # Remove loguru's default stderr handler
     logger.remove()
@@ -67,11 +68,15 @@ def configure_logging() -> None:
         )
 
     log_file_override = os.environ.get("MCP_JYT_LOG_FILE", "").strip()
-    log_file = (
-        Path(log_file_override).expanduser()
-        if log_file_override
-        else DEFAULT_LOG_DIR / "server.jsonl"
-    )
+    log_file = DEFAULT_LOG_DIR / "server.jsonl"
+    if log_file_override:
+        try:
+            log_file = Path(log_file_override).expanduser()
+        except RuntimeError as e:
+            sys.exit(
+                "The server did not start, because MCP_JYT_LOG_FILE is "
+                f"{log_file_override!r} ({e}). Start it with the full path of the file"
+            )
 
     if not is_testing():
         try:
