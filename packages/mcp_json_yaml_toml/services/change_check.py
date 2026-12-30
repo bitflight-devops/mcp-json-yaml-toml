@@ -14,7 +14,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
 from mcp_json_yaml_toml.formats.json_lines import JsonLines
 from mcp_json_yaml_toml.json_text import (
@@ -25,7 +25,12 @@ from mcp_json_yaml_toml.json_text import (
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.file_versions import Version, find_break, read_version
+from mcp_json_yaml_toml.services.file_versions import (
+    Version,
+    find_break,
+    is_too_large,
+    read_version,
+)
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
@@ -316,9 +321,10 @@ def new_outside(change: Change, settled: OutsideJson) -> OutsideJson:
     now = change.now.outside_json
     comment_line = now.comment_line if settled.comment_line is None else None
     comma_line = now.comma_line if settled.comma_line is None else None
-    if (comment_line or comma_line) and change.committed:
+    old = change.committed if comment_line or comma_line else None
+    if old and not is_too_large(old, FormatType.JSON):
         # As text, because the old version may not parse
-        text = change.committed.decode(errors="replace")
+        text = old.decode(errors="replace")
         if comment_line and holds_comment(text):
             comment_line = None
         if comma_line and holds_trailing_comma(text):

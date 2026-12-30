@@ -23,7 +23,7 @@ from mcp_json_yaml_toml.services.findings import Finding
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["Version", "find_break", "read_version"]
+__all__ = ["Version", "find_break", "is_too_large", "read_version"]
 
 # A hook has to answer in seconds, and it can need two versions of a file. A slow schema
 # takes a second for 1,000 JSON lines. YAML and TOML take longest with many small values.
@@ -93,6 +93,11 @@ def in_template_folder(path: Path) -> bool:
     return "templates" in folders or any("{{" in part for part in (*folders, path.name))
 
 
+def is_too_large(content: bytes, file_format: FormatType) -> bool:
+    """Tell whether a check would take too long to read a version of a file."""
+    return len(content) > MAX_MB[file_format] * 1_000_000
+
+
 def read_version(path: Path, content: bytes) -> Version:
     """Parse the content that a file has or had.
 
@@ -100,7 +105,7 @@ def read_version(path: Path, content: bytes) -> Version:
     memory, and a file that is too large is not read at all.
     """
     file_format = detect_file_format(path)
-    if len(content) > MAX_MB[file_format] * 1_000_000:
+    if is_too_large(content, file_format):
         size = f"It is over {MAX_MB[file_format]} MB"
         call = 'Check it with data_schema action="validate"'
         return Version(None, unread=f"{size}. {call}")

@@ -479,6 +479,14 @@ def test_check_when_the_file_was_too_large_for_a_time_then_the_note_is_not_sent_
     assert not edit(path, COMMENTS)
 
 
+def test_check_when_the_committed_version_was_too_large_then_does_not_search_it(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed(COMMENTS.replace("fast", "x" * 10_000_000))
+
+    assert "has comments" in edit(path, COMMENTS)
+
+
 @pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
 @pytest.mark.parametrize("broken", ["", '"fast', "fast"])
 def test_check_when_the_last_commit_did_not_parse_then_old_ones_are_not_blamed(
@@ -605,6 +613,17 @@ def test_check_when_the_server_inherits_the_repository_of_the_file_then_uses_it(
     commit(home)
 
     assert not edit(path, COMMENTS.replace("fast", "slow"))
+
+
+def test_check_when_a_hook_names_the_repository_then_compares_the_right_file(
+    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = committed(COMMENTS)
+    new = write(tmp_path, f"sub/{path.name}", "{}")
+
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+
+    assert "has comments" in edit(new, COMMENTS)
 
 
 def test_check_when_the_file_is_outside_a_repository_then_leaves_out_that_choice(

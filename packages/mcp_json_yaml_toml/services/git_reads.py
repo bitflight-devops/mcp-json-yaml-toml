@@ -36,26 +36,25 @@ def run_git(folder: Path, *args: str) -> bytes:
     git = shutil.which("git")
     if git is None:
         raise FileNotFoundError("git")
-    command = [git, *GIT_ARGS, *args]
     named = os.environ | GIT_ENV
-    around = {
+    env = {
         name: value for name, value in named.items() if name not in REPOSITORY_VARIABLES
     }
-    try:
-        return read_output(command, folder, around)
-    except subprocess.CalledProcessError:
-        if around == named:
-            raise
-        return read_output(command, folder, named)
 
+    def run(*args: str) -> bytes:
+        return subprocess.run(
+            [git, *GIT_ARGS, *args],
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=GIT_SECONDS,
+        ).stdout
 
-def read_output(command: list[str], folder: Path, env: dict[str, str]) -> bytes:
-    """Run a command in a folder and return what it prints."""
-    return subprocess.run(
-        command,
-        cwd=folder,
-        env=env,
-        capture_output=True,
-        check=True,
-        timeout=GIT_SECONDS,
-    ).stdout
+    # Without it, Git takes any folder for the top of the repository in GIT_DIR
+    if "GIT_WORK_TREE" in named:
+        try:
+            run("rev-parse", "--git-dir")
+        except subprocess.CalledProcessError:
+            env = named
+    return run(*args)
