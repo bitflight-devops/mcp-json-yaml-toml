@@ -174,7 +174,8 @@ def download_release(asset: str, version: str, locations: list[Path]) -> Path:
         try:
             download(url, path, checksums[asset], get_download_headers())
         except OSError as e:
-            errors.append(f"Could not save yq to {path}: {e}")
+            # Not the whole error, which can name a temporary file that changes each time
+            errors.append(f"Could not save yq to {path}: {e.strerror or e}")
         else:
             return path
     errors.append(
