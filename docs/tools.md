@@ -48,7 +48,14 @@ The last page has no `nextCursor`. A result that comes in pages is text, also if
 
 A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call can take up to 60 seconds, and one run of yq up to 30.
 
-`data` and `data_query` read a file that is not UTF-8 text, and put `U+FFFD` in place of each byte that they cannot read. `data_schema` reports such a file as one that does not parse.
+If a file is not UTF-8 text, the result depends on the tool and the format:
+
+| Tool                    | Format        | Result                                                                                 |
+| ----------------------- | ------------- | -------------------------------------------------------------------------------------- |
+| `data` and `data_query` | JSON          | `U+FFFD` stands in place of each byte that cannot be read. TOML output gives an error. |
+| `data` and `data_query` | JSON Lines    | The lines with such a byte are left out, and the `advisory` names them.                |
+| `data` and `data_query` | YAML and TOML | An error                                                                               |
+| `data_schema`           | Any           | The file does not parse.                                                               |
 
 ## `data`
 
