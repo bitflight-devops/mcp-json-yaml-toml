@@ -299,6 +299,17 @@ def test_diff_when_a_long_id_becomes_text_then_the_types_tell_them_apart(
     assert (change["old_type"], change["new_type"]) == ("int", "str")
 
 
+def test_diff_when_an_integer_is_larger_than_any_float_then_it_is_still_compared(
+    tmp_path: Path,
+) -> None:
+    first = write(tmp_path / "a.json", f'{{"n": {10**400}}}')
+    second = write(tmp_path / "b.json", '{"n": 1.5}')
+
+    changes = data_diff(first, second)["differences"]["type_changes"]
+
+    assert changes["root['n']"]["old_value"] == str(10**400)
+
+
 def test_diff_when_yq_rounds_the_yaml_side_then_response_says_so(
     tmp_path: Path,
 ) -> None:

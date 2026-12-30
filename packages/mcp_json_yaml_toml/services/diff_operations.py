@@ -63,7 +63,8 @@ def find_rounded_pair(diff: dict[str, Any]) -> tuple[str, int] | None:
     for path, change in diff.get("type_changes", {}).items():
         pair = (change["old_value"], change["new_value"])
         integer = next((n for n in pair if isinstance(n, int)), 0)
-        if abs(integer) >= MAX_INT64 and float(integer) in pair:
+        # From the digits, because float() refuses an integer larger than any float
+        if abs(integer) >= MAX_INT64 and float(str(integer)) in pair:
             return path, integer
     return None
 
