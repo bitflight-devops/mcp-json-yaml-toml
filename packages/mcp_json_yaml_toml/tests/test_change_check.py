@@ -344,6 +344,34 @@ def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
     assert "line 5: " in report(check('{"a": '))
 
 
+def test_check_when_a_log_line_is_not_utf_8_then_names_that_line(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "log.jsonl"
+    log.write_bytes(b'{"a": 1}\n\xff\n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(log)))
+
+    assert result.startswith(f"{log} cannot be parsed as JSON Lines: line 2: ")
+    assert "0xff" in result
+
+
+def test_check_when_a_log_already_had_a_line_that_is_not_utf_8_then_reports_a_new_one(
+    tmp_path: Path,
+) -> None:
+    """One byte that is not UTF-8 must not hide what the next edit breaks."""
+    log = tmp_path / "log.jsonl"
+    log.write_bytes(b'{"a": 1}\n\xff\n')
+    commit(tmp_path)
+    with log.open("ab") as file:
+        file.write(b'{"b": \n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(log)))
+
+    assert "cannot be parsed as JSON Lines: line 3: " in result
+    assert "line 2" not in result
+
+
 def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +407,21 @@ def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
         'Check it with data_schema action="validate".'
     )
     assert second == "{}"
+
+
+def test_check_when_a_file_that_is_too_large_is_not_utf_8_then_says_only_the_size(
+    tmp_path: Path,
+) -> None:
+    """Making the text of a file costs several times its size, so the size comes first."""
+    path = tmp_path / "a.jsonl"
+    path.write_bytes(b'{"a": "' + b"x" * 1_000_001 + b'\xff"}\n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result == (
+        f"{path} was not checked. It is over 1 MB. "
+        'Check it with data_schema action="validate".'
+    )
 
 
 @pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
@@ -421,6 +464,17 @@ def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
         patched.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
         assert check() == "2 files need a look: a.yaml, b.yaml"
     assert check().count("cannot be parsed") == 2
+
+
+def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+
+    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+
+    assert report(result) == "1 file needs a look: a.yaml"
 
 
 def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(

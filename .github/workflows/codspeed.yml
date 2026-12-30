@@ -1,0 +1,71 @@
+name: CodSpeed
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  # Lets CodSpeed start a run from its app, for example to measure a branch
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # CodSpeed authenticates the upload with OIDC, so no token secret is needed
+  id-token: write
+
+jobs:
+  simulation:
+    name: Benchmarks (CPU simulation)
+    runs-on: ubuntu-latest
+    env:
+      # Authenticated download of the yq release (5000 requests/hour vs 60/hour)
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      # yq runs too slowly under CPU simulation, so only the pure Python benchmarks run here
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@v5
+        with:
+          mode: simulation
+          run: uv run pytest benchmarks/test_internals.py --codspeed --no-cov -n 0
+
+  walltime:
+    name: Benchmarks (walltime)
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@v5
+        with:
+          mode: walltime
+          run: uv run pytest benchmarks/ --codspeed --no-cov -n 0

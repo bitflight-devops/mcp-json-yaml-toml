@@ -61,7 +61,8 @@ def check_changed_files(
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
-        found.append(f"{len(unread)}{more} files need a look: {names}")
+        many = "files need" if len(unread) > 1 else "file needs"
+        found.append(f"{len(unread)}{more} {many} a look: {names}")
     if not found:
         return "{}"
     return dump_json({
