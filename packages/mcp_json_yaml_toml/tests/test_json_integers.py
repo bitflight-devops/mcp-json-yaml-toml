@@ -344,7 +344,8 @@ def test_diff_when_yq_rounds_the_yaml_side_then_response_names_its_integer(
 
 
 @pytest.mark.parametrize(
-    "digits", [f"+{ABOVE_64_BIT}", f"0{ABOVE_64_BIT}", "1_000_000_000_000_000_000_001"]
+    "digits",
+    [f"+{ABOVE_64_BIT}", f"-0_0{ABOVE_64_BIT}", "1_000_000_000_000_000_000_001"],
 )
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
 def test_diff_when_yaml_writes_a_rounded_integer_differently_then_names_it(
@@ -357,6 +358,15 @@ def test_diff_when_yaml_writes_a_rounded_integer_differently_then_names_it(
     advisory = data_diff(str(first), str(second))["advisory"]
 
     assert f"may have rounded the integer {digits} of {second}" in advisory
+
+
+def test_diff_when_a_yaml_comment_has_thousands_of_zeros_then_still_compares(
+    tmp_path: Path,
+) -> None:
+    first = write(tmp_path / "a.json", '{"n": 1e21}')
+    second = write(tmp_path / "b.yaml", f"# {'0' * 5000}{10**21}\nn: 1e21\n")
+
+    assert data_diff(first, second)["has_differences"] is False
 
 
 @pytest.mark.parametrize("ignore_order", [False, True])
