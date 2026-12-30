@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -200,6 +201,23 @@ def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
         "which turns this note off; or rename the file to `.jsonc`; "
         "or take the comments out." in note
     )
+
+
+@pytest.mark.parametrize(
+    "name", ["app.json", "my web/app.json", "[id]/app.json", "a [1]/é #1.json"]
+)
+def test_validate_when_the_suggested_line_is_added_then_only_that_file_is_quiet(
+    tmp_path: Path, name: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    path = write(tmp_path, name, COMMENTS)
+    other = write(tmp_path, f"i/{path.name}", COMMENTS)
+    line = re.findall(r"add `(.+?)` to", validate(path)["note"])[0]
+
+    write(tmp_path, ".gitattributes", f"{line}\n")
+
+    assert "note" not in validate(path)
+    assert "note" in validate(other)
 
 
 @pytest.mark.parametrize(

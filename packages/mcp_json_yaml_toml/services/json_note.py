@@ -9,6 +9,8 @@ language in ``.gitattributes``, or by its schema allowing what the file holds.
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -100,14 +102,23 @@ def language_attribute(path: Path) -> str | None:
     return values[0] if values else ""
 
 
-def path_in_repository(path: Path) -> str | None:
-    """Get the path of a file from the top of its repository, for ``.gitattributes``."""
+def attribute_pattern(path: Path) -> str | None:
+    """Write the ``.gitattributes`` pattern that names one file, or None without Git."""
     try:
         printed = run_git(path.parent, "rev-parse", "--show-toplevel")
         top = printed.decode().strip()
-        return path.resolve().relative_to(top).as_posix()
+        relative = path.resolve().relative_to(top).as_posix()
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+    pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
+    if "/" not in pattern:
+        # Without a slash, the pattern names the files of that name in every folder
+        pattern = f"/{pattern}"
+    return (
+        json.dumps(pattern, ensure_ascii=False)
+        if re.search(r"\s", pattern)
+        else pattern
+    )
 
 
 def found_in(outside: OutsideJson) -> list[tuple[str, int]]:
@@ -143,23 +154,23 @@ def json_note(
         return None
     has = " and ".join(f"{name} (first on line {line})" for name, line in found)
     named = " and ".join(name for name, _ in found)
-    relative = path_in_repository(path) if language is not None else None
-    return JsonNote(f"has {has}", advice(relative, named))
+    pattern = attribute_pattern(path) if language is not None else None
+    return JsonNote(f"has {has}", advice(pattern, named))
 
 
-def advice(relative: str | None, named: str) -> str:
+def advice(pattern: str | None, named: str) -> str:
     """Say that programs disagree about what a file holds, and name the choices.
 
     Args:
-        relative: The path of the file from the top of its repository, or None if it
-            is in no repository, where a ``.gitattributes`` line would say nothing.
+        pattern: What names the file in ``.gitattributes``, or None if it is in no
+            repository, where a line there would say nothing.
         named: What the file holds, as the words to put in the choices.
     """
     choices = []
-    if relative is not None:
+    if pattern is not None:
         choices.append(
             f"to record that the {named} are intended, add "
-            f"`{relative} linguist-language=JSON-with-Comments` to `.gitattributes`, "
+            f"`{pattern} linguist-language=JSON-with-Comments` to `.gitattributes`, "
             "which turns this note off"
         )
     choices += ["rename the file to `.jsonc`", f"take the {named} out"]
