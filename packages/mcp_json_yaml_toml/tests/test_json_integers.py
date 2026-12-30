@@ -284,21 +284,30 @@ def test_diff_when_only_a_long_id_differs_then_files_are_different(
 
     assert response["differences"] == {
         "values_changed": {
-            "root[0]": {"old_value": str(ID), "new_value": str(OTHER_ID)}
+            "root[0]": {
+                "old_value": f"{ID} (integer)",
+                "new_value": f"{OTHER_ID} (integer)",
+            }
         }
     }
     assert f"such as {OTHER_ID}, as text" in response["advisory"]
 
 
-def test_diff_when_a_long_id_becomes_text_then_the_types_tell_them_apart(
-    tmp_path: Path,
+@pytest.mark.parametrize("ignore_order", [False, True])
+def test_diff_when_long_ids_become_text_then_old_and_new_look_different(
+    tmp_path: Path, ignore_order: bool
 ) -> None:
-    first = write(tmp_path / "a.json", f'{{"id": {ID}}}')
-    second = write(tmp_path / "b.json", f'{{"id": "{ID}"}}')
+    first = write(tmp_path / "a.json", f"[{ID}, {OTHER_ID}]")
+    second = write(tmp_path / "b.json", f'["{ID}", "{OTHER_ID}"]')
 
-    change = data_diff(first, second)["differences"]["type_changes"]["root['id']"]
+    differences = data_diff(first, second, ignore_order=ignore_order)["differences"]
 
-    assert (change["old_type"], change["new_type"]) == ("int", "str")
+    [changes] = differences.values()
+    values = [(c["old_value"], c["new_value"]) for c in changes.values()]
+    assert sorted(values) == [
+        (f"{ID} (integer)", str(ID)),
+        (f"{OTHER_ID} (integer)", str(OTHER_ID)),
+    ]
 
 
 def test_diff_when_an_integer_is_larger_than_any_float_then_it_is_still_compared(
@@ -309,19 +318,57 @@ def test_diff_when_an_integer_is_larger_than_any_float_then_it_is_still_compared
 
     changes = data_diff(first, second)["differences"]["type_changes"]
 
-    assert changes["root['n']"]["old_value"] == str(10**400)
+    assert changes["root['n']"]["old_value"] == f"{10**400} (integer)"
 
 
-def test_diff_when_yq_rounds_the_yaml_side_then_response_says_so(
+def test_diff_when_ignore_order_cannot_compare_an_integer_then_error_says_so(
     tmp_path: Path,
 ) -> None:
-    first = write(tmp_path / "a.json", f'{{"wei": {ABOVE_64_BIT}}}')
-    second = write(tmp_path / "b.yaml", f"wei: {ABOVE_64_BIT}\n")
+    first = write(tmp_path / "a.json", f"[{10**400}, 1]")
+    second = write(tmp_path / "b.json", "[5, 1]")
+
+    with pytest.raises(ToolError, match=r"more than 308 digits.*without ignore_order"):
+        data_diff(first, second, ignore_order=True)
+
+
+@pytest.mark.parametrize("ignore_order", [False, True])
+def test_diff_when_yq_rounds_the_yaml_side_then_response_names_its_integer(
+    tmp_path: Path, ignore_order: bool
+) -> None:
+    first = write(tmp_path / "a.json", f"[{ABOVE_64_BIT}, 1]")
+    second = write(tmp_path / "b.yaml", f"[{ABOVE_64_BIT}, 1]\n")
+
+    advisory = data_diff(first, second, ignore_order=ignore_order)["advisory"]
+
+    assert f"may have rounded the integer {ABOVE_64_BIT} of {second}" in advisory
+
+
+@pytest.mark.parametrize("ignore_order", [False, True])
+def test_diff_when_yaml_records_hold_equal_long_integers_then_files_are_identical(
+    tmp_path: Path, ignore_order: bool
+) -> None:
+    records = json.dumps([{"id": i, "wei": i * 10**21} for i in range(1, 4)])
+    first = write(tmp_path / "a.json", records)
+    second = write(tmp_path / "b.yaml", records)
+
+    response = data_diff(first, second, ignore_order=ignore_order)
+
+    assert response["has_differences"] is False
+    assert response["advisory"] is None
+
+
+def test_diff_when_large_numbers_are_no_integers_then_they_do_not_change(
+    tmp_path: Path,
+) -> None:
+    first = write(tmp_path / "a.json", '{"n": 6.02e23}')
+    second = write(tmp_path / "b.yaml", "n: 6.03e23\n")
 
     response = data_diff(first, second)
 
-    assert f"rounded the integer {ABOVE_64_BIT}" in response["advisory"]
-    assert "root['wei']" in response["advisory"]
+    assert response["differences"]["values_changed"] == {
+        "root['n']": {"old_value": 6.02e23, "new_value": 6.03e23}
+    }
+    assert response["advisory"] is None
 
 
 @pytest.mark.parametrize("ignore_order", [False, True])
