@@ -342,18 +342,29 @@ class UncertainCheck:
     def contains(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
     ) -> Iterable[ValidationError]:
-        """Apply "contains" for the fewest and for the most items that can match."""
+        """Apply "contains" for the fewest and for the most items that can match.
+
+        A date taken for its text is a match for the minimum, and no sure one for the
+        maximum.
+        """
         if not isinstance(data, list):
             return ()
-        checked = [
-            self.check(validator, item, value, path=index)
-            for index, item in enumerate(data)
-        ]
-        undecided = [error for _, depends in checked for error in depends]
-        if not undecided:
+        undecided: list[ValidationError] = []
+        accepted: list[UnquotedDate] = []
+        fewest: list[bool] = []
+        likely: list[bool] = []
+        most: list[bool] = []
+        for index, item in enumerate(data):
+            mark = len(self.accepted_dates)
+            errors, depends = self.check(validator, item, value, path=index)
+            undecided += depends
+            taken = [] if errors else self.accepted_dates[mark:]
+            accepted += taken
+            most.append(not errors)
+            likely.append(not errors and not depends)
+            fewest.append(likely[-1] and not taken)
+        if not undecided and not accepted:
             return rule(validator, value, data, schema) or ()
-        fewest = [not errors and not depends for errors, depends in checked]
-        most = [not errors for errors, _ in checked]
         no_maximum = {k: v for k, v in schema.items() if k != "maxContains"}
 
         def count(matches: list[bool], rules: Any) -> list[ValidationError]:
@@ -361,10 +372,12 @@ class UncertainCheck:
 
         if too_few := count(most, no_maximum):
             return too_few
-        errors = count(fewest, schema)
-        if errors and not count(fewest, no_maximum):
-            return errors
-        return undecided if errors or count(most, schema) else ()
+        too_many = count(fewest, schema)
+        if too_many and not count(fewest, no_maximum):
+            return too_many
+        if count(likely, schema) or count(most, schema):
+            return [*undecided, *self.depends_on(places_of(data, accepted))]
+        return ()
 
     def whole(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
@@ -375,10 +388,11 @@ class UncertainCheck:
         that the rule could not decide are named, not every uncertain value beside them.
         """
         mark = len(self.undecided_values)
+        accepted_mark = len(self.accepted_dates)
         errors = list(rule(validator, value, data, schema) or ())
-        blamed = self.undecided_values[mark:]
-        if not blamed:
-            return errors
+        blamed: list[UncertainValue] = self.undecided_values[mark:]
+        if errors and not blamed:
+            blamed = [*self.accepted_dates[accepted_mark:]]
         return self.depends_on(places_of(data, blamed)) or errors
 
     def fits_for_now(self, validator: Any, data: Any) -> bool:
@@ -388,12 +402,14 @@ class UncertainCheck:
         value counts for what it is, and an "if" that depends on it is remembered.
         """
         self.uncertain_fits = False
+        mark = len(self.accepted_dates)
         try:
             errors = list(validator.iter_errors(data))
         finally:
             self.uncertain_fits = True
         fits = all(isinstance(error, UndecidedError) for error in errors)
-        self.undecided_if |= bool(errors) and fits
+        depends = bool(errors) or len(self.accepted_dates) > mark
+        self.undecided_if |= depends and fits
         return fits
 
     def unevaluated(
