@@ -1,6 +1,6 @@
 # Why the server has each dependency
 
-Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions.
+Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [How the server uses yq](yq-wrapper.md) has the version of yq.
 
 | Dependency           | Why the server has it                                                                                                                                                                              |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,19 +14,19 @@ Each dependency of the server does something that yq and the Python standard lib
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                  |
 | `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                |
 
-## Why yq does not write TOML
+## Why the server checks the TOML that yq writes
 
-yq changes data when it writes TOML:
+yq can change data when it writes TOML:
 
 - It drops a null, or writes it as `""` in a list.
 - It writes `1.0` as `1` when the data comes from JSON.
-- It writes control characters as `\x01`, which TOML has allowed only since version 1.1.
+- It writes most control characters in a form such as `\x01`, which TOML has allowed only since version 1.1.
 
-So `tomlkit` writes TOML.
+So the server also writes the result with `tomlkit`. If the file is TOML and both outputs hold the same data, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. If the result holds a null, the call ends in an error, because TOML has no null.
 
 yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
 
-`tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1, so the server ignores what it says about syntax that only TOML 1.1 has.
+`tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`.
 
 ## Why yq reads and writes YAML
 
@@ -44,10 +44,11 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. `yaml_utils.py` marks those values first and restores their types afterward. `yaml_utils.py` also refuses five kinds of YAML that yq accepts:
+yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. `yaml_utils.py` marks those values first and restores their types afterward. `yaml_utils.py` also refuses six kinds of YAML that yq accepts:
 
 - A list or a mapping as a key. yq writes such a key to JSON as an empty string.
 - A value that contains itself. yq cuts it off after a few levels.
 - An alias whose anchor is in an earlier document of the file. yq uses that anchor, although YAML does not allow it.
 - Aliases that stand for more than 1,000,000 values. In a test, yq did not write that many within 30 seconds, the limit that the server sets.
 - A repeated key. JSON readers use one of the values and drop the other.
+- Two merge keys (`<<`) in one mapping. yq merges both.

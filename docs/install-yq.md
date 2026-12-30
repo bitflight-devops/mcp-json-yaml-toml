@@ -41,4 +41,4 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
    The server then uses that file without a check of its version. A version older than the one that the server needs can fail or give wrong results.
 
-For a computer without a network or without these package managers, download the file for its system from the [release page of yq](https://github.com/mikefarah/yq/releases). Copy it to the computer, and set `YQ_BINARY_PATH`. On Linux and macOS, also make the file executable with `chmod +x`.
+If the computer has no network, or none of these package managers, download the file for its system from the [release page of yq](https://github.com/mikefarah/yq/releases). You can do that on another computer. Copy the file to the computer that runs the server, and set `YQ_BINARY_PATH`. On Linux and macOS, also make the file executable with `chmod +x`.

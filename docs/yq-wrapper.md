@@ -54,11 +54,11 @@ The server saves yq in the first of these folders that it can write to:
 | `yq-<system>-<processor>-<version>.part` | A download that is not complete                                     |
 | `yq-<system>-<processor>-<version>.lock` | Marks the server that downloads                                     |
 
-The server never deletes an old version, because another server may still use it. After you stop every server, you can delete all of them. The next server downloads the version that it needs.
+The server never deletes an old version, because another server may still use it. After you stop every server, you can delete all of them. If the next server finds no other yq that fits, it downloads one.
 
 ## Time limit
 
-The server stops yq after 30 seconds, and the call ends in the error `yq command timed out after 30 seconds`. yq reads the whole file for every expression, so a large file can reach the limit with a short expression too.
+The server stops each run of yq after 30 seconds, and the call ends in the error `yq command timed out after 30 seconds`. yq reads the whole file for every expression, so a large file can reach the limit with a short expression too. One call can run yq more than once.
 
 ## Systems
 
