@@ -253,6 +253,37 @@ def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_n
     assert check(other) == "not checked"
 
 
+def test_validate_when_an_added_catalog_names_a_full_path_then_only_it_matches(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """A path on Windows starts with a drive, and its folders end in a backslash."""
+    schema = home / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = home / "deploy" / "app.json"
+    copy = home / "copy" / "deploy" / "app.json"
+    for file in (config, copy):
+        file.parent.mkdir(parents=True)
+        file.write_text('{"port": 80}', encoding="utf-8")
+    entry = {
+        "name": "app",
+        "url": schema.as_uri(),
+        "fileMatch": [str(home / "deploy" / "*.json")],
+    }
+    catalog = home / "catalog.json"
+    catalog.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    server = start_server()
+    server.call_tool(
+        "data_schema", {"action": "add_catalog", "name": "app", "uri": str(catalog)}
+    )
+
+    def check(path: Path) -> str:
+        arguments = {"action": "validate", "file_path": str(path)}
+        return server.call_tool("data_schema", arguments)["schema_check"]
+
+    assert check(config) == "invalid"
+    assert check(copy) == "not checked"
+
+
 def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_back(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
