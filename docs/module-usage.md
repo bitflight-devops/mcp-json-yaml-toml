@@ -89,7 +89,7 @@ This document describes each dependency and its specific usage within the MCP JS
 - Its "yes" ends the check. `jsonschema` checks everything else, and explains the errors.
 - It calls `jsonschema`'s own `multipleOf` and `pattern`, because its results differ. For `uniqueItems`, it calls our own rule.
 - `jsonschema` alone checks what the two may read differently. Examples are a link to another file, `unevaluatedProperties`, dates, and data with more than 24 levels.
-- A new minor version can change results. Before you allow one, run the [scripts that compare the results](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/a75c56d671106877225d46b0164099083ead9a85/research-evidence/first-check).
+- A new minor version can change results. Before you allow one, run the [scripts that compare the results](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/eb46c9f1e3c2468475c1492d24977300eff516b3/research-evidence/first-check).
 
 **Files**: `services/first_check.py`
 

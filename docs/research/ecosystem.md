@@ -80,7 +80,7 @@ We put one error into each of 314 copies of 29 real YAML files. yaml-language-se
 
 ## Which engine checks the schema
 
-We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
+We keep the Python library `jsonschema` for the messages. `jsonschema-rs` is much faster. In a test with version 0.68.0 and a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
 
 - One dead link makes the whole schema unusable.
 - An endless `$ref` passes as valid.
@@ -88,7 +88,7 @@ We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0
 
 The choice is to use both. `jsonschema-rs` runs first, and its "yes" ends the check. The Python library explains the errors. It also takes over where the two may disagree, which `services/first_check.py` lists. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan.
 
-We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. That is true for versions 0.67.0 and 0.68.0 of `jsonschema-rs`. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/a75c56d671106877225d46b0164099083ead9a85/research-evidence/first-check) say how to run them again.
+We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. That is true for Python 3.11 and 3.15, except that the SchemaStore files ran only on 3.15. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/eb46c9f1e3c2468475c1492d24977300eff516b3/research-evidence/first-check) say how to run them again.
 
 Each number is the median of five runs of the whole server, with `jsonschema-rs` 0.67.0:
 
