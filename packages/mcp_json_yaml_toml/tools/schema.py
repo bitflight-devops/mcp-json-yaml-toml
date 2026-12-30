@@ -116,8 +116,9 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
             raise ToolError(lines.problem)
         return lines
     text = text_to_check(path.read_bytes(), input_format)
-    # yq can need over 30 seconds for 0.2 MB of TOML, and refuses inf, nan and 0b11
-    if input_format != FormatType.TOML:
+    # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
+    # JSON refuses inf and nan, which YAML and TOML have, and is slow on large TOML.
+    if input_format == FormatType.JSON:
         execute_yq(
             ".",
             input_file=path,

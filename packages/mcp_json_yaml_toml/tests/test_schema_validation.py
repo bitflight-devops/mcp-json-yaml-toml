@@ -82,6 +82,27 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("app.yaml", "num: .inf\n"), ("app.toml", "num = inf\n")],
+    ids=["yaml", "toml"],
+)
+def test_validate_when_a_number_is_infinite_then_the_file_parses(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    """YAML and TOML have an infinite number, and yq as JSON has not."""
+    source = tmp_path / name
+    source.write_text(content, encoding="utf-8")
+    schema = tmp_path / "rules.json"
+    schema.write_text(json.dumps({"properties": {"num": {"type": "number"}}}), "utf-8")
+
+    result = data_schema("validate", str(source), schema_path=str(schema))
+
+    assert result["parses"] is True
+    assert result["schema_check"] == "valid"
+
+
+@pytest.mark.integration
 def test_validate_when_a_long_list_has_errors_then_reports_them_in_its_order(
     tmp_path: Path,
 ) -> None:
