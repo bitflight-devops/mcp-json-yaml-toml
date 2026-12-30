@@ -568,7 +568,7 @@ Configure server behavior:
 **"The schema for this file could not be used"**
 
 - The file was not checked. The message gives the reason
-- Give the file another schema: see [Set up schema checks](../packages/mcp_json_yaml_toml/skills/schema-checks/playbooks/set-up.md)
+- Give the file another schema: see [Set up schema checks](../packages/mcp_json_yaml_toml/skills/set-up-schemas/SKILL.md)
 
 ### Debug Mode
 
@@ -779,12 +779,11 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `schema-checks`. It tells an agent which call checks a file, and how to give the files of a project their schemas.
+The server provides one skill, `set-up-schemas`. An agent that follows it assigns a schema to each config file of a project that has none. The prompt `set_up_schemas` gives the same steps.
 
-| Resource URI                                | Content                                               |
-| ------------------------------------------- | ----------------------------------------------------- |
-| `skill://schema-checks/SKILL.md`            | The entry point                                       |
-| `skill://schema-checks/playbooks/set-up.md` | Set up schema checks for a project                    |
-| `skill://schema-checks/_manifest`           | The skill's files, with the size and hash of each one |
+| Resource URI                       | Content                                               |
+| ---------------------------------- | ----------------------------------------------------- |
+| `skill://set-up-schemas/SKILL.md`  | The steps                                             |
+| `skill://set-up-schemas/_manifest` | The skill's files, with the size and hash of each one |
 
 Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.

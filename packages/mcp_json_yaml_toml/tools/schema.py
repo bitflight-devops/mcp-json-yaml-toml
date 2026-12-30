@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
-SET_UP_GUIDE = Path(__file__).parents[1] / "skills/schema-checks/playbooks/set-up.md"
+SET_UP_SKILL = Path(__file__).parents[1] / "skills/set-up-schemas/SKILL.md"
 CHECK_THE_CHOICE = (
     "A file can pass the check of a wrong schema, so choose one only if its "
     "description or files show that it is for this kind of file"
@@ -500,5 +500,7 @@ def data_schema(
 
 @prompt
 def set_up_schemas() -> str:
-    """Give each config file of this project its schema, so that later edits are checked."""
-    return SET_UP_GUIDE.read_text(encoding="utf-8")
+    """Assign a schema to each config file of this project that has none."""
+    skill = SET_UP_SKILL.read_text(encoding="utf-8")
+    without_frontmatter = skill.split("---\n", 2)[2]
+    return without_frontmatter.strip()

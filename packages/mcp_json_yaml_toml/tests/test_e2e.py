@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -210,28 +209,14 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
     return response["result"]["contents"][0]["text"]
 
 
-def test_set_up_prompt_when_requested_then_gives_the_guide_of_the_skill(
+def test_set_up_prompt_when_requested_then_gives_the_steps_of_the_skill(
     mcp_client_module: MCPClient,
 ) -> None:
-    """The guide's file must reach users in the installed package."""
+    """The skill's file must reach users in the installed package."""
+    skill = read_skill_file(mcp_client_module, "skill://set-up-schemas/SKILL.md")
+
     response = mcp_client_module.send_request("prompts/get", {"name": "set_up_schemas"})
 
     text = response["result"]["messages"][0]["content"]["text"]
-    assert text == read_skill_file(
-        mcp_client_module, "skill://schema-checks/playbooks/set-up.md"
-    )
-
-
-def test_skill_when_read_then_server_has_every_file_it_links_to(
-    mcp_client_module: MCPClient,
-) -> None:
-    """An agent opens each playbook at its path beside the entry point."""
-    skill = "skill://schema-checks"
-
-    links = re.findall(
-        r"\]\(([^)]+)\)", read_skill_file(mcp_client_module, f"{skill}/SKILL.md")
-    )
-
-    assert links
-    for link in links:
-        assert read_skill_file(mcp_client_module, f"{skill}/{link}")
+    assert text.startswith("# Set up schemas")
+    assert text in skill
