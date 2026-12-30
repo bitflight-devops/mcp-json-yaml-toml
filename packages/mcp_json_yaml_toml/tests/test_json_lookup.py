@@ -6,6 +6,9 @@ two outputs have to be the same text, byte for byte.
 
 from __future__ import annotations
 
+import os
+import sys
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,7 +24,7 @@ if TYPE_CHECKING:
 
 BASE = (
     '{"a": {"b": [1, 2, 3]}, "s": "text", "n": null, "e": {}, "l": [],'
-    ' "u": "caf\\u00e9", "0": "zero", "a-b": 4, "f": [1.10, 1e3, -0, 3.0, 0.1]}'
+    ' "u": "caf\\u00e9", "line": "\u2028\u2029\x7f<&>", "0": "zero", "a-b": 4, "f": [1.10, 1e3, -0, 3.0, 0.1]}'
 )
 ARRAY = "[1, 2, 3]"
 STREAM = '{"a": 1}\n{"a": 2}\n'
@@ -56,6 +59,7 @@ PATHS = [
     ".l[]",
     ".l[0]",
     ".u",
+    ".line",
     ".f",
     ".f[]",
     '.["0"]',
@@ -173,3 +177,33 @@ def test_query_when_yq_refuses_an_index_then_query_fails(
 
     with pytest.raises(ToolError, match="yq"):
         data_query(str(path), expression)
+
+
+@pytest.mark.parametrize(
+    ("content", "expression", "advised"),
+    [
+        (f'{{"id": {2**60 + 1}}}', ".id | .", True),
+        (f'{{"a": 1, "a": 2, "id": {2**60 + 1}}}', ".id", False),
+        (f'{{"a": "\\ud800", "id": {2**60 + 1}}}', ".id", False),
+    ],
+)
+def test_query_when_yq_may_round_then_plain_path_is_advised_only_if_it_helps(
+    tmp_path: Path, content: str, expression: str, advised: bool
+) -> None:
+    path = tmp_path / "a.json"
+    path.write_text(content, encoding="utf-8")
+
+    advisory = data_query(str(path), expression)["advisory"]
+
+    assert str(2**60 + 1) in advisory
+    assert ("plain path" in advisory) == advised
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+def test_query_when_file_is_a_pipe_then_only_yq_reads_it(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    os.mkfifo(path)
+    writer = threading.Thread(target=path.write_text, args=('{"a": 1}',), daemon=True)
+    writer.start()
+
+    assert data_query(str(path), ".a + 1")["result"] == 2

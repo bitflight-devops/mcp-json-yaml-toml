@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml.json_lookup import LOOKUP_FORMATS, plain_path
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
@@ -101,10 +102,17 @@ def execute_on_file(
         digits = result.rounded
         if len(digits) > MAX_DIGITS:
             digits = f"{digits[:MAX_DIGITS]}..."
-        note += (
-            f" yq may have rounded the integer {digits} here. A plain path, such as"
-            " .items[].id, returns it exactly in JSON and JSON Lines output."
-        )
+        note += f" yq may have rounded the integer {digits} here. "
+        if output_format in LOOKUP_FORMATS and plain_path(expression):
+            note += (
+                "Only yq can answer this path on this file, for example because an"
+                " object has the same key twice."
+            )
+        else:
+            note += (
+                "A plain path, such as .items[].id, returns it exactly in JSON and"
+                " JSON Lines output."
+            )
     return result, note.strip()
 
 

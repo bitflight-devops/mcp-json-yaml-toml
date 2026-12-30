@@ -148,7 +148,8 @@ def run_yq(
     rounded = None
     if not options and input_format in {FormatType.JSON, FormatType.JSONL}:
         text = input_data
-        if input_file is not None:
+        # A pipe can be read only once, and only yq has a time limit
+        if input_file is not None and Path(input_file).is_file():
             # A file yq cannot read either is left to yq, so that it names the file
             with contextlib.suppress(OSError):
                 text = Path(input_file).read_text("utf-8", errors="replace")

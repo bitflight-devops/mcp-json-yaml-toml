@@ -23,10 +23,14 @@ from mcp_json_yaml_toml.json_utils import (
     reject_unpaired_surrogates,
 )
 
-__all__ = ["look_up_path"]
+__all__ = ["LOOKUP_FORMATS", "look_up_path", "plain_path"]
+
+LOOKUP_FORMATS = {FormatType.JSON, FormatType.JSONL}
 
 # yq prints a whole float as an integer while int64 holds it, and in exponent form above
 MAX_INT64 = 2**63
+# yq escapes these two, which many readers take as the end of a line
+LINE_SEPARATORS = {"\u2028": r"\u2028", "\u2029": r"\u2029"}
 
 NAME = r"[A-Za-z_][\w-]*"
 # In a quoted key, yq takes * and ? as wildcards, reads two backslashes in a row as one,
@@ -182,6 +186,8 @@ def write_json(value: Any, output_format: FormatType) -> str:
     else:
         text = json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2)
     text.encode("utf-8")
+    for separator, escape in LINE_SEPARATORS.items():
+        text = text.replace(separator, escape)
     return f"{text}\n"
 
 
@@ -191,7 +197,7 @@ def look_up_path(expression: str, text: str, output_format: FormatType) -> str |
     Only JSON and JSON Lines output is written here. yq writes every other format, and
     its YAML writer is what the formats go through, so they keep its 64-bit integers.
     """
-    if output_format not in {FormatType.JSON, FormatType.JSONL}:
+    if output_format not in LOOKUP_FORMATS:
         return None
     path = plain_path(expression)
     if path is None:
