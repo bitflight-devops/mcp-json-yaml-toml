@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 COMMENTS = '{\n  "url": "https://a//b",\n  // why\n  "mode": "fast"\n}\n'
@@ -47,6 +48,13 @@ def commit(folder: Path) -> None:
     git(folder, "commit", "-qm", "x", "--no-gpg-sign")
 
 
+def link_to(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("This account cannot create links")
+
+
 def write(folder: Path, name: str, text: str) -> Path:
     path = folder / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,6 +73,26 @@ def validate(path: Path, schema: Any = None) -> dict[str, Any]:
 
 def report(result: str) -> str:
     return json.loads(result)["hookSpecificOutput"]["additionalContext"]
+
+
+def edit(path: Path, text: str) -> str:
+    """Write a file and get what the check after that edit says, or nothing."""
+    path.write_text(text, encoding="utf-8")
+    result = check_changed_files(str(path.parent), file_path=str(path))
+    return "" if result == "{}" else report(result)
+
+
+@pytest.fixture
+def committed(tmp_path: Path) -> Callable[[str], Path]:
+    """Start a repository with one file in it."""
+
+    def make(text: str) -> Path:
+        git(tmp_path, "init", "-q", ".")
+        path = write(tmp_path, "app.json", text)
+        commit(tmp_path)
+        return path
+
+    return make
 
 
 def test_validate_when_the_file_has_comments_then_names_the_line_and_the_choices(
@@ -185,6 +213,21 @@ def test_validate_when_the_schema_turns_them_off_again_then_says_so(
     assert "has comments" in validate(path, SCHEMA | allows)["note"]
 
 
+@pytest.mark.parametrize("options", [True, 5])
+def test_schema_when_all_of_is_not_a_list_then_says_that_the_schema_is_invalid(
+    tmp_path: Path, options: Any
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps({"allOf": options}))
+    text = f'{{\n  // why\n  "$schema": "{schema.as_uri()}"\n}}\n'
+    path = write(tmp_path, "app.json", text)
+
+    result = validate(path)
+
+    assert result["schema_check"] == "not checked"
+    assert "Invalid schema: " in result["schema_message"]
+    assert "Invalid schema: " in edit(path, text)
+
+
 def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
     tmp_path: Path,
 ) -> None:
@@ -202,7 +245,20 @@ def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
 
 
 @pytest.mark.parametrize(
-    "name", ["app.json", "my web/app.json", "[id]/app.json", "a [1]/é #1.json"]
+    "name",
+    [
+        "app.json",
+        "my web/app.json",
+        "[id]/app.json",
+        "a [1]/é #1.json",
+        "#d/app.json",
+        "!d/app.json",
+        "!my web/app.json",
+        pytest.param(
+            '"q"/app.json',
+            marks=pytest.mark.skipif(os.name == "nt", reason="not a name on Windows"),
+        ),
+    ],
 )
 def test_validate_when_the_suggested_line_is_added_then_only_that_file_is_quiet(
     tmp_path: Path, name: str
@@ -293,6 +349,137 @@ def test_check_when_an_edit_leaves_the_comment_then_does_not_remind_of_it(
     path.write_text(COMMENTS.replace("fast", "slow"), encoding="utf-8")
 
     assert check_changed_files(str(tmp_path), file_path=str(path)) == "{}"
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        COMMENTS.replace("{", '{\n  "z": 0,', 1),
+        COMMENTS.replace("{", "{ // first", 1),
+        COMMENTS.replace("}", "  // last\n}"),
+    ],
+    ids=["moved", "added before it", "added after it"],
+)
+def test_check_when_the_note_was_sent_then_more_edits_do_not_send_it_again(
+    committed: Callable[[str], Path], second: str
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert not edit(path, second)
+
+
+def test_check_when_another_fault_comes_and_goes_then_the_note_is_not_sent_again(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
+    text = f'{{\n  "$schema": "{schema}",\n  // why\n  "mode": "fast"\n}}\n'
+    path = committed('{"mode": "fast"}\n')
+
+    assert "has comments" in edit(path, text)
+    for changed in ('"turbo"', "", '"slow"'):
+        assert "has comments" not in edit(path, text.replace('"fast"', changed))
+
+
+def test_check_when_a_later_edit_brings_commas_then_names_only_those(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    edit(path, COMMENTS)
+
+    found = edit(path, BOTH)
+
+    assert "has trailing commas (first on line 4)." in found
+    assert "comments (first" not in found
+
+
+def test_check_when_the_comments_went_and_came_back_then_says_so_again(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    edit(path, COMMENTS)
+
+    assert not edit(path, '{"mode": "slow"}\n')
+    assert "has comments" in edit(path, COMMENTS)
+
+
+def test_check_when_the_edit_with_the_comment_broke_the_file_then_the_repair_names_it(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+
+    assert "cannot be parsed" in edit(path, COMMENTS.replace('"fast"', ""))
+    assert "has comments" in edit(path, COMMENTS)
+
+
+@pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
+@pytest.mark.parametrize("broken", ["", '"fast', "fast"])
+def test_check_when_the_last_commit_did_not_parse_then_old_ones_are_not_blamed(
+    committed: Callable[[str], Path], text: str, broken: str
+) -> None:
+    path = committed(text.replace('"fast"', broken))
+
+    assert not edit(path, text)
+
+
+def test_check_when_the_last_commit_did_not_parse_then_new_ones_are_named(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"url": "https://a//b", "mode": }\n')
+
+    assert "has comments (first on line 3)." in edit(path, COMMENTS)
+
+
+def test_check_when_the_file_is_a_link_then_the_suggested_line_turns_the_note_off(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    line = re.findall(r"add `(.+?)` to", edit(link, COMMENTS))[0]
+    edit(link, '{"mode": "fast"}\n')
+
+    write(tmp_path, ".gitattributes", f"{line}\n")
+
+    assert not edit(link, COMMENTS)
+
+
+def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+
+    assert "has comments" in edit(link, COMMENTS)
+    assert not edit(path, COMMENTS)
+
+
+def test_check_when_the_file_behind_a_link_had_comments_then_says_nothing(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed(COMMENTS)
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    commit(tmp_path)
+
+    assert not edit(link, COMMENTS.replace("fast", "slow"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the program is a shell script")
+def test_note_when_a_repository_names_a_program_to_watch_files_then_does_not_run_it(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Git runs the fsmonitor setting when it reads its index."""
+    path = committed('{"mode": "fast"}\n')
+    ran = tmp_path / "ran"
+    program = write(tmp_path, "watch", f"#!/bin/sh\necho > '{ran}'\n")
+    program.chmod(0o755)
+    git(tmp_path, "config", "core.fsmonitor", str(program))
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert ".gitattributes" in validate(path)["note"]
+    assert not ran.exists()
 
 
 def test_check_when_the_file_is_outside_a_repository_then_leaves_out_that_choice(
