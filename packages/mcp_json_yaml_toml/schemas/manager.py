@@ -82,8 +82,8 @@ BROKEN_USER_ASSOCIATIONS = "broken user associations"
 
 # What to say in place of the schema that a broken file would have named
 BROKEN_SOURCES = {
-    BROKEN_PROJECT_ASSOCIATIONS: "this file holds the project schema associations and "
-    "is not a catalog in the format of SchemaStore.org",
+    BROKEN_PROJECT_ASSOCIATIONS: "this file is not a catalog in the format of "
+    "SchemaStore.org",
     BROKEN_USER_ASSOCIATIONS: "this file holds the user schema associations and cannot "
     "be read. Correct it, or delete it to start without them",
 }
@@ -396,13 +396,13 @@ class SchemaManager:
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
-        choices = self.config_path.as_uri()
+        config_uri = self.config_path.as_uri()
         try:
             config = load_config(self.config_path)
         except UnusableSchemaError as e:
-            self.catalog_problems[choices] = str(e)
+            self.catalog_problems[config_uri] = str(e)
             return []
-        self.catalog_problems.pop(choices, None)
+        self.catalog_problems.pop(config_uri, None)
         uris = dict.fromkeys(config.custom_catalogs.values())
         if not uris:
             return []

@@ -223,7 +223,7 @@ def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
         assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
 
 
-def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_not(
+def test_validate_when_a_project_has_a_catalog_then_its_copy_uses_it_and_others_do_not(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     entry = {
@@ -350,6 +350,27 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templ
     marked = b"web:\r\n{{ if .Values.x }}\r\n  port: 80\r\n{{ end }}\r\n"
     assert not check(template, marked)
     assert "It may be a template." in check(config, marked)
+
+
+def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    (home / "schema.json").write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = home / "app.yaml"
+    head = "# yaml-language-server: $schema=schema.json\nport: 80\n"
+    server = start_server("--hook")
+
+    def check(command: str) -> str:
+        arguments = {"cwd": str(home), "command": command}
+        answer = server.call_tool("check_changed_files", arguments)
+        return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    config.write_text(head, encoding="utf-8")
+    assert check("cp old.yaml app.yaml").startswith(f"{config} breaks its schema (")
+    assert not check("cat app.yaml")
+    config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
+    left = "$.port: 80 is not of type 'string'."
+    assert check("cp new.yaml app.yaml").endswith(f" still breaks its schema: {left}")
 
 
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(

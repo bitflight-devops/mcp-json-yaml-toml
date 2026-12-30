@@ -17,11 +17,12 @@ from mcp_json_yaml_toml.formats.base import (
     text_to_check,
 )
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
+from mcp_json_yaml_toml.services.findings import Finding
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["Version", "describe_break", "read_version"]
+__all__ = ["Version", "find_break", "read_version"]
 
 # A hook has to answer in seconds, and it can need two versions of a file. A slow schema
 # takes a second for 1,000 JSON lines. YAML and TOML take longest with many small values.
@@ -31,7 +32,6 @@ MAX_MB = {
     FormatType.TOML: 1,
     FormatType.YAML: 1,
 }
-MAX_FAULTS = 10
 
 # GitHub's expressions stand in files that are not templates
 GITHUB_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
@@ -174,8 +174,8 @@ def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
     return found
 
 
-def describe_break(path: Path, now: Version, before: Version | None) -> str:
-    """Say what a change broke in a file. Empty if it can be parsed as before.
+def find_break(path: Path, now: Version, before: Version | None) -> Finding | None:
+    """Find what a change broke in a file. None if it can be parsed as before.
 
     Args:
         path: The file.
@@ -183,14 +183,16 @@ def describe_break(path: Path, now: Version, before: Version | None) -> str:
         before: What it held in the last commit, or None if it was not there.
     """
     if now.is_blank and before and not before.is_blank:
-        return f"{path} is empty, and the last commit had content."
+        return Finding(path, "is empty", ", and the last commit had content")
     faults = new_faults(path, now, before)
     if not faults:
-        return ""
-    whys = [fault.why for fault in faults[:MAX_FAULTS]]
-    if len(faults) > MAX_FAULTS:
-        whys.append(f"and {len(faults) - MAX_FAULTS:,} more")
+        return None
     file_format = detect_file_format(path)
     name = "JSON Lines" if file_format == FormatType.JSONL else file_format.upper()
-    note = " It may be a template." if any(f.has_marks for f in faults) else ""
-    return f"{path} cannot be parsed as {name}: {'; '.join(whys)}.{note}"
+    is_marked = any(fault.has_marks for fault in faults)
+    return Finding(
+        path,
+        f"cannot be parsed as {name}",
+        problems=tuple(fault.why for fault in faults),
+        note=" It may be a template." if is_marked else "",
+    )

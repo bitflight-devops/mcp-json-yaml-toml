@@ -14,6 +14,7 @@ from mcp_json_yaml_toml.services.change_check import (
     check_file,
     start_time,
 )
+from mcp_json_yaml_toml.services.findings import CheckedFile, full_report, reminder
 
 __all__ = ["check_changed_files"]
 
@@ -26,8 +27,9 @@ MAX_NAMES_CHARS = 500
 # The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
 CHECK_SECONDS = 6
 
-# What was last reported for each file. Saying it again would not help.
-last_reports: dict[Path, str] = {}
+# When each file was edited and a hash of what was wrong with it, from its last check,
+# unless that report was left out. Only a hash, because every line can have a fault.
+last_checks: dict[Path, tuple[int, int]] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -47,15 +49,16 @@ def check_changed_files(
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
-        report = "\n".join(check_file(path, schema_manager, started))
-        if report and report != last_reports.get(path):
+        checked = check_file(path, schema_manager, started)
+        report = news(checked, last_checks.get(path))
+        if report:
             text = shorten(report, MAX_FILE_CHARS)
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
                 # Not remembered, so that the next check of the file reports it
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_reports[path] = report
+        last_checks[path] = (checked.edited, hash(checked.findings))
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -69,6 +72,17 @@ def check_changed_files(
             "additionalContext": "\n".join(found),
         }
     })
+
+
+def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
+    """Say what is wrong with a file, or only remind of it if that was said before."""
+    if last is None:
+        return full_report(checked.findings)
+    edited, findings = last
+    if hash(checked.findings) != findings:
+        return full_report(checked.findings)
+    # A command can name a file that it only reads
+    return "" if checked.edited == edited else reminder(checked.findings)
 
 
 def shorten(text: str, limit: int) -> str:

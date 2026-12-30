@@ -109,9 +109,12 @@ def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
     validated = data_schema("validate", path)
 
     assert validated["schema_info"].guessed
-    for text in (validated["schema_message"], hook_report(path)):
+    assert "only a guess" in validated["schema_message"]
+    told = hook_report(path)
+    assert "one.json breaks its guessed schema" in told
+    assert "action=" not in told
+    for text in (validated["schema_message"], told):
         assert "5 is not of type 'string'" in text
-        assert "only a guess" in text
 
 
 def in_the_file(tmp_path: Path, schema: str) -> None:

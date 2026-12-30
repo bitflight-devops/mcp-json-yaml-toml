@@ -34,5 +34,5 @@ A schema checked the whole data file, and nothing in it breaks the schema.
 A schema checked the data file, and something in it breaks the schema.
 
 **Not checked**:
-No schema checked the data file: it cannot be parsed, it has no schema, several fit it
-equally, or its schema could not be used.
+No schema checked the whole data file: it cannot be parsed, it has no schema, several fit
+it equally, its schema could not be used, or only a part of it was checked.
