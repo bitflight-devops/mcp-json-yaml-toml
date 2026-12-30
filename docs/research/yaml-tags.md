@@ -20,7 +20,7 @@ We skip a value with an unknown tag, together with everything in it, and check t
 - Answer "valid" when the result holds whatever the tagged value is.
 - Otherwise, with no real error, answer "not checked". Give the number of skipped values and the names of the tags.
 - Answer "invalid" for a real error elsewhere in the file.
-- Do not apply `not`, `if`, `contains`, `uniqueItems`, `enum`, `const`, or `unevaluated*` where a skipped value is inside.
+- Where a skipped value is inside, use `not`, `if`, `contains`, `uniqueItems`, `enum`, and `const` only if the result is the same whatever the value is. Never use `unevaluated*` there. The prototype behind the numbers below used none of them there.
 - The check after an edit reports only real errors.
 
 ## The evidence
