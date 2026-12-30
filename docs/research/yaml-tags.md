@@ -21,8 +21,8 @@ We skip a value with an unknown tag, together with everything in it, and check t
 - Otherwise, with no real error, answer "not checked". Give the number of skipped values and the names of the tags.
 - Answer "invalid" for a real error elsewhere in the file.
 - Where a skipped value is inside, use `not`, `uniqueItems`, `enum`, and `const` only if the result is the same whatever the value is.
-- `if` and `contains` answer "not checked" as soon as a skipped value reaches them, also where the data breaks the schema whatever that value is, so a mistake there goes unseen.
-- `unevaluated*` counts every skipped value as one that fits, and reports the keys and items that no part of the schema checks even then. For the rest it answers "not checked".
+- Report an error for `if` where both branches refuse the data, and for `contains` where no value can bring the number of matches inside its limits. For the rest they answer "not checked" when a skipped value decides them.
+- `unevaluated*` counts every skipped value as one that fits, and reports the keys and items that no part of the schema checks even then. For the rest it answers "not checked". It also does so where a skipped value decides an `if`, because the other branch can check other keys.
 - The prototype behind the numbers below used none of these rules where a skipped value is inside.
 - The check after an edit reports only real errors.
 

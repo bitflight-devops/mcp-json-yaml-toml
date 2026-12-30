@@ -377,6 +377,76 @@ def test_validate_when_a_rule_for_unchecked_keys_is_inside_one_then_blames_no_da
     assert "unexpected" not in message
 
 
+@pytest.mark.parametrize("wrap", ["none", "allOf", "anyOf", "$ref", "else"])
+def test_validate_when_a_toml_date_decides_an_if_then_blames_no_key_of_a_branch(
+    tmp_path: Path, wrap: str
+) -> None:
+    rules: dict[str, Any] = {
+        "if": {"properties": {"v": TEXT}},
+        "then": {"properties": {"v": {}}},
+        "else": {"properties": {"v": {}, "n": {}}},
+    }
+    wrapped = {
+        "none": rules,
+        "allOf": {"allOf": [rules]},
+        "anyOf": {"anyOf": [rules]},
+        "$ref": {"$ref": "#/$defs/rules"},
+        "else": {"if": {"required": ["other"]}, "else": rules},
+    }[wrap]
+    schema = wrapped | {"$defs": {"rules": rules}, "unevaluatedProperties": False}
+
+    result, _ = check(tmp_path, "a.toml", "v = 2024-01-02\nn = 1\n", schema)
+
+    assert result == "not checked"
+
+
+def test_validate_when_another_key_decides_an_if_then_reports_an_unknown_key(
+    tmp_path: Path,
+) -> None:
+    schema = {
+        "properties": {"v": TEXT, "kind": TEXT},
+        "if": {"properties": {"kind": {"const": "big"}}},
+        "then": {"properties": {"n": {}}},
+        "unevaluatedProperties": False,
+    }
+    content = 'v = 2024-01-02\nn = 1\nkind = "small"\n'
+
+    result, message = check(tmp_path, "a.toml", content, schema)
+
+    assert result == "invalid"
+    assert "'n' was unexpected" in message
+
+
+def test_validate_when_both_branches_refuse_a_toml_date_then_is_invalid(
+    tmp_path: Path,
+) -> None:
+    rules = {"if": TEXT, "then": {"minimum": 1, "type": "integer"}, "else": False}
+
+    result, _ = check(tmp_path, "a.toml", "v = 2024-01-02\n", with_key(rules))
+
+    assert result == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("limits", "content", "expected"),
+    [
+        ({"minContains": 2}, "v = [2024-01-02]", "invalid"),
+        ({"maxContains": 1}, 'v = ["a", "b", 2024-01-02]', "invalid"),
+        ({"minContains": 2}, 'v = ["a", 2024-01-02]', "not checked"),
+        ({"maxContains": 1}, 'v = ["a", 2024-01-02]', "not checked"),
+        ({"minContains": 1, "maxContains": 2}, 'v = ["a", 2024-01-02]', "valid"),
+    ],
+)
+def test_validate_when_a_toml_date_can_match_contains_then_counts_with_and_without_it(
+    tmp_path: Path, limits: dict[str, int], content: str, expected: str
+) -> None:
+    schema = with_key({"contains": TEXT} | limits)
+
+    result, _ = check(tmp_path, "a.toml", content, schema)
+
+    assert result == expected
+
+
 @pytest.mark.parametrize(
     ("content", "rules", "note"),
     [
@@ -401,6 +471,16 @@ def test_validate_when_a_rule_for_unchecked_keys_is_inside_one_then_blames_no_da
         ("v: !Ref a", {"anyOf": [TEXT, INTEGER]}, "was not checked (!Ref)"),
         ("v: !Ref a", {"oneOf": [{}, TEXT]}, "was not checked (!Ref)"),
         ("v: !Ref a", {"$ref": "#/$defs/draft7"}, "was not checked (!Ref)"),
+        (
+            "v: {a: !Ref 1, b: 1}",
+            {
+                "if": {"properties": {"a": TEXT}},
+                "then": {"properties": {"a": {}}},
+                "else": {"properties": {"a": {}, "b": {}}},
+                "unevaluatedProperties": False,
+            },
+            "was not checked (!Ref)",
+        ),
     ],
 )
 def test_validate_when_the_result_depends_on_a_tagged_value_then_says_so(

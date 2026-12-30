@@ -44,6 +44,7 @@ OUTER_RULES = {
     "not",
     "oneOf",
 }
+BRANCHES = ("then", "else")
 DATE_FORMATS = {"date", "date-time", "time"}
 TEXT_WANTED = (
     "The schema asks for text there, so put quotes around it, unless the program needs "
@@ -68,12 +69,14 @@ class UncertainCheck:
         times_undecided: How often a rule was undecided until now.
         uncertain_fits: Whether a rule that an uncertain value reaches counts as one
             that the data fits.
+        undecided_if: Whether an "if" was undecided while ``uncertain_fits`` was set.
     """
 
     def __init__(self) -> None:
         """Start a check with no results."""
         self.times_undecided = 0
         self.uncertain_fits = False
+        self.undecided_if = False
         self.classes: dict[Any, Any] = {}
         self.rules = {
             "anyOf": self.any_of,
@@ -118,7 +121,15 @@ class UncertainCheck:
                 inner = validator_for(schema, default=dialect)
                 return self.build(inner, validator, changes)
 
+            decide = adapted.is_valid
+
+            def is_valid(validator: Any, data: Any) -> bool:
+                if self.uncertain_fits and any(uncertain_in(data)):
+                    return self.fits_for_now(validator, data)
+                return decide(validator, data)
+
             adapted.evolve = evolve
+            adapted.is_valid = is_valid
             self.classes[dialect] = adapted
         return self.classes[dialect]
 
@@ -270,16 +281,24 @@ class UncertainCheck:
     def if_(
         self, _rule: Rule, validator: Any, value: Any, data: Any, schema: Any
     ) -> Iterable[ValidationError]:
-        """Apply "if". When it is undecided, the data fits if it fits both branches."""
+        """Apply "if". When it is undecided, the result holds if both branches give it."""
         errors, undecided = self.check(validator, data, value)
-        branches = ["then", "else"] if undecided else ["else"] if errors else ["then"]
-        found = [
-            error
-            for branch in branches
+        if not undecided:
+            branch = "else" if errors else "then"
+            if branch not in schema:
+                return ()
+            return validator.descend(data, schema[branch], schema_path=branch)
+        checked = [
+            self.check(validator, data, schema[branch], schema_path=branch)
+            for branch in BRANCHES
             if branch in schema
-            for error in validator.descend(data, schema[branch], schema_path=branch)
         ]
-        return undecided if undecided and found else found
+        refused = [errors for errors, _ in checked if errors]
+        if len(refused) == len(BRANCHES):
+            return [no_option_fits(data, [*refused[0], *refused[1]])]
+        return (
+            undecided if any(errors or depends for errors, depends in checked) else ()
+        )
 
     def contains(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
@@ -296,11 +315,17 @@ class UncertainCheck:
             return rule(validator, value, data, schema) or ()
         fewest = [not errors and not depends for errors, depends in checked]
         most = [not errors for errors, _ in checked]
-        fits_anyway = not any(
-            list(rule(validator, {"const": True}, matches, schema) or ())
-            for matches in (fewest, most)
-        )
-        return () if fits_anyway else undecided
+        no_maximum = {k: v for k, v in schema.items() if k != "maxContains"}
+
+        def count(matches: list[bool], rules: Any) -> list[ValidationError]:
+            return list(rule(validator, {"const": True}, matches, rules) or ())
+
+        if too_few := count(most, no_maximum):
+            return too_few
+        errors = count(fewest, schema)
+        if errors and not count(fewest, no_maximum):
+            return errors
+        return undecided if errors or count(most, schema) else ()
 
     def whole(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
@@ -313,17 +338,20 @@ class UncertainCheck:
         errors = list(rule(validator, value, data, schema) or ())
         return self.undecided(data) if self.times_undecided > before else errors
 
-    def as_if_fitting(
-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
-    ) -> list[ValidationError]:
-        """Apply a rule with every uncertain value counted as one that fits."""
-        # A rule of the same kind can run inside this one, and must not end the count
-        before = self.uncertain_fits
-        self.uncertain_fits = True
+    def fits_for_now(self, validator: Any, data: Any) -> bool:
+        """Tell jsonschema whether data fits a schema, while uncertain values count as fitting.
+
+        jsonschema asks this for an "if", and then looks at one branch only. So here a
+        value counts for what it is, and an "if" that depends on it is remembered.
+        """
+        self.uncertain_fits = False
         try:
-            return list(rule(validator, value, data, schema) or ())
+            errors = list(validator.iter_errors(data))
         finally:
-            self.uncertain_fits = before
+            self.uncertain_fits = True
+        fits = all(isinstance(error, UndecidedError) for error in errors)
+        self.undecided_if |= bool(errors) and fits
+        return fits
 
     def unevaluated(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
@@ -334,9 +362,17 @@ class UncertainCheck:
         unchecked, and jsonschema counts an undecided part of the schema as one that
         the data does not fit, so as checking nothing. Counting every uncertain value
         as fitting instead leaves the keys and items that stay unchecked whatever the
-        values mean.
+        values mean, unless a value decides which branch of an "if" checks them.
         """
-        if errors := self.as_if_fitting(rule, validator, value, data, schema):
+        # A rule of the same kind can run inside this one, and must not end the count
+        before = self.uncertain_fits, self.undecided_if
+        self.uncertain_fits, self.undecided_if = True, False
+        try:
+            errors = list(rule(validator, value, data, schema) or ())
+            certain = not self.undecided_if
+        finally:
+            self.uncertain_fits, self.undecided_if = before
+        if errors and certain:
             return errors
         return self.whole(rule, validator, value, data, schema)
 
