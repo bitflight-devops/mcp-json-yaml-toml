@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.schemas.ide_cache import build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import extract_schema_url_from_content
 from mcp_json_yaml_toml.schemas.scanning import (
     expand_ide_patterns,
-    get_ide_schema_locations,
+    get_user_schema_dirs,
     load_default_ide_patterns,
 )
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -84,8 +84,8 @@ class TestExpandIdePatterns:
         assert len(locations) == 3
 
 
-class TestGetIdeSchemaLocations:
-    def test_get_ide_schema_locations_when_env_var_set_then_includes_paths(
+class TestGetUserSchemaDirs:
+    def test_get_user_schema_dirs_when_env_var_set_then_includes_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify MCP_SCHEMA_CACHE_DIRS paths are included."""
@@ -93,16 +93,12 @@ class TestGetIdeSchemaLocations:
         schema_dir.mkdir()
 
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(schema_dir))
-        # Clear IDE patterns to isolate env var behavior
-        monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
-        )
 
-        locations = get_ide_schema_locations()
+        locations = get_user_schema_dirs()
 
         assert schema_dir in locations
 
-    def test_get_ide_schema_locations_when_multiple_env_paths_then_includes_all(
+    def test_get_user_schema_dirs_when_multiple_env_paths_then_includes_all(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify multiple paths separated by os.pathsep are all included."""
@@ -113,31 +109,25 @@ class TestGetIdeSchemaLocations:
 
         # os.pathsep is : on Unix, ; on Windows
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", f"{dir1}{os.pathsep}{dir2}")
-        monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
-        )
 
-        locations = get_ide_schema_locations()
+        locations = get_user_schema_dirs()
 
         assert dir1 in locations
         assert dir2 in locations
 
-    def test_get_ide_schema_locations_when_nonexistent_path_then_ignores(
+    def test_get_user_schema_dirs_when_nonexistent_path_then_ignores(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify nonexistent paths from env var are ignored."""
         nonexistent = tmp_path / "does_not_exist"
 
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(nonexistent))
-        monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
-        )
 
-        locations = get_ide_schema_locations()
+        locations = get_user_schema_dirs()
 
         assert nonexistent not in locations
 
-    def test_get_ide_schema_locations_when_config_file_exists_then_loads_paths(
+    def test_get_user_schema_dirs_when_config_file_exists_then_loads_paths(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verify paths are loaded from schema_config.json."""
@@ -153,11 +143,8 @@ class TestGetIdeSchemaLocations:
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
-        monkeypatch.setattr(
-            "mcp_json_yaml_toml.schemas.scanning.expand_ide_patterns", list
-        )
 
-        locations = get_ide_schema_locations()
+        locations = get_user_schema_dirs()
 
         assert custom_dir in locations
 
