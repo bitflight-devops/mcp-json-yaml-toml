@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
 
-__all__ = ["MarkedJson", "mark_integers"]
+__all__ = ["MarkedJson", "first_long_integer", "is_path_expression", "mark_integers"]
 
 MAX_FLOAT_INTEGER = 2**53
 # From 16 digits that start with 9. A fraction, an exponent, or quotes make it no integer.
 LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,999})(?![\w.+-])'
-# Quick to find, so that only a file that can have such an integer is read in full
+# Quick to run, so that the slower search below only runs on text that can hold one
 LONG_NUMBER = re.compile(LONG)
 # A number used as a key is left as it is, so that yq still refuses the file
 LONG_INTEGER = re.compile(
@@ -65,6 +65,25 @@ class MarkedJson:
         return re.sub(rf"{quote}{self.mark}(-?[0-9]+){quote}", r"\1", output)
 
 
+def is_path_expression(expression: str) -> bool:
+    """Tell whether an expression only finds values, and changes none of them."""
+    return PATH.fullmatch(expression) is not None
+
+
+def first_long_integer(text: str) -> str | None:
+    """Return the first integer above 2^53 that JSON text holds as a value.
+
+    The search stops at that integer, so it reads no more of the text than it must.
+    """
+    if not LONG_NUMBER.search(text):
+        return None
+    for match in LONG_INTEGER.finditer(text):
+        digits = match["integer"]
+        if digits is not None and abs(int(digits)) > MAX_FLOAT_INTEGER:
+            return digits
+    return None
+
+
 def mark_integers(text: str, expression: str) -> MarkedJson | None:
     """Mark the integers above 2^53, or return None if there are none.
 
@@ -75,7 +94,7 @@ def mark_integers(text: str, expression: str) -> MarkedJson | None:
         return None
     # Random, because the text can have any fixed mark, also in escaped form
     mark = f"i{secrets.token_hex(4)}:"
-    is_path = PATH.fullmatch(expression) is not None
+    is_path = is_path_expression(expression)
     first = rounded = None
 
     def replace(match: re.Match[str]) -> str:

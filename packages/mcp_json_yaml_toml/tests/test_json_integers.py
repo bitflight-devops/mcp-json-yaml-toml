@@ -189,6 +189,55 @@ def test_query_when_exact_run_takes_too_long_then_only_a_path_waits_for_it(
     assert query(f'{{"id": {ID}}}', ".id")["result"] == ID
 
 
+@pytest.fixture
+def yq_runs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Collect the command of every run of yq, to see what a query costs."""
+    commands: list[list[str]] = []
+    run = yq_process.run_yq_subprocess
+
+    def collect(command: list[str], *arguments: Any, **options: Any) -> Any:
+        commands.append(command)
+        return run(command, *arguments, **options)
+
+    monkeypatch.setattr(yq_process, "run_yq_subprocess", collect)
+    return commands
+
+
+def test_query_when_file_is_over_the_size_limit_then_no_exact_run_is_tried(
+    query: Any, yq_runs: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(yq_process, "MAX_EXACT_CHARS", 10)
+
+    response = query(RECORDS, ".items[0].id | . + 0")
+
+    assert response["result"] == ID - 1
+    assert f"rounded the integer {ID} here" in response["advisory"]
+    assert len(yq_runs) == 1
+
+
+def test_query_when_file_is_over_the_size_limit_then_a_path_is_still_exact(
+    query: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(yq_process, "MAX_EXACT_CHARS", 10)
+
+    response = query(RECORDS, ".items[].id")
+
+    assert response["result"] == [ID, OTHER_ID]
+    assert response["advisory"] is None
+
+
+@pytest.mark.parametrize("word", ["filename", "eval"])
+def test_query_when_a_string_holds_filename_or_eval_then_result_is_exact(
+    query: Any, word: str
+) -> None:
+    content = f'{{"items": [{{"id": {ID}, "n": "a {word} b"}}]}}'
+
+    response = query(content, f'.items[] | select(.n == "a {word} b") | .id')
+
+    assert response["result"] == ID
+    assert response["advisory"] is None
+
+
 def test_query_when_a_path_takes_too_long_then_fails_at_the_first_limit(
     query: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

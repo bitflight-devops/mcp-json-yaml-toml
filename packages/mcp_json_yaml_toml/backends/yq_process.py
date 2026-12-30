@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.json_integers import mark_integers
+from mcp_json_yaml_toml.json_integers import (
+    first_long_integer,
+    is_path_expression,
+    mark_integers,
+)
 from mcp_json_yaml_toml.json_text import without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
 
@@ -29,9 +33,19 @@ MAX_ARGUMENT_CHARS = 16_000
 RUN_SECONDS = 30
 EXACT_RUN_SECONDS = 20
 
+# Above this, the exact run of an expression that is no path passes EXACT_RUN_SECONDS,
+# so its time and memory buy nothing. Measured on four cores with a 19-digit integer
+# every 108 characters of JSON: 25 MB took 13 s of the limit, 32 MB took 17 s, and
+# 38 MB passed the limit and gave the rounded result after 29 s. The limit keeps room
+# for a slower machine.
+MAX_EXACT_CHARS = 25_000_000
+
 # yq does not know the name of a file whose text it gets. eval can run an expression
 # from the file that asks for it.
 NEEDS_FILE = re.compile(r"(?<![.\w\"-])(?:filename|eval)\b")
+
+# A string of an expression can hold those words without asking yq for the file
+EXPRESSION_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
 
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
@@ -225,20 +239,26 @@ def run_yq(
         options=options,
     )
     marked = None
+    rounded = None
     if input_format in {FormatType.JSON, FormatType.JSONL}:
         text = input_data or ""
         if input_file is not None:
             with contextlib.suppress(OSError):
                 text = Path(input_file).read_text("utf-8", errors="replace")
-        marked = mark_integers(text, expression)
+        if len(text) > MAX_EXACT_CHARS and not is_path_expression(expression):
+            rounded = first_long_integer(text)
+        else:
+            marked = mark_integers(text, expression)
     if marked is None:
-        return run(expression, input_data=input_data, input_file=input_file)
+        result = run(expression, input_data=input_data, input_file=input_file)
+        result.rounded = rounded
+        return result
     failure = None
     # An expression can reach the first of two values with the same key, but yq cannot
     # turn it back into a number
     if marked.is_path or (
         is_argument(expression)
-        and not NEEDS_FILE.search(expression)
+        and not NEEDS_FILE.search(EXPRESSION_STRING.sub('""', expression))
         and not can_repeat_a_key(text)
     ):
         try:
