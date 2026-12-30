@@ -100,7 +100,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     for folder in folders:
         winners.append(schema_for(home, URL)["title"])
         (folder / "copy.json").unlink()
-        manager.get_cache_path_for_url(URL).unlink()
+        manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 
     assert winners == [str(folder) for folder in folders]
 
