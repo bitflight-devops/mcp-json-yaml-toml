@@ -76,7 +76,7 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
     ],
     ids=["no-id", "relative-id", "urn-id"],
 )
-def test_schema_when_user_folder_has_it_by_name_then_uses_it(
+def test_schema_when_only_its_name_is_given_then_finds_it_in_an_added_folder(
     home: Path, monkeypatch: pytest.MonkeyPatch, added_with: str, schema: Any
 ) -> None:
     folder = save(home / "schemas" / "config.schema.json", schema).parent
@@ -85,7 +85,7 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
     else:
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
-    assert schema_for(home, URL) == schema
+    assert schema_for(home, "config.schema.json") == schema
 
 
 @pytest.mark.parametrize(
@@ -263,7 +263,9 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
         ),
         (URL, "config.schema.json", ["not a schema"]),
         (URL, "config.schema.json", "{ not JSON"),
-        ("https://acme.example/schema.json", "schema.json", LOCAL),
+        # Such as a data file, or the schema of another product
+        (URL, "config.schema.json", LOCAL),
+        (URL, "config.schema.json", {**LOCAL, "$id": "urn:acme:config"}),
     ],
     ids=[
         "other-id",
@@ -272,7 +274,8 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
         "id-with-suffix",
         "list",
         "broken",
-        "generic-name",
+        "no-id",
+        "urn-id",
     ],
 )
 def test_schema_when_user_folder_has_another_schema_then_is_not_replaced(
@@ -429,7 +432,19 @@ def test_schema_when_local_copy_accepts_everything_then_uses_it(
     folder = save(home / "schemas" / "config.schema.json", {}).parent
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
-    assert schema_for(home, URL) == {}
+    assert schema_for(home, "config.schema.json") == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "found"), [("tool.jsonc", LOCAL), ("schema.json", None)]
+)
+def test_schema_when_a_bare_name_is_given_then_only_schema_json_finds_none(
+    home: Path, monkeypatch: pytest.MonkeyPatch, name: str, found: Any
+) -> None:
+    folder = save(home / "schemas" / name, LOCAL).parent
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, name) == found
 
 
 def test_schema_when_reference_holds_a_nul_character_then_finds_none(
