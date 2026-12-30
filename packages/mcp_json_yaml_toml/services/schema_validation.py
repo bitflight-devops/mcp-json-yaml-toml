@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
+from jsonschema.exceptions import SchemaError, UnknownType, ValidationError, best_match
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo
 
 MAX_ERRORS = 20
+MAX_ERROR_CHARS = 300
 MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -219,9 +220,19 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def describe_error(error: ValidationError) -> str:
+    """Name the value that is wrong, and shorten a long value or list of options."""
+    cause = best_match([error])
+    message = cause.message
+    if len(message) > MAX_ERROR_CHARS:
+        half = MAX_ERROR_CHARS // 2
+        message = f"{message[:half]} [...] {message[-half:]}"
+    return f"{cause.json_path}: {message}"
+
+
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    shown = [f"{error.json_path}: {error.message}" for error in errors[:MAX_ERRORS]]
+    shown = [describe_error(error) for error in errors[:MAX_ERRORS]]
     if len(errors) > MAX_ERRORS:
         shown.append(f"and {len(errors) - MAX_ERRORS} more")
     return "; ".join(shown)
