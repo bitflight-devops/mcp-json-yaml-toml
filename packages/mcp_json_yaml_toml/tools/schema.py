@@ -113,9 +113,14 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
         if lines.bad_lines and not lines.records:
             raise ToolError(lines.problem)
         return lines
-    execute_yq(
-        ".", input_file=path, input_format=input_format, output_format=FormatType.JSON
-    )
+    # yq can need over 30 seconds for 0.2 MB of TOML, and refuses inf, nan and 0b11
+    if input_format != FormatType.TOML:
+        execute_yq(
+            ".",
+            input_file=path,
+            input_format=input_format,
+            output_format=FormatType.JSON,
+        )
     return parse_content_for_validation(path.read_text(encoding="utf-8"), input_format)
 
 

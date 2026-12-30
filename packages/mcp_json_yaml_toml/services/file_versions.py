@@ -25,13 +25,12 @@ if TYPE_CHECKING:
 __all__ = ["Version", "find_break", "read_version"]
 
 # A hook has to answer in seconds, and it can need two versions of a file. A slow schema
-# takes a second for 1,000 JSON lines. A version of these sizes takes 2.5 seconds as TOML,
-# 4.5 as YAML, and 1 as JSON.
+# takes a second for 1,000 JSON lines. YAML and TOML take longest with many small values.
 MAX_MB = {
     FormatType.JSON: 10,
     FormatType.JSONL: 1,
     FormatType.TOML: 1,
-    FormatType.YAML: 2,
+    FormatType.YAML: 1,
 }
 
 # GitHub's expressions stand in files that are not templates
