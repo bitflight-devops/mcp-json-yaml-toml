@@ -1664,6 +1664,21 @@ def test_read_validator_when_yq_is_missing_then_does_not_blame_the_schema(
 
 
 @pytest.mark.integration
+def test_validate_when_yq_is_missing_then_does_not_blame_the_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    file = tmp_path / "a.yaml"
+    file.write_text("v: 1\n", encoding="utf-8")
+    mocker.patch(
+        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
+        side_effect=YQBinaryNotFoundError("yq binary not found"),
+    )
+
+    with pytest.raises(YQBinaryNotFoundError):
+        data_schema("validate", str(file))
+
+
+@pytest.mark.integration
 def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
     tmp_path: Path,
 ) -> None:
