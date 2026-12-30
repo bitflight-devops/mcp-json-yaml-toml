@@ -198,6 +198,8 @@ No operator is right about the tags of both files, so read the result of a merge
 | A mapping that the second file only adds a key to | loses its tag: `!Policy {x: 1}` becomes `!!map`                                    | keeps `!Policy`, and hides a tag that the second file gives the mapping                                    |
 | A tagged value that the second file replaces      | takes the tag of the second file, or an explicit `!!str` or `!!int` if it has none | keeps the old tag: `!Ref my-bucket` and `other-bucket` give `!Ref other-bucket`, which is another resource |
 
+So use `*c`, and `*` when the first file tags mappings that the second one only adds keys to. With `*`, read every value that the second file replaces.
+
 Two JSON files need another program when a number matters. JSON output writes `1.0` as `1` and `2.50` as `2.5`, in every value of the result and not only in the merged ones, and it rounds whole numbers above 2^53. jq 1.7 keeps all of them:
 
 ```bash
