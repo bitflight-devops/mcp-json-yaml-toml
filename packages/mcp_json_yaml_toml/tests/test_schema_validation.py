@@ -1235,6 +1235,50 @@ def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
 
 
 @pytest.mark.integration
+def test_validate_when_several_options_could_be_meant_then_blames_no_correct_value(
+    tmp_path: Path,
+) -> None:
+    circle = {"kind": {"const": "circle"}, "size": {"type": "integer"}}
+    square = {"kind": {"const": "square"}, "side": {"type": "integer"}}
+    schema = {"items": {"anyOf": [{"properties": circle}, {"properties": square}]}}
+
+    message = validate(tmp_path, [{"kind": "circle", "size": "big"}], schema)[
+        "schema_message"
+    ]
+
+    assert "$[0]: {'kind': 'circle', 'size': 'big'} is not valid under any" in message
+    assert "$[0].kind" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_one_option_has_several_errors_then_names_each(
+    tmp_path: Path,
+) -> None:
+    numbers = {"type": "object", "additionalProperties": {"type": "integer"}}
+    schema = {"properties": {"limits": {"oneOf": [{"type": "string"}, numbers]}}}
+
+    message = validate(tmp_path, {"limits": {"cpu": "a", "ram": "b"}}, schema)[
+        "schema_message"
+    ]
+
+    assert "$.limits.cpu: 'a' is not of type 'integer'" in message
+    assert "$.limits.ram: 'b' is not of type 'integer'" in message
+
+
+@pytest.mark.integration
+def test_validate_when_a_value_is_long_then_still_names_the_broken_rule(
+    tmp_path: Path,
+) -> None:
+    options = "|".join(f"option{number}" for number in range(100))
+    schema = {"items": {"pattern": f"^({options})$"}}
+
+    message = validate(tmp_path, ["x" * 400], schema)["schema_message"]
+
+    assert "does not match '^(option0|" in message
+    assert len(message) < 1000
+
+
+@pytest.mark.integration
 def test_validate_when_the_allowed_values_are_many_then_the_message_stays_short(
     tmp_path: Path,
 ) -> None:

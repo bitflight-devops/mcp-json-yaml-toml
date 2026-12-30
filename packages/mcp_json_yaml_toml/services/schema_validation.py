@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import re
 from bisect import insort
+from collections import defaultdict
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, UnknownType, ValidationError, best_match
+from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
 from referencing.exceptions import NoSuchResource, Unresolvable
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
+MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -220,21 +222,47 @@ def build_validator(schema: dict[str, Any]) -> Validator:
     return validator_class(schema, registry=registry)
 
 
+def cut_middle(text: str, limit: int) -> str:
+    """Cut the middle out of a long text."""
+    half = limit // 2
+    return text if len(text) <= limit else f"{text[:half]} [...] {text[-half:]}"
+
+
+def causes(error: ValidationError) -> list[ValidationError]:
+    """Find the errors in a value that fits none of its options.
+
+    Only if a single option allows the type of the value, such as an object where an
+    object or null is allowed. Among several, nothing says which one was meant, and
+    the errors of another one would blame values that are right.
+    """
+    if error.validator not in {"anyOf", "oneOf"}:
+        return [error]
+    options: defaultdict[Any, list[ValidationError]] = defaultdict(list)
+    for inner in error.context:
+        options[inner.schema_path[0]].append(inner)
+    fitting = [
+        errors
+        for errors in options.values()
+        if not any(e.validator == "type" and not e.path for e in errors)
+    ]
+    if len(fitting) != 1:
+        return [error]
+    return [cause for inner in fitting[0] for cause in causes(inner)]
+
+
 def describe_error(error: ValidationError) -> str:
-    """Name the value that is wrong, and shorten a long value or list of options."""
-    cause = best_match([error])
-    message = cause.message
-    if len(message) > MAX_ERROR_CHARS:
-        half = MAX_ERROR_CHARS // 2
-        message = f"{message[:half]} [...] {message[-half:]}"
-    return f"{cause.json_path}: {message}"
+    """Say what is wrong with a value. Long values and lists of options are cut."""
+    value = repr(error.instance)
+    message = error.message.replace(value, cut_middle(value, MAX_VALUE_CHARS))
+    return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
 
 
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    shown = [describe_error(error) for error in errors[:MAX_ERRORS]]
-    if len(errors) > MAX_ERRORS:
-        shown.append(f"and {len(errors) - MAX_ERRORS} more")
+    found = [cause for error in errors for cause in causes(error)]
+    shown = [describe_error(error) for error in found[:MAX_ERRORS]]
+    if len(found) > MAX_ERRORS:
+        shown.append(f"and {len(found) - MAX_ERRORS} more")
     return "; ".join(shown)
 
 

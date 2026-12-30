@@ -274,6 +274,22 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     assert "39.json breaks its schema" in report(later)
 
 
+def test_check_when_one_file_has_many_errors_then_its_report_is_cut(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text(
+        json.dumps({"properties": {"ids": {"items": {"pattern": "a" * 500}}}}), "utf-8"
+    )
+    path = tmp_path / "app.json"
+    save(path, schema.as_uri(), ids=[f"id{number}" for number in range(20)])
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result.endswith("(cut)")
+    assert len(result) < 3100
+
+
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
     tmp_path: Path,
 ) -> None:
