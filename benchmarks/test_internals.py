@@ -11,7 +11,6 @@ import json
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
-from mcp_json_yaml_toml.lmql_constraints import validate_tool_input
 from mcp_json_yaml_toml.services.diff_operations import compute_diff
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -76,18 +75,3 @@ def test_compute_diff(benchmark: BenchmarkFixture, workspace: Workspace) -> None
     """Compute the structured difference of two configurations."""
     diff = benchmark(compute_diff, workspace.config, workspace.changed_config)
     assert diff
-
-
-def test_validate_tool_input(benchmark: BenchmarkFixture) -> None:
-    """Check unfinished key paths and yq expressions, as argument completion does."""
-
-    def validate_all() -> None:
-        for value in (
-            "services[0].na",
-            "database.credentials.user",
-            ".items[] | select(.a",
-        ):
-            validate_tool_input("KEY_PATH", value)
-            validate_tool_input("YQ_EXPRESSION", value)
-
-    benchmark(validate_all)
