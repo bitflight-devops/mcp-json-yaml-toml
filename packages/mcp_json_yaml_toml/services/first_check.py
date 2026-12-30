@@ -90,14 +90,17 @@ PART_OF_VALUE = {
 BY_NAME = {"dependencies", "dependentSchemas", "patternProperties", "properties"}
 
 # A pattern for keys that means the same in Python and in ECMAScript, for a key of
-# printable ASCII characters
-QUANTIFIER = r"(?:[*+?]|\{\d+(?:,\d*)?\})\??(?![*+?{])"
+# printable ASCII characters. Each piece ends where Python ends it.
+QUANTIFIER = r"(?:[*+?]|\{\d{1,3}(?:,\d{0,3})?\})\??(?![*+?{])"
 CLASS_ITEM = r"(?:[^\]\[\\&~|-]|\\[dDwWsS\].\-/\\\[^$*+?(){}|]|-(?!-))"
-ATOM = (
+REPEATABLE = (
     r"(?:[^\\\[\](){}*+?|^$]|\\[dDwWsSb.\-/\\\[\]^$*+?(){}|]"
-    rf"|\[(?!\^\])\^?{CLASS_ITEM}+\]|\((?:\?[:=!])?|[)|^$])"
+    rf"|\[(?!\^\])\^?{CLASS_ITEM}+\]|\))"
 )
-READ_ALIKE = re.compile(rf"(?:{ATOM}(?:{QUANTIFIER})?)+", re.ASCII)
+NOT_REPEATABLE = r"(?:\((?:\?[:=!])?|[|^$])(?![*+?{])"
+READ_ALIKE = re.compile(
+    rf"(?:{REPEATABLE}(?:{QUANTIFIER})?|{NOT_REPEATABLE})+", re.ASCII
+)
 PRINTABLE_ASCII = "^[ -~]*$"
 
 
@@ -347,7 +350,7 @@ def read_alike(pattern: str) -> bool:
         return False
     try:
         re.compile(pattern)
-    except re.error:
+    except (re.error, RecursionError):
         return False
     return True
 
@@ -375,15 +378,16 @@ def find_first_check(dialect: Dialect, schema: dict[str, Any]) -> FirstCheck:
     except (AttributeError, DifferenceError, LookupError, TypeError, ValueError):
         return never_sure
     validator = ask_rust(
-        jsonschema_rs.validator_for,
-        schema,
+        # The two read some values of these keys differently. jsonschema has chosen the
+        # draft, and all links stay in the file.
+        type(metaschema),
+        {key: value for key, value in schema.items() if key not in SCOPES},
         keywords=python_rules(dialect),
         validate_formats=False,
         # This server loads linked schemas itself
         offline=True,
     )
-    # The two do not know the same spellings of "$schema"
-    if type(validator) is not type(metaschema):
+    if validator is None:
         return never_sure
     plain = plain_data(with_ascii_keys=walk.has_key_patterns)
 

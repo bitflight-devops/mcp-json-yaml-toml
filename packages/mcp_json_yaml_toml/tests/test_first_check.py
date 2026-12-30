@@ -142,6 +142,11 @@ def test_validate_when_a_value_is_a_date_then_only_a_rule_for_it_matters(
             1,
             "1 is not of type 'string'",
         ),
+        (
+            {"$schema": "", "contains": {}},
+            [],
+            "[] does not contain items matching the given schema",
+        ),
         ({"$schema": DRAFT_3, "type": "string"}, "a", ""),
         (
             {"$schema": DRAFT_3, "properties": {"a": {"required": True}}},
@@ -178,6 +183,7 @@ def test_validate_when_a_value_is_a_date_then_only_a_rule_for_it_matters(
     ids=[
         "unknown-fits",
         "unknown-is-read-as-the-latest",
+        "empty-is-read-as-the-latest",
         "draft-3-fits",
         "draft-3",
         "none-is-the-latest",
@@ -226,6 +232,11 @@ def test_check_when_drafts_differ_then_applies_the_rules_of_the_named_one(
             {"b": 1},
             "False schema does not allow 1",
         ),
+        (
+            {"patternProperties": {"(?i)\u0131": False}},
+            {"i": 1},
+            "False schema does not allow 1",
+        ),
     ],
     ids=[
         "digit",
@@ -237,6 +248,7 @@ def test_check_when_drafts_differ_then_applies_the_rules_of_the_named_one(
         "key-pattern-only-for-python",
         "empty-key-pattern",
         "key-pattern-with-a-bracket",
+        "key-pattern-with-a-flag",
     ],
 )
 def test_check_when_a_pattern_has_two_meanings_then_uses_the_one_of_python(
@@ -259,15 +271,26 @@ def test_check_when_the_key_is_empty_then_a_pattern_has_the_meaning_of_this_pyth
     )
 
 
-def test_check_when_python_cannot_read_a_key_pattern_then_says_so() -> None:
+@pytest.mark.parametrize(
+    ("pattern", "message"),
+    [
+        ("^*a", "Invalid schema: bad regex: nothing to repeat"),
+        ("a{99999999999}", "Schema validation error: the repetition number is too"),
+        ("(" * 5000 + "a" + ")" * 5000, "Schema references itself without end"),
+    ],
+    ids=["nothing-to-repeat", "too-many-times", "too-deep"],
+)
+def test_check_when_python_cannot_read_a_key_pattern_then_says_so(
+    pattern: str, message: str
+) -> None:
     """The metaschema of draft 4 does not look at these patterns."""
     schema = {
         "$schema": DRAFT_4,
-        "patternProperties": {"^*a": {}},
+        "patternProperties": {pattern: {}},
         "additionalProperties": False,
     }
 
-    assert "bad regex: nothing to repeat" in check(schema, {"a": 1})
+    assert check(schema, {"a": 1}).startswith(message)
 
 
 @pytest.mark.parametrize(
