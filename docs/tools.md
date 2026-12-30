@@ -275,6 +275,8 @@ Bind file to schema:
 }
 ```
 
+Running servers share what `associate`, `add_dir`, `add_catalog` and `scan` save. A server that is already running uses it from its next check on. If the file with the saved choices is broken, nothing more is saved. `validate` then checks a file only against a schema that the call names. The message says which file to correct or delete.
+
 #### `find`
 
 Search the known schemas for a tool or format, when no schema matches a file's name:

@@ -14,7 +14,6 @@ import pytest
 from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import build_ide_schema_index
 from mcp_json_yaml_toml.schemas.loading import extract_schema_url_from_content
-from mcp_json_yaml_toml.schemas.models import SchemaConfig
 from mcp_json_yaml_toml.schemas.scanning import (
     expand_ide_patterns,
     get_ide_schema_locations,
@@ -177,6 +176,7 @@ class TestDefaultCacheLocation:
         assert {path.name for path in saved.iterdir()} == {
             "ide_schema_index.json",
             "schema_config.json",
+            "schema_config.json.lock",
         }
 
 
@@ -393,15 +393,6 @@ class TestExtractSchemaUrlFromContent:
 
         assert url is None
         assert time.perf_counter() - started < 5
-
-
-def test_schema_manager_when_config_is_not_utf8_then_starts_with_defaults(
-    tmp_path: Path,
-) -> None:
-    config = tmp_path / "schema_config.json"
-    config.write_bytes(b'{"custom_cache_dirs": ["\xff"]}')
-
-    assert SchemaManager(cache_dir=tmp_path).config == SchemaConfig()
 
 
 def test_get_schema_when_settings_and_editor_files_are_not_utf8_then_finds_none(
