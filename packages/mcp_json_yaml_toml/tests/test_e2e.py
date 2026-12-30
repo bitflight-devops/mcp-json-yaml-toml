@@ -219,4 +219,5 @@ def test_set_up_prompt_when_requested_then_gives_the_steps_of_the_skill(
 
     text = response["result"]["messages"][0]["content"]["text"]
     assert text.startswith("# Set up schemas")
-    assert text in skill
+    # Git can check the file out with Windows line endings
+    assert text in skill.replace("\r\n", "\n")
