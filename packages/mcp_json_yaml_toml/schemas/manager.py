@@ -514,7 +514,7 @@ class SchemaManager:
             ("In-file $schema", extract_schema_url_from_content(file_path), "content"),
         )
         for name, reference, source in named:
-            if turns_schema_off(reference):
+            if source == "content" and turns_schema_off(reference):
                 return []
             if reference:
                 url = resolve_reference(reference, file_path)
