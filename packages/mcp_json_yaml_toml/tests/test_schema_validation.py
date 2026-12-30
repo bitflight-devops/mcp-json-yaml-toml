@@ -17,7 +17,7 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
-from mcp_json_yaml_toml.services.schema_validation import find_errors
+from mcp_json_yaml_toml.services.schema_validation import read_validator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1481,7 +1481,7 @@ def test_validate_when_documents_have_own_schemas_then_each_is_checked_against_i
 
 
 @pytest.mark.integration
-def test_find_errors_when_yq_is_missing_then_does_not_blame_the_schema(
+def test_read_validator_when_yq_is_missing_then_does_not_blame_the_schema(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     schema = tmp_path / "s.json"
@@ -1492,7 +1492,7 @@ def test_find_errors_when_yq_is_missing_then_does_not_blame_the_schema(
     )
 
     with pytest.raises(YQBinaryNotFoundError):
-        find_errors({}, schema)
+        read_validator(schema)
 
 
 @pytest.mark.integration
@@ -1535,6 +1535,52 @@ def test_validate_when_a_constant_tells_which_option_is_meant_then_names_its_err
     content = [{"kind": "circle", "size": "big"}]
 
     message = validate(tmp_path, content, SHAPES)["schema_message"]
+
+    assert message == "$[0].size: 'big' is not of type 'integer'"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("command_first", [True, False])
+def test_validate_when_a_misspelled_constant_fits_a_loose_option_then_blames_no_key(
+    tmp_path: Path, command_first: bool
+) -> None:
+    options = [
+        {
+            "properties": {"type": {"const": "command"}, "command": {}},
+            "required": ["command"],
+        },
+        {
+            "properties": {"type": {"type": "string"}, "handler": {}},
+            "required": ["handler"],
+        },
+    ]
+    schema = {"anyOf": options if command_first else options[::-1]}
+
+    message = validate(tmp_path, {"type": "comand", "command": "x"}, schema)[
+        "schema_message"
+    ]
+
+    assert "is not valid under any" in message
+    assert "handler" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_the_options_are_links_then_follows_them_to_the_constant(
+    tmp_path: Path,
+) -> None:
+    circle, square = SHAPES["items"]["anyOf"]
+    schema = {
+        "$defs": {
+            "circle": circle,
+            "square": {"$ref": "#/$defs/a~1b%20c"},
+            "a/b c": square,
+        },
+        "items": {"anyOf": [{"$ref": "#/$defs/circle"}, {"$ref": "#/$defs/square"}]},
+    }
+
+    message = validate(tmp_path, [{"kind": "square", "size": "big"}], schema)[
+        "schema_message"
+    ]
 
     assert message == "$[0].size: 'big' is not of type 'integer'"
 

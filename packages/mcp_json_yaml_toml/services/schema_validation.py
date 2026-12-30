@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import unquote
 
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
@@ -162,11 +163,12 @@ class SchemaCheck:
 def check_document(data: Any, schema_path: Path) -> SchemaCheck:
     """Check one document against a schema."""
     try:
-        errors = find_errors(data, schema_path)
+        validator = read_validator(schema_path)
+        errors = find_errors_with(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
     if errors:
-        return SchemaCheck("invalid", format_errors(errors))
+        return SchemaCheck("invalid", format_errors(errors, validator.schema))
     return SchemaCheck("valid")
 
 
@@ -226,10 +228,12 @@ class LineErrors:
     """What breaks the schema in the JSON lines that were checked.
 
     Attributes:
+        schema: The schema.
         examples: The first line with each kind of errors, and its errors.
         times: How many lines have each kind.
     """
 
+    schema: Any
     checked: int = 0
     examples: dict[Any, tuple[int, str]] = field(default_factory=dict)
     times: Counter[Any] = field(default_factory=Counter)
@@ -239,7 +243,7 @@ class LineErrors:
         self.checked += 1
         if not errors:
             return
-        found = blamed(errors)
+        found = blamed(errors, self.schema)
         kind = tuple(kind_of(error) for error in found)
         self.times[kind] += 1
         if kind not in self.examples and len(self.examples) < MAX_LINES:
@@ -262,11 +266,14 @@ class LineErrors:
 
 def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
     """Check each JSON line against the same schema."""
-    found = LineErrors()
     stopped = ""
     deadline = time.monotonic() + CHECK_SECONDS
     try:
         validator = read_validator(schema_path)
+    except UnusableSchemaError as e:
+        return SchemaCheck("not checked", str(e))
+    found = LineErrors(validator.schema)
+    try:
         for line, errors in find_line_errors(data.records, validator, schema_path):
             found.add(line, errors)
             if time.monotonic() > deadline and found.checked < len(data.records):
@@ -351,13 +358,58 @@ def cut_middle(text: str, limit: int) -> str:
     return text if len(text) <= limit else f"{text[:half]} [...] {text[-half:]}"
 
 
-def causes(error: ValidationError) -> list[ValidationError]:
+def names_constant(option: Any, key: str | int, schema: Any) -> bool:
+    """Tell whether an option of a schema allows only one value for a key."""
+    followed = set()
+    while isinstance(option, dict) and isinstance(link := option.get("$ref"), str):
+        if link in followed or not link.startswith("#/"):
+            return False
+        followed.add(link)
+        option = schema
+        for part in unquote(link[2:]).split("/"):
+            name = part.replace("~1", "/").replace("~0", "~")
+            option = option.get(name) if isinstance(option, dict) else None
+    keys = option.get("properties") if isinstance(option, dict) else None
+    rule = keys.get(key) if isinstance(keys, dict) else None
+    return isinstance(rule, dict) and "const" in rule
+
+
+def with_its_constant(
+    error: ValidationError, fitting: list[list[ValidationError]], schema: Any
+) -> list[list[ValidationError]]:
+    """Find the option whose constant a value has, if all others name another one.
+
+    Args:
+        error: The error of the value that fits none of its options.
+        fitting: The errors of each option that allows the type of the value.
+        schema: The whole schema.
+    """
+    wrong = [
+        {e.path[0] for e in errors if e.validator == "const" and len(e.path) == 1}
+        for errors in fitting
+    ]
+    options = error.validator_value
+    if wrong.count(set()) != 1 or not isinstance(options, list):
+        return []
+    errors = fitting[wrong.index(set())]
+    option = options[int(errors[0].schema_path[0])]
+    if all(
+        any(names_constant(option, key, schema) for key in keys)
+        for keys in wrong
+        if keys
+    ):
+        return [errors]
+    return []
+
+
+def causes(error: ValidationError, schema: Any) -> list[ValidationError]:
     """Find the errors in a value that fits none of its options.
 
     Only if a single option allows the type of the value, such as an object where an
-    object or null is allowed, or if the value has the constants of a single option,
+    object or null is allowed, or if the value has the constant of a single option,
     such as "type": "user". Among several, nothing says which one was meant, and the
-    errors of another one would blame values that are right.
+    errors of another one would blame values that are right. An option that allows any
+    text there says nothing either, because the text may be a misspelled constant.
     """
     if error.validator not in {"anyOf", "oneOf"}:
         return [error]
@@ -372,14 +424,10 @@ def causes(error: ValidationError) -> list[ValidationError]:
         if not any(e.validator in {"type", None} and not e.path for e in errors)
     ]
     if len(fitting) > 1:
-        fitting = [
-            errors
-            for errors in fitting
-            if not any(e.validator == "const" and len(e.path) == 1 for e in errors)
-        ]
+        fitting = with_its_constant(error, fitting, schema)
     if len(fitting) != 1:
         return [error]
-    return [cause for inner in fitting[0] for cause in causes(inner)]
+    return [cause for inner in fitting[0] for cause in causes(inner, schema)]
 
 
 def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
@@ -409,9 +457,9 @@ def describe_error(error: ValidationError) -> str:
     return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
 
 
-def blamed(errors: list[ValidationError]) -> list[ValidationError]:
+def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
     """Find the errors that say what to correct."""
-    return without_side_effects([c for error in errors for c in causes(error)])
+    return without_side_effects([c for error in errors for c in causes(error, schema)])
 
 
 def kind_of(error: ValidationError) -> tuple[str, str]:
@@ -422,9 +470,9 @@ def kind_of(error: ValidationError) -> tuple[str, str]:
     )
 
 
-def format_errors(errors: list[ValidationError]) -> str:
+def format_errors(errors: list[ValidationError], schema: Any) -> str:
     """Describe validation errors with the path of each invalid value."""
-    return describe_errors(blamed(errors))
+    return describe_errors(blamed(errors, schema))
 
 
 def describe_errors(found: list[ValidationError]) -> str:
@@ -484,16 +532,6 @@ def read_validator(schema_path: Path) -> Validator:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
-def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
-    """Find everything in the data that breaks a schema file.
-
-    Raises:
-        UnusableSchemaError: As ``read_validator`` and ``find_errors_with``.
-        YQBinaryNotFoundError: If there is no yq to read the schema with.
-    """
-    return find_errors_with(read_validator(schema_path), data, schema_path)
-
-
 def find_errors_with(
     validator: Validator, data: Any, schema_path: Path
 ) -> list[ValidationError]:
@@ -518,7 +556,6 @@ __all__ = [
     "check_document",
     "check_documents",
     "check_lines",
-    "find_errors",
     "find_errors_with",
     "find_line_errors",
     "format_errors",

@@ -326,7 +326,7 @@ def describe_new_errors(
     else:
         names = [""] * len(documents)
     return "; ".join(
-        name + format_errors(errors)
+        name + format_errors(errors, schema[0].schema)
         for name, errors in zip(names, documents, strict=True)
         if errors
     )
