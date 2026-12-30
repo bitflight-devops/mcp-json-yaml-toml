@@ -111,8 +111,11 @@ def get_ide_schema_locations() -> list[Path]:
     Those that the user named go first, and those of the editors last. An old version of
     an extension can stay on the disk, so the higher version goes first.
     """
-    return [
+    locations = [
         *get_user_schema_dirs(),
         *get_saved_schema_dirs("discovered_dirs"),
         *expand_ide_patterns(),
     ]
+    # A scan can find the server's own cache, whose copies expire
+    own_cache = schema_cache_dir().resolve()
+    return [location for location in locations if location.resolve() != own_cache]

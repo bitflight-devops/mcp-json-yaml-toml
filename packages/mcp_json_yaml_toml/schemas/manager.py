@@ -724,6 +724,7 @@ class SchemaManager:
                 continue
 
             for root, dirs, files in os.walk(search_path):
+                dirs.sort()  # The order of the result decides which copy counts
                 depth = str(root).count(os.sep) - str(search_path).count(os.sep)
                 if depth > max_depth:
                     dirs[:] = []  # Don't recurse further
