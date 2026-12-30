@@ -15,6 +15,7 @@ import pytest
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.backends.shared_download import fetch_and_install
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,6 +26,82 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.e2e
 
 PORT_MUST_BE_TEXT = json.dumps({"properties": {"port": {"type": "string"}}})
+HOME = "USERPROFILE" if os.name == "nt" else "HOME"
+
+
+@pytest.fixture
+def unusable(tmp_path: Path) -> Path:
+    """Name a folder that no user can create, not even root: a file is in its way."""
+    (tmp_path / "file").touch()
+    return tmp_path / "file" / "folder"
+
+
+def failed_start(home: Path, log_file: str) -> str:
+    """Start a server that should fail, and return what it wrote to stderr."""
+    variables = os.environ | {
+        HOME: str(home),
+        "MCP_JYT_LOG_FILE": log_file,
+        "UV_NO_CACHE": "1",
+    }
+    # A server that inherits this keeps no log
+    variables.pop("PYTEST_CURRENT_TEST")
+    server = subprocess.run(
+        server_command(),
+        env=variables,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert server.returncode == 1
+    return server.stderr
+
+
+def test_start_when_the_home_is_unusable_then_one_message_says_what_to_set(
+    unusable: Path,
+) -> None:
+    error = failed_start(home=unusable, log_file="")
+
+    assert "Traceback" not in error
+    message = error.splitlines()[-1]
+    assert str(unusable) in message
+    assert f"{HOME} set to a folder" in message
+    assert "MCP_JYT_LOG_FILE set to a file" in message
+
+
+@pytest.mark.parametrize("log_file", ["file/server.jsonl", "a-folder"])
+def test_start_when_the_named_log_file_is_unusable_then_the_home_is_not_blamed(
+    home: Path, tmp_path: Path, log_file: str
+) -> None:
+    (tmp_path / "file").touch()
+    (tmp_path / "a-folder").mkdir()
+
+    error = failed_start(home=home, log_file=str(tmp_path / log_file))
+
+    assert "Traceback" not in error
+    message = error.splitlines()[-1]
+    assert str(tmp_path / log_file) in message
+    assert "MCP_JYT_LOG_FILE set to a file" in message
+    assert HOME not in message
+
+
+def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
+    unusable: Path, tmp_path: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    schema = tmp_path / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = tmp_path / "app.json"
+    config.write_text('{"port": 80}', encoding="utf-8")
+    named = {"file_path": str(config), "schema_url": schema.as_uri()}
+    server = start_server(**{HOME: str(unusable), "UV_NO_CACHE": "1"})
+
+    with pytest.raises(RuntimeError) as error:
+        server.call_tool("data_schema", {"action": "associate", **named})
+    checked = server.call_tool("data_schema", {"action": "validate", **named})
+
+    assert str(unusable) in str(error.value)
+    assert f"{HOME} set to a folder" in str(error.value)
+    assert checked["schema_check"] == "invalid"
 
 
 def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(

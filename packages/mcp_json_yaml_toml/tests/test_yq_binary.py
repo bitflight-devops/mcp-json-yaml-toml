@@ -433,6 +433,23 @@ class TestDownload:
         assert get_yq_binary_path() == binary
         assert not github.requested
 
+    def test_download_when_no_folder_is_usable_then_says_what_to_set(
+        self, github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "file").touch()
+        monkeypatch.setenv("HOME", str(tmp_path / "file"))
+        monkeypatch.setattr(
+            binary_manager, "PACKAGE_BINARIES", tmp_path / "file" / "binaries"
+        )
+        github.publish(VERSION, LINUX_ASSET)
+
+        with pytest.raises(YQBinaryNotFoundError) as error:
+            get_yq_binary_path()
+
+        assert "HOME set to a folder" in str(error.value)
+        assert f"yq {VERSION}" in str(error.value)
+        assert "YQ_BINARY_PATH set to" in str(error.value)
+
     def test_download_when_checksum_differs_then_leaves_no_binary_behind(
         self, github: FakeGitHub, downloads: Path
     ) -> None:
