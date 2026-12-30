@@ -1,75 +1,120 @@
-# Tool Reference
+# Tools
 
-**Audience:** AI agents using the MCP server, and developers integrating the server into applications. This document provides API-level reference for all tools and parameters.
+The server has four tools for JSON, JSON Lines, YAML, and TOML files. None of them changes a data file. Agents edit with their own tools, and then check the file with `data_schema`.
 
-For client setup instructions, see [clients.md](clients.md). For configuration options, see the [README.md](../README.md).
+| Tool                          | What it does                                                          |
+| ----------------------------- | --------------------------------------------------------------------- |
+| [`data`](#data)               | Gets one value, an outline of the file, or the schema of the file     |
+| [`data_query`](#data_query)   | Runs a yq expression, and can return the result in another format     |
+| [`data_schema`](#data_schema) | Checks a file against its schema, and manages which schema a file has |
+| [`data_diff`](#data_diff)     | Compares the data of two files                                        |
 
-## Overview
+To set up the server, see [Add the server to your client](clients.md).
 
-The server provides these tools for JSON, JSON Lines, YAML, and TOML files:
+## What the tools share
 
-| Tool                          | Purpose                          | Key Features                                    |
-| ----------------------------- | -------------------------------- | ----------------------------------------------- |
-| [`data`](#data)               | Get a value or an outline        | Outline of a large file on one page             |
-| [`data_query`](#data_query)   | Advanced data extraction         | yq expressions, and conversion between formats  |
-| [`data_schema`](#data_schema) | Schema validation and management | **Automatic detection** and catalog management  |
-| [`data_diff`](#data_diff)     | Compare two files                | Works across formats, and can ignore list order |
+### Formats
 
----
+The ending of the file name decides the format:
+
+| Ending              | Format     |
+| ------------------- | ---------- |
+| `.json`, `.jsonc`   | JSON       |
+| `.jsonl`, `.ndjson` | JSON Lines |
+| `.yaml`, `.yml`     | YAML       |
+| `.toml`             | TOML       |
+
+[`MCP_CONFIG_FORMATS`](environment-variables.md#formats-and-schemas) can turn formats off.
+
+### Pages
+
+A result of more than 10,000 characters comes in pages. The reply then has a `nextCursor`. To get the next page, repeat the call and pass that value as `cursor`:
+
+```json
+{
+  "file_path": "large.json",
+  "key_path": ".",
+  "cursor": "eyJvZmZzZXQiOjEwMDAwfQ=="
+}
+```
+
+The last page has no `nextCursor`. A result that comes in pages is text, also if its format is JSON.
+
+### Several YAML documents
+
+`document_index` picks one document of a YAML file, counted from 0. Without it, `data` and `data_query` use all documents, and return a list if the output is JSON.
+
+### Errors
+
+A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call can take up to 60 seconds, and one run of yq up to 30.
+
+`data` and `data_query` read a file that is not UTF-8 text, and put `U+FFFD` in place of each byte that they cannot read. `data_schema` reports such a file as one that does not parse.
 
 ## `data`
 
-Get a value, an outline, or the schema of a JSON, JSON Lines, YAML, or TOML file. There is no tool for edits: change a file with your own tools, then check it with [`data_schema`](#data_schema).
+Gets a value, an outline, or the schema of a file.
 
 ### Parameters
 
-| Parameter        | Type    | Required | Description                                                            |
-| ---------------- | ------- | -------- | ---------------------------------------------------------------------- |
-| `file_path`      | string  | Yes      | Path to JSON, JSON Lines, YAML, or TOML file                           |
-| `key_path`       | string  | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)  |
-| `return_type`    | enum    | No       | `keys` (outline) or `all` (full data)                                  |
-| `data_type`      | enum    | No       | `data`, `schema`, or `meta` for server info (default: `data`)          |
-| `output_format`  | enum    | No       | Output format: `json`, `yaml`, `toml`                                  |
-| `cursor`         | string  | No       | Pagination cursor for large results                                    |
-| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0 |
+| Parameter        | Type    | Default           | Meaning                                                                   |
+| ---------------- | ------- | ----------------- | ------------------------------------------------------------------------- |
+| `file_path`      | string  | Required          | The file                                                                  |
+| `key_path`       | string  | None              | The [path of one value](#key-paths). Required for `return_type` `all`     |
+| `return_type`    | enum    | `all`             | `all` for the value, or `keys` for an [outline](#outlines)                |
+| `data_type`      | enum    | `data`            | `data`, `schema` for the schema of the file, or `meta` for server details |
+| `output_format`  | enum    | The file's format | `json`, `yaml`, or `toml`                                                 |
+| `cursor`         | string  | None              | The `nextCursor` of the page before                                       |
+| `document_index` | integer | None              | One [YAML document](#several-yaml-documents)                              |
 
-\*Required unless `return_type` is `keys` or `data_type` is not `data`
+With `data_type` `meta`, the reply has the version and the uptime of the server. The call still needs a `file_path`, but the server does not read the file.
 
 ### Key paths
 
-The same rules apply to JSON, YAML, and TOML.
+The same rules apply to JSON, YAML, and TOML:
 
-| Key path              | Names                                                        |
-| --------------------- | ------------------------------------------------------------ |
-| `project.name`        | The key `name` in `project`. A leading `.` is optional.      |
-| `servers[0].name`     | A position in a list. `[-1]` is the last one.                |
-| `servers.0.name`      | The same position, or the key `0` if `servers` is a mapping. |
-| `files["a.txt"].size` | The key `a.txt`. Single quotes also work.                    |
-| `.` or empty text     | The whole file.                                              |
+| Key path              | Value                                                   |
+| --------------------- | ------------------------------------------------------- |
+| `project.name`        | The key `name` in `project`. A leading `.` is optional. |
+| `servers[0].name`     | An item of a list. `[-1]` is the last one.              |
+| `servers.0.name`      | The same item, or the key `0` if `servers` is a mapping |
+| `files["a.txt"].size` | The key `a.txt`. Single quotes also work.               |
+| `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- A key path is not a yq expression. Use [`data_query`](#data_query) to read with one.
+- A path that matches nothing gives `null`, as text unless the output is JSON.
+- A key path is not a yq expression. To use one, call [`data_query`](#data_query).
 
-### Examples
+### Reply
 
-#### Get a value
+This call gets one value:
 
 ```json
 {
   "file_path": "pyproject.toml",
-  "key_path": "project.name"
+  "key_path": "project.name",
+  "output_format": "json"
 }
 ```
 
-Returns: `"mcp-json-yaml-toml"`
+The reply has these fields:
 
-#### Get an outline
+| Field         | Meaning                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                        |
+| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                            |
+| `file`        | The full path of the file                                                                                            |
+| `paginated`   | `true` if the result comes in pages, also on the last one                                                            |
+| `nextCursor`  | The value for the next page                                                                                          |
+| `advisory`    | What to know about the result, such as lines that were left out                                                      |
+| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md) |
 
-Shows every path once with its type, how often it occurs, its size, and its values when there are only a few. Start with it on a file that is large or that you do not know.
+### Outlines
+
+An outline shows every path once, with its type, how often it occurs, and its size. It also shows the values, if there are only a few and none is long. Use it first on a file that is large or that you do not know:
 
 ```json
 {
-  "file_path": "complex.json",
+  "file_path": "sessions.json",
   "return_type": "keys"
 }
 ```
@@ -84,225 +129,61 @@ The result is text with one line for each path:
 
 `[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`.
 
-The outline always fits on one page. Where it would get longer, it leaves out the deepest parts, and the `advisory` says so. A line then names the first keys, and the `advisory` gives the `key_path` of one such value to go on from. If the object itself is too wide for a page, you get as many of its keys as fit.
-
-Values are only shown if there are a few different ones and none is long.
-
----
+An outline always fits on one page. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide for a page, the outline has as many of its keys as fit.
 
 ## `data_query`
 
-Extract and transform data using yq expressions (jq-compatible syntax).
+Runs a [yq expression](https://mikefarah.gitbook.io/yq) on a file.
 
 ### Parameters
 
-| Parameter        | Type    | Required | Description                                                            |
-| ---------------- | ------- | -------- | ---------------------------------------------------------------------- |
-| `file_path`      | string  | Yes      | Path to JSON, JSON Lines, YAML, or TOML file                           |
-| `expression`     | string  | Yes      | yq expression (e.g., `.items[]`, `.data.users`)                        |
-| `output_format`  | enum    | No       | Output format: `json`, `jsonl`, `yaml`, `toml`                         |
-| `cursor`         | string  | No       | Pagination cursor for large results                                    |
-| `document_index` | integer | No       | For a YAML file with several documents: the one to use, counted from 0 |
+| Parameter        | Type    | Default           | Meaning                                                          |
+| ---------------- | ------- | ----------------- | ---------------------------------------------------------------- |
+| `file_path`      | string  | Required          | The file                                                         |
+| `expression`     | string  | Required          | The yq expression                                                |
+| `output_format`  | enum    | The file's format | `json`, `jsonl`, `yaml`, `toml`, `xml`, `csv`, `tsv`, or `props` |
+| `cursor`         | string  | None              | The `nextCursor` of the page before                              |
+| `document_index` | integer | None              | One [YAML document](#several-yaml-documents)                     |
 
-### Examples
+The reply has the same fields as [that of `data`](#reply). `schema_info` is always `null`.
 
-#### Query array elements
+yq writes `csv` and `tsv` only from a list. To return a whole file in another format, or to merge two files, see [Convert and merge files](convert-and-merge.md).
 
-```json
-{
-  "file_path": ".gitlab-ci.yml",
-  "expression": ".stages"
-}
-```
+### Expressions
 
-Returns: `["build", "test", "deploy"]`
+The language looks like that of jq, but is not the same. In yq, the keys of a new object need quotes:
 
-#### Filter and transform
-
-```json
-{
-  "file_path": "package.json",
-  "expression": ".dependencies | keys"
-}
-```
-
-Returns list of dependency names
-
-#### Complex queries
-
-```json
-{
-  "file_path": "config.yaml",
-  "expression": ".servers[] | select(.environment == \"production\") | .host"
-}
-```
-
-Returns production server hosts
-
-#### Nested data extraction
-
-```json
-{
-  "file_path": "k8s-deployment.yaml",
-  "expression": ".spec.template.spec.containers[0].image"
-}
-```
-
-### Convert a file
-
-The expression `.` with an `output_format` returns the whole file in another format. JSON, JSON Lines, YAML, and TOML convert to each other:
-
-```json
-{
-  "file_path": "pyproject.toml",
-  "expression": ".",
-  "output_format": "yaml"
-}
-```
-
-The tool returns the result and does not write a file. A result over 10KB comes in [pages](#pagination), so join them before you save the text.
-
-These things change or stop a conversion:
-
-| From                                 | To             | What happens                                                                                                                                                                         |
-| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                  |
-| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                           |
-| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
-| YAML                                 | JSON           | A repeated key, or a list used as a key, gives a result with an `advisory` that names the first such key and says what JSON holds in its place.                                      |
-| YAML                                 | Any            | An alias that no anchor in the same document matches, that contains itself, or that multiplies to millions of values gives an error. A file over 1 MB is not checked for these.      |
-| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
-| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
-| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
-| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
-| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                       |
-
-That `advisory` costs a second read of the whole file, which grows with its size. So the keys are only looked at for a file of up to 100,000 bytes, on the first page of a JSON result, and in the document that `document_index` asks for. A larger file is not looked at.
-
-### Merge two files
-
-yq's `load` reads a second file, and `*c` merges it into the first one. Values of the second file win, and its lists replace those of the first:
-
-```json
-{
-  "file_path": "base-config.yaml",
-  "expression": "explode(.) *c (load(\"/path/to/production-override.yaml\") | explode(.) | (.. | select(kind != \"scalar\")) style=\"\")"
-}
-```
-
-The result keeps most comments of a YAML file, and replaces aliases by their values. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. `load` refuses JSON that writes an emoji as `\ud83d\ude00`. Use an absolute path, because a relative one starts in the server's working directory.
-
-The expression runs on every document of a YAML file with several documents, and on every line of a JSON Lines file. To merge one document, pass its `document_index`: the result is then that document alone. A JSON Lines file has no `document_index`.
-
-No operator is right about the tags of both files, so read the result of a merge of tagged YAML:
-
-| In the first file                                 | `*c`                                                                               | `*`                                                                                                        |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| A mapping that the second file only adds a key to | loses its tag: `!Policy {x: 1}` becomes `!!map`                                    | keeps `!Policy`, and hides a tag that the second file gives the mapping                                    |
-| A tagged value that the second file replaces      | takes the tag of the second file, or an explicit `!!str` or `!!int` if it has none | keeps the old tag: `!Ref my-bucket` and `other-bucket` give `!Ref other-bucket`, which is another resource |
-
-So use `*c`, and `*` when the first file tags mappings that the second one only adds keys to. With `*`, read every value that the second file replaces.
-
-Two JSON files need another program when a number matters. JSON output writes `1.0` as `1` and `2.50` as `2.5`, in every value of the result and not only in the merged ones, and it rounds whole numbers above 2^53. jq 1.7 keeps all of them:
-
-```bash
-jq -s '.[0] * .[1]' base.json override.json
-```
-
----
+| To get                           | Expression                                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| One value                        | `.spec.template.spec.containers[0].image`                                                |
+| The last item                    | `.items[-1]`                                                                             |
+| The keys of an object            | `.dependencies \| keys`                                                                  |
+| A count                          | `.items \| length`                                                                       |
+| The items that fit a condition   | `.servers[] \| select(.environment == "production") \| .host`                            |
+| Objects with other keys          | `.users \| map({"name": .fullName, "email": .email})`                                    |
+| The entries whose value fits     | `.dependencies \| to_entries \| map(select(.value \| test("^\\^1\\."))) \| from_entries` |
+| A sorted list without duplicates | `.tags \| unique \| sort`                                                                |
 
 ## `data_schema`
 
-Manage and validate against JSON schemas.
-
-### Parameters
-
-| Parameter      | Type    | Required | Description                                        |
-| -------------- | ------- | -------- | -------------------------------------------------- |
-| `action`       | enum    | Yes      | Action to perform (see below)                      |
-| `file_path`    | string  | No\*     | Path to file (for validate/associate/disassociate) |
-| `schema_path`  | string  | No       | Path to schema file                                |
-| `schema_url`   | string  | No       | Schema URL (for validate/associate)                |
-| `schema_name`  | string  | No       | Schema name (for associate), or what to find       |
-| `path`         | string  | No       | Directory path (for add_dir)                       |
-| `name`         | string  | No       | Catalog name (for add_catalog)                     |
-| `uri`          | string  | No       | Catalog URI (for add_catalog)                      |
-| `search_paths` | array   | No       | Paths to scan (for scan)                           |
-| `max_depth`    | integer | No       | Max search depth (default: 5)                      |
-
-\*Required for certain actions
+Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-The `data_schema` tool acts as the central hub for schema management.
+| `action`                        | What it does                                               | Needs                                          |
+| ------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema              | `file_path`                                    |
+| [`find`](#find)                 | Searches the known schemas for a tool or format            | `schema_name`                                  |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association      | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file              | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                  | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                              | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and adds those with some | `search_paths`                                 |
+| [`list`](#list)                 | Shows the saved settings                                   | Nothing                                        |
 
-#### How a schema is chosen
+Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on. The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
 
-The server uses the first of these that gives a schema:
-
-| Where the schema comes from                                                                                     | Kind   |
-| --------------------------------------------------------------------------------------------------------------- | ------ |
-| 1. `schema_url` in the call                                                                                     | Chosen |
-| 2. An association saved with `associate`                                                                        | Chosen |
-| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Chosen |
-| 4. The project's map, `.schemas/catalog.json`                                                                   | Chosen |
-| 5. A catalog that you added with `add_catalog`, by the file's name                                              | Chosen |
-| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name                                    | Guess  |
-
-Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
-
-In row 3, a comment counts only at the top of the file, before the first value. Further down it can be part of a text, such as another file in a Kubernetes ConfigMap.
-
-A YAML file with the comment `# yaml-language-server: $schema=none` or `# $schema: none` turns its schema off. Rows 4 to 6 are then not used, and the file is `not checked`.
-
-If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
-
-- Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.
-- Save it for the file with the action `associate`.
-
-#### The project's map
-
-A project can map its files to schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:
-
-```json
-{
-  "schemas": [
-    {
-      "name": "Product",
-      "url": "../contracts/product.schema.json",
-      "fileMatch": ["shop/*/product.json"]
-    }
-  ]
-}
-```
-
-The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it, but not in another Git repository there. If several folders above a file have a map, the closest one that fits the file is used.
-
-- `url` is a web address or a path that starts in the `.schemas` folder.
-- `fileMatch` is a glob that starts in the folder that holds `.schemas`. `*` stays within one folder. `**` stands for any number of folders, so `**/app.json` matches in every folder. `!(old|new).json` matches any JSON file except `old.json` and `new.json`.
-
-If the map cannot be read, `validate` does not check the project's files that name no schema themselves and have no saved association, and `schema_message` says so.
-
-#### Local copies of schemas
-
-Many files share a name, so a local copy replaces the download of a URL only if one of these is true:
-
-- The copy's `$id` (`id` in Draft 4) is the schema's URL or URN.
-- VS Code or its YAML extension saved the copy for that URL. Their caches name each file with a hash of the URL. Add the cache directory with `add_dir`, because the server does not search it by default.
-
-If a file names its schema by a path, the path starts in the folder of that file. If the file is a symbolic link, that is the folder of the real file. If there is no such file, the file is not checked. Only for a name without a folder, such as `app.schema.json`, does the server then look for a file of that name in a directory from `add_dir` or `MCP_SCHEMA_CACHE_DIRS`, whatever its `$id`. This does not apply to `schema.json`.
-
-Only a whole schema can be used. If the path or URL names a part, such as `s.json#/$defs/port`, the file is not validated, and the reply says so.
-
-If several files in a directory have the schema's `$id`, the server uses the one with the file name from the URL.
-
-These rules do not apply to `http` and `https` links inside a schema. Those schemas always come from their address.
-
-To use a copy with another `$id`, or with none, `associate` the file with the copy's `file://` URL.
-
-#### `validate`
-
-Check that a file parses, and check its content against its schema:
+### `validate`
 
 ```json
 {
@@ -311,20 +192,50 @@ Check that a file parses, and check its content against its schema:
 }
 ```
 
-The reply keeps the two results apart:
+These parameters change what is checked:
 
-- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
-- `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
+| Parameter        | Type    | Meaning                                                                          |
+| ---------------- | ------- | -------------------------------------------------------------------------------- |
+| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.        |
+| `schema_path`    | string  | Checks against this schema file, for this call only                              |
+| `schema_paths`   | array   | For a YAML file with several documents, one schema file for each document        |
+| `document_index` | integer | Checks one YAML document. The result for the file is then `not checked` at best. |
 
-For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
+Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
-The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. `schema_info` shows which schema was used and whether it is a guess.
+The reply keeps two results apart:
 
-To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
+| Field              | Meaning                                                                |
+| ------------------ | ---------------------------------------------------------------------- |
+| `parses`           | `true` or `false`                                                      |
+| `parse_error`      | Why the file does not parse                                            |
+| `schema_check`     | `valid`, `invalid`, or `not checked`                                   |
+| `schema_message`   | The errors, or why the file was not checked                            |
+| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess  |
+| `schema_file`      | The file with the schema                                               |
+| `document_results` | For a YAML file with several documents, the `schema_check` of each one |
 
-#### `associate`
+- `valid` means that a schema checked the whole file. If a part of the file was not checked, and the rest is right, the result is `not checked`.
+- A file with several documents is `invalid` if one document is.
+- `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
+- The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
 
-Bind file to schema:
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. That reader knows TOML 1.1 from Python 3.15 on. On an older Python, a file in TOML 1.1 still parses. The server then misses a key or a table that is filled twice after the first 1.1 syntax.
+
+### `find`
+
+```json
+{
+  "action": "find",
+  "schema_name": "docker compose"
+}
+```
+
+The reply has up to 10 `schemas`. Each one has its name, description, and URL, and up to 5 patterns for the files it is for. `not_listed` says how many more fit, and `not_searched` names the catalogs that could not be read.
+
+A file can pass the check of a wrong schema, so read the description and the patterns. Then pass the URL as `schema_url` to `validate` or `associate`.
+
+### `associate`
 
 ```json
 {
@@ -334,58 +245,20 @@ Bind file to schema:
 }
 ```
 
-Running servers share what `associate`, `add_dir`, `add_catalog` and `scan` save. A server that is already running uses it from its next check on. If the file with the saved choices is broken, nothing more is saved. `validate` then checks a file only against a schema that the call names. The message says which file to correct or delete.
+`schema_name` is the exact name of a schema in a known catalog. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
 
-#### `find`
-
-Search the known schemas for a tool or format, when no schema matches a file's name:
-
-```json
-{
-  "action": "find",
-  "schema_name": "docker compose"
-}
-```
-
-It lists at most 10 schemas with their URL, and `not_listed` says how many more match. A file can pass the check of a wrong schema, so read the description and files of each. Pass the right one as `schema_url` to `validate` or `associate`.
-
-#### `disassociate`
-
-Remove file-to-schema binding:
+### `disassociate`
 
 ```json
 {
   "action": "disassociate",
-  "file_path": "config.json"
+  "file_path": ".gitlab-ci.yml"
 }
 ```
 
-#### `scan`
+`removed` is `false` if the file had no user schema association.
 
-Search for schema directories:
-
-```json
-{
-  "action": "scan",
-  "search_paths": ["/home/user/.config"],
-  "max_depth": 3
-}
-```
-
-#### `add_dir`
-
-Add a directory with schemas. A schema in it is found by its `$id`, or by its file name if a file names it without a folder:
-
-```json
-{
-  "action": "add_dir",
-  "path": "/home/user/schemas"
-}
-```
-
-#### `add_catalog`
-
-Add a catalog in the SchemaStore.org format, from a URL or a local file:
+### `add_catalog`
 
 ```json
 {
@@ -395,11 +268,34 @@ Add a catalog in the SchemaStore.org format, from a URL or a local file:
 }
 ```
 
-A file that matches a `fileMatch` pattern in the catalog uses that schema, before any match in an editor extension or SchemaStore.org. A pattern is a glob as in the project's map, but it can start in any folder: `deploy/*.json` also matches `services/deploy/app.json`. The `associate` action also finds the catalog's schemas by name. If the catalog cannot be loaded, the message says so, and so does `validate` for a file without a schema. Other files are not affected. The server requests a URL that failed again after one minute. It keeps a downloaded catalog for a day. Add the catalog again to request it at once. If a schema that the catalog names cannot be loaded, `validate` does not check the matching files, and `schema_message` says so.
+`uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-#### `list`
+The server keeps a downloaded catalog for a day. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again.
 
-Show current schema configuration:
+### `add_dir`
+
+```json
+{
+  "action": "add_dir",
+  "path": "/home/user/schemas"
+}
+```
+
+[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory.
+
+### `scan`
+
+```json
+{
+  "action": "scan",
+  "search_paths": ["/home/user/projects"],
+  "max_depth": 3
+}
+```
+
+`max_depth` is 5 by default. The reply lists the directories in `discovered_dirs`.
+
+### `list`
 
 ```json
 {
@@ -407,21 +303,21 @@ Show current schema configuration:
 }
 ```
 
----
+The reply has the settings in `config`.
 
 ## `data_diff`
 
-Compare the data of two JSON, YAML, or TOML files. The files can have different formats. Comments, layout, and the order of keys do not count.
+Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count.
 
 ### Parameters
 
-| Parameter      | Type    | Required | Description                                       |
-| -------------- | ------- | -------- | ------------------------------------------------- |
-| `file_path1`   | string  | Yes      | First file, the old state                         |
-| `file_path2`   | string  | Yes      | Second file, the new state                        |
-| `ignore_order` | boolean | No       | Ignore the order of list items (default: `false`) |
+| Parameter      | Type    | Default  | Meaning                         |
+| -------------- | ------- | -------- | ------------------------------- |
+| `file_path1`   | string  | Required | The old file                    |
+| `file_path2`   | string  | Required | The new file                    |
+| `ignore_order` | boolean | `false`  | Ignores the order of list items |
 
-### Example
+### Reply of a comparison
 
 ```json
 {
@@ -430,7 +326,7 @@ Compare the data of two JSON, YAML, or TOML files. The files can have different 
 }
 ```
 
-If the port changed from 80 to 81 and `host` is missing in the second file, the reply has these fields:
+In this example, the port is 80 in the first file and 81 in the second, and `host` is only in the first. The reply has these fields, and the path and format of both files:
 
 ```json
 {
@@ -446,178 +342,38 @@ If the port changed from 80 to 81 and `host` is missing in the second file, the 
 }
 ```
 
-`root` stands for the whole file. If the files hold the same data, `has_differences` is `false` and the reply has no `differences`.
+`root` stands for the whole file. If both files hold the same data, `has_differences` is `false` and `differences` is `null`.
 
----
+## JSON Lines
 
-## Common Patterns
+A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Blank lines are allowed.
 
-### Pagination
-
-For large results (>10KB), use the cursor for pagination:
-
-```json
-// First request
-{
-  "file_path": "large-file.json",
-  "key_path": "."
-}
-// Returns: {"result": "...", "nextCursor": "abc123"}
-
-// Next page
-{
-  "file_path": "large-file.json",
-  "key_path": ".",
-  "cursor": "abc123"
-}
-```
-
-### Format Detection
-
-The server automatically detects file format from extensions:
-
-- `.json`, `.jsonc` → JSON
-- `.jsonl`, `.ndjson` → JSON Lines
-- `.yaml`, `.yml` → YAML
-- `.toml` → TOML
-
-### JSON Lines
-
-A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Only the extension decides: a `.json` file with several values is an error. Blank lines are allowed.
-
-- The outline of `data` describes all lines together, such as `.type  string, 50000x, ...`.
-- `data_query` runs the expression on each line by itself and returns one result per line. `select(.type == "error") | .message` works. An expression cannot count, sort, or group the lines. To count them, read the numbers in the outline.
-- If some lines are not JSON, such as a last line that is cut off, `data` and `data_query` use the others, and the `advisory` names the lines that they left out.
-- `validate` checks each line against the one schema of the file. It says how many lines do not fit, and shows the first line with each kind of error, for up to 8 kinds. Line numbers are those of the file, from 1, and blank lines count. If some lines are not JSON, `parses` is `false`, `parse_error` names them, and the other lines are still checked.
-- After 40 seconds, `validate` stops and says how many lines it checked.
-- A `$schema` key in a line belongs to that line's data, so it does not choose the schema of the file. Use [another way](#how-a-schema-is-chosen), such as the project's map with `logs/*.jsonl`.
+- The outline of `data` describes all lines together, such as `.type  string, 50000x`.
+- `data_query` runs the expression on each line by itself, and returns one result for each line. `select(.type == "error") | .message` works. An expression cannot count, sort, or group the lines. To count them, use the outline.
+- If some lines are not JSON, such as a last line that is cut off, `data` and `data_query` use the others. The `advisory` names the lines that they left out.
 - `document_index` and `data_diff` do not work with these files.
 
-If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
+`validate` checks each line against the one schema of the file:
 
-### Error Handling
+- It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
+- It counts lines from 1, and it counts blank lines.
+- If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
+- After 40 seconds, it stops and says how many lines it checked.
+- A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
-All tools return structured responses:
+If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.
 
-```json
-{
-  "success": true|false,
-  "result": "...",
-  "error": "Error message if success=false",
-  "format": "json|jsonl|yaml|toml",
-  "file": "/path/to/file"
-}
-```
+## Prompts and the skill
 
-### yq Expression Reference
+The server has one skill, `set-up-schemas`. The prompt `set_up_schemas` starts it. The agent looks for a schema for each data file that has none, recommends it, and writes the schema associations after your yes. Run it once for each project, and again after you add data files.
 
-The `data_query` tool uses yq v4 syntax (jq-compatible):
+Clients can read the skill as resources:
 
-| Expression             | Description       |
-| ---------------------- | ----------------- |
-| `.`                    | Root object       |
-| `.field`               | Access field      |
-| `.field.nested`        | Nested access     |
-| `.[]`                  | Array elements    |
-| `.[0]`                 | First element     |
-| `.[-1]`                | Last element      |
-| `\| select(condition)` | Filter            |
-| `\| keys`              | Object keys       |
-| `\| length`            | Count items       |
-| `\| map(expr)`         | Transform         |
-| `\| sort`              | Sort array        |
-| `\| unique`            | Remove duplicates |
+| Resource                           | Content                                                |
+| ---------------------------------- | ------------------------------------------------------ |
+| `skill://set-up-schemas/SKILL.md`  | The steps                                              |
+| `skill://set-up-schemas/_manifest` | The files of the skill, with the size and hash of each |
 
-### Advanced Examples
+Clients that support the Skills extension of MCP can also find it with `skills/list`.
 
-#### Extract and format
-
-```json
-{
-  "file_path": "users.json",
-  "expression": ".users | map({name: .fullName, email: .email})"
-}
-```
-
-#### Conditional selection
-
-```json
-{
-  "file_path": "config.yaml",
-  "expression": ".environments[] | select(.active == true) | .name"
-}
-```
-
-#### Complex transformation
-
-```json
-{
-  "file_path": "package.json",
-  "expression": ".dependencies | to_entries | map(select(.value | startswith(\"^1.\"))) | from_entries"
-}
-```
-
----
-
-## Environment Variables
-
-Configure server behavior:
-
-| Variable                | Default          | Description                                                      |
-| ----------------------- | ---------------- | ---------------------------------------------------------------- |
-| `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | Enabled formats. `json` includes JSON Lines                      |
-| `MCP_SCHEMA_CACHE_DIRS` | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
-
----
-
-## Limitations
-
-- Maximum file size: 100MB
-- Pagination kicks in at 10KB per response
-- TOML output is written with tomlkit, not yq
-- Binary formats not supported
-
----
-
-## Troubleshooting
-
-### Common Issues
-
-**"Format not enabled"**
-
-- Check `MCP_CONFIG_FORMATS` environment variable
-- Ensure format is in the enabled list
-
-**"File not found"**
-
-- Use absolute paths or ensure working directory is correct
-- Check file permissions
-
-**"Invalid expression"**
-
-- Verify yq syntax (use jq documentation as reference)
-- Test expression with command-line yq first
-
-**"Schema not found"**
-
-- Run scan action to discover schemas
-- Add schema directory with add_dir action
-- Check SchemaStore.org catalog availability
-
-**"The schema for this file could not be used"**
-
-- The file was not checked. The message gives the reason
-- Give the file another schema: see [Set up schema checks](../packages/mcp_json_yaml_toml/skills/set-up-schemas/SKILL.md)
-
----
-
-## MCP Skills
-
-The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
-
-| Resource URI                       | Content                                               |
-| ---------------------------------- | ----------------------------------------------------- |
-| `skill://set-up-schemas/SKILL.md`  | The steps                                             |
-| `skill://set-up-schemas/_manifest` | The skill's files, with the size and hash of each one |
-
-Any client can list and read these resources. Clients that support the MCP Skills extension in the current protocol can also find the skill with `skills/list`.
+Three more prompts take a `file_path`: `explain_config`, `suggest_improvements`, and `convert_to_schema`, which asks for a JSON schema that fits the file.

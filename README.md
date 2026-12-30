@@ -42,16 +42,16 @@ AI coding tools often destroy structured data files:
 
 - **Token-efficient**: Extract exactly what you need without loading entire files.
 - **Schema validation**: Check files against the schemas that you choose, or against schemas in SchemaStore.org that fit the file's name.
-- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them when an edit broke the file, and what breaks its schema.
+- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them when an edit broke the file, and what breaks its schema. [The check after each edit](docs/after-edit-check.md) has the rules.
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
-- **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
+- **Downloads what is missing**: The server downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits, and it downloads schemas from SchemaStore.org and keeps a copy. To avoid the first download, [install yq yourself](docs/install-yq.md).
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a [schema map](docs/tools.md#the-projects-map).
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a project's [schema catalog](docs/schema-choice.md#project-schema-associations).
 >
 > **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
 
@@ -96,13 +96,13 @@ Add this to your client's MCP configuration:
 ```
 
 > [!TIP]
-> See [docs/clients.md](docs/clients.md) for detailed setup guides for Cursor, VS Code, and more.
+> [Add the server to your client](docs/clients.md) has the steps for Codex, VS Code, Zed, Cursor, and other clients.
 
 ---
 
 ## Set Up Your Schemas
 
-If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in the project's catalog for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 
@@ -113,14 +113,14 @@ In Claude Code, the prompt is a command. Its name depends on how you installed t
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
 
-1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
+1.  **Manual Choice**: Pass `schema_url` in a call, or save a user schema association with the `data_schema` tool, by schema URL or name.
 2.  **Directives**: Recognizes `# yaml-language-server: $schema=...`, `# $schema: ...` and `#:schema ...` directives.
 3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
-4.  **The Project's Map**: Matches the file's path against `.schemas/catalog.json` in the project.
+4.  **Project Schema Associations**: Matches the file's path against `.schemas/catalog.json` in the project.
 5.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
 6.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
 
-Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a reply that lists its errors says so. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/tools.md#how-a-schema-is-chosen).
+Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a reply that lists its errors says so. If several schemas fit equally, the reply lists them and none is used. See [how a schema is chosen](docs/schema-choice.md).
 
 ---
 
@@ -134,7 +134,7 @@ Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a r
 | `data_diff`   | Compare two structured data files                                    |
 
 > [!NOTE]
-> No tool writes to your data files. See [what changes when you convert a file](docs/tools.md#convert-a-file), and [how to merge two files](docs/tools.md#merge-two-files).
+> No tool writes to your data files. See [what changes when you convert a file](docs/convert-and-merge.md#convert-a-file), and [how to merge two files](docs/convert-and-merge.md#merge-two-files).
 
 ---
 
