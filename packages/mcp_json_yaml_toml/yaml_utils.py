@@ -390,8 +390,10 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
         explicit_float = '.. | select(tag == "!!float" and style != "")'
         # One walk of the file either way: a tagged value is marked once, with the
         # tag that its text implies, or with the tag itself for a check
+        # The value stays next to its tag, so that a repeated key in it is found. It is
+        # in a list, because yq drops a repeated key when it copies a mapping.
         with_its_tag = (
-            f'({unknown}) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}'
+            f'({unknown}) |= {{"{marker}": "{UNKNOWN_TAG} " + tag, "value": [.]}}'
             if for_check
             else f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}"
         )
@@ -506,7 +508,7 @@ def load_rejecting_unsafe_keys(
 
     def build_mapping(items: list[tuple[str, Any]]) -> Any:
         nonlocal has_empty_key
-        if len(items) == 1 and items[0][0] == marker:
+        if items and items[0][0] == marker:
             tag, _, value_text = items[0][1].partition(" ")
             return parsers[tag](value_text)
         mapping: dict[str, Any] = {}
