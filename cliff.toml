@@ -1,6 +1,3 @@
-# Picks the version of each release and writes its notes.
-# See the next release: uv run git-cliff --bump --unreleased
-
 [changelog]
 body = """
 {% set repo = "https://github.com/bitflight-devops/mcp-json-yaml-toml" -%}
@@ -21,16 +18,17 @@ body = """
 [git]
 tag_pattern = '^v\d+\.\d+\.\d+$'
 commit_preprocessors = [
-  # The title that GitHub gives to a pull request that reverts another
+  # git-cliff skips a commit without a blank line after its title, and does not see a
+  # breaking change without one before it.
+  { pattern = '^([^\n]+)\n([^\n])', replace = "$1\n\n$2" },
+  { pattern = '([^\n])\n(BREAKING[ -]CHANGE: )', replace = "$1\n\n$2" },
   { pattern = '^Revert "(.+)"', replace = "revert: $1" },
   { pattern = '(?im)^(co-authored-by|signed-off-by|claude-session): .*$', replace = "" },
   { pattern = '\(#(\d+)\)', replace = "([#$1](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/$1))" },
 ]
-# Only these types start a release, and only they are in the notes.
 filter_commits = true
 # The number in each comment sets the order of the sections.
 commit_parsers = [
-  # A breaking change of any type, such as docs, starts a major release.
   { field = "breaking", pattern = "true", group = "<!-- 0 -->⚠ Breaking Changes" },
   { message = '^feat\b', group = "<!-- 1 -->Features" },
   { message = '^fix\b', group = "<!-- 2 -->Bug Fixes" },

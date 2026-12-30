@@ -35,7 +35,8 @@ push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: starts auto-publish.yml for the tested commit
       → build: git-cliff picks the version and writes the notes, by the rules in cliff.toml
-               uv build, mcpb pack
+               uv build
+      → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
 ```
@@ -55,7 +56,7 @@ The tag is the only place that holds the version. `hatch-vcs` reads it for the p
 
 The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
-When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. The next release can pick that version again, and then `uv publish` fails because the files differ.
+When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
 Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
 
@@ -83,7 +84,7 @@ A pull request skips `platform`, and GitHub reports a skipped job as a success. 
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` reads the code, `publish` gets the PyPI identity, and `release` writes to the repository.
+Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
 
 ## Dependency Updates — `.github/workflows/yq-update.yml`
 

@@ -1,5 +1,3 @@
-"""Tests for the rules in cliff.toml that pick a version and write the release notes."""
-
 from __future__ import annotations
 
 import subprocess
@@ -12,8 +10,7 @@ CONFIG = Path(__file__).parents[3] / "cliff.toml"
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
 
 
-def git_cliff(repo: Path, messages: list[str], *args: str) -> str:
-    """Run git-cliff on a history that has these commits after v1.2.3."""
+def git_cliff_after_v1_2_3(repo: Path, messages: list[str], *args: str) -> str:
 
     def git(*command: str) -> None:
         subprocess.run([*GIT, *command], cwd=repo, check=True, capture_output=True)
@@ -46,20 +43,22 @@ def git_cliff(repo: Path, messages: list[str], *args: str) -> str:
         (["feat(a)!: b"], "v2.0.0"),
         (["docs(a)!: b"], "v2.0.0"),
         (["refactor: b\n\nWhy.\n\nBREAKING CHANGE: c"], "v2.0.0"),
+        (["refactor: b\n\nWhy.\nBREAKING CHANGE: c"], "v2.0.0"),
+        (["feat(a): b\nWhy."], "v1.3.0"),
         (["fix(a): do not write BREAKING CHANGE: into a title"], "v1.2.4"),
     ],
 )
 def test_release_rules_when_commits_follow_a_tag_then_their_types_pick_the_version(
     tmp_path: Path, messages: list[str], version: str
 ) -> None:
-    assert git_cliff(tmp_path, messages, "--bumped-version") == version
+    assert git_cliff_after_v1_2_3(tmp_path, messages, "--bumped-version") == version
 
 
 def test_release_rules_when_notes_are_written_then_they_give_each_reason(
     tmp_path: Path,
 ) -> None:
     trailers = "Co-Authored-By: A <a@a>\nClaude-Session: https://x/y"
-    notes = git_cliff(
+    notes = git_cliff_after_v1_2_3(
         tmp_path,
         [
             f"fix(a): read `<b>` & c (#7)\n\nIt broke.\n\n- One\n- Two\n\nNote: more\n\n{trailers}",
