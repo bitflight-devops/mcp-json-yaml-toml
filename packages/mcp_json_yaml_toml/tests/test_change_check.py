@@ -52,7 +52,7 @@ def save(path: Path, schema_url: str, **values: Any) -> None:
     path.write_text(json.dumps({"$schema": schema_url, **values}), encoding="utf-8")
 
 
-def write_map(folder: Path, schema_url: str) -> None:
+def write_project_catalog(folder: Path, schema_url: str) -> None:
     entry = {"name": "app", "url": schema_url, "fileMatch": ["app.json"]}
     (folder / ".schemas").mkdir()
     (folder / ".schemas" / "catalog.json").write_text(
@@ -479,20 +479,20 @@ def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
     assert report(result) == "1 file needs a look: a.yaml"
 
 
-def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
+def test_check_when_an_edit_broke_the_project_catalog_then_reports_it(
     tmp_path: Path,
 ) -> None:
-    schema_map = tmp_path / ".schemas" / "catalog.json"
-    schema_map.parent.mkdir()
-    schema_map.write_text('{"schemas": [', "utf-8")
+    project_catalog = tmp_path / ".schemas" / "catalog.json"
+    project_catalog.parent.mkdir()
+    project_catalog.write_text('{"schemas": [', "utf-8")
 
-    result = report(check_changed_files(str(tmp_path), file_path=str(schema_map)))
+    result = report(check_changed_files(str(tmp_path), file_path=str(project_catalog)))
 
-    assert result.startswith(f"{schema_map} cannot be parsed as JSON")
+    assert result.startswith(f"{project_catalog} cannot be parsed as JSON")
     assert "line 1 column 14" in result
 
 
-@pytest.mark.parametrize("chosen_in", ["file", "association", "map"])
+@pytest.mark.parametrize("chosen_in", ["file", "user", "project"])
 @pytest.mark.parametrize(
     ("schema", "problem"),
     [
@@ -514,10 +514,10 @@ def test_check_when_the_chosen_schema_is_missing_or_broken_then_reports_it(
         schema_file.write_text(schema, "utf-8")
     if chosen_in == "file":
         save(config, "./rules/app.schema.json", mode="turbo")
-    elif chosen_in == "association":
+    elif chosen_in == "user":
         runtime.schema_manager.add_file_association(config, "rules/app.schema.json")
     else:
-        write_map(tmp_path, "../rules/app.schema.json")
+        write_project_catalog(tmp_path, "../rules/app.schema.json")
 
     result = report(check_changed_files(str(tmp_path), file_path=str(config)))
 
@@ -541,16 +541,16 @@ def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
     assert "turbo" in report(check())
 
 
-@pytest.mark.parametrize("chosen_in", ["file", "map"])
+@pytest.mark.parametrize("chosen_in", ["file", "project"])
 def test_check_when_the_chosen_schema_cannot_be_downloaded_then_says_nothing(
     tmp_path: Path, chosen_in: str
 ) -> None:
     url = "https://schemas.invalid/app.json"
     config = tmp_path / "app.json"
     save(config, url, mode="turbo")
-    if chosen_in == "map":
+    if chosen_in == "project":
         config.write_text('{"mode": "turbo"}', "utf-8")
-        write_map(tmp_path, url)
+        write_project_catalog(tmp_path, url)
 
     assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
 
@@ -877,9 +877,11 @@ def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_error
 def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
     tmp_path: Path, schema_url: str, edit: Callable[..., str]
 ) -> None:
-    write_map(tmp_path, schema_url)
-    schema_map = tmp_path / ".schemas" / "catalog.json"
-    schema_map.write_text(schema_map.read_text("utf-8").replace("p.json", "p.jsonl"))
+    write_project_catalog(tmp_path, schema_url)
+    project_catalog = tmp_path / ".schemas" / "catalog.json"
+    project_catalog.write_text(
+        project_catalog.read_text("utf-8").replace("p.json", "p.jsonl")
+    )
     log = '{"mode": \n{"mode": "turbo"}\n{"mode": "hyper"}\n'
 
     first = edit("app.jsonl", log)

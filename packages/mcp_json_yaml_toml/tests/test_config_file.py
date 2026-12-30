@@ -1,4 +1,4 @@
-"""Tests for the file with the saved schema choices, which running servers share."""
+"""Tests for the file with the saved schema settings, which running servers share."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def app(tmp_path: Path) -> Path:
         pytest.param(b'{"custom_catalogs": {"acme": 7}}', id="wrong-type"),
     ],
 )
-def test_saved_choices_when_their_file_is_broken_then_none_is_lost_or_guessed(
+def test_saved_settings_when_their_file_is_broken_then_none_is_lost_or_guessed(
     config: Path, app: Path, content: bytes
 ) -> None:
     config.write_bytes(content)
@@ -66,7 +66,7 @@ def test_saved_choices_when_their_file_is_broken_then_none_is_lost_or_guessed(
     assert config.read_bytes() == content
 
 
-def test_find_when_saved_choices_are_broken_then_searches_the_rest_and_says_so(
+def test_find_when_saved_settings_are_broken_then_searches_the_rest_and_says_so(
     config: Path,
 ) -> None:
     config.write_bytes(b'{"file_associations": {')
@@ -85,7 +85,7 @@ def test_schema_search_when_the_cache_folder_is_relative_then_still_works(
     assert SchemaManager(Path("cache")).load_custom_catalogs() == []
 
 
-def test_validate_when_choices_are_saved_for_the_first_time_then_file_is_not_broken(
+def test_validate_when_settings_are_saved_for_the_first_time_then_file_is_not_broken(
     config: Path, app: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = type(config).read_bytes
@@ -104,7 +104,7 @@ def test_validate_when_choices_are_saved_for_the_first_time_then_file_is_not_bro
     assert config.as_uri() not in checked["schema_message"]
 
 
-def test_save_when_the_disk_fails_for_a_moment_then_the_saved_choices_stay(
+def test_save_when_the_disk_fails_for_a_moment_then_the_saved_settings_stay(
     config: Path, app: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     content = b'{"custom_cache_dirs": ["/schemas"]}'
@@ -163,7 +163,7 @@ def test_save_when_another_server_never_ends_its_save_then_says_nothing_was_save
     assert SchemaManager(config.parent).find_schemas(app) == []
 
 
-def test_save_when_the_disk_is_full_then_the_saved_choices_stay(
+def test_save_when_the_disk_is_full_then_the_saved_settings_stay(
     config: Path, app: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_schema("associate", file_path=str(app), schema_url="app.schema.json")
