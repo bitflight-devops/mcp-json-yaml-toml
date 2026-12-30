@@ -452,9 +452,9 @@ class YQExpressionConstraint(RegexConstraint):
 
 @ConstraintRegistry.register("CONFIG_FORMAT")
 class ConfigFormatConstraint(EnumConstraint):
-    """Validates configuration file format identifiers."""
+    """Validates the names of file formats."""
 
-    description = "Valid configuration format: json, yaml, or toml"
+    description = "Valid file format: json, yaml, or toml"
     ALLOWED: ClassVar[frozenset[str]] = frozenset({"json", "yaml", "toml"})
 
 

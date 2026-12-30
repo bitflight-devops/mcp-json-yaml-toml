@@ -19,6 +19,7 @@
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml/badge.svg" alt="Test"></a>
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml/badge.svg" alt="Publish"></a>
   <a href="https://badge.fury.io/py/mcp-json-yaml-toml"><img src="https://badge.fury.io/py/mcp-json-yaml-toml.svg" alt="PyPI version"></a>
+  <a href="https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml?utm_source=badge"><img src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json" alt="CodSpeed"/></a>
 </p>
 
 ---
@@ -102,7 +103,7 @@ Add this to your client's MCP configuration:
 
 ## Set Up Your Schemas
 
-If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add config files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 
@@ -172,6 +173,20 @@ uv run prek install # Check every commit
 # Run all tests (coverage included)
 uv run pytest
 ```
+
+### Benchmarks
+
+The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) runs them on each pull request and reports changes in performance.
+
+```bash
+# Run the benchmarks once, as tests
+uv run pytest benchmarks/ --no-cov -n 0
+
+# Measure them
+uv run pytest benchmarks/ --codspeed --no-cov -n 0
+```
+
+`benchmarks/test_tools.py` calls the tools, which run yq in a subprocess. yq runs too slowly under CodSpeed's CPU simulation, so CI measures those benchmarks in walltime only. `benchmarks/test_internals.py` measures the Python steps without yq, in both modes.
 
 ### Code Quality
 

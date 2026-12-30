@@ -4,7 +4,7 @@
 
 See: .planning/PROJECT.md (updated 2026-02-17)
 
-**Core value:** AI assistants can safely read and modify structured configuration files without destroying formatting, comments, or file structure.
+**Core value:** AI assistants can safely read and modify structured data files without destroying formatting, comments, or file structure.
 **Current focus:** M3 Logging & Validation -- Phase 9 Logging Infrastructure
 
 ## Current Position
