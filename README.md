@@ -19,6 +19,7 @@
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml/badge.svg" alt="Test"></a>
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml/badge.svg" alt="Publish"></a>
   <a href="https://badge.fury.io/py/mcp-json-yaml-toml"><img src="https://badge.fury.io/py/mcp-json-yaml-toml.svg" alt="PyPI version"></a>
+  <a href="https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml?utm_source=badge"><img src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json" alt="CodSpeed"/></a>
 </p>
 
 ---
@@ -154,6 +155,20 @@ uv run prek install # Check every commit
 # Run all tests (coverage included)
 uv run pytest
 ```
+
+### Benchmarks
+
+The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) runs them on each pull request and reports changes in performance.
+
+```bash
+# Run the benchmarks once, as tests
+uv run pytest benchmarks/ --no-cov -n 0
+
+# Measure them
+uv run pytest benchmarks/ --codspeed --no-cov -n 0
+```
+
+`benchmarks/test_tools.py` calls the tools, which run yq in a subprocess. yq runs too slowly under CodSpeed's CPU simulation, so CI measures those benchmarks in walltime only. `benchmarks/test_internals.py` measures the Python steps without yq, in both modes.
 
 ### Code Quality
 
