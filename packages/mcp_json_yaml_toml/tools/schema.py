@@ -21,6 +21,7 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
     guess_note,
+    no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
     validate_against_schema_documents,
@@ -102,6 +103,10 @@ def handle_schema_validate(
         validation_results["schema_info"] = schema
     elif schemas:
         validation_results["schema_message"] = several_schemas_message(schemas)
+    elif not named:
+        validation_results["schema_message"] = no_schema_message(
+            schema_manager.catalog_problems
+        )
     schema_was_checked = bool(schema_file or per_document_schema_files)
     validation_results["overall_valid"] = (
         validation_results["schema_validated"] or not schema_was_checked
@@ -217,7 +222,7 @@ def run_schema_validation(
         )
     if schema_file is not None:
         return validate_with_single_schema(parsed_data, schema_file, document_index)
-    return {"schema_message": "No schema file found or provided"}
+    return {}
 
 
 def handle_schema_scan(
