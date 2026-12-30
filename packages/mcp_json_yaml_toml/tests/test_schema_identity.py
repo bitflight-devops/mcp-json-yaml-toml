@@ -74,7 +74,8 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
         home / "added",
         home / "environment",
         home / "scanned" / "schemas",
-        home / ".vscode" / "extensions" / "acme.tool-1.1.0",
+        home / ".vscode" / "extensions" / "acme.tool-1.10.0",
+        home / ".vscode" / "extensions" / "acme.tool-1.9.0",
         home / EXTENSION,
     ]
     for size, folder in enumerate(reversed(folders)):

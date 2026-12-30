@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
@@ -39,6 +40,12 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
+def numbers_in_name(path: Path) -> list[str | int]:
+    """Get the key that sorts a name with 1.10.0 after one with 1.9.0."""
+    parts = re.split(r"(\d+)", path.name)
+    return [int(part) if index % 2 else part for index, part in enumerate(parts)]
+
+
 def expand_ide_patterns() -> list[Path]:
     """Expand IDE patterns to actual paths.
 
@@ -59,7 +66,9 @@ def expand_ide_patterns() -> list[Path]:
             if parent.exists():
                 locations.extend(
                     matched_path
-                    for matched_path in sorted(parent.glob(glob_pattern), reverse=True)
+                    for matched_path in sorted(
+                        parent.glob(glob_pattern), key=numbers_in_name, reverse=True
+                    )
                     if matched_path.is_dir()
                 )
         elif pattern_path.exists() and pattern_path.is_dir():
@@ -100,7 +109,7 @@ def get_ide_schema_locations() -> list[Path]:
     """Get every directory to search for schemas, in the order in which they count.
 
     Those that the user named go first, and those of the editors last. An old version of
-    an extension can stay on the disk, so of two versions the later name goes first.
+    an extension can stay on the disk, so the higher version goes first.
     """
     return [
         *get_user_schema_dirs(),
