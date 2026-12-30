@@ -29,6 +29,7 @@ fixtures/
 .github/
 .pre-commit-config.yaml
 uv.toml
+cliff.toml
 .markdownlint-cli2.jsonc
 .shellcheckrc
 
