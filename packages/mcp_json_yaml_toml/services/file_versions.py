@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -149,14 +150,14 @@ def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
     if not before.faults:
         is_template = in_template_folder(path)
         return [f for f in now.faults if not (f.has_marks and is_template)]
-    known = {fault.known_by for fault in before.faults if fault.known_by}
-    return [
-        fault
-        for fault in now.faults
-        if not fault.has_marks
-        and fault.known_by not in known
-        and not fault.why.startswith(REPEATED_KEY)
-    ]
+    known = Counter(fault.known_by for fault in before.faults if fault.known_by)
+    found = []
+    for fault in now.faults:
+        if known[fault.known_by] > 0:
+            known[fault.known_by] -= 1
+        elif not fault.has_marks and not fault.why.startswith(REPEATED_KEY):
+            found.append(fault)
+    return found
 
 
 def describe_break(path: Path, now: Version, before: Version | None) -> str:

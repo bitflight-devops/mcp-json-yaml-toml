@@ -329,6 +329,8 @@ def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
     result = report(check('{"b": '))
     assert "cannot be parsed as JSON Lines: line 4: " in result
     assert "line 2" not in result
+    # The same text as the bad line in the commit
+    assert "line 5: " in report(check('{"a": '))
 
 
 def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
