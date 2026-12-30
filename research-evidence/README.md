@@ -25,6 +25,7 @@ The script recomputes the main counts from the files here and compares them with
 | How common are long whole numbers, and does the change keep them exact?      | `numbers`, `validate-numbers` | `freq.py`, `big.py`, `eq2.py`, `realbig.py`, `perf2.py`                                   | `result_*.txt`, `real.txt`                                           |
 | Which key does a message name under `anyOf` or `oneOf`?                      | `wording/w`                   | `corpus.py`, `facts.py`, `measure.py`, `texts.py`, `harm.py`                              | `test.txt` (frozen version), `v3_*.txt` (final), `rows_*.counts.tsv` |
 | Which tools earn their place?                                                | `tools`, `validate-tools`     | `PLAN.md`, `tasks.py`, `report.py`, `mutate.py`                                           | `report.out.txt`, `jobs.out.txt`                                     |
+| How do other projects solve the hard parts?                                  | `other-projects`              | the commands in each file                                                                 | the output in each file                                              |
 
 `wording/old_scripts` holds the first prototype and the helpers that the scripts in `wording/w` import.
 

@@ -1,0 +1,262 @@
+# Issue 176: TOML Schema assessment — answers with commands
+
+Repository read: `<clones>/brunoborges/toml-schema` (single squashed commit `60ff76d`,
+"Extend conformance runners for schema discovery (#176)"; its `#176` is that project's
+PR number, unrelated to ours). Spec version `1.0.0`, CLI/library version `1.0.0-rc.2`.
+
+Label on every statement: **measured** = I ran it here; **source** = read in the
+repository's code; **stated** = the project's own claim, unverified.
+
+Fixtures used below live in `<scratch>/others/toml/runs/`.
+The Rust CLI and the npm/Go/Cargo build trees were deleted after the runs to stay inside
+the disk budget; rebuild commands are given.
+
+---
+
+## 1. Who has this problem?
+
+**measured**, GitHub code search (counts are approximate and cover indexed default
+branches of public repositories only):
+
+```bash
+gh api -X GET search/code -f q='extension:tosd' --jq '.total_count'            # 231
+gh api -X GET search/code -f q='"[toml-schema]" language:toml' --jq '.total_count'  # 101
+for p in 1 2 3; do gh api -X GET search/code -f q='extension:tosd' \
+  -f per_page=100 -f page=$p --jq '.items[].repository.full_name'; done \
+  | sort | uniq -c | sort -rn
+```
+
+`.tosd` files, 231 hits over 12 repositories:
+
+| count  | repository                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------ |
+| 100    | brunoborges/toml-schema (the spec repo itself)                                                                     |
+| 94     | FlareiteLabs/flareite                                                                                              |
+| 18     | topaxi/OpenAntiGrav                                                                                                |
+| 8      | BratishkaErik/Agents                                                                                               |
+| 7      | martin-juul/aslice                                                                                                 |
+| 2 each | geovannimp/mixar, SnowflakePowered/consolespec                                                                     |
+| 1 each | oopsio/peel, kokkonisd/concolor-verus, bitkentech/shipsmooth, ZetaDaemon/willow-package-builder, 14NGiestas/tosd-f |
+
+TOML documents carrying a `[toml-schema]` table, 101 hits over 9 repositories:
+topaxi/OpenAntiGrav 56, geovannimp/mixar 18, brunoborges/toml-schema 10,
+FlareiteLabs/flareite 7, bitkentech/shipsmooth 4, NTS-Official/EzMinecraftLauncher 2,
+MrMaxie/office-3ds 1, MrMaxie/cadder 1, BratishkaErik/Agents 1.
+
+For comparison, SchemaStore (**measured**, `curl -sS
+https://www.schemastore.org/api/json/catalog.json`): **1709 schemas, 142 of them with a
+`*.toml` fileMatch**, covering `Cargo.toml`, `pyproject.toml`, `fly.toml`,
+`**/.cargo/config.toml`, `bunfig.toml`, `samconfig.toml`, `**/.codex/config.toml` and so on.
+
+**Answer:** eleven public repositories outside the spec repo, two of which account for
+most of the volume. SchemaStore covers the TOML files our users actually edit.
+
+## 2. How can Python run it?
+
+**measured.** The repository ships a Python reference implementation at
+`reference-implementations/python/`. It has **zero runtime dependencies**, requires
+Python >= 3.11, is MIT-licensed, and is ~352 KB of source (12 modules, `_schema.py`
+72 KB and `_validator.py` 38 KB dominate). Its own test suite passes here:
+
+```bash
+cd <clones>/brunoborges/toml-schema/reference-implementations/python/tests
+PYTHONPATH=../src:. python3 -m unittest discover -s . -p "test_*.py"
+# Ran 111 tests in 2.421s -- OK   (includes the 96-case conformance corpus)
+```
+
+It is **not on PyPI**. **measured:** `curl -sS https://pypi.org/pypi/toml-schema/json`
+returns version `0.0.1`, summary "Schemas for TOML. TBD", uploaded 2022-10-24 — an
+unrelated placeholder, as the issue already suspected. `https://pypi.org/pypi/tosd/json`
+returns 404. So "pip install" is not an option; vendoring the `src/toml_schema/`
+directory, or a git dependency, is.
+
+The `tosd` CLI as a yq-style download: **measured locally**, not from the project's
+published artifact — `cargo build --locked --release --bin tosd` produces a
+**3.8 MB** binary on linux-x86_64 (2.9 MB stripped), deps `toml 1`, `regex 1`, `url 2`.
+
+```bash
+cd <clones>/brunoborges/toml-schema/reference-implementations/rust
+CARGO_TARGET_DIR=<scratch>/rust-target CARGO_HOME=<scratch>/cargo-home \
+  cargo build --locked --release --bin tosd
+```
+
+**Could not check:** `https://tomlschema.org/cli/releases/` is blocked by this session's
+proxy (403 CONNECT), and `gh api repos/brunoborges/toml-schema/releases` is refused
+(repository not enabled for this session). So the published platforms, asset sizes,
+checksums and release cadence are **stated**, not verified.
+
+**Answer:** the cheapest Python route is the vendored zero-dependency reference library.
+A downloaded `tosd` binary is feasible on size but adds a second binary to manage and
+its release channel could not be inspected from here.
+
+## 3. Does it agree with itself?
+
+**measured.** Three implementations built and run on the same inputs (Rust release CLI,
+Python library, and a Go probe I wrote in my own folder with a `replace` directive onto
+`reference-implementations/go`). Each project suite passes on its own:
+`go test ./...` ok, `cargo test --locked` 86+2 tests ok, Python 111 tests ok.
+
+They agree on the exact-integer, temporal and equality cases I tried. **Two divergences:**
+
+**(a) A NaN document value against a finite float range.**
+
+```toml
+# nan.tosd                      # nan.toml
+[toml-schema]                   ratio = nan
+version = "1.0.0"
+[elements.ratio]
+type  = "float"
+min   = 0.0
+max   = 1.0
+```
+
+| implementation          | diagnostics                                                  |
+| ----------------------- | ------------------------------------------------------------ |
+| Rust (canonical `tosd`) | `[schema-malformed] $.ratio: NaN is unordered`               |
+| Python                  | `[min] $.ratio` and `[max] $.ratio`, both "NaN is unordered" |
+| Go                      | `[min] $.ratio` and `[max] $.ratio`, both "NaN is unordered" |
+
+`conformance/codes.toml` lists `schema-malformed` with `phases = ["schema-load"]`, and
+`conformance/README.md` universal check 4 says a schema-load diagnostic "MUST NOT carry
+an `instance_path`". The canonical CLI emits it in the validation phase with an instance
+path. No corpus case covers a NaN document value against a valid range (the only NaN
+cases are `c21-uniqueitems-nan-equal-fail` and `minmax-nan-boundary-error`, which is
+about a NaN _boundary_), so the suite stays green.
+
+**(b) TOML 1.1 syntax splits the implementations.** `SPEC.md` ("TOML Language Version")
+pins TOML 1.0.0 and says a parser that accepts more "MUST NOT report a ... document as
+conforming to TOML Schema 1.0 when the document parses only because of an extension" and
+"MUST document the extended profile it accepts".
+
+| document         | Rust (`toml 1`) | Python (3.15 `tomllib`) | Go (`pelletier/go-toml/v2`) |
+| ---------------- | --------------- | ----------------------- | --------------------------- |
+| `a = { x = 1, }` | valid (exit 0)  | valid                   | parse error, exit 2         |
+| `b = 07:32`      | valid           | valid                   | parse error, exit 2         |
+
+Rust and Python accept both, document neither, and offer no 1.0.0-only mode
+(**source**: no profile switch in either). The corpus cannot catch this: its own rule is
+"Conformance suites MUST use only TOML 1.0.0 syntax".
+
+**Also unimplemented across the board (source).** `SPEC.md` "Resource Limits" says
+implementations MUST enforce finite, configurable limits. `grep -rni
+"resource.limit|max_depth|depth_limit|MAX_NODES"` over the Rust, Go and Python sources
+hits only the code _constant_ in `_codes.py`. `conformance/README.md` exempts
+`resource-limit-exceeded` from assertion ("Limits are explicitly
+implementation-defined"), so 40 of 41 codes are covered and this one is both unasserted
+and unimplemented.
+
+**Answer:** broadly yes, and the mechanism is good, but the seams it does not cover are
+the parser and the resource limits, and the canonical implementation has one code-level
+defect in the area our hard parts 1 and 2 live in.
+
+## 4. What do the errors say?
+
+**measured.** A diagnostic carries `phase`, `severity`, `code` (closed registry of 41),
+`instance_path` (`$.db.path`), `schema_path` (`$.types.sqlite.path`) and a message.
+**Line and column are `MAY`, not required** (`SPEC.md`, "Diagnostic Record"), and none of
+the three implementations attaches them to a validation diagnostic (**source**: the
+`Diagnostic` dataclass/struct has no position field).
+
+Samples run here:
+
+```
+[error] max             $.released   $.elements.released.max   value is greater than max
+[error] type-mismatch   $.started    $.elements.started.type   expected local-time but found string
+[error] min             $.ratio      $.elements.ratio.min      NaN is unordered
+[error] unknown-key     $.t.extra    $.elements.t              unexpected key
+[error] missing-required $.db.path   $.types.sqlite.path       required value is missing
+[error] anyof           $.id         $.elements.id.anyof       expected at least one matching type from anyof
+[error] oneof           $.v          $.elements.v.oneof        expected exactly one matching type from oneof but found 2
+```
+
+Two things an agent would feel. Good: on a conditional (`if`/`then`/`else`) the error is
+the _selected branch's_ ordinary code, and `schema_path` names which branch was selected
+(`$.types.sqlite.path`) — no wrapper "conditional" code, no flood from the branch that
+was not taken. Bad: a union failure is deliberately one terse error with no branch blame,
+and there is no line number.
+
+**Answer:** key and reason, yes, and better than ours on which rule in which branch fired.
+Line, no.
+
+## 5. Does the table disturb JSON Schema?
+
+**Yes — measured on our server.**
+
+```bash
+# o_closed.toml                      # o_closed.json
+name = "x"                           {"type":"object","additionalProperties":false,
+                                      "properties":{"name":{"type":"string"}}}
+[toml-schema]
+location = "x.tosd"
+```
+
+```
+"schema_check": "invalid",
+"schema_message": "$: Additional properties are not allowed ('toml-schema' was unexpected)"
+```
+
+TOML Schema's own answer to the mirror-image problem is worth copying (**source**,
+`SPEC.md` "TOML Reference of a TOML Schema"): "When `[elements.toml-schema]` is omitted,
+validators MUST ignore the reserved metadata table during application-data validation.
+When `[elements.toml-schema]` is present, validators MUST additionally validate the
+metadata table like any other application table." The reserved table is exempt by
+default and checked only when the schema opts in.
+
+**Answer:** yes, a `[toml-schema]` table breaks a closed JSON Schema today, exactly as
+`"$schema"` does. The fix is on our side: exempt the schema-naming key or table from the
+instance we validate, unless the schema itself declares it.
+
+## 6. What about TOML 1.1?
+
+**measured.** Python 3.15.3's `tomllib` parses TOML 1.1 syntax:
+
+```bash
+python3 -I -c "import tomllib; print(tomllib.loads('a = { x = 1, }\nb = 07:32\n'))"
+# {'a': {'x': 1}, 'b': datetime.time(7, 32)}
+```
+
+**source**, `SPEC.md` "TOML Language Version": the language is pinned to TOML 1.0.0, no
+schema property can select another version, and an implementation on a permissive parser
+MUST NOT report such a document as conforming, MUST document its extended profile, and
+SHOULD offer a 1.0.0-only mode. The Python reference implementation calls `tomllib`
+directly with no restriction (`_schema.py`, `load_document`), so on Python 3.13+/3.15 it
+is **non-conforming by the spec's own rule** — see question 3(b) for the measured split
+against Go.
+
+**Answer:** the specification has thought about it and forbids exactly what the Python
+reference implementation does on a 1.1-capable `tomllib`. If we ever vendor that library
+we inherit the problem, and `tomllib` gives us no switch to turn it off.
+
+---
+
+## Recommendation
+
+**Option 2, recognize it.** Adoption (question 1) does not justify a second validator or
+a translation layer: eleven public repositories, against 142 SchemaStore schemas covering
+the TOML files our users edit. Option 4 (translate to JSON Schema) is ruled out by
+question 3 and by the spec: TOML Schema's temporal kinds, exact int64 ordering, closed
+keyword set and `[toml-schema]` exemption have no JSON Schema equivalent, so a
+translation would silently lose the very checks that make it worth having.
+
+What option 2 should do, concretely: when a TOML file has a root `[toml-schema]` table
+with a `location`, say that the file names a TOML Schema that this server does not check,
+name the `location` value, and **do not guess a SchemaStore schema for it**. Today
+(**measured**) we answer "No schema matches this file's name..." and never mention the
+schema the file points at.
+
+Two separate fixes this assessment turned up that are ours regardless of the decision:
+exempt the schema-naming key from the validated instance (question 5), and the
+performance and NaN/inf findings in the main report.
+
+---
+
+## Commands not run / could not check
+
+- `https://tomlschema.org/*` — proxy 403; CLI release platforms, sizes, checksums and
+  cadence unverified.
+- `gh api repos/brunoborges/toml-schema/releases` — repository not enabled for this
+  session; release history unverified.
+- Java, .NET and TypeScript implementations — not built (Maven/dotnet/npm fetches and
+  disk budget). Only Rust, Go and Python were run, so a wider disagreement set may exist.
+- Download counts for the 11 adopting repositories, and whether any ships `.tosd` to
+  end users.

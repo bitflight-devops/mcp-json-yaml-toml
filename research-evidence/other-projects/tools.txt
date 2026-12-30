@@ -1,0 +1,90 @@
+Runs behind the report. All on this box, 2026-12-30.
+Versions: yq v4.55.1 (vendored binary), jq-1.7, gojq (go install @latest, 2026-12-30),
+jaq 3.3.0, dasel v2.8.2-0.20250710230744, ajv-cli 5.x (npm ajv-cli + ajv 8),
+check-jsonschema 0.40.0, @sourcemeta/jsonschema 17.3.4, vscode-json-languageservice 6.0.0-next.3,
+jsonschema-cli (crates.io, latest 2026-12-30), jsonschema (python) 4.26.0, jsonschema-rs 0.68.0,
+JSON-Schema-Test-Suite e050c44.
+
+A1. t.json = {"big":1100000000000000001,"huge":12345678901234567890,"dec":1.10,"id":9007199254740993}
+  expr .big   : yq 1100000000000000000 | jq .001 | gojq .001 | jaq .001 | dasel .001
+  expr .huge  : yq 1.2345678901234567e+19 | jq/gojq/jaq exact | dasel hard error (ParseInt out of range)
+  expr .dec   : yq 1.1 | jq 1.10 | gojq 1.10 | jaq 1.10 | dasel 1.1
+  select(.big == 1100000000000000001): yq finds nothing; jq/gojq/jaq find it
+  .big + 1    : yq 1100000000000000001 (float luck) | jq 1.1e+18 | gojq 1100000000000000002 | jaq ...002
+  key order   : gojq re-sorts object keys; jq, jaq, yq keep input order
+
+A2. big.json = 92,000,050 bytes, 894,283 records, two >2^53 ints each (ids 1.1e18+n, 9007199254740993+7n)
+  expr .items[1].id          time   peak RSS   answer
+    yq 4.55.1                7.26s   4563 MB   1100000000000000000  (wrong)
+    jq 1.7                   2.34s    999 MB   1100000000000000001
+    gojq                     2.94s    705 MB   exact
+    jaq 3.3.0                1.30s   1169 MB   exact
+    python json.load         1.53s    505 MB   exact (ints are arbitrary precision; no parse_int needed)
+  mark_integers() from branch claude/exact-long-numbers on big.json: 4.84s, 976 MB, text grows 92MB -> 113MB
+    then yq on the marked text, path case: 7.31s, 4779 MB  => ~12.2s total
+    non-path case (restore prelude `(.. | select(. == "mark*")) |= (sub(...) | to_number) | eval(strenv(...))`)
+      under `ulimit -v 8000000`: "runtime: out of memory: cannot allocate 4194304-byte block
+      (6685425664 in use); fatal error: out of memory" -> needs >8 GB for a 92 MB file
+  filter `.items[] | select(.id == 1100000000000000005) | .ref` on plain big.json:
+    jq 3.38s/999MB exact; gojq 4.19s/783MB exact; yq 20.07s/6429MB, empty output
+
+A3. yq, read in source at master 1f9bbdd: pkg/yqlib/candidate_node_json.go setScalarFromJson still
+  goes through float64; pkg/yqlib/decoder_json.go creates goccy/go-json decoders with no UseNumber().
+  Issue search (gh api search/issues): #2122 "Json to Yaml Mangling Large Integer" closed; no open
+  issue or PR for precision; no CLI option. #2122's own input reproduces on 4.55.1:
+    {"schema":{"maximum":9223372036854775807}} -> `maximum: 9.223372036854776e+18`.
+
+B1. s-elements.json = {"properties":{"tags":{"elements":{"type":"string"}}}}, data {"tags":[1,2,3]}
+    s-typo.json = {"type":"object","requird":["name"],...}, data {"other":true}
+  ours (worktree data-file-wording, data_schema validate): schema_check='valid' for both
+  check-jsonschema 0.40.0: "ok -- validation done" for both
+  jsonschema-cli (Rust): "d-bad.json - VALID", "d-missing.json - VALID"
+  vscode-json-languageservice 6.0.0-next.3 doValidation: [] for both
+  ajv-cli: `error: strict mode: unknown keyword: "elements"` / `"requird"`; refuses to compile
+  sourcemeta jsonschema validate: passes; metaschema: passes;
+    lint --only unknown_keywords_prefix: reports both, with line:column and the JSON pointer
+
+B2. sourcemeta lint --only unknown_keywords_prefix, one file at a time, over
+  <scratch>/v104-new/dl/schemastore/src/schemas/json (1084 files,
+  default dialect draft-07 for files with no $schema):
+    893 files clean, 184 exit 2 (unknown keyword found), 7 exit 4 (could not be read): 1,077 were read
+    184 files have >=1 unknown keyword, 5398 findings, 75 distinct keyword names
+  top: markdownDescription 3462 (27 files), deprecated 384 (58), abc* vendor assertions ~900 (24),
+    nullable 129 (1), $defs-in-draft-07 45 (45), deprecationMessage 47 (5), enumDescriptions 26 (7)
+  after an allowlist of {x-*, abc*, markdownDescription, markdownEnumDescriptions, deprecationMessage,
+    enumDescriptions, defaultSnippets, allowComments, allowTrailingCommas, errorMessage, java*,
+    existingJavaType, tsType, $xsd-*, scikit-build:*, deprecated, $comment, example, $defs, links,
+    explainer, reference, authors, version, meta, fallback, scope, PWA, metatag, name, description_old,
+    valid_values}: 7 files still warn, 156 findings
+      travis.json /definitions/notificationObject: webhooks,email,slack,irc,campfire,flowdock,hipchat,
+        pushover sit directly in the schema object - `properties` is missing, so the object checks nothing
+      cloudify.json: 15 keys of the same shape under .../create/properties/inputs (name, resource_group,
+        azure_config, client_config, container_service_config, app_config, resource_config, ...)
+      enonic-xp-site-8.0.0{,-B4,-B5}.json: `dependencies` under $defs/controllerMapping in a
+        2020-12 schema (keyword removed in 2020-12)
+      dofigen.json: 129x `nullable` inside {"type":"null","nullable":true} - harmless, pure noise
+      cloud-sdk-pipeline-config-schema.json: `postActions` at the root - unclear
+
+C1. Official suite (validation/tests, drafts 7 and 2020-12, compatibility field honoured),
+  python jsonschema 4.26.0 vs jsonschema-rs 0.68.0, is_valid only, 4372 test cases:
+    out of the box:                581 disagree (rs matches the suite in 563, python in 18)
+    with validate_formats=False:    84 disagree (rs matches the suite in all 84)
+    the 84: 58 ecmascript-regex (python `re` vs ECMA 262; 6 of them raise PatternError in python),
+      14 dependencies-compatibility (2020-12: rs still honours `dependencies`, python ignores it),
+      4 content.json (contentEncoding/contentMediaType asserted by rs, annotation in python),
+      2 dynamicRef
+C2. Error quality, schema {"properties":{"port":{"anyOf":[{"type":"integer","minimum":1},
+    {"type":"string","pattern":"^[0-9]+$"}]},"tags":{"type":"array","items":{"type":"string"}}},
+    "required":["port"]}, instance {"port":true,"tags":[1,"a"]}
+  python: path=['port'] kw=anyOf "True is not valid under any of the given schemas";
+          path=['tags',0] kw=type "1 is not of type 'string'"
+  rs:     same two, plus schema_path, evaluation_path, absolute_keyword_location, typed kind,
+          verbose_message; jsonschema_rs.evaluate() exposes flag/list/hierarchical/annotations/errors
+C3. Speed, kestra-0.19.0.json (7.6 MB schema), tiny instance:
+    rs compile 0.21s / 160 MB RSS, validate 0.000s;  python compile 0.07s / 59 MB, validate 0.014s
+  Speed, big.json (92 MB instance), small schema:
+    python jsonschema: parse 1.11s + validate 12.94s, 504 MB
+    jsonschema-rs on the parsed object: parse 1.11s + validate 0.07s, 504 MB
+    jsonschema-rs JsonTextValidator on the raw text: read 0.09s + validate 0.37s, 518 MB
+  Exactness: {"properties":{"id":{"const":9007199254740993}}} vs {"id":9007199254740993} is valid in
+    python, rs-on-object and rs-on-text; maximum 9007199254740992 rejects it in all three.

@@ -1,0 +1,103 @@
+# Evidence log: yaml-schema (Rust) and yaml/yamlschema
+
+Binary: <scratch>/others/yaml/cargo/bin/ys (ys 0.9.3,
+built from <clones>/yaml-schema/yaml-schema @ 86f8c62, `cargo install --path . --locked`).
+Fixtures: <scratch>/others/yaml/t/
+Ours: head e444672 of <clones>/mcp-json-yaml-toml/.claude/worktrees/data-file-wording,
+`data_schema(action="validate", file_path=..., schema_url=...)` via run_ours.py.
+Meta-schema M = <clones>/yaml-schema/yaml-schema/yaml-schema.yaml
+
+## 1. Unknown keyword in a schema (hard part 4)
+
+s-typo.yaml: properties.n = {typxe: integer, minmum: 5}; i-typo.yaml: n: "not an integer"
+ys -f s-typo.yaml i-typo.yaml -> exit 0, no output
+ys -f M s-typo.yaml -> exit 1
+[4:5] .properties.n: Additional property 'typxe' is not allowed!
+[5:5] .properties.n: Additional property 'minmum' is not allowed!
+ours (i-typo vs s-typo) -> schema_check "valid"
+RFC 8927-style schema s-jtd.yaml (type: uint8 + optionalProperties):
+ys -f M s-jtd.yaml -> [5:11] .properties.age.type: None of the schemas in `oneOf` matched!
+[6:1] .: Additional property 'optionalProperties' is not allowed!
+ys -f s-jtd.yaml i-jtd.yaml -> exit 1, "Unsupported type: ... but got: uint8" (load error)
+ours -> schema_check "not checked", "Invalid schema: 'uint8' is not valid under any of the
+given schemas. The file was not checked." (we run check_schema; unknown _keywords_
+still pass because the draft meta-schema is open)
+
+## 2. YAML types JSON has not (hard part 1)
+
+i-types.yaml: when: 2026-01-02 / ref: !Ref myparam / blob: !!binary / num: .inf
+ours -> parses: false, "yq command failed: ... strconv.ParseFloat: parsing \".inf\": invalid syntax"
+ys -f s-types.yaml i-types.yaml -> only one error, for the tag:
+[2:6] .ref: Expected a string, but got: Tagged(Tag { handle: "!", suffix: "Ref" },
+MarkedYaml { span: Span { start: Marker { index: 0, line: 0, col: 0 }, ... }, data: Value(String("myparam")) })
+(date, !!binary and .inf all accepted by ys)
+i-date.yaml (when: 2026-01-02 vs type:string+format:date; other: 2026-01-02 vs type:integer)
+ys -> only [2:7] .other: Expected a number, but got: "2026-01-02" (string)
+ours-> "$.other: datetime.date(2026, 1, 2) is not of type 'integer'; $.when: datetime.date(2026, 1, 2) is not of type 'string'"
+i-tag.yaml (ref: !Ref myparam vs type: string)
+ours -> valid ; ys -> the Debug dump above
+
+## 3. Naming the schema (hard part 3)
+
+i-schemakey.yaml: `$schema: ./s-strict.yaml` + name: ok, with s-strict.yaml additionalProperties:false
+ys i-schemakey.yaml (no -f) -> exit 0
+ours (schema passed explicitly) -> invalid, "$: Additional properties are not allowed ('$schema' was unexpected)"
+Source: src/validation/objects.rs:125-129 skips key "$schema" in every mapping;
+src/loader.rs:124 extract_dollar_schema_from_yaml reads only a top-level string `$schema`;
+src/loader.rs:146 load_root_schema_from_ref resolves http/https/file URLs or a path relative
+to the instance's directory. grep finds no`yaml-language-server`, no`#:schema`, no catalog.
+
+## 4. anyOf / oneOf (hard part 5)
+
+s-union.yaml oneOf [file branch, url branch]; i-union.yaml {kind: url, path: /tmp/x}
+ys -> [2:3] .target: None of the schemas in `oneOf` matched! (one flat line, no branch)
+ours-> "$.target: 'url' is a required property" (one branch blamed, no line)
+Source: src/schemas/one_of.rs:56 and any_of.rs:50 discard every sub-context error.
+
+## 5. Duplicate keys, non-text keys, anchors, merge keys, multi-doc (hard part 8)
+
+i-dupkeys.yaml
+ys -> exit 1, stderr "Validation failed: duplicated key in mapping at byte 12 line 2 column 1";
+with --json: {"error":"..."} on stderr (a tooling error, not a validation error)
+ours -> parses: false, "Invalid YAML: duplicate key 'name'" (no line/col)
+i-nonstrkey.yaml (keys 1, true, and the sequence key [a, b])
+ys -> exit 1, "Expected YAML scalar: [[3, 2]] Expected a scalar key, got: Sequence([MarkedYaml {...}])"
+(scalar non-string keys 1/true pass, stringified by scalar_to_string)
+i-merge2.yaml (derived: {<<: *b, extra: 1}) vs s-merge.yaml (requires name, additionalProperties:false)
+ys -> [4:3] .derived: Additional property '<<' is not allowed!
+[4:3] .derived: Required property 'name' is missing!
+ours -> valid (merge resolved)
+i-alias.yaml (b:*x -> "hello" vs type integer): both report it; ys adds [2:3]
+i-multidoc.yaml (doc 2 has name: 42 vs type string)
+ys -> exit 0 (src/engine.rs uses docs.first() only)
+ours -> invalid, "Document 1: $.name: 42 is not of type 'string'", plus per-document results
+
+## 6. Numbers (hard part 2)
+
+i-big.yaml n: 9007199254740993 vs maximum 9007199254740992
+ys -> [1:4] .n: Number must be less than or equal to 9007199254740992 (exact, i64)
+const 9007199254740993 matched exactly; mismatch message is a multi-line Rust Debug dump:
+"Expected const: Number(\n Integer(\n 9007199254740993,\n ),\n), but got: 9007199254740992"
+Beyond i64 (src/schemas/integer.rs:60-64 casts a float with `f as i64`, which saturates):
+big: 18446744073709551616 vs {type: integer, maximum: 9223372036854775807} -> ys exit 0 (wrong)
+big: 9223372036854775808 vs the same -> ys exit 0 (wrong)
+ours -> "$.big: 18446744073709551616 is greater than the maximum of 9223372036854775807"
+Float keyword: dec: 1.10 vs {type: number, multipleOf: 0.01}
+ys -> [2:5] .dec: Number is not a multiple of 0.01! (false positive, binary float)
+
+## 7. yaml/yamlschema (YAML org)
+
+No instance validation anywhere: `ysd` converts .ysd <-> .ysdc <-> JSON Schema only
+(www/docs/cli.md options are -t/-f/-N/-R/-o/-C). design.md:823 "Binding Data to Schemas" leaves
+the binding to applications and design.md:872 leaves "validation, strictness, unknown keys,
+security limits, tag resolution, duplicate keys, merge keys, coercion, null handling"
+to application-defined loader configuration.
+Unknown-keyword reporting (read in lib/ysd/core.ys:3651-3683, 3833):
+warn-unsupported-json-schema walks the schema and emits
+`ysd: warning: unsupported JSON Schema keyword "<kw>" at <json-pointer>` per occurrence,
+but only for the fixed denylist at core.ys:3557-3566 ($dynamicRef, if/then/else, multipleOf,
+format, ...). A misspelling such as `typxe` is not in that list, so it is not reported.
+`-R/--roundtrip` (json-schema-roundtrip-works) converts JSON Schema -> .ysd -> JSON Schema and
+reports semantic differences; that is a lever for "which keywords did the tool actually keep".
+Not run: `ysd` needs the YAMLScript runtime (`ys-0`) plus a GraalVM-built libysd; neither is
+installed here and the installer fetches from yamlschema.org.
