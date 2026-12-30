@@ -149,6 +149,13 @@ jobs:
           UV_PYTHON: "3.11"
         run: uv run pytest --cov=packages/mcp_json_yaml_toml --cov-report=xml --cov-report=term
 
+      # Finds a benchmark that no longer works. It does not measure speed.
+      - name: Run each benchmark once, as a test
+        timeout-minutes: 5
+        env:
+          UV_PYTHON: "3.11"
+        run: uv run pytest benchmarks/ --no-cov -n 0
+
       - name: Install the server from its wheel, as users get it
         env:
           UV_PYTHON: "3.15"
