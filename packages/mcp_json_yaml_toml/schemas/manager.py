@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 import os
 import tempfile
 import time
@@ -63,6 +64,8 @@ DOWNLOAD_SECONDS = 10.0
 
 # A server that does not answer costs DOWNLOAD_SECONDS, so each lookup must not try again
 RETRY_SECONDS = 60
+
+NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -154,6 +157,10 @@ def names_part(url: str) -> bool:
     return "#" in text
 
 
+class NotACatalogError(ValueError):
+    """Raised when a URL gives JSON data that is not a schema catalog."""
+
+
 def download_json(url: str) -> Schema:
     """Download JSON data, in whichever UTF encoding it uses.
 
@@ -200,19 +207,25 @@ def download_problem(error: Exception) -> str:
             return f"the server answered HTTP {error.response.status_code}"
         case httpx.TimeoutException() | TimeoutError():
             return "the server took too long"
+        case NotACatalogError():
+            return str(error)
         case ValueError():
             return "the server did not send valid JSON"
         case _:
             return str(error)
 
 
-def download_catalog(url: str) -> Schema | None:
-    """Download a schema catalog, or return None if the URL does not give one."""
-    try:
-        catalog = download_json(url)
-    except DOWNLOAD_ERRORS:
-        return None
-    return None if parse_catalog(catalog) is None else catalog
+def download_catalog(url: str) -> Schema:
+    """Download a schema catalog.
+
+    Raises:
+        DOWNLOAD_ERRORS: If the URL does not give JSON data in time.
+        NotACatalogError: If the data is not a schema catalog.
+    """
+    catalog = download_json(url)
+    if parse_catalog(catalog) is None:
+        raise NotACatalogError(NOT_A_CATALOG)
+    return catalog
 
 
 def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
@@ -355,7 +368,7 @@ class SchemaManager:
         self.config = load_config(self.config_path)
         self.ide_provider = IDESchemaProvider()
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
-        self.failed_catalog_requests: dict[str, float] = {}
+        self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
 
     def save_config(self) -> None:
@@ -371,8 +384,31 @@ class SchemaManager:
         Returns:
             The catalog, or None if it is unavailable and no copy is cached.
         """
-        raw_catalog = self.get_raw_catalog(uri)
-        return None if raw_catalog is None else parse_catalog(raw_catalog)
+        if not uri.startswith(("http://", "https://")):
+            local = try_load_local_schema(local_path(uri))
+            return None if local is None else parse_catalog(local)
+
+        catalog_path = self.catalog_cache_path(uri)
+        if is_cache_valid(catalog_path):
+            try:
+                return parse_catalog(load_json(catalog_path.read_bytes()))
+            except ValueError:
+                pass  # Invalid cache, re-fetch
+
+        failed_at, _ = self.failed_catalog_requests.get(uri, (-math.inf, None))
+        if time.monotonic() - failed_at > RETRY_SECONDS:
+            try:
+                catalog = download_catalog(uri)
+            except DOWNLOAD_ERRORS as e:
+                self.failed_catalog_requests[uri] = (time.monotonic(), e)
+            else:
+                self.write_cache(catalog_path, catalog)
+                return parse_catalog(catalog)
+
+        try:
+            return parse_catalog(load_json(catalog_path.read_bytes()))
+        except (OSError, ValueError):
+            return None
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
@@ -382,6 +418,15 @@ class SchemaManager:
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = executor.map(self.load_catalog, uris)
             return [catalog for catalog in catalogs if catalog]
+
+    def unavailable_catalogs(self) -> dict[str, str]:
+        """Say for each catalog that cannot be loaded why not."""
+        problems = {}
+        for uri in (*self.config.custom_catalogs.values(), SCHEMA_STORE_CATALOG_URL):
+            if self.load_catalog(uri) is None:
+                _, error = self.failed_catalog_requests.get(uri, (0.0, None))
+                problems[uri] = download_problem(error) if error else NOT_A_CATALOG
+        return problems
 
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
@@ -524,38 +569,6 @@ class SchemaManager:
             self.save_config()
             return True
         return False
-
-    def get_raw_catalog(self, uri: str) -> Schema | None:
-        """Get a catalog, using the cache if it was downloaded before.
-
-        Returns:
-            Parsed catalog dict if available, None if fetch fails and no cache exists.
-        """
-        if not uri.startswith(("http://", "https://")):
-            return try_load_local_schema(local_path(uri))
-
-        catalog_path = self.catalog_cache_path(uri)
-        if is_cache_valid(catalog_path):
-            try:
-                cached: Schema = load_json(catalog_path.read_bytes())
-            except ValueError:
-                pass  # Invalid cache, re-fetch
-            else:
-                return cached
-
-        failed_at = self.failed_catalog_requests.get(uri)
-        if failed_at is None or time.monotonic() - failed_at > RETRY_SECONDS:
-            catalog = download_catalog(uri)
-            if catalog is not None:
-                self.write_cache(catalog_path, catalog)
-                return catalog
-            self.failed_catalog_requests[uri] = time.monotonic()
-
-        try:
-            stale: Schema = load_json(catalog_path.read_bytes())
-        except (OSError, ValueError):
-            return None
-        return stale
 
     def catalog_cache_path(self, url: str) -> Path:
         """Get the cache path for a catalog URL."""
