@@ -1,0 +1,81 @@
+# When an edit breaks a file
+
+The check after an edit looks at a file that an agent has changed. This page explains when it reports that the file no longer parses, and how often it repeats an error.
+
+## The question
+
+Many files in real repositories do not parse on purpose. We read 9,839 data files from 62 public repositories with the server's own parser, and 1,533 did not parse. 1,078 of those are templates, 311 are test fixtures, and 133 are Git LFS pointers. A check that reports all of them trains agents to ignore it. A check that says nothing lets a broken file through.
+
+## The options
+
+We froze four rules before we fetched the test repositories. "Marks" are `{{`, `{%`, `<%`, and `<$`, but not GitHub's `${{ }}`. A "template path" has a `templates` folder or `{{` in it, relative to the repository root.
+
+| Rule  | The commit parsed                            | New file                                     | The commit was already broken                                                  |
+| ----- | -------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| A     | report                                       | report, except with marks in a template path | silent                                                                         |
+| B     | report, except with marks in a template path | as A                                         | silent                                                                         |
+| C     | as B                                         | as A                                         | report, if there are no marks and the problem is more than a repeated YAML key |
+| **D** | **as B**                                     | **report, except with marks**                | **as C**                                                                       |
+
+## The choice
+
+We chose rule D, with these additions:
+
+- Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
+- In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
+- Apply the rule to files without a schema too.
+- When a reported file has marks, add a short note that it may be a template.
+
+## The evidence
+
+The test used 67 repositories that no earlier study had used, with 22,870 versions of files. 1,992 versions did not parse, and at least one rule reported 117 of them. The first 33 repositories gave only 27 reports, so we added 34 more before anybody read a report. The order of the rules is the same in both groups. A reader labeled those 117 from the path, the diff, and the parser error.
+
+| Rule  | Reports | Real mistakes | Wrong reports | Real mistakes missed |
+| ----- | ------- | ------------- | ------------- | -------------------- |
+| A     | 106     | 74            | 32            | 11                   |
+| B     | 97      | 74            | 23            | 11                   |
+| C     | 108     | 85            | 23            | 0                    |
+| **D** | **99**  | **85**        | **14**        | **0**                |
+
+The last column counts only the 117 versions that some rule reported. All four rules also stay silent on 104 versions that were already broken by a repeated key. A reader labeled 5 of those, and all 5 were real mistakes. Of the 1,771 silent versions with marks, 75 were read and all were templates.
+
+The steps between the rules do not rest on equal evidence:
+
+- **A to B is supported.** Nine wrong reports go away, in 6 repositories.
+- **C to D is supported, but thinly.** Nine wrong reports go away, and 6 of them are conda recipes. We had included conda recipes because they are hard for these rules.
+- **B to C is not settled.** All 11 extra reports are one mistake, `\'` inside a double-quoted YAML string, in 3 AppVeyor files. `yq` and PyYAML refuse it. Nobody checked whether AppVeyor does.
+
+An earlier rule looked better on its own data and failed on other repositories. The [index](README.md#experiments-that-we-dropped) says why.
+
+## How often to repeat an error
+
+The question is what to say when an edit leaves an error as it was. A check that reports each error only once has a proven gap. We tried 13 kinds of failed fix, such as a required key that is misspelled. Six of them give the same message as before, so the check says nothing and the fix looks good.
+
+We chose this rule:
+
+- Report in full when the error is new or changed.
+- On each later edit of the file that leaves it unchanged, send one reminder of at most 300 characters. It names the first error and the number of errors.
+- When the schema is only a guess, report once and then stay silent. Call it a "guessed schema".
+
+The reminder names the error because the agent may never have seen the first report. Another agent may have received it, or it may have left the agent's memory. We did not measure whether reminders help agents. The trial that should have shown it is one of the dropped experiments.
+
+## The limits
+
+- **No second reader.** The rules were frozen, and the repositories were new to them. But one reader wrote the labels and knew the rules, and nobody has checked them. 22 of the 85 "real" labels are marked unsure. If all 22 are wrong, B and D are level.
+- One repository, `landoop/kafka-helm-charts`, gives 47 of the 117 reports. Without it the order of the rules is the same.
+- 82 of the 85 real mistakes are in YAML, 2 in TOML, and 1 in JSON. JSON and TOML are hardly tested.
+- The data is committed history. A mistake that somebody fixed before the commit does not show, so an agent's unsaved work may look different.
+- No syntax check sees every break. Of 9,878 breaks that we made on purpose, 478 still parse. Most of those are shifted YAML lines.
+
+## What stays open
+
+- **Trailing commas and comments in `.json` files.** The server reads JSON leniently, and this rule does not change that.
+- **Test data.** All 14 wrong reports of rule D are in folders named `test`, `tests`, `testdata`, or `fixtures`. So are 7 of its real ones. A softer message there is an idea from after the test.
+- **Harm to templates.** Nobody has measured whether an agent "repairs" a correct template after a report.
+
+## What would change the choice
+
+- If AppVeyor accepts `\'`, the reports for files that were already broken have no support left. A sample of such files without marks would settle it better.
+- About 300 logged edits by small models, on 10 or more real files, would show whether unsaved mistakes look like committed ones.
+
+The evidence is in [hook](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/hook), [validate-hook](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/validate-hook), and [validate-hook2](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/validate-hook2). The frozen rules are in `validate-hook2/RULES.txt`.
