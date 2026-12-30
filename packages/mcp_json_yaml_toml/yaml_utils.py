@@ -272,23 +272,22 @@ def can_hold_a_tag(text: str) -> bool:
     return "!" in COMMENT_LINE_RE.sub("", text)
 
 
-def tagged_values_marked(marker: str) -> str:
-    """Write the yq step that marks each value with a tag that YAML does not define.
+def tagged_values_marked(marker: str) -> list[str]:
+    """Write the yq steps that mark each value with a tag that YAML does not define.
 
     A mapping with such a tag on a key is marked too, because its keys are not known.
-    One step, because each one walks the whole file.
     """
     is_unknown = (
         'test("^(!|!!(str|int|float|bool|null|timestamp|map|seq|merge))$") | not'
     )
     unknown_keys = f"(to_entries | map(.key | tag | select({is_unknown})))"
-    # "and" stops at a value that is no mapping, which has no entries to read
-    has_unknown_key = f'kind == "map" and ({unknown_keys} | length) > 0'
-    return (
-        f"(.. | select((tag | {is_unknown}) or ({has_unknown_key})))"
-        f' |= (if (tag | {is_unknown}) then {{"{marker}": "{UNKNOWN_TAG} " + tag}}'
-        f' else {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}} end)'
-    )
+    return [
+        (
+            f'(.. | select(kind == "map" and ({unknown_keys} | length) > 0))'
+            f' |= {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}}'
+        ),
+        f'(.. | select(tag | {is_unknown})) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}',
+    ]
 
 
 def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
@@ -306,7 +305,7 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     steps = ["explode(.)"]
     tagged = can_hold_a_tag(text)
     if tagged and for_check:
-        steps.append(tagged_values_marked(marker))
+        steps += tagged_values_marked(marker)
     if tagged:
         custom = (
             '.. | select(kind == "scalar" and (tag | '
