@@ -36,16 +36,12 @@ def unusable(tmp_path: Path) -> Path:
     return tmp_path / "file" / "folder"
 
 
-def failed_start(home: Path, log_file: str) -> str:
-    """Start a server that should fail, and return what it wrote to stderr."""
-    variables = os.environ | {
-        HOME: str(home),
-        "MCP_JYT_LOG_FILE": log_file,
-        "UV_NO_CACHE": "1",
-    }
+def run_without_input(**env: str) -> subprocess.CompletedProcess[str]:
+    """Run a server that ends at once, because no client is there."""
+    variables = os.environ | {"UV_NO_CACHE": "1"} | env
     # A server that inherits this keeps no log
     variables.pop("PYTEST_CURRENT_TEST")
-    server = subprocess.run(
+    return subprocess.run(
         server_command(),
         env=variables,
         stdin=subprocess.DEVNULL,
@@ -53,17 +49,21 @@ def failed_start(home: Path, log_file: str) -> str:
         text=True,
         check=False,
     )
+
+
+def failed_start(**env: str) -> str:
+    """Start a server that should fail, and return the message without a traceback."""
+    server = run_without_input(**env)
     assert server.returncode == 1
-    return server.stderr
+    assert "Traceback" not in server.stderr
+    return server.stderr.splitlines()[-1]
 
 
 def test_start_when_the_home_is_unusable_then_one_message_says_what_to_set(
     unusable: Path,
 ) -> None:
-    error = failed_start(home=unusable, log_file="")
+    message = failed_start(**{HOME: str(unusable), "MCP_JYT_LOG_FILE": ""})
 
-    assert "Traceback" not in error
-    message = error.splitlines()[-1]
     assert str(unusable) in message
     assert f"{HOME} set to a folder" in message
     assert "MCP_JYT_LOG_FILE set to a file" in message
@@ -75,14 +75,30 @@ def test_start_when_the_named_log_file_is_unusable_then_the_home_is_not_blamed(
 ) -> None:
     (tmp_path / "file").touch()
     (tmp_path / "a-folder").mkdir()
+    path = str(tmp_path / log_file)
 
-    error = failed_start(home=home, log_file=str(tmp_path / log_file))
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_FILE": path})
 
-    assert "Traceback" not in error
-    message = error.splitlines()[-1]
-    assert str(tmp_path / log_file) in message
+    assert path in message
     assert "MCP_JYT_LOG_FILE set to a file" in message
     assert HOME not in message
+
+
+def test_start_when_the_log_level_is_unknown_then_one_message_lists_the_levels(
+    home: Path,
+) -> None:
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_LEVEL": "nonsense"})
+
+    assert "MCP_JYT_LOG_LEVEL is 'nonsense'" in message
+    assert "TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR, CRITICAL" in message
+
+
+def test_start_when_the_log_file_starts_with_a_tilde_then_the_home_holds_it(
+    home: Path,
+) -> None:
+    run_without_input(**{HOME: str(home), "MCP_JYT_LOG_FILE": "~/logs/server.jsonl"})
+
+    assert (home / "logs" / "server.jsonl").is_file()
 
 
 def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
