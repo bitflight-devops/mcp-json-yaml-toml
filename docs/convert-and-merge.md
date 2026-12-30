@@ -49,7 +49,7 @@ yq's `load` reads the second file, and `*c` merges it into the first one. Values
    - The second file can be YAML or JSON, but not TOML.
    - The second file cannot be JSON with comments, because `load` puts the text of a comment into the next key, without an error. Make a copy without the comments first.
    - `load` refuses JSON that writes an emoji as `\ud83d\ude00`.
-   - If the first file has several YAML documents, add a `document_index`. Otherwise, the expression runs on every document. On a JSON Lines file, it always runs on every line.
+   - If the first file has several YAML documents, add a `document_index`. The result is then that document alone, so replace only that document in the file. Without a `document_index`, the expression runs on every document. On a JSON Lines file, it always runs on every line.
 
 2. Check the comments. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The result has values in place of aliases.
 
