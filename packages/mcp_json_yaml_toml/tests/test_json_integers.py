@@ -345,7 +345,13 @@ def test_diff_when_yq_rounds_the_yaml_side_then_response_names_its_integer(
 
 @pytest.mark.parametrize(
     "digits",
-    [f"+{ABOVE_64_BIT}", f"-0_0{ABOVE_64_BIT}", "1_000_000_000_000_000_000_001"],
+    [
+        f"+{ABOVE_64_BIT}",
+        f"-0_0{ABOVE_64_BIT}",
+        "1_000_000_000_000_000_000_001",
+        "-9300000000000000001",
+        "-0_9300000000000000001",
+    ],
 )
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
 def test_diff_when_yaml_writes_a_rounded_integer_differently_then_names_it(
