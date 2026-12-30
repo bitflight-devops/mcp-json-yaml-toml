@@ -77,7 +77,9 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
         content = read_schema(schema_manager.get_schema_path(schema))
     except UnusableSchemaError as e:
         return SchemaResponse(
-            success=False, file=str(path), message=unchecked_schema_message(schema, e)
+            success=False,
+            file=str(path),
+            message=unchecked_schema_message(schema, str(e)),
         )
     return SchemaResponse(
         success=True,

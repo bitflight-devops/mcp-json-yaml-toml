@@ -390,23 +390,17 @@ class TestDataSchema:
     """Test unified data_schema tool."""
 
     @pytest.mark.integration
-    def test_data_schema_when_valid_syntax_then_passes(
+    def test_data_schema_when_no_schema_checked_the_file_then_does_not_call_it_valid(
         self, sample_json_config: Path
     ) -> None:
-        """Test data_schema validate passes for valid file.
-
-        Tests: Valid file validation
-        How: Validate syntactically correct JSON
-        Why: Verify validation succeeds for valid files
-        """
         result = data_schema_fn(action="validate", file_path=str(sample_json_config))
 
-        assert result["syntax_valid"] is True
-        assert result["overall_valid"] is True
-        assert "Syntax is valid" in result["syntax_message"]
+        assert result["parses"] is True
+        assert result["schema_check"] == "not checked"
+        assert '"valid"' not in json.dumps(result)
 
     @pytest.mark.integration
-    def test_data_schema_when_invalid_syntax_then_fails(
+    def test_data_schema_when_the_file_does_not_parse_then_says_why(
         self, invalid_json_config: Path
     ) -> None:
         """Test data_schema validate fails for invalid syntax.
@@ -417,9 +411,9 @@ class TestDataSchema:
         """
         result = data_schema_fn(action="validate", file_path=str(invalid_json_config))
 
-        assert result["syntax_valid"] is False
-        assert result["overall_valid"] is False
-        assert "Syntax error" in result["syntax_message"]
+        assert result["parses"] is False
+        assert result["schema_check"] == "not checked"
+        assert str(invalid_json_config) in result["parse_error"]
 
     @pytest.mark.integration
     def test_data_schema_when_valid_against_schema_then_passes(
@@ -437,10 +431,7 @@ class TestDataSchema:
             schema_path=str(sample_json_schema),
         )
 
-        assert result["syntax_valid"] is True
-        assert result["schema_validated"] is True
-        assert result["overall_valid"] is True
-        assert "Schema validation passed" in result["schema_message"]
+        assert result["schema_check"] == "valid"
 
     @pytest.mark.integration
     def test_data_schema_when_multi_document_yaml_then_validates_each_document(
@@ -455,9 +446,7 @@ class TestDataSchema:
             schema_path=str(sample_multi_document_yaml_schema),
         )
 
-        assert result["syntax_valid"] is True
-        assert result["schema_validated"] is True
-        assert result["overall_valid"] is True
+        assert result["schema_check"] == "valid"
         assert "document_results" in result
         assert len(result["document_results"]) == 2
 
@@ -475,9 +464,7 @@ class TestDataSchema:
             schema_paths=[str(schema0), str(schema1)],
         )
 
-        assert result["syntax_valid"] is True
-        assert result["schema_validated"] is True
-        assert result["overall_valid"] is True
+        assert result["schema_check"] == "valid"
         assert len(result["document_results"]) == 2
 
     @pytest.mark.integration
@@ -511,9 +498,7 @@ class TestDataSchema:
             action="validate", file_path=str(file_path), schema_path=str(schema_path)
         )
 
-        assert result["syntax_valid"] is True
-        assert result["schema_validated"] is True
-        assert result["overall_valid"] is True
+        assert result["schema_check"] == "valid"
         assert "document_results" not in result
 
     @pytest.mark.integration
@@ -543,16 +528,12 @@ class TestDataSchema:
         )
         schema0, schema1 = sample_multi_document_yaml_schemas
 
-        result = data_schema_fn(
-            action="validate",
-            file_path=str(file_path),
-            schema_paths=[str(schema0), str(schema1)],
-        )
-
-        assert result["syntax_valid"] is True
-        assert result["schema_validated"] is False
-        assert result["overall_valid"] is False
-        assert "requires multi-document YAML input" in result["schema_message"]
+        with pytest.raises(ToolError, match="several documents"):
+            data_schema_fn(
+                action="validate",
+                file_path=str(file_path),
+                schema_paths=[str(schema0), str(schema1)],
+            )
 
     @pytest.mark.integration
     def test_data_schema_when_scan_then_finds_schemas(self, tmp_path: Path) -> None:

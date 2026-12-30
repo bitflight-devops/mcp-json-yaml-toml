@@ -129,6 +129,17 @@ def in_an_added_catalog(tmp_path: Path, _schema: str) -> None:
     data_schema("add_catalog", name="mine", uri=str(catalog))
 
 
+def test_validate_when_a_file_fits_a_guessed_schema_then_still_calls_it_a_guess(
+    tmp_path: Path, store: Path
+) -> None:
+    path = write(tmp_path / "one.json", '{"v": "a"}')
+
+    validated = data_schema("validate", path)
+
+    assert validated["schema_check"] == "valid"
+    assert "only a guess" in validated["schema_message"]
+
+
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
 def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
     tmp_path: Path, extensions: Path, store: Path, choose: Callable[[Path, str], None]
@@ -153,7 +164,7 @@ def test_schema_url_when_given_then_decides_for_that_call_only(
         (store / f"{name}.schema.json").as_uri() for name in ("text", "number")
     )
 
-    assert data_schema("validate", path, schema_url=number)["schema_validated"]
+    assert data_schema("validate", path, schema_url=number)["schema_check"] == "valid"
     wrong = data_schema("validate", path, schema_url=text)
     assert wrong["schema_message"].endswith("1 is not of type 'string'")
 
@@ -180,7 +191,7 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
     validated = data_schema("validate", path)
     schema = data(path, data_type="schema")
 
-    assert not validated["schema_validated"]
+    assert validated["schema_check"] == "not checked"
     assert not schema["success"]
     for text in (validated["schema_message"], schema["message"], hook_report(path)):
         for name in ("text", "number"):

@@ -22,11 +22,13 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
+    SchemaCheck,
+    check_document,
+    check_documents,
     guess_note,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
-    validate_against_schema_documents,
 )
 
 if TYPE_CHECKING:
@@ -52,187 +54,120 @@ def handle_schema_validate(
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Handle validate action."""
+    """Handle validate action.
+
+    That a file parses and that it fits a schema are two results, and only a schema
+    check can say "valid".
+    """
     if not file_path:
         raise ToolError("file_path required for validate action")
     if schema_url and (schema_path or schema_paths):
         raise ToolError("Use schema_url or a schema path, not both")
-    file_path_obj = resolve_file_path(file_path)
+    path = resolve_file_path(file_path)
+    input_format, document_index = check_input_file(path, document_index)
 
-    input_format, document_index = check_input_file(file_path_obj, document_index)
-
-    validation_results: dict[str, Any] = {
-        "file": str(file_path_obj),
-        "format": input_format,
-        "syntax_valid": False,
-        "schema_validated": False,
-    }
-
+    response: dict[str, Any] = {"file": str(path), "format": input_format}
     try:
         execute_yq(
             ".",
-            input_file=file_path_obj,
+            input_file=path,
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-    except YQExecutionError as e:
-        validation_results["syntax_message"] = f"Syntax error: {e}"
-        validation_results["overall_valid"] = False
-        return validation_results
-
-    validation_results["syntax_valid"] = True
-    validation_results["syntax_message"] = "Syntax is valid"
-    parsed_data = parse_content_for_validation(
-        file_path_obj.read_text(encoding="utf-8"), input_format
-    )
-    named = schema_path or schema_paths
-    schemas = [] if named else schema_manager.find_schemas(file_path_obj, schema_url)
-    schema = schemas[0] if len(schemas) == 1 else None
-    schema_file = per_document_schema_files = None
-    try:
-        schema_file, per_document_schema_files = resolve_schema_targets(
-            schema, schema_path, schema_paths, schema_manager
+        data = parse_content_for_validation(
+            path.read_text(encoding="utf-8"), input_format
         )
-        validation_results.update(
-            run_schema_validation(
-                parsed_data, schema_file, per_document_schema_files, document_index
-            )
-        )
-    except UnusableSchemaError as e:
-        validation_results["schema_message"] = (
-            unchecked_schema_message(schema, e) if schema else str(e)
-        )
-        if schema_file:
-            validation_results["schema_file"] = str(schema_file)
-        if e.document_results:
-            validation_results["document_results"] = e.document_results
-    else:
-        if schema and schema.guessed and not validation_results["schema_validated"]:
-            validation_results["schema_message"] += f".{guess_note(schema)}"
-    if schema:
-        validation_results["schema_info"] = schema
-    elif schemas:
-        validation_results["schema_message"] = several_schemas_message(schemas)
-    elif not named:
-        validation_results["schema_message"] = no_schema_message(
-            schema_manager.catalog_problems
-        )
-    schema_was_checked = bool(schema_file or per_document_schema_files)
-    validation_results["overall_valid"] = (
-        validation_results["schema_validated"] or not schema_was_checked
-    )
+    except (YQExecutionError, ToolError) as e:
+        return response | {
+            "parses": False,
+            "parse_error": str(e),
+            "schema_check": "not checked",
+        }
+    response["parses"] = True
 
-    return validation_results
-
-
-def resolve_schema_targets(
-    schema: SchemaInfo | None,
-    schema_path: str | None,
-    schema_paths: list[str] | None,
-    schema_manager: SchemaManager,
-) -> tuple[Path | None, list[Path] | None]:
-    """Resolve schema target(s) for validation."""
     if schema_paths:
-        return None, [resolve_file_path(path) for path in schema_paths]
+        return response | check_with_schema_paths(data, schema_paths, document_index)
     if schema_path:
-        return resolve_file_path(schema_path), None
-    return schema_manager.get_schema_path(schema) if schema else None, None
+        file = resolve_file_path(schema_path)
+        check = check_data(data, file, document_index)
+        return response | check_fields(check) | {"schema_file": str(file)}
 
-
-def validate_with_schema_paths(
-    parsed_data: Any, per_document_schema_files: list[Path], document_index: int | None
-) -> dict[str, Any]:
-    """Validate multi-document YAML with per-document schema files."""
-    if not isinstance(parsed_data, MultiDocumentYaml):
-        return {
-            "schema_validated": False,
-            "schema_message": "schema_paths parameter requires multi-document YAML input (file contains single document)",
-        }
-
-    indexes_to_validate = (
-        [document_index]
-        if document_index is not None
-        else list(range(len(parsed_data)))
+    schemas = schema_manager.find_schemas(path, schema_url)
+    if len(schemas) == 1:
+        return response | check_with_found_schema(
+            data, schemas[0], document_index, schema_manager
+        )
+    message = (
+        several_schemas_message(schemas)
+        if schemas
+        else no_schema_message(schema_manager.catalog_problems)
     )
-    if document_index is not None and (
-        document_index < 0 or document_index >= len(parsed_data)
-    ):
-        return {
-            "schema_validated": False,
-            "schema_message": f"Document index {document_index} out of range (found {len(parsed_data)} documents)",
-        }
-
-    document_results: list[dict[str, Any]] = []
-    all_valid = True
-    for idx in indexes_to_validate:
-        if idx >= len(per_document_schema_files):
-            document_results.append({
-                "document_index": idx,
-                "valid": False,
-                "message": f"No schema path provided for document index {idx}",
-            })
-            all_valid = False
-            continue
-        try:
-            is_valid, message, _ = validate_against_schema_documents(
-                parsed_data, per_document_schema_files[idx], idx
-            )
-        except UnusableSchemaError as e:
-            is_valid, message = False, str(e)
-        all_valid = all_valid and is_valid
-        document_results.append({
-            "document_index": idx,
-            "valid": is_valid,
-            "message": message,
-            "schema_file": str(per_document_schema_files[idx]),
-        })
-
-    return {
-        "schema_validated": all_valid,
-        "schema_message": "Schema validation passed for all checked documents"
-        if all_valid
-        else "Schema validation failed for one or more checked documents",
-        "document_results": document_results,
-        "schema_files": [str(path) for path in per_document_schema_files],
-    }
+    return response | check_fields(SchemaCheck("not checked", message))
 
 
-def validate_with_single_schema(
-    parsed_data: Any, schema_file: Path, document_index: int | None
+def check_with_schema_paths(
+    data: Any, schema_paths: list[str], document_index: int | None
 ) -> dict[str, Any]:
-    """Validate parsed content with one schema file."""
-    is_valid = False
-    message = "Unable to parse content for schema validation"
-    document_results: list[dict[str, Any]] | None = None
-    if parsed_data is not None:
-        is_valid, message, document_results = validate_against_schema_documents(
-            parsed_data, schema_file, document_index
+    """Check each YAML document against the schema file that the call names for it."""
+    if not isinstance(data, MultiDocumentYaml):
+        raise ToolError(
+            "schema_paths needs a YAML file with several documents. "
+            "Use schema_path for a file with one"
         )
-
-    response: dict[str, Any] = {
-        "schema_file": str(schema_file),
-        "schema_validated": is_valid,
-        "schema_message": message,
-    }
-    if document_results is not None:
-        response["document_results"] = document_results
-    return response
+    files = [resolve_file_path(path) for path in schema_paths]
+    check = check_documents(data, files, document_index)
+    return check_fields(check) | {"schema_files": [str(file) for file in files]}
 
 
-def run_schema_validation(
-    parsed_data: Any,
-    schema_file: Path | None,
-    per_document_schema_files: list[Path] | None,
+def check_with_found_schema(
+    data: Any,
+    schema: SchemaInfo,
     document_index: int | None,
+    schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Run schema validation and return response fields."""
-    if per_document_schema_files is not None:
-        return validate_with_schema_paths(
-            parsed_data, per_document_schema_files, document_index
+    """Check data against the schema that was found for its file."""
+    found: dict[str, Any] = {"schema_info": schema}
+    try:
+        file = schema_manager.get_schema_path(schema)
+    except UnusableSchemaError as e:
+        check = SchemaCheck("not checked", str(e))
+    else:
+        found["schema_file"] = str(file)
+        check = check_data(data, file, document_index)
+    if check.result == "not checked":
+        check.message = unchecked_schema_message(schema, check.message)
+    elif schema.guessed and check.result == "invalid":
+        check.message += f".{guess_note(schema)}"
+    elif schema.guessed:
+        check.message = (
+            f"The content fits {schema.name}, but this schema is only a guess from the "
+            "file's path, so it can be the wrong one"
         )
-    if schema_file is not None:
-        return validate_with_single_schema(parsed_data, schema_file, document_index)
-    return {}
+    return check_fields(check) | found
+
+
+def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:
+    """Check all documents of a file, or one of them, against the same schema."""
+    if isinstance(data, MultiDocumentYaml):
+        return check_documents(data, [schema] * len(data), document_index)
+    return check_document(data, schema)
+
+
+def check_fields(check: SchemaCheck) -> dict[str, Any]:
+    """Describe a check of a file in the fields of the response.
+
+    A file with documents that were left out is not valid, even if the rest is.
+    """
+    result, message = check.result, check.message
+    if result == "valid" and check.only_document is not None:
+        result = "not checked"
+        message = f"Only document {check.only_document} was checked, and it is valid. {message}"
+    fields: dict[str, Any] = {"schema_check": result}
+    if message:
+        fields["schema_message"] = message.rstrip()
+    if check.document_results is not None:
+        fields["document_results"] = check.document_results
+    return fields
 
 
 def handle_schema_scan(
@@ -460,7 +395,7 @@ def data_schema(
     """Unified schema operations tool.
 
     Actions:
-    - validate: Validate file syntax and optionally against schema
+    - validate: Check that a file parses, and that it fits its schema
     - scan: Recursively search for schema directories
     - add_dir: Add custom schema directory
     - add_catalog: Add custom schema catalog
