@@ -186,15 +186,34 @@ The server uses the first of these that gives a schema:
 | 1. `schema_url` in the call                                                     | Chosen |
 | 2. An association saved with `associate`                                        | Chosen |
 | 3. The file: `# yaml-language-server: $schema=`, `#:schema`, or a `$schema` key | Chosen |
-| 4. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
-| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
+| 4. The project's map, `.schemas/catalog.json`                                   | Chosen |
+| 5. A catalog that you added with `add_catalog`, by the file's name              | Chosen |
+| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the file's name    | Guess  |
 
 Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
-If several schemas in row 4, or in row 5, fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
+If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
 - Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.
 - Save it for the file with the action `associate`.
+
+#### The project's map
+
+A project can map its files to schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:
+
+```json
+{
+  "schemas": [
+    {
+      "name": "Service settings",
+      "url": "../contracts/settings.schema.json",
+      "fileMatch": ["services/*/settings.json"]
+    }
+  ]
+}
+```
+
+The server finds the map by itself. It applies to the files in the folder that holds `.schemas`, and in the folders below it. `url` is a web address or a path that starts in the `.schemas` folder. `fileMatch` starts in the folder that holds `.schemas`, or in any folder below it. If several folders above a file have a map, the closest one that fits the file is used.
 
 #### Local copies of schemas
 

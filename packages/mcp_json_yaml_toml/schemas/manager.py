@@ -65,6 +65,9 @@ DOWNLOAD_SECONDS = 10.0
 # A server that does not answer costs DOWNLOAD_SECONDS, so each lookup must not try again
 RETRY_SECONDS = 60
 
+# Where a project keeps the catalog that maps its files to schemas
+PROJECT_MAP = Path(".schemas/catalog.json")
+
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
@@ -407,6 +410,33 @@ class SchemaManager:
             catalogs = executor.map(self.load_catalog, uris)
             return [catalog for catalog in catalogs if catalog]
 
+    def match_project_map(self, file_path: Path) -> list[SchemaInfo]:
+        """Find the schemas that a project's own map gives a file.
+
+        The map applies to the files of its project only, and its patterns start in the
+        project's folder. A map in a folder closer to the file comes first.
+        """
+        path = file_path.resolve()
+        # A broken map of another project says nothing about this file
+        self.catalog_problems = {
+            uri: why
+            for uri, why in self.catalog_problems.items()
+            if not uri.endswith(str(PROJECT_MAP))
+        }
+        for folder in path.parents:
+            map_path = folder / PROJECT_MAP
+            if not file_exists(map_path):
+                continue
+            catalog = self.load_catalog(str(map_path)) or SchemaCatalog()
+            for entry in catalog.schemas:
+                entry.url = resolve_reference(entry.url, map_path)
+            found = best_matches(
+                path.relative_to(folder), catalog_schemas(catalog, guessed=False)
+            )
+            if found:
+                return found
+        return []
+
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
 
@@ -447,7 +477,8 @@ class SchemaManager:
         """Find the schemas that a file could have.
 
         A schema that somebody chose comes before any guess: in this call, in an
-        association, in the file, or in a catalog that the user added.
+        association, in the file, in the project's map, or in a catalog that the user
+        added.
 
         Args:
             file_path: File to find schemas for.
@@ -470,6 +501,10 @@ class SchemaManager:
         if content_url:
             url = resolve_reference(content_url, file_path)
             return [SchemaInfo("In-file $schema", url, "content", False)]
+
+        mapped = self.match_project_map(file_path)
+        if mapped:
+            return mapped
 
         added = (
             catalog_schemas(catalog, guessed=False)

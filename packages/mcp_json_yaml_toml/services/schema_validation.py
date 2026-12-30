@@ -73,7 +73,7 @@ def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
 
 
 CHOOSE_SCHEMA = (
-    "To use another schema, pass its URL as schema_url to data_schema with "
+    "To choose a schema, pass its URL as schema_url to data_schema with "
     'action="validate", or save it for this file with action="associate"'
 )
 

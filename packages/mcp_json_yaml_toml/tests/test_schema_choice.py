@@ -267,3 +267,36 @@ def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
     manager.add_custom_catalog("mine", catalog)
 
     assert len(manager.find_schemas(tmp_path / "one.json")) == 1
+
+
+def write_map(project: Path, pattern: str, schema: str) -> None:
+    entry = {"name": "mine", "url": schema, "fileMatch": [pattern]}
+    write(project / ".schemas" / "catalog.json", json.dumps({"schemas": [entry]}))
+
+
+def test_file_when_two_projects_hold_it_then_the_closest_map_wins(
+    tmp_path: Path,
+) -> None:
+    inner = tmp_path / "outer" / "inner"
+    write_map(inner.parent, "*.yaml", "outer.json")
+    write_map(inner, "app.yaml", "inner.json")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    def schema(path: Path) -> str:
+        return manager.find_schemas(path)[0].url
+
+    assert schema(inner / "app.yaml") == "inner.json"
+    assert schema(inner / "other.yaml") == "outer.json"
+
+
+def test_validate_when_the_map_of_a_project_is_broken_then_only_its_files_say_so(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path / "broken" / ".schemas" / "catalog.json", "{")
+
+    def message(folder: str) -> str:
+        path = write(tmp_path / folder / "app.yaml", "v: 1\n")
+        return data_schema("validate", path)["schema_message"]
+
+    assert "catalog.json" in message("broken")
+    assert "catalog.json" not in message("fine")
