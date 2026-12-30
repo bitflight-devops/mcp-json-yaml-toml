@@ -80,13 +80,13 @@ We put one error into each of 314 copies of 29 real YAML files. yaml-language-se
 
 ## Which engine checks the schema
 
-We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It gave the same verdict on all 4,836 cases of the official test suite that we ran. It cannot replace `jsonschema`, for these reasons:
+We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
 
 - One dead link makes the whole schema unusable.
 - An endless `$ref` passes as valid.
 - TOML and YAML dates raise an error.
 
-So `jsonschema-rs` answers yes or no, and the Python library explains the errors and takes over in these three cases. In a [later run](other-projects.md#what-others-do-better) of 4,372 cases, the two libraries differ in 84. 58 of these test patterns in the syntax of JavaScript, and the first run did not have them.
+The choice is to use both. `jsonschema-rs` gives a fast yes or no. The Python library explains the errors, and takes over in these three cases. The server does not do this yet. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan. It also has to say what happens when the two disagree, which they did in 84 of 4,372 cases of the [official test suite](other-projects.md#what-others-do-better).
 
 ## What we left out
 

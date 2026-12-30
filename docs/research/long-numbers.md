@@ -6,7 +6,7 @@
 
 `yq` 4.55.1 reads every JSON number as a 64-bit float, in [`setScalarFromJson`](https://github.com/mikefarah/yq/blob/v4.55.1/pkg/yqlib/candidate_node_json.go). A float cannot hold every whole number above 2^53. A read then returns another id, a search for the id finds nothing, and two different ids compare as equal.
 
-We counted 29,150 JSON files from 13 public repositories. Between 2^53 and 2^63, the limit of a signed 64-bit number, 212 of the files hold 2,376 whole numbers. `yq` changes 1,925 of them. Another 29 numbers, in 16 files, lie between 2^63 and 2^64, and `yq` changes 27 of them.
+We counted 29,150 JSON files from 13 public repositories. 212 of the files hold 2,376 whole numbers above 2^53 that fit in a signed 64-bit integer. `yq` changes 1,925 of them. Another 29 numbers, in 16 files, are larger and fit only in an unsigned 64-bit integer. `yq` changes 27 of them.
 
 ## The options
 
@@ -14,7 +14,7 @@ We counted 29,150 JSON files from 13 public repositories. Between 2^53 and 2^63,
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Use a newer `yq`                  | None helps. The function is unchanged on `yq`'s master branch (commit 1f9bbdd).                                              |
 | Read JSON with `yq`'s YAML reader | It gave a different result in 1,301 of 5,185 comparisons on real files, and accepted 18 inputs that the JSON reader refuses. |
-| Hide the numbers from `yq`        | It was exact in 55 of 61 test expressions. It needed marks in the text, a second run of `yq`, and three limits.              |
+| Hide the numbers from `yq`        | It was exact in 56 of 61 test expressions. It needed marks in the text, a second run of `yq`, and three limits.              |
 | **Read plain paths in Python**    | It is exact for a plain path, faster, and needs no marks. For any other expression, the reply says that `yq` may round.      |
 
 We first chose to hide the numbers. [Other projects](other-projects.md#what-others-do-better) showed that most JSON readers keep them, and Python's is one of these. So the server has no need to send a plain path through `yq`.
@@ -23,7 +23,7 @@ We first chose to hide the numbers. [Other projects](other-projects.md#what-othe
 
 This covers JSON and JSON Lines:
 
-1. Answer a plain path, such as `.items[].id`, in Python. A plain path has keys, quoted keys, indexes, and `[]`.
+1. Answer a plain path, such as `.items[].id`, in Python. A plain path is `.`, or it has only keys, quoted keys, indexes, and `[]`. Brackets around the whole path are allowed too, as in `[.items[].id]`.
 2. Give any other expression to `yq`. If the file holds a whole number above 2^53, name the first one in the reply and say that `yq` may have rounded it.
 3. Give a plain path to `yq` too, if `yq` would read the file in another way than Python. An example is an object that has the same key twice.
 
@@ -39,9 +39,9 @@ We froze 61 expressions and their exact results before the change. "In silence" 
 | Rounded in silence    | 49     | 0                | 0              |
 | Error, as expected    | 1      | 1                | 1              |
 
-We also compared the replies before and after the change in 2,244 cases, made from 17 files, 48 expressions, and 8 output formats. 35 of them differ. Each difference is a rounded number that is now exact.
+We also compared the results, without the notes, before and after the change in 2,244 cases, made from 17 files, 48 expressions, and 8 output formats. 35 of them differ. Each difference is a rounded number that is now exact.
 
-The new way is also faster. These are medians of 3 runs on a file of 45 MB, on a machine with other work. Memory is the peak of Python and `yq` together.
+Plain paths are also faster. The table has the medians of 3 runs on a file of 45 MB, on a machine with other work. Memory is the peak of Python and `yq` together.
 
 | Expression         | Before         | Read in Python |
 | ------------------ | -------------- | -------------- |
@@ -54,13 +54,13 @@ The new way is also faster. These are medians of 3 runs on a file of 45 MB, on a
 
 - **Filters round.** `.items[] | select(.id == 1100000000000000001)` still compares rounded numbers, so it can find the wrong item or none. The reply has a note, and the agent has to read it.
 - **The note can be a false alarm.** It depends on the file and not on the result. 8 of the 61 expressions have a note and an exact result.
-- **Other output formats round.** `yq` writes YAML and XML output, so a plain path with such an output gets the note.
+- **Other output formats round.** Python answers only when the output is JSON too. For any other output, such as YAML or CSV, `yq` writes the result, and the reply has the note.
 - **Fractions with more than 17 digits** come back as the nearest float. 54 of the 29,150 files have one, and 52 of those are in the test data of simdjson.
 - We chose the 13 repositories for variety. The counts describe them and not JSON files in general.
 - The author of the change also wrote the test expressions. Windows was not run.
 
 ## What would change the choice
 
-If `yq` reads whole numbers exactly, the note can go, and filters are exact too. A 6-line patch to its reader was enough in our test.
+If `yq` reads whole numbers exactly, the note can go, and filters are exact too.
 
 The counts and the first choice are in [numbers](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/numbers). The 61 expressions, the comparison, and the times are in [numbers-python](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/9d3253561058d92ac635be0ccfa5f44638d1d27c/research-evidence/numbers-python).
