@@ -171,7 +171,8 @@ These things change or stop a conversion:
 | YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
 | YAML                                 | JSON           | A repeated key, or a list used as a key, gives a result with an `advisory` that names the first such key and says what JSON holds in its place.                                      |
 | YAML                                 | Any            | An alias that no anchor in the same document matches, that contains itself, or that multiplies to millions of values gives an error. A file over 1 MB is not checked for these.      |
-| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
+| JSON or JSON Lines                   | JSON           | `1.0` becomes `1`.                                                                                                                                                                   |
+| JSON or JSON Lines                   | YAML           | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. The `advisory` names the first one.                                                                                     |
 | JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
 | TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
 | Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
@@ -507,6 +508,20 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. On
 - `document_index` and `data_diff` do not work with these files.
 
 If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
+
+### Long integers in JSON
+
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. To keep such an integer exact, the server answers plain paths without yq.
+
+- A plain path has only keys, quoted keys without `*` or `?`, indexes, and `[]`, as in `.items[].id` or `.["items"][0]`. With JSON or JSON Lines output, `data` and `data_query` return its integers exactly, unless the `advisory` names one.
+- `data_diff` and `validate` compare the exact integers. For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`.
+- Some clients round an integer above 2^53 when they read a response. Claude Code 2.1.358 is one of them. For this reason, a JSON result that holds such an integer is JSON text. `data_diff` shows such an integer as text, for example `1100000000000000001 (integer)`. The `advisory` says so.
+- yq answers every other expression. It also writes every other output format, except a table as TOML. The `advisory` then names the first integer above 2^53 in the file.
+- yq also reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. A schema file like this gives no `advisory`, and its integers above 2^53 are rounded.
+- `data_diff` with `ignore_order` gives an error for an integer of more than 308 digits.
+- yq reads a named pipe, and no `advisory` names an integer in it.
+- A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
+- In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can then report it as different from the same integer in JSON. The `advisory` names the integer if it lost digits.
 
 ### Error Handling
 

@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
+from mcp_json_yaml_toml.backends.yq_process import run_yq
+from mcp_json_yaml_toml.json_text import decode_json_values
 from mcp_json_yaml_toml.uncertain_values import TaggedValue
 
 if TYPE_CHECKING:

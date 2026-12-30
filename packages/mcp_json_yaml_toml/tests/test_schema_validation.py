@@ -1652,8 +1652,8 @@ def test_validate_when_documents_have_own_schemas_then_each_is_checked_against_i
 def test_read_validator_when_yq_is_missing_then_does_not_blame_the_schema(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    schema = tmp_path / "s.json"
-    schema.write_text("{}", encoding="utf-8")
+    schema = tmp_path / "s.yaml"
+    schema.write_text("type: object\n", encoding="utf-8")
     mocker.patch(
         "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
         side_effect=YQBinaryNotFoundError("yq binary not found"),

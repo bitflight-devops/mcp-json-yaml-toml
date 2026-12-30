@@ -191,7 +191,7 @@ class TestExecuteYQ:
         mock_run = mocker.patch("subprocess.run", return_value=mock_result)
 
         result = execute_yq(
-            ".",
+            "with_entries(.)",
             input_data='{"name":"test"}',
             input_format=FormatType.JSON,
             output_format=FormatType.JSON,
