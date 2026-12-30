@@ -360,3 +360,74 @@ def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_us
 
     assert result["schema_check"] == "not checked"
     assert "/project/.schemas/catalog.json" in result["schema_message"]
+
+
+@pytest.mark.parametrize("none", ["none", "None"])
+def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
+    tmp_path: Path, none: str
+) -> None:
+    write_map(tmp_path, "*.yaml", "missing.json")
+    path = write(
+        tmp_path / "app.yaml", f"# yaml-language-server: $schema={none}\nv: x\n"
+    )
+
+    result = data_schema("validate", path)
+
+    assert result["schema_check"] == "not checked"
+    assert "turns its schema off" in result["schema_message"]
+    assert "associate" not in result["schema_message"]
+    assert hook_report(path) == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (
+            "w.yaml",
+            (
+                "run: |\n  cat > app.yaml <<'EOF'\n"
+                "  # yaml-language-server: $schema=./other.json\n  EOF\n"
+            ),
+        ),
+        ("t.toml", "doc = '''\n#:schema ./other.json\n'''\n"),
+    ],
+)
+def test_file_when_a_text_in_it_has_a_schema_comment_then_it_does_not_count(
+    tmp_path: Path, name: str, content: str
+) -> None:
+    write(tmp_path / "other.json", '{"required": ["port"]}')
+    path = write(tmp_path / name, content)
+
+    assert data_schema("validate", path)["schema_check"] == "not checked"
+    assert hook_report(path) == ""
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "# Copyright\n\n",
+        "%YAML 1.2\n---\n",
+        "\ufeff",
+        "---\n# Ours\n",
+        "--- # Ours\n",
+        "--- ",
+    ],
+)
+def test_file_when_a_schema_comment_is_among_the_first_lines_then_it_counts(
+    tmp_path: Path, above: str
+) -> None:
+    comment = "# yaml-language-server: $schema=named.json\n"
+    path = write(tmp_path / "a.yaml", f"{above}{comment}v: 1\n")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    assert manager.find_schemas(Path(path))[0].url == "named.json"
+
+
+def test_validate_when_the_call_names_none_then_says_that_it_is_no_schema(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path / "a.yaml", "v: 1\n")
+
+    result = data_schema("validate", path, schema_url="none")
+
+    assert "(none)" in result["schema_message"]

@@ -192,6 +192,10 @@ The server uses the first of these that gives a schema:
 
 Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
 
+In row 3, a comment counts only at the top of the file, before the first value. Further down it can be part of a text, such as another file in a Kubernetes ConfigMap.
+
+A YAML file with the comment `# yaml-language-server: $schema=none` turns its schema off. Rows 4 to 6 are then not used, and the file is `not checked`.
+
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. `**/custom_components/*/manifest.json` wins over `manifest.json`, for example. If several still fit equally, none is used, and the message lists the name and URL of each one. To choose one:
 
 - Pass its URL as `schema_url` to `data_schema` with the action `validate`. It counts for that call only.

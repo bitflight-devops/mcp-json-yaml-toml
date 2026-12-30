@@ -251,3 +251,33 @@ def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_n
 
     assert check(home / "clone" / "config" / "app.yaml") == "invalid"
     assert check(other) == "not checked"
+
+
+def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_back(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    entry = {
+        "name": "Recipe",
+        "url": "../schemas/recipe.json",
+        "fileMatch": ["recipes/*.yaml"],
+    }
+    schema = home / "schemas" / "recipe.json"
+    recipe = home / "recipes" / "soup.yaml"
+    schema_map = home / ".schemas" / "catalog.json"
+    for file in (schema, recipe, schema_map):
+        file.parent.mkdir()
+    schema_map.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    recipe.write_text("port: 80\n", encoding="utf-8")
+    server = start_server("--hook")
+
+    def check() -> str:
+        arguments = {"cwd": str(home), "file_path": str(recipe)}
+        answer = server.call_tool("check_changed_files", arguments)
+        return answer["hookSpecificOutput"]["additionalContext"]
+
+    missing = check()
+    assert f"{recipe} was not checked" in missing
+    assert "../schemas/recipe.json" in missing
+
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    assert "80 is not of type 'string'" in check()

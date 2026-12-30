@@ -32,15 +32,34 @@ def extract_from_json(content: str) -> str | None:
     return url if isinstance(url, str) else None
 
 
+def header_comments(content: str) -> str:
+    """Get the comments before the first value of YAML or TOML text, one on each line.
+
+    Only these can name the file's schema, as in YAML and TOML editors. One further
+    down can be part of a text value, such as another file in a Kubernetes ConfigMap.
+    """
+    comments = []
+    for line in content.removeprefix("\ufeff").splitlines():
+        # A comment or a value can follow the mark that starts a YAML document
+        text = re.sub(r"^---(?!\S)", "", line).strip()
+        if text.startswith("#"):
+            comments.append(text)
+        elif text and not text.startswith("%"):
+            break
+    return "\n".join(comments)
+
+
 def extract_from_yaml(content: str) -> str | None:
     """Extract $schema from YAML content.
 
     Supports:
-    - yaml-language-server modeline: # yaml-language-server: $schema=URL
+    - yaml-language-server modeline at the top: # yaml-language-server: $schema=URL
     - Top-level $schema key
     """
     modeline_match = re.search(
-        r"#\s*yaml-language-server:\s*\$schema=(\S+)", content, re.IGNORECASE
+        r"#\s*yaml-language-server:\s*\$schema=(\S+)",
+        header_comments(content),
+        re.IGNORECASE,
     )
     if modeline_match:
         return modeline_match.group(1)
@@ -59,10 +78,10 @@ def extract_from_toml(content: str) -> str | None:
     """Extract schema URL from TOML content.
 
     Supports:
-    - Taplo directive: #:schema URL
+    - Taplo directive at the top: #:schema URL
     - Top-level $schema key
     """
-    directive_match = re.search(r"#:schema\s+(\S+)", content)
+    directive_match = re.search(r"#:schema\s+(\S+)", header_comments(content))
     if directive_match:
         return directive_match.group(1)
 
@@ -101,6 +120,11 @@ def schema_url_in(content: str, filename: str) -> str | None:
             return extract_from_toml(content)
         case _:
             return None
+
+
+def turns_schema_off(in_file: str | None) -> bool:
+    """Tell whether a file names "none", which YAML editors take as no schema at all."""
+    return in_file is not None and in_file.lower() == "none"
 
 
 def match_glob_pattern(file_path: Path, pattern: str) -> bool:
