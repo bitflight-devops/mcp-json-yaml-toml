@@ -46,9 +46,9 @@ from mcp_json_yaml_toml.services.schema_validation import (
 
 if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
-    from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
+    from mcp_json_yaml_toml.services.schema_validation import SchemaValidator
 
 __all__ = ["changed_files", "check_file", "start_time"]
 
@@ -194,7 +194,7 @@ class Change:
 
 
 def document_errors(
-    document: Any, schema: tuple[Validator, Path]
+    document: Any, schema: tuple[SchemaValidator, Path]
 ) -> list[ValidationError]:
     """Find what breaks the schema in a document. Nothing if it cannot be checked."""
     try:
@@ -207,7 +207,7 @@ def document_errors(
 
 
 def line_errors(
-    lines: JsonLines, schema: tuple[Validator, Path]
+    lines: JsonLines, schema: tuple[SchemaValidator, Path]
 ) -> dict[str, list[ValidationError]]:
     """Find what breaks the schema in each line of a JSON Lines file."""
     found = {}
@@ -218,7 +218,7 @@ def line_errors(
 
 
 def version_errors(
-    version: Version, schema: tuple[Validator, Path]
+    version: Version, schema: tuple[SchemaValidator, Path]
 ) -> dict[str, list[ValidationError]]:
     """Find what breaks the schema in each document or JSON line, by its name."""
     match version.data:
@@ -259,7 +259,7 @@ def new_errors(
 
 def open_schema(
     schema: SchemaInfo, schema_manager: SchemaManager
-) -> tuple[Validator, Path] | None:
+) -> tuple[SchemaValidator, Path] | None:
     """Load a file's schema, or return None if it may only be unavailable now.
 
     A download can fail because of the network, and a guess can be wrong. A schema
@@ -405,7 +405,7 @@ def not_checked(path: Path, why: str) -> Finding:
 
 
 def describe_new_errors(
-    change: Change, schema: tuple[Validator, Path]
+    change: Change, schema: tuple[SchemaValidator, Path]
 ) -> tuple[str, ...]:
     """Describe the errors that a change brought into a file."""
     found = version_errors(change.now, schema)

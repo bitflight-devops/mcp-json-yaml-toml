@@ -1,6 +1,7 @@
 """JSON Schema validation logic extracted from server.py.
 
-Provides schema validation using jsonschema, in the dialect each schema declares.
+Provides schema validation using jsonschema, in the dialect each schema declares, after a
+first check by jsonschema-rs that is fast and only finds data that fits.
 Uses referencing.Registry for $ref resolution, with the schema cache.
 """
 
@@ -9,8 +10,9 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import unquote
 
@@ -36,6 +38,11 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
+from mcp_json_yaml_toml.services.first_check import (
+    find_first_check,
+    is_panic,
+    meets_metaschema,
+)
 from mcp_json_yaml_toml.services.uncertain_check import (
     TEXT_WANTED,
     UncertainCheck,
@@ -45,7 +52,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Generator, Iterable, Iterator
     from pathlib import Path
 
     from jsonschema.protocols import Validator
@@ -175,6 +182,27 @@ class SchemaCheck:
         return "not checked" if self.valid_part else self.result
 
 
+@dataclass(frozen=True)
+class SchemaValidator:
+    """A valid schema, ready to check data.
+
+    Attributes:
+        explainer: Finds and explains everything in data that breaks the schema.
+    """
+
+    explainer: Validator
+
+    @property
+    def schema(self) -> Any:
+        """The schema."""
+        return self.explainer.schema
+
+    @cached_property
+    def surely_fits(self) -> Callable[[Any], bool]:
+        """A fast check that says "yes" only if ``explainer`` finds nothing."""
+        return find_first_check(type(self.explainer), self.schema)
+
+
 def check_document(data: Any, schema_path: Path) -> SchemaCheck:
     """Check one document against a schema."""
     try:
@@ -197,7 +225,10 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
 
 
 def quoting_fits(
-    validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
+    validator: SchemaValidator,
+    data: Any,
+    schema_path: Path,
+    undecided: list[UndecidedError],
 ) -> bool:
     """Tell whether the schema fits the content once every date in it is written as text.
 
@@ -265,7 +296,7 @@ def check_documents(
 
 
 def find_line_errors(
-    records: list[Record], validator: Validator, schema_path: Path
+    records: list[Record], validator: SchemaValidator, schema_path: Path
 ) -> Iterator[tuple[int, list[ValidationError]]]:
     """Find what breaks a schema in each JSON line, one after the other.
 
@@ -393,7 +424,7 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
     return schema
 
 
-def build_validator(schema: dict[str, Any]) -> Validator:
+def build_validator(schema: dict[str, Any]) -> SchemaValidator:
     """Build the validator for the schema's dialect, defaulting to Draft 2020-12.
 
     Raises:
@@ -401,11 +432,12 @@ def build_validator(schema: dict[str, Any]) -> Validator:
         TypeError: If it has no rule, as in JSON that is not a schema. Any data fits it.
     """
     validator_class = validator_for(schema, default=LatestValidator)
-    validator_class.check_schema(schema)
+    if not meets_metaschema(validator_class, schema):
+        validator_class.check_schema(schema)
     if schema.keys().isdisjoint(validator_class.VALIDATORS):
         raise TypeError("it is not a schema, or it has no rules to check a file with")
     registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
-    return validator_class(schema, registry=registry)
+    return SchemaValidator(validator_class(schema, registry=registry))
 
 
 def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
@@ -579,7 +611,7 @@ def read_schema(schema_path: Path) -> dict[str, Any]:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
-def read_validator(schema_path: Path) -> Validator:
+def read_validator(schema_path: Path) -> SchemaValidator:
     """Load a schema file to check data with.
 
     Raises:
@@ -593,8 +625,23 @@ def read_validator(schema_path: Path) -> Validator:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
+@contextmanager
+def recursion_errors() -> Generator[None, None, None]:
+    """Raise RecursionError also where the limit is reached inside rpds.
+
+    jsonschema finds schemas with rpds, a library in Rust. If Python's limit is reached
+    while rpds compares keys, it raises an error that would end the server.
+    """
+    try:
+        yield
+    except BaseException as e:
+        if is_panic(e) and "RecursionError" in str(e):
+            raise RecursionError from e
+        raise
+
+
 def find_problems(
-    validator: Validator, data: Any, schema_path: Path
+    validator: SchemaValidator, data: Any, schema_path: Path
 ) -> tuple[list[ValidationError], list[UndecidedError]]:
     """Find what breaks a JSON schema in the data, and what it cannot decide.
 
@@ -606,16 +653,20 @@ def find_problems(
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
     """
+    if validator.surely_fits(data):
+        return [], []
     errors: list[ValidationError] = []
     undecided: dict[tuple[str | int, ...], UndecidedError] = {}
+    explainer = validator.explainer
     if any(uncertain_in(data)):
-        validator = UncertainCheck().adapt(validator)
+        explainer = UncertainCheck().adapt(explainer)
     try:
-        for error in validator.iter_errors(data):
-            if isinstance(error, UndecidedError):
-                undecided.setdefault(tuple(error.absolute_path), error)
-            else:
-                errors.append(error)
+        with recursion_errors():
+            for error in explainer.iter_errors(data):
+                if isinstance(error, UndecidedError):
+                    undecided.setdefault(tuple(error.absolute_path), error)
+                else:
+                    errors.append(error)
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
@@ -624,7 +675,7 @@ def find_problems(
 
 
 def find_errors_with(
-    validator: Validator, data: Any, schema_path: Path
+    validator: SchemaValidator, data: Any, schema_path: Path
 ) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 

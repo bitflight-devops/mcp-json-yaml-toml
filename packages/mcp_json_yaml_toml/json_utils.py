@@ -36,6 +36,12 @@ def reject_unpaired_surrogates(value: Any) -> None:
     json.dumps(value, ensure_ascii=False).encode()
 
 
+# Shared, because a JSON Lines file calls load_json for each of its lines
+DECODER = json.JSONDecoder(
+    parse_constant=reject_constant, parse_float=parse_finite_float
+)
+
+
 def load_json(source: str | bytes) -> Any:
     """Parse JSON text, or bytes that hold UTF-8 without a byte order mark.
 
@@ -44,9 +50,8 @@ def load_json(source: str | bytes) -> Any:
     """
     text = source if isinstance(source, str) else source.decode()
     try:
-        value = json.loads(
-            text, parse_constant=reject_constant, parse_float=parse_finite_float
-        )
+        # For a byte order mark, json.loads has an error of its own
+        value = (json.loads if text.startswith("\ufeff") else DECODER.decode)(text)
         if ESCAPED_SURROGATE_RE.search(text):
             reject_unpaired_surrogates(value)
     except RecursionError as e:
