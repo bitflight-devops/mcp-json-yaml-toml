@@ -70,20 +70,21 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first copies are the largest, so a search that takes the fastest one fails."""
+    # The user named the first two. The others are in the order of their last change.
     folders = [
         home / "added",
         home / "environment",
-        home / "scanned" / "tool-1.10.0" / "schemas",
-        home / "scanned" / "tool-1.10.0.bak" / "schemas",
-        home / "scanned" / "tool-1.9.0" / "schemas",
-        home / ".vscode" / "extensions" / "acme.tool-1.10.0",
-        home / ".vscode" / "extensions" / "acme.tool-1.10.0-beta.1",
+        home / ".cursor" / "extensions" / "acme.tool-1.10.0",
+        home / "scanned" / "v10" / "schemas",
         home / ".vscode" / "extensions" / "acme.tool-1.9.0",
-        home / EXTENSION,
+        home / "scanned" / "v9" / "schemas",
     ]
-    for size, folder in enumerate(reversed(folders)):
-        copy = {"$id": URL, "title": str(folder), "enum": ["x" * 9] * size * 50_000}
+    for age, folder in enumerate(folders):
+        size = 50_000 * (len(folders) - age)
+        copy = {"$id": URL, "title": str(folder), "enum": ["x" * 9] * size}
         save(folder / "copy.json", copy)
+        changed = 0 if age < 2 else 1_000_000 - age
+        os.utime(folder, (changed, changed))
     manager = SchemaManager()
     manager.add_custom_dir(folders[0])
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folders[1]))

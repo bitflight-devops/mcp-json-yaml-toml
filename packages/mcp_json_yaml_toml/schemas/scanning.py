@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
@@ -14,10 +14,11 @@ from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores, UnusableSchemaError
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
 CACHE_EXPIRY_SECONDS = 24 * 60 * 60
-
-VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +43,16 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
-def newest_first(name: str) -> tuple[str, list[int], str]:
-    """Get the key that sorts 1.10.0 before 1.10.0-beta, 1.10.0.bak, and 1.9.0."""
-    parts = VERSION_RE.search(name)
-    if parts is None:
-        return name, [], ""
-    numbers = [-int(number) for number in parts[0].split(".")]
-    # The 1 puts 1.10.1 before 1.10
-    return name[: parts.start()], [*numbers, 1], name[parts.end() :]
+def newest_first(folders: Iterable[Path]) -> list[Path]:
+    """Sort folders so that the one that changed last goes first."""
+
+    def last_change(folder: Path) -> tuple[int, str]:
+        try:
+            return folder.stat().st_mtime_ns, str(folder)
+        except OSError:
+            return 0, str(folder)
+
+    return sorted(folders, key=last_change, reverse=True)
 
 
 def expand_ide_patterns() -> list[Path]:
@@ -72,16 +75,13 @@ def expand_ide_patterns() -> list[Path]:
             if parent.exists():
                 locations.extend(
                     matched_path
-                    for matched_path in sorted(
-                        parent.glob(glob_pattern),
-                        key=lambda path: newest_first(path.name),
-                    )
+                    for matched_path in parent.glob(glob_pattern)
                     if matched_path.is_dir()
                 )
         elif pattern_path.exists() and pattern_path.is_dir():
             locations.append(pattern_path)
 
-    return locations
+    return newest_first(locations)
 
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
@@ -115,14 +115,16 @@ def get_user_schema_dirs() -> list[Path]:
 def get_ide_schema_locations() -> list[Path]:
     """Get every directory to search for schemas, in the order in which they count.
 
-    Those that the user named go first, and those of the editors last. An old version of
-    an extension can stay on the disk, so the higher version in an editor goes first.
+    Those that the user named go first. Of the others, the one that changed last goes
+    first, because an old version of an extension or a project can stay on the disk.
     """
     # A scan can find the server's own cache, whose copies expire
     own_cache = schema_cache_dir().resolve()
     scanned = get_saved_schema_dirs("discovered_dirs")
     return [
         *get_user_schema_dirs(),
-        *(folder for folder in scanned if folder.resolve() != own_cache),
-        *expand_ide_patterns(),
+        *newest_first([
+            *(folder for folder in scanned if folder.resolve() != own_cache),
+            *expand_ide_patterns(),
+        ]),
     ]
