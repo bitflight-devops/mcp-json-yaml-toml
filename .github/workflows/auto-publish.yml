@@ -56,10 +56,18 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if curl -sSf "https://pypi.org/pypi/mcp-json-yaml-toml/${TAG#v}/json" -o /dev/null; then
-            echo "::error::PyPI has $TAG without a tag. Re-run the failed jobs of the run that published it."
-            exit 1
-          fi
+          STATUS=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/mcp-json-yaml-toml/${TAG#v}/json")
+          case "$STATUS" in
+            404) ;;
+            200)
+              echo "::error::PyPI has $TAG without a tag. Re-run the failed jobs of the run that published it."
+              exit 1
+              ;;
+            *)
+              echo "::error::PyPI answered $STATUS, so it is unknown whether it has $TAG."
+              exit 1
+              ;;
+          esac
 
       # GitHub refuses a release text of about 125,000 characters.
       - name: Write the notes
