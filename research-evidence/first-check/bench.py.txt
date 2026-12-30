@@ -1,0 +1,56 @@
+"""Time the real server over stdio. usage: bench.py runs side=srcdir ..."""
+import asyncio, json, os, statistics, sys, time
+from pathlib import Path
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+R=Path(__file__).parent; F=R/"files"
+CASES={
+ "cfn ok, tool":("data_schema",{"action":"validate","file_path":str(F/"cfn-ok.yaml"),"schema_path":str(F/"cfn.json")}),
+ "cfn ok, hook":("check_changed_files",{"cwd":str(F),"file_path":"cfn-ok.yaml"}),
+ "cfn bad, tool":("data_schema",{"action":"validate","file_path":str(F/"cfn-bad.yaml"),"schema_path":str(F/"cfn.json")}),
+ "cfn bad, hook":("check_changed_files",{"cwd":str(F),"file_path":"cfn-bad.yaml"}),
+ "jsonl 50 MB, tool":("data_schema",{"action":"validate","file_path":str(F/"big.jsonl"),"schema_path":str(F/"log.schema.json")}),
+ "jsonl 50 MB of 1 KB lines, tool":("data_schema",{"action":"validate","file_path":str(F/"big1k.jsonl"),"schema_path":str(F/"log.schema.json")}),
+ "jsonl 1 MB, tool":("data_schema",{"action":"validate","file_path":str(F/"log.jsonl"),"schema_path":str(F/"log.schema.json")}),
+ "jsonl 1 MB, hook":("check_changed_files",{"cwd":str(F),"file_path":"log.jsonl"}),
+ "json 9.5 MB, tool":("data_schema",{"action":"validate","file_path":str(F/"list.json"),"schema_path":str(F/"list.schema.json")}),
+ "json 9.5 MB, hook":("check_changed_files",{"cwd":str(F),"file_path":"list.json"}),
+ "workflow, tool":("data_schema",{"action":"validate","file_path":str(F/"workflow.yaml"),"schema_path":str(F/"github-workflow.json")}),
+ "workflow, hook":("check_changed_files",{"cwd":str(F),"file_path":"workflow.yaml"}),
+}
+def transport(src):
+    env={"HOME":str(R/"home"),"PYTHONPATH":src,"PATH":os.environ["PATH"],"HTTPS_PROXY":"http://127.0.0.1:9","HTTP_PROXY":"http://127.0.0.1:9"}
+    return StdioTransport(sys.executable,["-m","mcp_json_yaml_toml.server","--hook"],env=env,keep_alive=False,log_file=R/"server.log")
+async def once(src):
+    out={}
+    t=time.perf_counter()
+    async with Client(transport(src)) as c:
+        await c.list_tools(); out["start-up"]=time.perf_counter()-t
+        await c.call_tool("data_schema",{"action":"associate","file_path":str(F/"log.jsonl"),"schema_url":(F/"log.schema.json").as_uri()})
+        await c.call_tool("data_schema",{"action":"associate","file_path":str(F/"list.json"),"schema_url":(F/"list.schema.json").as_uri()})
+        await c.call_tool("data_schema",CASES["workflow, tool"][1])  # warm lazy imports
+        texts={}
+        for name,(tool,args) in CASES.items():
+            t=time.perf_counter()
+            r=await c.call_tool(tool,args,timeout=120)
+            out[name]=time.perf_counter()-t
+            texts[name]=r.content[0].text
+        return out,texts
+async def main():
+    runs=int(sys.argv[1]); sides=dict(a.split("=") for a in sys.argv[2:])
+    got={s:{} for s in sides}; texts={}
+    for _ in range(runs):
+        for s,src in sides.items():
+            o,t=await once(src)
+            for k,v in o.items(): got[s].setdefault(k,[]).append(v)
+            texts[s]=t
+    for k in got[next(iter(sides))]:
+        print(f"{k:20}"+"  ".join(f"{s}: {statistics.median(got[s][k])*1000:8.0f} ms ({min(got[s][k])*1000:.0f}-{max(got[s][k])*1000:.0f})" for s in sides))
+    first,*rest=texts
+    for s in rest:
+        for k in texts[s]:
+            if texts[s][k]!=texts[first][k]: print("DIFFERENT",k,texts[first][k][:300],texts[s][k][:300])
+    if len(sides)==1 or "-v" in os.environ.get("V",""):
+        for k,v in texts[first].items(): print(k,v[:260].replace("\n"," "))
+    json.dump({"times":got,"texts":texts},open(R/"bench.json","w"),indent=1)
+asyncio.run(main())

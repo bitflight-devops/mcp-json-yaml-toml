@@ -1,0 +1,17 @@
+import json,time,sys,gc,cProfile,pstats
+sys.path.insert(0,'REPO_ROOT/packages')
+from pathlib import Path
+import mcp_json_yaml_toml.server
+from mcp_json_yaml_toml.services import schema_validation as sv
+from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
+F=Path('WORK_ROOT/files')
+for g in (1,1,0,0):
+    gc.enable() if g else gc.disable()
+    t=time.perf_counter(); b=(F/"big1k.jsonl").read_bytes(); d=parse_json_lines(b); t1=time.perf_counter()
+    r=sv.check_lines(d,F/"log.schema.json"); t2=time.perf_counter()
+    v=sv.read_validator(F/"log.schema.json"); t3=time.perf_counter()
+    f=v.surely_fits
+    assert all(f(x.value) for x in d.records); t4=time.perf_counter()
+    print("gc" if g else "no gc",r.result,"parse",round((t1-t)*1000),"check",round((t2-t1)*1000),"only fits",round((t4-t3)*1000)); del d
+if len(sys.argv)>1:
+    d=parse_json_lines(b); p=cProfile.Profile(); p.runcall(sv.check_lines,d,F/"log.schema.json"); pstats.Stats(p).sort_stats("tottime").print_stats(14)

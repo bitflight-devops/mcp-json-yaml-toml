@@ -1,0 +1,16 @@
+import json
+from pathlib import Path
+R=Path(__file__).parent
+URIS={"3":"http://json-schema.org/draft-03/schema#","4":"http://json-schema.org/draft-04/schema#","6":"http://json-schema.org/draft-06/schema#","7":"http://json-schema.org/draft-07/schema#","2019":"https://json-schema.org/draft/2019-09/schema","2020":"https://json-schema.org/draft/2020-12/schema"}
+def cases():
+    for f in sorted((R/"suite/validation/tests").rglob("*.json")):
+        doc=json.loads(f.read_text())
+        for case in doc["tests"]:
+            for d,uri in URIS.items():
+                s=case["schema"]
+                if isinstance(s,dict):
+                    if "$schema" not in s: s={"$schema":uri,**s}
+                    elif s["$schema"]!=uri and d!="2020": continue
+                elif d!="2020": continue
+                for t in case["tests"]:
+                    yield f"{f.relative_to(R/'suite/validation/tests')}/{d}/{case['description']}/{t['description']}",s,t["data"]

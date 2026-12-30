@@ -1,0 +1,55 @@
+import json, sys, shutil
+from pathlib import Path
+R=Path(__file__).parent; F=R/"files"
+shutil.copy(R/"data/cfn.json", F/"cfn.json")
+wf=R/"ss/src"
+shutil.copy(wf/"schemas/json/github-workflow.json", F/"github-workflow.json")
+head=lambda s:f"# yaml-language-server: $schema=./{s}\n"
+CFN='''AWSTemplateFormatVersion: "2010-09-09"
+Description: A small service
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: my-app-artifacts
+      VersioningConfiguration:
+        Status: Enabled
+  Queue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 345600
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: my-app-events
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      Handler: index.handler
+      Role: arn:aws:iam::123456789012:role/lambda
+      Runtime: python3.13
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return "ok"
+'''
+(F/"cfn-ok.yaml").write_text(head("cfn.json")+CFN)
+(F/"cfn-bad.yaml").write_text(head("cfn.json")+CFN.replace("VisibilityTimeout: 60","VisibilityTimeOut: 60"))
+w=(wf/"test/github-workflow/npm-publish.yaml").read_text()
+(F/"workflow.yaml").write_text(head("github-workflow.json")+w)
+schema={"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["timestamp","level","message"],
+"properties":{"timestamp":{"type":"string"},"level":{"enum":["debug","info","warning","error"]},"service":{"type":"string"},"message":{"type":"string"},"duration_ms":{"type":"number","minimum":0},
+"request":{"type":"object","properties":{"method":{"enum":["GET","POST"]},"path":{"type":"string","pattern":"^/"}},"additionalProperties":False}},"additionalProperties":False}
+(F/"log.schema.json").write_text(json.dumps(schema,indent=2))
+def rec(i): return {"timestamp":f"2026-01-01T00:{i//60%60:02d}:{i%60:02d}Z","level":["info","debug","warning","error"][i%4],"service":f"service-{i%200:03d}","message":f"request {i} handled","duration_ms":i%250,"request":{"method":["GET","POST"][i%2],"path":f"/api/items/{i%50}"}}
+for name,size in (("big",50_000_000),("log",950_000)):
+    n=0;i=0
+    with (F/f"{name}.jsonl").open("w") as f:
+        while n<size:
+            n+=f.write(json.dumps(rec(i))+"\n"); i+=1
+    print(name,i,n)

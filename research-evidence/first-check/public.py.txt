@@ -1,0 +1,65 @@
+"""usage: public.py before|after|rust  -> verdict per SchemaStore test file, and per changed copy"""
+import sys,json,copy,random,re
+from pathlib import Path
+from direct import R,side,sv,verdict   # sets the side up; runs nothing for "public"
+import direct
+from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.services import schema_validation
+STORE=R/"ss/src/schemas/json"
+missing=set()
+def local(uri,linked=True):
+    m=re.fullmatch(r"https?://(?:json\.schemastore\.org|www\.schemastore\.org|schemastore\.org)/(?:schemas/json/)?([\w.-]+?)(?:\.json)?#?",uri)
+    f=STORE/f"{m[1]}.json" if m else None
+    if f and f.exists(): return json.loads(f.read_text(encoding="utf-8-sig"))
+    if "json-schema.org" in uri:
+        import jsonschema.validators as v
+        c=v.validator_for({"$schema":uri},default=None)
+        if c: return c.META_SCHEMA
+    missing.add(uri); raise sv.UnusableSchemaError("offline")
+sv.schema_manager.fetch_schema=local
+seen={}
+old_find=sv.find_problems
+def spy(validator,data,path):
+    seen["last"]=(validator,data); return old_find(validator,data,path)
+sv.find_problems=spy
+def places(d,p=()):
+    yield p
+    for k,v in (d.items() if isinstance(d,dict) else enumerate(d) if isinstance(d,list) else ()): yield from places(v,(*p,k))
+def change(d,r):
+    d=copy.deepcopy(d); ps=list(places(d))
+    p=r.choice(ps)
+    if not p: return r.choice([[],"x",1,None])
+    at=d
+    for k in p[:-1]: at=at[k]
+    how=r.randrange(5)
+    if how==0: at[p[-1]]=r.choice([None,True,1,-1.5,"","zz zz",[],{},"é\n",10**30])
+    elif how==1: del at[p[-1]]
+    elif how==2 and isinstance(at,dict): at["unknown-key "+str(r.random())[2:5]]=1
+    elif how==3: at[p[-1]]=[at[p[-1]]]
+    elif how==4 and isinstance(at[p[-1]],str): at[p[-1]]+="x"
+    else: at[p[-1]]={"a":at[p[-1]]}
+    return d
+n=files=0
+part,of=int(sys.argv[3]),int(sys.argv[4])
+with (R/f"out-public-{side}-{part}.txt").open("w") as out:
+    for i,f in enumerate(sorted(p for t in ("test","negative_test") for p in (R/"ss/src"/t).rglob("*") if p.suffix in {".json",".toml",".yaml",".yml"})):
+        if i%of!=part: continue
+        rel=f.relative_to(R/"ss/src"); schema=STORE/f"{rel.parts[1]}.json"
+        if not schema.exists(): continue
+        seen.clear()
+        try: res={k:v for k,v in data_schema("validate",str(f),schema_path=str(schema)).items() if k.startswith("schema") or k=="parses"}
+        except Exception as e: res=type(e).__name__+": "+str(e)
+        files+=1; n+=1
+        kind="unusable" if isinstance(res,str) else res.get("schema_check") or "none"
+        out.write(json.dumps([str(rel),kind+" "+json.dumps(res)])+"\n")
+        if "last" not in seen: continue
+        validator,data=seen["last"]; rng=random.Random(str(rel))
+        for j in range(5):
+            d=change(data,rng); n+=1
+            try:
+                e,u=old_find(validator,d,schema)
+                v=("invalid " if e else "undecided " if u else "valid ")+repr([(list(map(str,x.absolute_path)),x.message) for x in [*e,*u]])[:3000]
+            except sv.UnusableSchemaError as x: v="unusable "+str(x)
+            out.write(json.dumps([f"{rel} change {j}",v])+"\n")
+        out.flush()
+print(side,part,"files",files,"checks",n,"first check yes",direct.yes,"links not in the store",len(missing))

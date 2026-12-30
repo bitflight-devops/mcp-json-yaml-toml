@@ -28,6 +28,7 @@ The script recomputes the main counts from the files here and compares them with
 | Which key does a message name under `anyOf` or `oneOf`?                      | `wording/w`                   | `corpus.py`, `facts.py`, `measure.py`, `texts.py`, `harm.py`                              | `test.txt` (frozen version), `v3_*.txt` (final), `rows_*.counts.tsv` |
 | Which tools earn their place?                                                | `tools`, `validate-tools`     | `PLAN.md`, `tasks.py`, `report.py`, `mutate.py`                                           | `report.out.txt`, `jobs.out.txt`                                     |
 | Does the note about comments and trailing commas reach the user?             | `json-note`                   | `one.sh`, `score.py`, `score3.py`, `score4.py`                                            | `README.md`, `runs*.jsonl`                                           |
+| Does the first check with `jsonschema-rs` change any result?                 | `first-check`                 | `direct.py`, `public.py`, `diff.py`, `bench.py`                                           | `README.md`                                                          |
 | How do other projects solve the hard parts?                                  | `other-projects`              | the commands in each file                                                                 | the output in each file                                              |
 
 `wording/old_scripts` holds the first prototype and the helpers that the scripts in `wording/w` import.

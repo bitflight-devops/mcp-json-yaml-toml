@@ -1,0 +1,54 @@
+"""usage: direct.py before|after|rust suite|fuzz [seed n] -> writes out file with one verdict per case"""
+import sys,json
+from pathlib import Path
+R=Path(__file__).parent
+side,what=sys.argv[1:3]
+sys.path.insert(0,str(R/("base" if side=="before" else "head")/"packages")); sys.path.insert(1,str(R))
+import warnings; warnings.simplefilter("ignore")
+from mcp_json_yaml_toml.services import schema_validation as sv
+def offline(uri,linked=True): raise sv.UnusableSchemaError("offline")
+sv.schema_manager.fetch_schema=offline
+yes=0
+if side!="before":
+    from mcp_json_yaml_toml.services import first_check as fc
+    if side=="rust":
+        import jsonschema_rs as rs
+        def alone(dialect,schema):
+            try: v=rs.validator_for(schema,validate_formats=False,offline=True)
+            except BaseException: return lambda d:False
+            def f(d):
+                try: return v.is_valid(d)
+                except BaseException: return False
+            return f
+        sv.find_first_check=alone
+        sv.meets_metaschema=lambda d,s: True if fc.metaschema_check(d) and fc.ask_rust(rs.validator_for,s,offline=True) else False
+    old=sv.find_first_check
+    def counted(*a):
+        f=old(*a)
+        def g(d):
+            global yes
+            r=f(d); yes+=r; return r
+        return g
+    sv.find_first_check=counted
+def verdict(s,d,cache={}):
+    if cache.get("s") is not s:
+        cache["s"]=s
+        t={} if s is True else {"not":{}} if s is False else s
+        try: cache["v"]=sv.build_validator(t)
+        except sv.SCHEMA_ERRORS as e: cache["v"]="unusable build: "+sv.schema_problem(e,Path("s"))
+    v=cache["v"]
+    if isinstance(v,str): return v
+    try: errors,und=sv.find_problems(v,d,Path("s"))
+    except sv.UnusableSchemaError as e: return "unusable: "+str(e)
+    except Exception as e: return "CRASH "+type(e).__name__
+    if not errors and not und: return "valid"
+    return "invalid "+repr([(list(map(str,e.absolute_path)),e.message[:200]) for e in errors])+repr([(list(map(str,e.absolute_path)),e.message) for e in und])
+if __name__=="__main__":
+    if what=="suite": from suite_cases import cases; it=cases()
+    else:
+        from fuzz_cases import cases; it=cases(int(sys.argv[3]),int(sys.argv[4]))
+    n=0
+    with (R/f"out-{'-'.join(sys.argv[1:])}.txt").open("w") as f:
+        for name,s,d in it:
+            n+=1; f.write(json.dumps([name,verdict(s,d)])+"\n")
+    print(side,n,"cases; first check said yes",yes)
