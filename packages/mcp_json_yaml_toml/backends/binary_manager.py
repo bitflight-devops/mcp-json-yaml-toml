@@ -19,6 +19,7 @@ import httpx
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.shared_download import download
+from mcp_json_yaml_toml.config import WRITABLE_HOME
 
 GITHUB_REPO = "mikefarah/yq"
 
@@ -176,6 +177,11 @@ def download_release(asset: str, version: str, locations: list[Path]) -> Path:
             errors.append(f"Could not save yq to {path}: {e}")
         else:
             return path
+    errors.append(
+        f"Start the server with {WRITABLE_HOME}, or install yq {version} "
+        f"(https://github.com/{GITHUB_REPO}) and start the server with "
+        "YQ_BINARY_PATH set to its path"
+    )
     raise YQError("\n".join(errors))
 
 
