@@ -16,7 +16,7 @@ The server makes these requests. Each one tells the other side your IP address a
 The check after each edit makes these requests too. A check downloads nothing if both of these are true:
 
 - The computer has a version of yq that fits.
-- The file itself, a user schema association, or a project schema association names [a schema on your computer](docs/schema-choice.md), and that schema links to no `http` or `https` address.
+- The file itself, a user schema association, or a project schema association names [a schema on your computer](docs/schema-choice.md), and that schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 

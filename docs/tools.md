@@ -73,6 +73,8 @@ Gets a value, an outline, or the schema of a file.
 | `cursor`         | string  | None              | The `nextCursor` of the page before                                       |
 | `document_index` | integer | None              | One [YAML document](#several-yaml-documents)                              |
 
+With `data_type` `schema`, the reply has the `schema`, and where it comes from in `schema_info`. If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
+
 With `data_type` `meta`, the reply has the version and the uptime of the server. The call still needs a `file_path`, but the server does not read the file.
 
 ### Key paths
@@ -177,16 +179,16 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                               | Needs                                          |
-| ------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema              | `file_path`                                    |
-| [`find`](#find)                 | Searches the known schemas for a tool or format            | `schema_name`                                  |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association      | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file              | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                  | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                              | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and adds those with some | `search_paths`                                 |
-| [`list`](#list)                 | Shows the saved settings                                   | Nothing                                        |
+| `action`                        | What it does                                                | Needs                                          |
+| ------------------------------- | ----------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema               | `file_path`                                    |
+| [`find`](#find)                 | Searches the known schemas for a tool or format             | `schema_name`                                  |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association       | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file               | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                   | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                               | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some | `search_paths`                                 |
+| [`list`](#list)                 | Shows the saved settings                                    | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on. The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
 
@@ -323,7 +325,7 @@ The server keeps a downloaded catalog for a day. It asks for a URL that failed a
 }
 ```
 
-`max_depth` is 5 by default. The reply lists the directories in `discovered_dirs`.
+`max_depth` is 5 by default. The reply lists the directories in `discovered_dirs`. Name all directories in one call, because each scan replaces the result of the last one.
 
 ### `list`
 
