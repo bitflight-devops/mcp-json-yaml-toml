@@ -128,6 +128,7 @@ def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
         (f'{{"a": {ABOVE_64_BIT}}}', ".a + 0", ABOVE_64_BIT, float(ABOVE_64_BIT)),
         # A path on a file that no mapping can hold also goes to yq
         (f'{{"a": {ID}, "a": 5}}', ".a", ID, 5),
+        (f'{{\n  // {OTHER_ID}\n  "a": {ID}, "a": 5,\n}}', ".a", ID, 5),
         (rf'{{"\ud83d": {ID}, "b": 5}}', ".b", ID, 5),
     ],
 )

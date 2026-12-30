@@ -17,6 +17,7 @@ from loguru import logger
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.services.git_reads import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
@@ -37,6 +38,15 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
         patch.setattr(schema_manager, "cache_dir", cache_dir)
         patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
         patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_other_repository() -> Generator[None]:
+    """Keep tests that commit out of the repository whose Git hook runs them."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name in REPOSITORY_VARIABLES:
+            patch.delenv(name, raising=False)
         yield
 
 

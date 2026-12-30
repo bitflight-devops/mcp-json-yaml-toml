@@ -316,6 +316,7 @@ The reply keeps the two results apart:
 
 - `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
+- `note` says that a `.json` file has comments or trailing commas. It does not change the two results. See [JSON with comments](#json-with-comments).
 
 For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
 
@@ -494,6 +495,24 @@ The server automatically detects file format from extensions:
 - `.jsonl`, `.ndjson` → JSON Lines
 - `.yaml`, `.yml` → YAML
 - `.toml` → TOML
+
+### JSON with comments
+
+The server reads comments and trailing commas in every JSON file. Other programs differ. Prettier reads them. Python's `json` module, `check-jsonschema`, and the `yq` program refuse them.
+
+If a file whose name ends in `.json` has them, `action="validate"` adds a `note`. It names the line of the first comment and the line of the first trailing comma. It also lists these choices and recommends none of them:
+
+- Record in `.gitattributes` that they are intended. The note says what to add or change there, and that turns the note off for this file. Outside a Git repository, the note leaves this choice out.
+- Rename the file to `.jsonc`.
+- Take them out.
+
+There is no note in these cases:
+
+- `git check-attr linguist-language` prints `JSON-with-Comments` or `jsonc` for the file, in capital or small letters. You do not have to commit the line in `.gitattributes` first.
+- The schema of the file allows them, at its top or in its `allOf`. `allowComments: true` allows comments. `allowTrailingCommas: true` and `allowsTrailingCommas: true` allow trailing commas.
+- The file does not parse for another reason. `parse_error` gives that reason.
+
+The check after an edit sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check or in the last Git commit. It skips a file whose extension has capital letters, such as `.JSON`.
 
 ### JSON Lines
 
