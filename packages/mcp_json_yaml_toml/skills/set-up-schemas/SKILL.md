@@ -1,14 +1,14 @@
 ---
 name: set-up-schemas
-description: Give each config file of this project its schema. Run it once per project, and again after you add config files.
+description: Give each data file of this project its schema. Run it once per project, and again after you add data files.
 disable-model-invocation: true
 ---
 
 # Set up schemas
 
-A config file is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
+Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
 
-1. **Explore.** `validate` every config file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
+1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
 
 2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`. A format of the project itself can have none.
 
@@ -19,17 +19,17 @@ A config file is **covered** when `data_schema` with the action `validate`, give
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
    - TOML, first line: `#:schema <schema>`
-   - JSON, a key: `"$schema": "<schema>"`
+   - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In a map**, for several files of one kind, or JSON whose schema rejects the `$schema` key. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder:
+   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. The map has no effect on a file that names a schema itself, even one that cannot be used:
 
    ```json
    {
      "schemas": [
        {
-         "name": "Service settings",
-         "url": "../contracts/settings.schema.json",
-         "fileMatch": ["services/*/settings.json"]
+         "name": "Product",
+         "url": "../contracts/product.schema.json",
+         "fileMatch": ["shop/*/product.json"]
        }
      ]
    }

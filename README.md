@@ -103,7 +103,7 @@ Add this to your client's MCP configuration:
 
 ## Set Up Your Schemas
 
-If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add config files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 
