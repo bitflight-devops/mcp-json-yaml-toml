@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.formats.base import (
     parse_content_for_validation,
     text_to_check,
 )
-from mcp_json_yaml_toml.formats.json_lines import JsonLines, parse_json_lines
+from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -101,12 +101,12 @@ def read_version(path: Path, content: bytes) -> Version:
     file_format = detect_file_format(path)
     if len(content) > MAX_MB[file_format] * 1_000_000:
         return Version(None, is_read=False, size_limit=MAX_MB[file_format])
+    if file_format == FormatType.JSONL:
+        return read_lines(content)
     try:
         text = text_to_check(content, file_format)
     except ToolError as e:
         return Version(None, faults=(Fault(str(e), known_by="encoding"),))
-    if file_format == FormatType.JSONL:
-        return read_lines(text)
     return read_documents(text, file_format)
 
 
@@ -128,15 +128,27 @@ def read_documents(text: str, file_format: FormatType) -> Version:
     return Version(text, faults=(Fault(why, has_template_marks(text)),))
 
 
-def read_lines(text: str) -> Version:
-    """Parse JSON Lines. A line without a fault is not affected by the others."""
-    data = parse_json_lines(text.encode())
-    lines = text.split("\n")
+def read_lines(content: bytes) -> Version:
+    """Parse JSON Lines. A line without a fault is not affected by the others.
+
+    Each line is decoded on its own, so that a byte that is not UTF-8 says what is
+    wrong with its line and leaves the faults of the other lines to be seen.
+    """
+    data = parse_json_lines(content)
+    lines = content.split(b"\n")
     faults = []
     for number, why in data.bad_lines.items():
-        line = lines[number - 1]
+        line = lines[number - 1].decode(errors="replace")
         faults.append(Fault(f"line {number}: {why}", has_template_marks(line), line))
-    return Version(text, data, tuple(faults))
+    return Version(utf8_text(content), data, tuple(faults))
+
+
+def utf8_text(content: bytes) -> str | None:
+    """The text of the content, or None if it is not UTF-8."""
+    try:
+        return text_to_check(content, FormatType.JSONL)
+    except ToolError:
+        return None
 
 
 def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
@@ -178,7 +190,7 @@ def describe_break(path: Path, now: Version, before: Version | None) -> str:
     whys = [fault.why for fault in faults[:MAX_FAULTS]]
     if len(faults) > MAX_FAULTS:
         whys.append(f"and {len(faults) - MAX_FAULTS:,} more")
-    is_lines = isinstance(now.data, JsonLines)
-    name = "JSON Lines" if is_lines else detect_file_format(path).upper()
+    file_format = detect_file_format(path)
+    name = "JSON Lines" if file_format == FormatType.JSONL else file_format.upper()
     note = " It may be a template." if any(f.has_marks for f in faults) else ""
     return f"{path} cannot be parsed as {name}: {'; '.join(whys)}.{note}"

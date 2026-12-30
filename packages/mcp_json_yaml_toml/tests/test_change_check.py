@@ -344,6 +344,34 @@ def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
     assert "line 5: " in report(check('{"a": '))
 
 
+def test_check_when_a_log_line_is_not_utf_8_then_names_that_line(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "log.jsonl"
+    log.write_bytes(b'{"a": 1}\n\xff\n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(log)))
+
+    assert result.startswith(f"{log} cannot be parsed as JSON Lines: line 2: ")
+    assert "0xff" in result
+
+
+def test_check_when_a_log_already_had_a_line_that_is_not_utf_8_then_reports_a_new_one(
+    tmp_path: Path,
+) -> None:
+    """One byte that is not UTF-8 must not hide what the next edit breaks."""
+    log = tmp_path / "log.jsonl"
+    log.write_bytes(b'{"a": 1}\n\xff\n')
+    commit(tmp_path)
+    with log.open("ab") as file:
+        file.write(b'{"b": \n')
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(log)))
+
+    assert "cannot be parsed as JSON Lines: line 3: " in result
+    assert "line 2" not in result
+
+
 def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
