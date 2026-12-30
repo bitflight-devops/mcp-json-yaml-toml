@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import shlex
 import shutil
 import subprocess
 import time
+import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -807,13 +809,9 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.toml",
             ["a = 1\nb = \n", "a = 2\nb = \n"],
-            "a.toml still cannot be parsed as TOML: Invalid value (at line 2, column 5).",
+            "a.toml still cannot be parsed as TOML: ",
         ),
-        (
-            "a.json",
-            ["", " "],
-            "a.json still is empty, and the last commit had content.",
-        ),
+        ("a.json", ["", " "], "a.json still is empty."),
         (
             "a.jsonl",
             ["{\n[\n1\n", "{\n[\n2\n"],
@@ -859,6 +857,21 @@ def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     assert "and 1 more" in first
     assert "'b'" not in first
     assert changed == first
+
+
+def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_errors(
+    edit: Callable[..., str],
+) -> None:
+    edit("warm_up.jsonl", "{\n")
+    tracemalloc.start()
+    try:
+        assert "and 19,980 more" in edit("a.jsonl", "{\n" * 20_000)
+        gc.collect()
+        kept, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert kept < 200_000
 
 
 def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
@@ -1092,7 +1105,7 @@ needs_node = pytest.mark.skipif(
 
 @needs_node
 @pytest.mark.e2e
-def test_extension_when_a_config_file_is_changed_then_adds_the_report(
+def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
     for name in ("b", "c"):
@@ -1140,7 +1153,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # For the start and for the check. The first command names no config file
+    # For the start and for the check. The first command names no data file
     assert played["waits"] == 2
 
 

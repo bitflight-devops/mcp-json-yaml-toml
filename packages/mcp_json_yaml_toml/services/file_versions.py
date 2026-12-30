@@ -187,7 +187,7 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
         before: What it held in the last commit, or None if it was not there.
     """
     if now.is_blank and before and not before.is_blank:
-        return Finding(path, "is empty, and the last commit had content")
+        return Finding(path, "is empty", ", and the last commit had content")
     faults = new_faults(path, now, before)
     if not faults:
         return None

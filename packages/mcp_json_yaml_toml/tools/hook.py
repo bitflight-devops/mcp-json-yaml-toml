@@ -27,8 +27,9 @@ MAX_NAMES_CHARS = 500
 # The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
 CHECK_SECONDS = 6
 
-# The last check of each file, unless its report was left out
-last_checks: dict[Path, CheckedFile] = {}
+# When each file was edited and a hash of what was wrong with it, from its last check,
+# unless that report was left out. Only a hash, because every line can have a fault.
+last_checks: dict[Path, tuple[int, int]] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -57,7 +58,7 @@ def check_changed_files(
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_checks[path] = checked
+        last_checks[path] = (checked.edited, hash(checked.findings))
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -73,12 +74,15 @@ def check_changed_files(
     })
 
 
-def news(checked: CheckedFile, last: CheckedFile | None) -> str:
+def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
     """Say what is wrong with a file, or only remind of it if that was said before."""
-    if last is None or checked.findings != last.findings:
+    if last is None:
+        return full_report(checked.findings)
+    edited, findings = last
+    if hash(checked.findings) != findings:
         return full_report(checked.findings)
     # A command can name a file that it only reads
-    return "" if checked.edited == last.edited else reminder(checked.findings)
+    return "" if checked.edited == edited else reminder(checked.findings)
 
 
 def shorten(text: str, limit: int) -> str:

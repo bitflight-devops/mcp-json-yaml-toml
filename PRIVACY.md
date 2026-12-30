@@ -2,7 +2,7 @@
 
 ## Local Operation
 
-This MCP server has no runtime dependencies on external API services. All configuration files and data are processed entirely **locally** on your machine.
+This MCP server has no runtime dependencies on external API services. All files and data are processed entirely **locally** on your machine.
 
 No user data, file contents, or usage telemetry is collected, stored, or transmitted to any external service by this server's primary operations.
 

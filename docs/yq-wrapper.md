@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `backends` package provides a Python interface to the yq binary for querying and manipulating YAML, JSON, TOML, and other configuration formats. It uses a pinned, tested version of yq by default (configurable via environment variable) and automatically downloads the binary on first use.
+The `backends` package provides a Python interface to the yq binary for querying and manipulating YAML, JSON, TOML, and other data formats. It uses a pinned, tested version of yq by default (configurable via environment variable) and automatically downloads the binary on first use.
 
 ## Features
 

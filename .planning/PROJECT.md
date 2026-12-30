@@ -2,11 +2,11 @@
 
 ## What This Is
 
-An MCP (Model Context Protocol) server that gives AI assistants the ability to check, query, and convert JSON, YAML, and TOML configuration files. It uses yq as the underlying engine and needs no API keys. Agents edit files with their own tools. Published on PyPI and deployed in production.
+An MCP (Model Context Protocol) server that gives AI assistants the ability to check, query, and convert JSON, YAML, and TOML data files. It uses yq as the underlying engine and needs no API keys. Agents edit files with their own tools. Published on PyPI and deployed in production.
 
 ## Core Value
 
-AI assistants learn what breaks the schema of a configuration file right after they change it.
+AI assistants learn what breaks the schema of a data file right after they change it.
 
 ## Requirements
 
