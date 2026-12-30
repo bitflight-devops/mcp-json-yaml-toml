@@ -346,14 +346,14 @@ web:
 
 
 BAD_KEYS = {
-    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in '.'"),
+    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in the top level"),
     "repeated-in-a-merged-mapping": (
         "base: &b\n  x: 1\n  x: 2\nm:\n  <<: *b\nok: 9\n",
         "The key 'x' is twice in '.base'",
     ),
     "two-merge-keys": (
         "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
-        "The mapping '.m' has two merge keys",
+        "There are two merge keys in '.m'",
     ),
     "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
 }
@@ -361,10 +361,9 @@ BAD_KEYS = {
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("content", "problem"), BAD_KEYS.values(), ids=BAD_KEYS)
-def test_query_when_yaml_keys_are_not_valid_then_the_advisory_says_so(
+def test_query_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
     tmp_path: Path, content: str, problem: str
 ) -> None:
-    """yq reads such a file without an error, and its result is not the file."""
     source = tmp_path / "source.yaml"
     source.write_text(content, encoding="utf-8")
 
