@@ -128,6 +128,41 @@ def test_schema_when_the_copy_in_an_added_folder_changes_then_counts_at_once(
     ]
 
 
+@pytest.mark.parametrize("name", [URL, "config.schema.json"], ids=["url", "name"])
+def test_schema_when_the_copy_in_an_added_folder_breaks_then_says_so(
+    home: Path, name: str
+) -> None:
+    """Any other schema of that URL would give a verdict that nobody expects."""
+    copy = save(home / "added" / "config.schema.json", {"$id": URL})
+    SchemaManager().add_custom_dir(copy.parent)
+    copy.write_text(f'{{"$id": "{URL}", "required": ["name"}}')
+    config = save(home / "project" / "settings.json", {"$schema": name})
+
+    reply = get_schema(config, SchemaManager())
+
+    assert not reply.success
+    assert str(copy) in str(reply.message)
+
+
+def test_schema_when_a_copy_cannot_be_read_for_a_moment_then_is_found_later(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = save(home / "added" / "copy.json", LOCAL | {"$id": URL})
+    SchemaManager().add_custom_dir(copy.parent)
+    read_bytes = Path.read_bytes
+
+    def refuse_copy(path: Path) -> bytes:
+        if path == copy:
+            raise PermissionError
+        return read_bytes(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse_copy)
+        assert schema_for(home, URL) == DOWNLOADED
+
+    assert schema_for(home, URL) == LOCAL | {"$id": URL}
+
+
 def test_validate_when_a_copy_is_in_an_added_folder_then_names_its_file(
     home: Path,
 ) -> None:
