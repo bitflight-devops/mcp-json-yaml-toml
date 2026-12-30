@@ -438,3 +438,26 @@ def test_schema_when_reference_holds_a_nul_character_then_finds_none(
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(home))
 
     assert schema_for(home, "a\0.json") is None
+
+
+COMMENTED = '{\n  // The kind of data\n  "$id": "%s",\n  "title": "commented",\n}'
+
+
+def test_schema_when_a_file_in_an_added_folder_has_comments_then_is_used(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = save(home / "schemas" / "tool.schema.json", COMMENTED % URL).parent
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
+
+    assert schema_for(home, URL) == {"$id": URL, "title": "commented"}
+
+
+def test_schema_when_the_download_has_comments_then_is_used(
+    home: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request",
+        side_effect=lambda _: httpx.Response(200, text=COMMENTED % URL),
+    )
+
+    assert schema_for(home, URL) == {"$id": URL, "title": "commented"}

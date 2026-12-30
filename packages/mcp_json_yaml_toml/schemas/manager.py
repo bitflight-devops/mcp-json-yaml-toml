@@ -23,6 +23,7 @@ import httpx
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -183,7 +184,7 @@ def download_json(url: str) -> Schema:
             # The timeout of httpx starts again with each piece of the body
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{url} took longer than {DOWNLOAD_SECONDS} seconds")
-    data: Schema = load_json(body.decode(json.detect_encoding(body)))
+    data: Schema = load_json_with_comments(body.decode(json.detect_encoding(body)))
     return data
 
 
@@ -262,7 +263,7 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
         bytes_data = schema_path.read_bytes()
         if not bytes_data:
             return None
-        data = load_json(bytes_data)
+        data = load_json_with_comments(bytes_data)
     except (OSError, ValueError):
         return None
 
