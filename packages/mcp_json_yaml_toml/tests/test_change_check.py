@@ -183,7 +183,7 @@ def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
 ) -> None:
     schema_map = tmp_path / ".schemas" / "catalog.json"
     schema_map.parent.mkdir()
-    schema_map.write_text('{"schemas": [],}', "utf-8")
+    schema_map.write_text('{"schemas": [', "utf-8")
 
     result = report(check_changed_files(str(tmp_path), file_path=str(schema_map)))
 

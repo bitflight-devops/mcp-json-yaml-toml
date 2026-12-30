@@ -134,10 +134,7 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
         PORT_MUST_BE_TEXT, encoding="utf-8"
     )
     widget = home / "widget.json"
-    widget.write_text(
-        '{"$schema": "https://schemas.invalid/widget.schema.json", "port": 80}',
-        encoding="utf-8",
-    )
+    widget.write_text('{"$schema": "widget.schema.json", "port": 80}', encoding="utf-8")
 
     result = start_server(
         MCP_SCHEMA_CACHE_DIRS=os.pathsep.join(map(str, cache_dirs))
