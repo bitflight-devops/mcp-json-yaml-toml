@@ -15,8 +15,9 @@ After any push to main, verify the pipeline completed and a release was created:
 # Check latest workflow run status
 gh run list --workflow=test.yml --limit 3
 
-# Check if the release job ran (not skipped/cancelled)
-gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "Tag and Release") | {status, conclusion}'
+# Check that the release was started, and how it ended
+gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "Start the Release") | {status, conclusion}'
+gh run list --workflow=auto-publish.yml --limit 3
 
 # Check latest releases match the work done
 gh release list --limit 5
@@ -32,20 +33,31 @@ If the release job was skipped or cancelled, investigate which prerequisite job 
 ```
 push to main
   → .github/workflows/test.yml (all quality gates)
-    → release job: tags via mathieudutour/github-tag-action
-      → writes the generated list of changes to release-notes.md
-      → .github/scripts/release_notes.py adds each pull request's "## Why" section
-      → creates GitHub release via ncipollo/release-action (bodyFile: release-notes.md)
-      → starts .github/workflows/auto-publish.yml on the new tag
-          → uv build → uv publish (PyPI)
-          → mcpb pack → upload MCPB bundle to release
+    → release job: starts auto-publish.yml for the tested commit
+      → build: git-cliff picks the version and writes the notes, by the rules in cliff.toml
+               uv build, mcpb pack
+      → publish: uv publish (PyPI)
+      → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
 ```
 
-**Do not manually create git tags or GitHub releases.** The pipeline handles both automatically from conventional commit prefixes (`feat:`, `fix:`, etc.). `default_bump: false` means no tag is created without a conventional prefix. A `!` after the type or scope (`feat!:`) creates a major release.
+**Do not manually create git tags or GitHub releases.** The release job creates both.
 
-The step that adds the "## Why" sections may fail. The release then has the generated list alone. A pull request body is text from anyone, so it goes from the API into the file and never into a shell or a `${{ }}` expression.
+See the version and the notes that the next release would get:
 
-The release job uses the built-in `GITHUB_TOKEN`. GitHub starts no workflow for a release created with that token, so the job starts `auto-publish.yml` itself with `gh workflow run`. Publishing stays in `auto-publish.yml` because PyPI does not accept a reusable workflow as a trusted publisher.
+```bash
+git fetch --tags
+uv run git-cliff --bump --unreleased
+```
+
+`feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, starts a major release for any type. Other commits start no release and are not in the notes.
+
+The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
+
+The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails, no tag exists, and the next release lists those changes too.
+
+If `publish` succeeded and `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag, and the next release picks the same version and PyPI refuses it.
+
+Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
 
 ## Quality Gates — `.github/workflows/test.yml`
 
@@ -61,7 +73,7 @@ Jobs run on push to main and pull requests to main, unless the table names one o
 | `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15 |
 | `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)       |
 | `coverage-summary`  | PR comment with coverage % (PR only)                                         |
-| `release`           | Tag + GitHub release (main push only, after all above pass)                  |
+| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)             |
 
 The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
 
@@ -71,13 +83,7 @@ A pull request skips `platform`, and GitHub reports a skipped job as a success. 
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `workflow_dispatch` only, started by the release job. It publishes only when run on a `v*` tag, so creating a GitHub release by hand does not publish.
-
-1. Checkout at the tag the workflow runs on
-2. `uv build`
-3. `uv publish` to PyPI
-4. `mcpb pack` to create MCPB bundle
-5. Upload MCPB bundle to GitHub release
+Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` reads the code, `publish` gets the PyPI identity, and `release` writes to the repository.
 
 ## Dependency Updates — `.github/workflows/yq-update.yml`
 

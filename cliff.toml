@@ -1,0 +1,43 @@
+# Picks the version of each release and writes its notes.
+# See the next release: uv run git-cliff --bump --unreleased
+
+[changelog]
+body = """
+{% set repo = "https://github.com/bitflight-devops/mcp-json-yaml-toml" -%}
+## [{{ version }}]({{ repo }}/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags }}
+{% for commit in commits %}
+#### {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }} \
+([{{ commit.id | truncate(length=7, end="") }}]({{ repo }}/commit/{{ commit.id }}))
+{% set text = commit.raw_message | split(pat="\\n") | slice(start=1) | join(sep="\\n") | trim -%}
+{% if text %}
+{{ text }}
+{% endif -%}
+{% endfor -%}
+{% endfor %}
+"""
+
+[git]
+tag_pattern = '^v\d+\.\d+\.\d+$'
+commit_preprocessors = [
+  # A breaking change of any type, such as docs, starts a major release.
+  { pattern = '(?s)^\w+(\([^)]*\))?(!:.*|:.*\nBREAKING[ -]CHANGE: .*)$', replace = "breaking$1$2" },
+  # The title that GitHub gives to a pull request that reverts another
+  { pattern = '^Revert "(.+)"', replace = "revert: $1" },
+  { pattern = '(?im)^(co-authored-by|signed-off-by|claude-session): .*$', replace = "" },
+  { pattern = '\(#(\d+)\)', replace = "([#$1](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/$1))" },
+]
+# Only these types start a release, and only they are in the notes.
+filter_commits = true
+# The number in each comment sets the order of the sections.
+commit_parsers = [
+  { message = '^breaking\b', group = "<!-- 0 -->⚠ Breaking Changes" },
+  { message = '^feat\b', group = "<!-- 1 -->Features" },
+  { message = '^fix\b', group = "<!-- 2 -->Bug Fixes" },
+  { message = '^perf\b', group = "<!-- 3 -->Performance" },
+  { message = '^revert\b', group = "<!-- 4 -->Reverts" },
+]
+
+[bump]
+custom_major_increment_regex = "^breaking$"

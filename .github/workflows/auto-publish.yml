@@ -1,66 +1,146 @@
-name: Build and Publish to PyPI
+name: Publish a Release
 
+# PyPI trusts this file by its name, so do not rename it or call it from another workflow.
 on:
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit on main to release, after its tests passed"
+        required: true
 
-permissions:
-  contents: write
-  id-token: write
+# A cancelled run could leave a version on PyPI without its tag, so runs wait for each other.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions: {}
 
 jobs:
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+  build:
+    name: Pick the version and build
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: true
+          enable-cache: false
 
-      - name: Set up Python
-        run: uv python install
+      # git-cliff prints the current version when no commit calls for a release.
+      - name: Pick the version and write the notes
+        id: version
+        run: |
+          TAG=$(uv run --locked --only-group release git-cliff --bumped-version)
+          if git rev-parse --quiet --verify "refs/tags/$TAG"; then
+            echo "Nothing to release since $TAG" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir release
+          uv run --locked --only-group release git-cliff --bump --unreleased --output release/notes.md
+          cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+      # hatch-vcs reads the version from this tag. It is not pushed.
       - name: Build package
-        run: uv build
-
-      - name: Publish to PyPI
-        run: uv publish
+        if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          uv build
+          test -f "dist/mcp_json_yaml_toml-${TAG#v}.tar.gz"
 
       - name: Set up Node.js for mcpb CLI
+        if: steps.version.outputs.tag
         uses: actions/setup-node@v7
         with:
           node-version: "26"
 
-      - name: Install mcpb CLI
-        run: npm install -g @anthropic-ai/mcpb
-
       - name: Build and validate MCPB bundle
+        if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          # Extract version from git tag (e.g., "v1.2.3" -> "1.2.3")
-          VERSION=${GITHUB_REF_NAME#v}
-          echo "Building MCPB bundle version: $VERSION"
+          npm install -g @anthropic-ai/mcpb
+          jq --arg version "${TAG#v}" '.version = $version' manifest.json > "$RUNNER_TEMP/manifest.json"
+          mv "$RUNNER_TEMP/manifest.json" manifest.json
+          mcpb pack . "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
+          mv "$RUNNER_TEMP"/*.mcpb release/
 
-          # Update version in manifest.json
-          sed -i "s/\"version\": \"0.0.0\"/\"version\": \"$VERSION\"/" manifest.json
-
-          # Use mcpb pack to validate manifest and create bundle
-          # This validates against the official MCPB spec
-          mcpb pack . "mcp-json-yaml-toml-${VERSION}.mcpb"
-
-          echo "Created and validated mcp-json-yaml-toml-${VERSION}.mcpb"
-          ls -la *.mcpb
-
-          # Verify bundle contents
-          echo "Bundle contents:"
-          unzip -l "mcp-json-yaml-toml-${VERSION}.mcpb"
-
-      - name: Upload MCPB to release
-        uses: softprops/action-gh-release@v3
+      - name: Keep the package
+        if: steps.version.outputs.tag
+        uses: actions/upload-artifact@v7
         with:
-          files: mcp-json-yaml-toml-*.mcpb
+          name: package
+          path: dist/
+          if-no-files-found: error
+
+      - name: Keep the notes and the bundle
+        if: steps.version.outputs.tag
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    if: needs.build.outputs.tag
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the package
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: dist
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      # With the check, a second attempt skips the files that the first one uploaded.
+      - name: Publish to PyPI
+        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/
+
+  # The tag comes last, so the newest tag is always the last version that people can install.
+  # The notes of the next release start there.
+  release:
+    name: Tag and Release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the notes and the bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Create the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent; then
+            TAG_SHA=$(gh api "repos/$GH_REPO/git/tags" -f tag="$TAG" -f message="$TAG" \
+              -f object="$SHA" -f type=commit --jq .sha)
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$TAG_SHA"
+          fi
+          gh release create "$TAG" release/*.mcpb --verify-tag --title "$TAG" --notes-file release/notes.md
