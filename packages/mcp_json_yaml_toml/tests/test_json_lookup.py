@@ -6,11 +6,18 @@ two outputs have to be the same text, byte for byte.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq_process import run_yq_once
 from mcp_json_yaml_toml.json_lookup import look_up_path
+from mcp_json_yaml_toml.server import data_query
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 BASE = (
     '{"a": {"b": [1, 2, 3]}, "s": "text", "n": null, "e": {}, "l": [],'
@@ -132,3 +139,37 @@ def test_look_up_when_output_is_not_json_then_yq_writes_it(
     output_format: FormatType,
 ) -> None:
     assert look_up_path(".a", BASE, output_format) is None
+
+
+@pytest.mark.parametrize(
+    ("content", "expression", "expected"),
+    [
+        ('{"abc": 1, "ab": 2, "a*": 3}', '.["a*"]', [1, 2, 3]),
+        ('{"abc": 1, "ab": 2, "a*": 3}', '.["a?"]', [2, 3]),
+        ('{"café": 1}', r'.["caf\u00e9"]', None),
+        ('{"a/b": 1}', r'.["a\/b"]', None),
+        (r'{"a\\\\b": 1, "a\\b": 2}', r'.["a\\\\b"]', 2),
+        ('{"0": 1, "-0": 2}', ".[-0]", 2),
+        ('{"1": 1, "01": 2}', ".[01]", 2),
+    ],
+)
+def test_query_when_yq_reads_a_key_its_own_way_then_result_is_the_one_of_yq(
+    tmp_path: Path, content: str, expression: str, expected: list[int] | int | None
+) -> None:
+    path = tmp_path / "a.json"
+    path.write_text(content, encoding="utf-8")
+
+    assert data_query(str(path), expression)["result"] == expected
+
+
+@pytest.mark.parametrize(
+    "expression", ['.[" 1"]', '.["\u0661"]', f".[{2**63}]", f'.["{2**63}"]']
+)
+def test_query_when_yq_refuses_an_index_then_query_fails(
+    tmp_path: Path, expression: str
+) -> None:
+    path = tmp_path / "a.json"
+    path.write_text(ARRAY, encoding="utf-8")
+
+    with pytest.raises(ToolError, match="yq"):
+        data_query(str(path), expression)
