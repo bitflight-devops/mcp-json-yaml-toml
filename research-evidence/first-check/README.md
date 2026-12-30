@@ -1,6 +1,6 @@
 # Evidence for the first check with jsonschema-rs
 
-These scripts compare the server with and without `services/first_check.py`. They ran against `jsonschema-rs` 0.68.0. Run them again before you allow a newer version.
+These scripts compare the server with and without `services/first_check.py`. All of them ran against `jsonschema-rs` 0.68.0. With 0.67.0, all ran except the random cases with seeds 23 and 24. Run them again before you allow a newer version.
 
 ## Set up
 
