@@ -1,17 +1,21 @@
 """Benchmarks of the pure Python steps behind the tools.
 
 These steps run without yq, so CPU simulation measures all of their work. yq runs
-very slowly under CPU simulation, so the benchmarks of the tools in ``test_tools.py``
-run in walltime only.
+very slowly under CPU simulation, so CI leaves out the benchmarks of the tools in
+``test_tools.py``.
 """
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.lmql_constraints import validate_tool_input
+from mcp_json_yaml_toml.schemas.loading import best_matches
+from mcp_json_yaml_toml.schemas.manager import catalog_schemas
+from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
 from mcp_json_yaml_toml.services.diff_operations import compute_diff
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -91,3 +95,31 @@ def test_validate_tool_input(benchmark: BenchmarkFixture) -> None:
             validate_tool_input("YQ_EXPRESSION", value)
 
     benchmark(validate_all)
+
+
+def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
+    """Find a file's schema in a catalog as large as Schema Store's in December 2026."""
+    entries = [
+        SchemaEntry(
+            name=f"Tool {number}",
+            url=f"https://json.schemastore.org/tool-{number}.json",
+            fileMatch=[f"tool-{number}.json", f"**/.tool-{number}/*.yaml"],
+        )
+        for number in range(1700)
+    ]
+    workflow = SchemaEntry(
+        name="GitHub Workflow",
+        url="https://json.schemastore.org/github-workflow.json",
+        fileMatch=["**/.github/workflows/*.yml", "**/.github/workflows/*.yaml"],
+    )
+    catalog = SchemaCatalog(schemas=[*entries, workflow])
+    path = Path("/home/user/project/.github/workflows/test.yml")
+
+    def match() -> list[str]:
+        schemas = catalog_schemas(catalog, guessed=True)
+        return [schema.name for schema in best_matches(path, schemas)]
+
+    # The server compiles each glob once and then keeps it
+    match()
+
+    assert benchmark(match) == ["GitHub Workflow"]

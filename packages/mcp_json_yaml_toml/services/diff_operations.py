@@ -1,6 +1,6 @@
 """Diff operations business logic for the data_diff tool.
 
-Wraps DeepDiff to provide structured comparison of configuration data
+Wraps DeepDiff to provide structured comparison of data
 with human-readable summaries and statistics.
 """
 

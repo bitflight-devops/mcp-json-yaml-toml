@@ -1,7 +1,7 @@
 # Requirements: mcp-json-yaml-toml
 
 **Defined:** 2026-02-17
-**Core Value:** AI assistants can safely read and modify structured configuration files without destroying formatting, comments, or file structure.
+**Core Value:** AI assistants can safely read and modify structured data files without destroying formatting, comments, or file structure.
 
 ## M3 Requirements
 

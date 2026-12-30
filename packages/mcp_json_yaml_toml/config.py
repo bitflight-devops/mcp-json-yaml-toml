@@ -1,4 +1,4 @@
-"""Configuration management for MCP config tools.
+"""Settings of the server, from environment variables.
 
 This module handles:
 - Environment variable parsing for enabled formats

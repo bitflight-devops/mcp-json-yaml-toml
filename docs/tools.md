@@ -14,7 +14,7 @@ The server provides 7 focused tools optimized for LLM interaction with JSON, JSO
 | [`data_query`](#data_query)                   | Advanced data extraction         | yq/jq expressions for complex queries          |
 | [`data_schema`](#data_schema)                 | Schema validation and management | **Automatic detection** and catalog management |
 | [`data_convert`](#data_convert)               | Format conversion                | Convert between formats                        |
-| [`data_merge`](#data_merge)                   | Configuration merging            | Deep merge with environment overrides          |
+| [`data_merge`](#data_merge)                   | Merge two files                  | Deep merge with environment overrides          |
 | [`constraint_validate`](#constraint_validate) | Input constraint validation      | Partial match for guided generation            |
 | [`constraint_list`](#constraint_list)         | List available constraints       | Discover and document requirements             |
 
@@ -209,9 +209,9 @@ A project can map its files to schemas in `.schemas/catalog.json`, in the format
 {
   "schemas": [
     {
-      "name": "Service settings",
-      "url": "../contracts/settings.schema.json",
-      "fileMatch": ["services/*/settings.json"]
+      "name": "Product",
+      "url": "../contracts/product.schema.json",
+      "fileMatch": ["shop/*/product.json"]
     }
   ]
 }
@@ -254,7 +254,7 @@ Check that a file parses, and check its content against its schema:
 
 The reply keeps the two results apart:
 
-- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason.
+- `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason. A file that is not UTF-8 text does not parse. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
 
 For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
@@ -445,7 +445,7 @@ Deep merge two JSON, YAML, or TOML files.
 
 ### Examples
 
-#### Merge configurations
+#### Merge two files
 
 ```json
 {
@@ -772,7 +772,7 @@ Returns a list of all registered constraints:
     },
     {
       "name": "CONFIG_FORMAT",
-      "description": "Supported configuration file format",
+      "description": "Valid file format: json, yaml, or toml",
       "allowed_values": ["json", "yaml", "toml"]
     }
     // ... more constraints
@@ -844,7 +844,7 @@ Clients that support argument completion get constraint name suggestions for `{n
 
 ## MCP Skills
 
-The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add config files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
+The server provides one skill, `set-up-schemas`. You run it once per project, and again after you add data files, with the prompt `set_up_schemas`. The agent recommends a schema for each file that has none, and assigns them after your yes.
 
 | Resource URI                       | Content                                               |
 | ---------------------------------- | ----------------------------------------------------- |
