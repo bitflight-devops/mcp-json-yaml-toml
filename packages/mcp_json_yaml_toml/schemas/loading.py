@@ -40,10 +40,11 @@ def header_comments(content: str) -> str:
     """
     comments = []
     for line in content.removeprefix("\ufeff").splitlines():
-        text = line.strip()
+        # A comment or a value can follow the mark that starts a YAML document
+        text = re.sub(r"^---(?!\S)", "", line).strip()
         if text.startswith("#"):
             comments.append(text)
-        elif text and text != "---" and not text.startswith("%"):
+        elif text and not text.startswith("%"):
             break
     return "\n".join(comments)
 

@@ -403,7 +403,15 @@ def test_file_when_a_text_in_it_has_a_schema_comment_then_it_does_not_count(
 
 
 @pytest.mark.parametrize(
-    "above", ["# Copyright\n\n", "%YAML 1.2\n---\n", "\ufeff", "---\n# Ours\n"]
+    "above",
+    [
+        "# Copyright\n\n",
+        "%YAML 1.2\n---\n",
+        "\ufeff",
+        "---\n# Ours\n",
+        "--- # Ours\n",
+        "--- ",
+    ],
 )
 def test_file_when_a_schema_comment_is_among_the_first_lines_then_it_counts(
     tmp_path: Path, above: str
