@@ -21,17 +21,15 @@ from mcp_json_yaml_toml.formats.json_lines import JsonLines
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.file_versions import (
-    Version,
-    describe_break,
-    read_version,
-)
+from mcp_json_yaml_toml.services.file_versions import Version, find_break, read_version
+from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
+    MAX_ERRORS,
+    blamed,
+    describe_error,
     find_errors_with,
     find_line_errors,
-    format_errors,
-    guess_note,
     read_validator,
     several_schemas_message,
 )
@@ -281,8 +279,10 @@ def open_schema(
         return None
 
 
-def check_file(path: Path, schema_manager: SchemaManager, started: float) -> list[str]:
-    """Describe what is wrong with a changed file: its syntax, or else its schema.
+def check_file(
+    path: Path, schema_manager: SchemaManager, started: float
+) -> CheckedFile:
+    """Find what is wrong with a changed file: its syntax, or else its schema.
 
     In JSON Lines, some lines can have wrong syntax, and others can break the schema.
 
@@ -292,27 +292,26 @@ def check_file(path: Path, schema_manager: SchemaManager, started: float) -> lis
         started: When the change began.
     """
     try:
-        change = Change(path, read_version(path, path.read_bytes()), started)
+        edited = path.stat().st_mtime_ns
+        now = read_version(path, path.read_bytes())
     except OSError:
-        return []
-    now = change.now
+        return CheckedFile(0, ())
+    change = Change(path, now, started)
     # Git is only asked if there is something to compare
-    broken = (
-        describe_break(path, now, change.before) if now.faults or now.is_blank else ""
-    )
-    if broken and not isinstance(now.data, JsonLines):
-        return [broken]
-    return [text for text in (broken, schema_errors(change, schema_manager)) if text]
+    may_be_broken = now.faults or now.is_blank
+    broken = find_break(path, now, change.before) if may_be_broken else None
+    found = [broken]
+    if not broken or isinstance(now.data, JsonLines):
+        found.append(check_schema(change, schema_manager))
+    return CheckedFile(edited, tuple(filter(None, found)))
 
 
-def schema_errors(change: Change, schema_manager: SchemaManager) -> str | None:
-    """Describe how a changed file breaks its schema.
+def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | None:
+    """Find how a changed file breaks its schema, or why it was not checked.
 
     Returns:
-        None if the file is fine, cannot be checked, or already had the same errors
-        in the last commit before the change. If several schemas fit equally, the text
-        lists them. If the project's map or a chosen schema file is missing or broken,
-        it says so.
+        None if the file is fine or already had the same errors in the last commit
+        before the change, and if nobody can help it that it was not checked.
     """
     path = change.path
     try:
@@ -322,34 +321,54 @@ def schema_errors(change: Change, schema_manager: SchemaManager) -> str | None:
     if not schemas:
         return None
     if len(schemas) > 1:
-        return f"{path} was not checked. {several_schemas_message(schemas)}"
+        return not_checked(path, several_schemas_message(schemas))
     [schema] = schemas
     try:
         opened = open_schema(schema, schema_manager)
     except UnusableSchemaError as e:
-        return (
-            f"{path} was not checked. Its schema could not be used: "
-            f"{schema.name} ({schema.url}): {e}"
-        )
-    errors = opened and describe_new_errors(change, opened)
-    if not errors:
+        why = f"Its schema could not be used: {schema.name} ({schema.url}): {e}"
+        return not_checked(path, why)
+    problems, count = describe_new_errors(change, opened) if opened else ((), 0)
+    if not count:
         return None
-    return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {errors}"
-
-
-def describe_new_errors(change: Change, schema: tuple[Validator, Path]) -> str:
-    """Describe the errors that a change brought into a file. Empty if there are none."""
-    found = version_errors(change.now, schema)
-    if not any(found.values()):
-        return ""
-    # Under another schema, the old content may have been right
-    if change.before and same_schema_named(change.path, change.now, change.before):
-        found = new_errors(found, version_errors(change.before, schema))
-    return "; ".join(
-        name + format_errors(errors, schema[0].schema)
-        for name, errors in found.items()
-        if errors
+    return Finding(
+        path,
+        f"breaks its {'guessed ' if schema.guessed else ''}schema",
+        f" ({schema.url})",
+        problems,
+        count,
+        is_repeated=not schema.guessed,
     )
+
+
+def not_checked(path: Path, why: str) -> Finding:
+    state = f"was not checked. {why.rstrip('.')}"
+    return Finding(path, state, is_repeated=False)
+
+
+def describe_new_errors(
+    change: Change, schema: tuple[Validator, Path]
+) -> tuple[tuple[str, ...], int]:
+    """Describe the first errors that a change brought into a file, and count them all."""
+    found = version_errors(change.now, schema)
+    # Under another schema, the old content may have been right
+    if (
+        any(found.values())
+        and change.before
+        and same_schema_named(change.path, change.now, change.before)
+    ):
+        found = new_errors(found, version_errors(change.before, schema))
+    problems: list[str] = []
+    count = 0
+    for name, errors in found.items():
+        to_correct = blamed(errors, schema[0].schema)
+        count += len(to_correct)
+        shown = to_correct[: MAX_ERRORS - len(problems)]
+        problems += [
+            f"{'' if index else name}{describe_error(error)}"
+            for index, error in enumerate(shown)
+        ]
+    return tuple(problems), count
 
 
 def same_schema_named(path: Path, now: Version, before: Version) -> bool:

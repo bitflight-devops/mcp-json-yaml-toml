@@ -102,7 +102,7 @@ function startServer() {
     const result = await waitFor(call, CHECK_MS, cancelled);
     if (result === STOPPED) {
       server.late = !cancelled?.aborted;
-      // The server does not repeat a report, so it must forget the one that is lost
+      // The server says it all only once, so it must forget the report that is lost
       server.stop();
       return server.late ? TOO_SLOW : undefined;
     }
