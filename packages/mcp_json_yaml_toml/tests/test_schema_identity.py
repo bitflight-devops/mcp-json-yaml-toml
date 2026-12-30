@@ -105,6 +105,43 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     assert winners == [str(folder) for folder in folders]
 
 
+def test_schema_when_the_copy_in_an_added_folder_changes_then_counts_at_once(
+    home: Path,
+) -> None:
+    manager = SchemaManager()
+    copy = home / "added" / "copy.json"
+    seen = [schema_for(home, URL)]
+
+    save(copy, {"$id": URL, "title": "old"})
+    manager.add_custom_dir(copy.parent)
+    seen.append(schema_for(home, URL))
+    save(copy, {"$id": URL, "title": "new"})
+    seen.append(schema_for(home, URL))
+    copy.unlink()
+    seen.append(schema_for(home, URL))
+
+    assert seen == [
+        DOWNLOADED,
+        {"$id": URL, "title": "old"},
+        {"$id": URL, "title": "new"},
+        DOWNLOADED,
+    ]
+
+
+def test_validate_when_a_copy_is_in_an_added_folder_then_names_its_file(
+    home: Path,
+) -> None:
+    """Of two files with the same $id, the reply says which one was used."""
+    save(home / "added" / "z.json", {"$id": URL, "type": "array"})
+    used = save(home / "added" / "a.json", {"$id": URL, "type": "object"})
+    manager = SchemaManager()
+    manager.add_custom_dir(used.parent)
+    config = save(home / "project" / "settings.json", {"$schema": URL})
+    [schema] = manager.find_schemas(config)
+
+    assert manager.get_schema_path(schema) == used
+
+
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
     home: Path,
 ) -> None:
