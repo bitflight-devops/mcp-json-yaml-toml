@@ -152,6 +152,9 @@ def check_with_found_schema(
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.guessed and check.result == "invalid":
         check.message += f".{guess_note(schema)}"
+    elif schema.guessed and check.valid_part:
+        # Part of the content was left out, so it does not fit the schema yet
+        check.message = guess_note(schema).strip()
     elif schema.guessed:
         check.message = (
             f"The content fits {schema.name}, but this schema is only a guess from the "

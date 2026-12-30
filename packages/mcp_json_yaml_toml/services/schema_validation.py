@@ -38,11 +38,12 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.uncertain_check import (
+    TEXT_WANTED,
     UncertainCheck,
     UndecidedError,
     describe_undecided,
 )
-from mcp_json_yaml_toml.uncertain_values import uncertain_in
+from mcp_json_yaml_toml.uncertain_values import as_text, uncertain_in
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -173,15 +174,43 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
         errors, undecided = find_problems(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
-    note = describe_undecided(undecided)
+    quotable = quoting_fits(validator, data, schema_path, undecided)
+    note = describe_undecided(undecided, quotable)
     if errors:
         message = format_errors(errors, validator.schema)
         return SchemaCheck("invalid", f"{message}. {note}" if note else message)
     if note:
-        return SchemaCheck(
-            "valid", valid_part=f"Everything else fits the schema. {note}."
-        )
+        return SchemaCheck("valid", valid_part=f"No other problem was found. {note}.")
     return SchemaCheck("valid")
+
+
+def quoting_fits(
+    validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
+) -> set[tuple[str | int, ...]]:
+    """Find where putting quotes around a date or time would let the schema fit it.
+
+    Returns:
+        The path of each date that the advice is about, and that the schema has
+        nothing against once every date in the data is written as text. Empty if no
+        result carries that advice.
+    """
+    advised = {
+        tuple(result.absolute_path)
+        for result in undecided
+        if result.message == TEXT_WANTED
+    }
+    if not advised:
+        return set()
+    try:
+        errors, _ = find_problems(validator, as_text(data), schema_path)
+    except UnusableSchemaError:
+        return set()
+    broken = [tuple(error.absolute_path) for error in errors]
+    return {
+        path
+        for path in advised
+        if not any(place[: len(path)] == path for place in broken)
+    }
 
 
 def check_documents(

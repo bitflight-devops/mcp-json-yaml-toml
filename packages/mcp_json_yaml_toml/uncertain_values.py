@@ -56,6 +56,19 @@ def uncertain_in(data: Any) -> Iterator[tuple[Path, UncertainValue]]:
                 waiting += [((*path, index), item) for index, item in enumerate(value)]
 
 
+def as_text(data: Any) -> Any:
+    """Copy data with every date or time written as the text that is in the file."""
+    match data:
+        case UnquotedDate():
+            return data.text
+        case dict():
+            return {key: as_text(value) for key, value in data.items()}
+        case list():
+            return [as_text(value) for value in data]
+        case _:
+            return data
+
+
 def can_be_equal(one: Any, two: Any) -> bool:
     """Tell whether two values are equal for at least one meaning of their parts."""
     match one, two:
@@ -74,4 +87,4 @@ def can_be_equal(one: Any, two: Any) -> bool:
             return isinstance(one, bool) == isinstance(two, bool) and one == two
 
 
-__all__ = ["UncertainValue", "UnquotedDate", "can_be_equal", "uncertain_in"]
+__all__ = ["UncertainValue", "UnquotedDate", "as_text", "can_be_equal", "uncertain_in"]
