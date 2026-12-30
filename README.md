@@ -48,7 +48,7 @@ AI coding tools often destroy structured data files:
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
 - **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
-- **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
+- **Downloads what is missing**: The server downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits, and it downloads schemas from SchemaStore.org and keeps a copy. To avoid the first download, [install yq yourself](docs/install-yq.md).
 
 > [!NOTE]
 >

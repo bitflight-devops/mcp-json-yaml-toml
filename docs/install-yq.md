@@ -1,0 +1,44 @@
+# Run the server without downloading yq
+
+By default, the server downloads yq from GitHub when a call first needs it. Install yq yourself if the computer cannot reach GitHub, or if you do not want the download.
+
+1. Install [mikefarah/yq](https://github.com/mikefarah/yq#install) with one of these commands:
+
+   | System          | Command                                        |
+   | --------------- | ---------------------------------------------- |
+   | macOS and Linux | `brew install yq`                              |
+   | Windows         | `winget install --id MikeFarah.yq`             |
+   | Windows         | `choco install yq`                             |
+   | Any, with Go    | `go install github.com/mikefarah/yq/v4@latest` |
+
+   Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use.
+
+2. Print the version:
+
+   ```bash
+   yq --version
+   ```
+
+   The output names `https://github.com/mikefarah/yq/` and a version.
+
+3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, you are done.
+
+4. If your version is older, or if your client starts the server with another `PATH`, name the file in the settings of your client:
+
+   ```json
+   {
+     "mcpServers": {
+       "json-yaml-toml": {
+         "command": "uvx",
+         "args": ["mcp-json-yaml-toml"],
+         "env": {
+           "YQ_BINARY_PATH": "/usr/local/bin/yq"
+         }
+       }
+     }
+   }
+   ```
+
+   The server then uses that file without a check of its version. A version older than the one that the server needs can fail or give wrong results.
+
+For a computer without a network, download the file for its system from the [release page of yq](https://github.com/mikefarah/yq/releases) on another computer. Copy it over, and set `YQ_BINARY_PATH`. On Linux and macOS, also make the file executable with `chmod +x`.
