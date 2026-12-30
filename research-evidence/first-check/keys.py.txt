@@ -1,0 +1,23 @@
+"""Compare Python and jsonschema-rs on random key patterns that read_alike lets through."""
+import random,re,sys,warnings
+from pathlib import Path
+warnings.simplefilter("ignore")
+sys.path.insert(0,str(Path(__file__).parent/"head/packages"))
+import jsonschema_rs as rs
+from mcp_json_yaml_toml.services.first_check import read_alike
+r=random.Random(int(sys.argv[1])); n=int(sys.argv[2])
+BITS=["a","b","A","1","-","_"," ","/",".","^","$","|","(",")","(?:","(?=","(?!","(?i)","[a-c]","[^a]","[\\w-]","[a-]","[]","]","[^","\\d","\\D","\\w","\\W","\\s","\\S","\\b","\\B","\\.","\\-","\\/","\\\\","\\n","\\$","*","+","?","{2}","{1,}","{0,1}","{,2}","{","}","#",",","&","~","\\]"]
+TEXT="ab A1-_/.$^|(){}[]\\#,&~*+?"
+seen=wrong=0
+for _ in range(n):
+    p="".join(r.choice(BITS) for _ in range(r.randint(1,6)))
+    if not read_alike(p): continue
+    seen+=1; rx=re.compile(p)
+    try: v=rs.Draft202012Validator({"patternProperties":{p:False}},offline=True)
+    except Exception: continue  # no first check
+    for t in ["","a","b"]+["".join(r.choice(TEXT) for _ in range(r.randint(1,5))) for _ in range(12)]:
+        try: found=not v.is_valid({t:1})
+        except Exception: continue
+        if found!=(rx.search(t) is not None):
+            wrong+=1; print(repr(p),repr(t),"rust",found); break
+print(sys.version.split()[0],"patterns",seen,"different",wrong)

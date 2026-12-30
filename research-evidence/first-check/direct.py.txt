@@ -40,7 +40,7 @@ def verdict(s,d,cache={}):
     if isinstance(v,str): return v
     try: errors,und=sv.find_problems(v,d,Path("s"))
     except sv.UnusableSchemaError as e: return "unusable: "+str(e)
-    except Exception as e: return "CRASH "+type(e).__name__
+    except BaseException as e: return "CRASH "+type(e).__name__
     if not errors and not und: return "valid"
     return "invalid "+repr([(list(map(str,e.absolute_path)),e.message[:200]) for e in errors])+repr([(list(map(str,e.absolute_path)),e.message) for e in und])
 if __name__=="__main__":

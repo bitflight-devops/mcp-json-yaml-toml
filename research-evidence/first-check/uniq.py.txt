@@ -1,0 +1,25 @@
+"""Time the slow case of uniqueItems, and compare comparable() with jsonschema's equal on random data."""
+import random,sys,time
+from pathlib import Path
+side=sys.argv[1]; sys.path.insert(0,str(Path(__file__).parent/side/"packages"))
+from mcp_json_yaml_toml.services import schema_validation as sv
+S={"properties":{"list":{"uniqueItems":True},"name":{"type":"string"}}}
+L=[{"id":i,"n":f"x{i}","t":[i,None]} for i in range(2000)]
+v=sv.build_validator(S)
+for label,d in (("valid",{"list":L,"name":"a"}),("wrong name",{"list":L,"name":1}),("last item twice",{"list":[*L,L[-1]|{}],"name":"a"})):
+    t=time.perf_counter(); e,_=sv.find_problems(v,d,Path("s")); print(side,label,len(e),"errors",round(time.perf_counter()-t,2),"s")
+if side=="head":
+    from jsonschema._utils import equal; from mcp_json_yaml_toml.services.first_check import comparable
+    r=random.Random(5); Q=[0,0.0,-0.0,1,1.0,True,False,None,"","a",2**53,2**53+1,float(2**53),2**70,float(2**70),float("nan"),0.1]
+    def val(d):
+        k=r.random()
+        return [val(d-1) for _ in range(r.randint(0,2))] if d and k<.3 else {r.choice("ab"):val(d-1) for _ in range(r.randint(0,2))} if d and k<.6 else r.choice(Q)
+    bad=n=0
+    for _ in range(300000):
+        a,b=val(2),val(2)
+        if equal(a,b):
+            n+=1
+            if len({comparable(a),comparable(b)})==2:
+                bad+=1
+                if bad<9: print(repr(a),repr(b))
+    print("equal pairs",n,"with another key",bad)
