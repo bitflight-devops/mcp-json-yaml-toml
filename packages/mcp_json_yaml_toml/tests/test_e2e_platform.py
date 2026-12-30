@@ -349,3 +349,22 @@ def test_save_when_another_program_reads_the_choices_then_waits_for_it(
         "data_schema", {"action": "validate", "file_path": str(file)}
     )
     assert result["schema_check"] == "invalid"
+
+
+def test_save_when_the_choices_are_a_link_then_the_file_behind_it_gets_them(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    """A home that is kept in a repository links to its files."""
+    shared = home / "shared.json"
+    shared.write_text("{}", encoding="utf-8")
+    shared.chmod(0o600)
+    permissions = shared.stat().st_mode
+    saved = home / ".cache" / "mcp-json-yaml-toml" / "schemas" / "schema_config.json"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.symlink_to(shared)
+
+    start_server().call_tool("data_schema", {"action": "add_dir", "path": str(home)})
+
+    assert saved.is_symlink()
+    assert json.loads(shared.read_text("utf-8")) != {}
+    assert shared.stat().st_mode == permissions
