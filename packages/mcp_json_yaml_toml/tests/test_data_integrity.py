@@ -288,7 +288,7 @@ def test_convert_when_text_does_not_fit_a_block_then_keeps_it_exact(
     assert result == {"t": text}
 
 
-MERGE = """explode(.) * (
+MERGE = """explode(.) *c (
   load("{}") | explode(.) | (.. | select(kind != "scalar")) style=""
 )"""
 
@@ -304,6 +304,13 @@ MERGE = """explode(.) * (
             {"db:": '"db":', "port: 1": '"port": 2'},
         ),
         ("overlay.yaml", "defaults:\n  cpu: 2\n", {"cpu: 1": "cpu: 2"}),
+        ("overlay.yaml", "id: !Sub app\n", {"!Ref Name": "!Sub app"}),
+        ("overlay.yaml", "id: app\n", {"!Ref Name": "!!str app"}),
+        (
+            "overlay.yaml",
+            "x: &x\n  a: 1\ny: *x\n",
+            {"web:\n  cpu: 5\n": "web:\n  cpu: 5\nx:\n  a: 1\ny:\n  a: 1\n"},
+        ),
     ],
 )
 def test_merge_when_query_loads_the_overlay_then_the_rest_stays(

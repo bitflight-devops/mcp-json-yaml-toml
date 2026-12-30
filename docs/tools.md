@@ -178,16 +178,16 @@ These things change or stop a conversion:
 
 ### Merge two files
 
-yq's `load` reads a second file, and `*` merges it into the first one. Values of the second file win, and its lists replace those of the first:
+yq's `load` reads a second file, and `*c` merges it into the first one. Values of the second file win, and its lists replace those of the first:
 
 ```json
 {
   "file_path": "base-config.yaml",
-  "expression": "explode(.) * (load(\"/path/to/production-override.yaml\") | explode(.) | (.. | select(kind != \"scalar\")) style=\"\")"
+  "expression": "explode(.) *c (load(\"/path/to/production-override.yaml\") | explode(.) | (.. | select(kind != \"scalar\")) style=\"\")"
 }
 ```
 
-The result keeps the comments and tags of a YAML file, and replaces aliases by their values. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. Use an absolute path, because a relative one starts in the server's working directory.
+The result keeps the tags and most comments of a YAML file, and replaces aliases by their values. A comment beside an alias, or beside a value that becomes a mapping, can be lost or move to another key. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. `load` refuses JSON that writes an emoji as `\ud83d\ude00`. Use an absolute path, because a relative one starts in the server's working directory.
 
 JSON files with whole numbers above 2^53 need another program, because yq rounds these numbers. jq 1.7 keeps them:
 
