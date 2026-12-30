@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import shutil
@@ -47,9 +48,9 @@ def load_config(path: Path) -> SchemaConfig:
     try:
         content = retry_while_in_use(path.read_bytes)
         return json_to_object(SchemaConfig, load_json(content))
+    except (FileNotFoundError, NotADirectoryError):
+        return SchemaConfig()
     except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
-        if not file_exists(path):
-            return SchemaConfig()
         raise UnusableSchemaError(
             f"the saved schema choices in {path} cannot be read ({e}). "
             "Correct that file, or delete it to start without them"
@@ -104,11 +105,16 @@ def replace_file(path: Path, content: bytes) -> None:
         part.write_bytes(content)
         if path.exists():
             shutil.copymode(path, part)
-        retry_while_in_use(lambda: part.replace(path))
-    except OSError:
+        try:
+            retry_while_in_use(lambda: part.replace(path))
+        except OSError as e:
+            if e.errno != errno.EBUSY:
+                raise
+            # A file that is a mount by itself, as in a container, cannot be replaced
+            path.write_bytes(content)
+    finally:
         with contextlib.suppress(OSError):
             part.unlink()
-        raise
 
 
 def retry_while_in_use(action: Callable[[], T]) -> T:

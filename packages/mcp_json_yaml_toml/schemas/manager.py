@@ -396,7 +396,13 @@ class SchemaManager:
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
-        config = load_config(self.config_path)
+        choices = self.config_path.as_uri()
+        try:
+            config = load_config(self.config_path)
+        except UnusableSchemaError as e:
+            self.catalog_problems[choices] = str(e)
+            return []
+        self.catalog_problems.pop(choices, None)
         uris = dict.fromkeys(config.custom_catalogs.values())
         if not uris:
             return []

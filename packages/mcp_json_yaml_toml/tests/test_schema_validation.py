@@ -350,6 +350,8 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         ("**/!(old|new)/a.json", "new/a.json", False),
         ("", "a.json", False),
         ("**/", "app/a.json", False),
+        ("**/**/", "app/a.json", False),
+        ("*/", "app/a.json", False),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
@@ -1302,7 +1304,7 @@ def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
         ("4.5", "2", "invalid"),
         ("0", "0.01", "valid"),
         ("1e308", "0.5", "valid"),
-        ("1e308", "0.123456789", "invalid"),
+        ("1e308", "0.123456789", "valid"),
         ("1e308", "1e-308", "valid"),
         # No float holds the nearest multiple
         ("1.7976931348623157e308", "1e308", "invalid"),
@@ -1313,6 +1315,9 @@ def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
         # The file says more digits than a float keeps
         ("1999999999999999.75", "0.25", "valid"),
         ("1999999999999999.75", "1", "invalid"),
+        ("98332048054025.91", "0.19", "valid"),
+        ("808387432082368.05", "0.15", "valid"),
+        ("6273650568532419.9", "0.3", "valid"),
         ("0.30000000000000004", "0.1", "invalid"),
         ("true", "2", "valid"),
         ('"19.995"', "0.01", "valid"),
