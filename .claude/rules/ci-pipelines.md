@@ -33,13 +33,17 @@ If the release job was skipped or cancelled, investigate which prerequisite job 
 push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: tags via mathieudutour/github-tag-action
-      → creates GitHub release via ncipollo/release-action
+      → writes the generated list of changes to release-notes.md
+      → .github/scripts/release_notes.py adds each pull request's "## Why" section
+      → creates GitHub release via ncipollo/release-action (bodyFile: release-notes.md)
       → starts .github/workflows/auto-publish.yml on the new tag
           → uv build → uv publish (PyPI)
           → mcpb pack → upload MCPB bundle to release
 ```
 
 **Do not manually create git tags or GitHub releases.** The pipeline handles both automatically from conventional commit prefixes (`feat:`, `fix:`, etc.). `default_bump: false` means no tag is created without a conventional prefix. A `!` after the type or scope (`feat!:`) creates a major release.
+
+The step that adds the "## Why" sections may fail. The release then has the generated list alone. A pull request body is text from anyone, so it goes from the API into the file and never into a shell or a `${{ }}` expression.
 
 The release job uses the built-in `GITHUB_TOKEN`. GitHub starts no workflow for a release created with that token, so the job starts `auto-publish.yml` itself with `gh workflow run`. Publishing stays in `auto-publish.yml` because PyPI does not accept a reusable workflow as a trusted publisher.
 
