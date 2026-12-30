@@ -15,6 +15,7 @@ import tomlkit
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
 from mcp_json_yaml_toml.services.query_operations import MAX_KEY_CHECK_BYTES
@@ -356,7 +357,15 @@ BAD_KEYS = {
         "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
         "There are two merge keys in '.m'",
     ),
+    "a-repeated-key-that-looks-like-a-merge-key": (
+        'a:\n  "<<": 1\n  "<<": 2\nok: 9\n',
+        "The key '<<' is twice in '.a'",
+    ),
     "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
+    "a-list-with-infinity-as-a-key": (
+        "? [1, .inf]\n: value\nok: 9\n",
+        "A list or mapping is a key",
+    ),
     "an-alias-to-a-list-as-a-key": (
         "base: &b [1]\nm:\n  *b : 1\nok: 9\n",
         "A list or mapping is a key in '.m'",
@@ -479,6 +488,24 @@ def test_query_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
     assert (
         data_query(str(large), ".dup", output_format=FormatType.JSON).advisory is None
     )
+
+
+@pytest.mark.integration
+def test_query_when_the_file_is_over_the_limit_then_the_aliases_are_not_checked(
+    tmp_path: Path,
+) -> None:
+    """The check can take 15 times as long as the query, so a large file is skipped."""
+    broken = "a: &x\n  self: *x\nok: 9\n"
+    small = tmp_path / "small.yaml"
+    small.write_text(broken, encoding="utf-8")
+    large = tmp_path / "large.yaml"
+    filler = "".join(f"key_{n}: value\n" for n in range(MAX_ALIAS_CHECK_BYTES // 10))
+    large.write_text(broken + filler, encoding="utf-8")
+
+    assert large.stat().st_size > MAX_ALIAS_CHECK_BYTES
+    with pytest.raises(ToolError, match="refers to a value that contains it"):
+        data_query(str(small), ".ok", output_format=FormatType.JSON)
+    assert data_query(str(large), ".ok", output_format=FormatType.JSON).result == 9
 
 
 @pytest.mark.integration

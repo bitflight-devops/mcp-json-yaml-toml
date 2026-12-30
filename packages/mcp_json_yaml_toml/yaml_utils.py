@@ -232,27 +232,28 @@ def count_aliased_values(uses: list[AnchorUse], earlier_names: set[str]) -> int:
     return total
 
 
+HAS_MERGE_KEYS = '((to_entries | map(select(.key | tag == "!!merge")) | length) > 1)'
+
+
 def check_merge_keys(text: str) -> None:
     """Check that no mapping has two merge keys. yq accepts them."""
     if text.count("<<") > 1 and any(
-        query_json(
-            text,
-            '[.. | select(kind == "map" and ((to_entries'
-            ' | map(select(.key | tag == "!!merge")) | length) > 1))] | length',
-        )
+        query_json(text, f'[.. | select(kind == "map" and {HAS_MERGE_KEYS})] | length')
     ):
         raise invalid_yaml("duplicate key '<<'")
 
 
 LIST_KEY = "list-key"
+MERGE_KEY = "merge-key"
 REPEATED_KEY = "repeated-key"
 
 # Each result is the kind, the path of the mapping that holds the key, and the key,
 # as a list, so that a tab or a dot in a key keeps its place.
 KEY_FAULTS = (
-    # An alias shows as the value that it stands for only in JSON
-    '[(... | select(is_key and kind != "scalar" and (to_json(0) | test("^[[{]")))'
+    '[(... | select(is_key and ([.] | explode(.) | .[0] | kind) != "scalar")'
     f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
+    f' (.. | select(kind == "map" and {HAS_MERGE_KEYS})'
+    f' | ["{MERGE_KEY}", (path | map(to_string)), ""]),'
     ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
     f' | ["{REPEATED_KEY}", (path | map(to_string)),'
     " (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)])]"
@@ -274,7 +275,7 @@ def key_fault_message(kind: str, parts: list[str], key: str) -> str:
     where = f"'{key_path_text(parts)}'" if parts else "the top level"
     if kind == LIST_KEY:
         return f'A list or mapping is a key in {where}, and JSON has "" for it.'
-    if key == "<<":
+    if kind == MERGE_KEY:
         return f"There are two merge keys in {where}, and yq merges both."
     return (
         f"The key '{key}' is twice in {where}. "
