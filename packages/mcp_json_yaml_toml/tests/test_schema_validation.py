@@ -1509,20 +1509,34 @@ def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
     assert "rule" not in message
 
 
+SHAPES = {
+    "items": {
+        "anyOf": [
+            {"properties": {"kind": {"const": "circle"}, "size": {"type": "integer"}}},
+            {"properties": {"kind": {"const": "square"}, "size": {"type": "integer"}}},
+        ]
+    }
+}
+
+
 @pytest.mark.integration
 def test_validate_when_several_options_could_be_meant_then_blames_no_correct_value(
     tmp_path: Path,
 ) -> None:
-    circle = {"kind": {"const": "circle"}, "size": {"type": "integer"}}
-    square = {"kind": {"const": "square"}, "side": {"type": "integer"}}
-    schema = {"items": {"anyOf": [{"properties": circle}, {"properties": square}]}}
+    message = validate(tmp_path, [{"size": "big"}], SHAPES)["schema_message"]
 
-    message = validate(tmp_path, [{"kind": "circle", "size": "big"}], schema)[
-        "schema_message"
-    ]
+    assert "$[0]: {'size': 'big'} is not valid under any" in message
 
-    assert "$[0]: {'kind': 'circle', 'size': 'big'} is not valid under any" in message
-    assert "$[0].kind" not in message
+
+@pytest.mark.integration
+def test_validate_when_a_constant_tells_which_option_is_meant_then_names_its_error(
+    tmp_path: Path,
+) -> None:
+    content = [{"kind": "circle", "size": "big"}]
+
+    message = validate(tmp_path, content, SHAPES)["schema_message"]
+
+    assert message == "$[0].size: 'big' is not of type 'integer'"
 
 
 @pytest.mark.integration

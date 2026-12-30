@@ -15,17 +15,20 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.backends.base import FormatType, YQError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     detect_file_format,
     parse_content_for_validation,
 )
+from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import BROKEN_MAP
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
+    LIST_INDEX,
     find_errors,
+    find_line_errors,
     format_errors,
     guess_note,
     several_schemas_message,
@@ -45,8 +48,10 @@ PATCHED = re.compile(
 # The arguments of cd, which decide what the names after it mean
 FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
-CONFIG_PATH = re.compile(r".+\.(?:jsonc?|ya?ml|toml)\b")
-LIST_INDEX = re.compile(r"\[\d+\]")
+CONFIG_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
+
+# A hook has to answer in seconds, and a slow schema takes a second for 1,000 lines
+MAX_JSON_LINES_BYTES = 1_000_000
 
 # Covers the time between the end of the command and this check
 MTIME_MARGIN_SECONDS = 2.0
@@ -176,11 +181,28 @@ def document_errors(document: Any, schema_path: Path) -> list[ValidationError]:
         return []
 
 
+def line_errors(content: bytes, schema_path: Path) -> list[list[ValidationError]]:
+    """Find what breaks the schema in each line of a JSON Lines file, if it is small.
+
+    A line that is not JSON has no errors, so that the position is the line's number.
+    """
+    if len(content) > MAX_JSON_LINES_BYTES:
+        return []
+    found: list[list[ValidationError]] = [[] for _ in content.split(b"\n")]
+    with contextlib.suppress(UnusableSchemaError):
+        records = parse_json_lines(content).records
+        for line, errors in find_line_errors(records, schema_path):
+            found[line - 1] = errors
+    return found
+
+
 def content_errors(
     path: Path, content: str, schema_path: Path
 ) -> list[list[ValidationError]]:
-    """Find what breaks the schema in each document of a file's content."""
+    """Find what breaks the schema in each document or JSON line of a file's content."""
     try:
+        if detect_file_format(path) == FormatType.JSONL:
+            return line_errors(content.encode(), schema_path)
         data = parse_content_for_validation(content, detect_file_format(path))
         documents = data if isinstance(data, MultiDocumentYaml) else [data]
         return [document_errors(document, schema_path) for document in documents]
@@ -256,9 +278,15 @@ def schema_errors(
     if not any(documents):
         return None
 
+    if detect_file_format(path) == FormatType.JSONL:
+        names = [f"line {number}: " for number in range(1, len(documents) + 1)]
+    elif len(documents) > 1:
+        names = [f"document {index}: " for index in range(len(documents))]
+    else:
+        names = [""]
     described = "; ".join(
-        (f"document {index}: " if len(documents) > 1 else "") + format_errors(errors)
-        for index, errors in enumerate(documents)
+        name + format_errors(errors)
+        for name, errors in zip(names, documents, strict=True)
         if errors
     )
     return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {described}"

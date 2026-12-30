@@ -6,7 +6,7 @@ For client setup instructions, see [clients.md](clients.md). For configuration o
 
 ## Overview
 
-The server provides 7 focused tools optimized for LLM interaction with JSON, YAML, and TOML files:
+The server provides 7 focused tools optimized for LLM interaction with JSON, JSON Lines, YAML, and TOML files:
 
 | Tool                                          | Purpose                          | Key Features                                   |
 | --------------------------------------------- | -------------------------------- | ---------------------------------------------- |
@@ -22,13 +22,13 @@ The server provides 7 focused tools optimized for LLM interaction with JSON, YAM
 
 ## `data`
 
-Get a value, an outline, or the schema of a JSON, YAML, or TOML file. There is no tool for edits: change a file with your own tools, then check it with [`data_schema`](#data_schema).
+Get a value, an outline, or the schema of a JSON, JSON Lines, YAML, or TOML file. There is no tool for edits: change a file with your own tools, then check it with [`data_schema`](#data_schema).
 
 ### Parameters
 
 | Parameter        | Type    | Required | Description                                                            |
 | ---------------- | ------- | -------- | ---------------------------------------------------------------------- |
-| `file_path`      | string  | Yes      | Path to JSON, YAML, or TOML file                                       |
+| `file_path`      | string  | Yes      | Path to JSON, JSON Lines, YAML, or TOML file                           |
 | `key_path`       | string  | No\*     | Path to one value (e.g., `project.name`). See [Key paths](#key-paths)  |
 | `return_type`    | enum    | No       | `keys` (outline) or `all` (full data)                                  |
 | `data_type`      | enum    | No       | `data`, `schema`, or `meta` for server info (default: `data`)          |
@@ -101,9 +101,9 @@ Extract and transform data using yq expressions (jq-compatible syntax).
 
 | Parameter       | Type   | Required | Description                                     |
 | --------------- | ------ | -------- | ----------------------------------------------- |
-| `file_path`     | string | Yes      | Path to JSON, YAML, or TOML file                |
+| `file_path`     | string | Yes      | Path to JSON, JSON Lines, YAML, or TOML file    |
 | `expression`    | string | Yes      | yq expression (e.g., `.items[]`, `.data.users`) |
-| `output_format` | enum   | No       | Output format: `json`, `yaml`, `toml`           |
+| `output_format` | enum   | No       | Output format: `json`, `jsonl`, `yaml`, `toml`  |
 | `cursor`        | string | No       | Pagination cursor for large results             |
 
 ### Examples
@@ -483,9 +483,24 @@ For large results (>10KB), use the cursor for pagination:
 
 The server automatically detects file format from extensions:
 
-- `.json` → JSON
+- `.json`, `.jsonc` → JSON
+- `.jsonl`, `.ndjson` → JSON Lines
 - `.yaml`, `.yml` → YAML
 - `.toml` → TOML
+
+### JSON Lines
+
+A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Only the extension decides: a `.json` file with several values is an error. Blank lines are allowed.
+
+- The outline of `data` describes all lines together, such as `.type  string, 50000x, ...`.
+- `data_query` runs the expression on each line by itself and returns one result per line. `select(.type == "error") | .message` works. An expression cannot count, sort, or group the lines. To count them, read the numbers in the outline.
+- If some lines are not JSON, such as a last line that is cut off, `data` and `data_query` use the others, and the `advisory` names the lines that they left out.
+- `validate` checks each line against the one schema of the file. It says how many lines do not fit, and shows the first line with each kind of error, for up to 8 kinds. Line numbers are those of the file, from 1, and blank lines count. If some lines are not JSON, `parses` is `false`, `parse_error` names them, and the other lines are still checked.
+- After 40 seconds, `validate` stops and says how many lines it checked.
+- A `$schema` key in a line belongs to that line's data, so it does not choose the schema of the file. Use [another way](#how-a-schema-is-chosen), such as the project's map with `logs/*.jsonl`.
+- `document_index`, `data_convert`, `data_merge`, and `data_diff` do not work with these files.
+
+If the lines have several shapes, let each shape name its constant, such as `"type": {"const": "user"}`, in an option of `oneOf`. An error then names the wrong value in the option that was meant.
 
 ### Error Handling
 
@@ -496,7 +511,7 @@ All tools return structured responses:
   "success": true|false,
   "result": "...",
   "error": "Error message if success=false",
-  "format": "json|yaml|toml",
+  "format": "json|jsonl|yaml|toml",
   "file": "/path/to/file"
 }
 ```
@@ -557,7 +572,7 @@ Configure server behavior:
 
 | Variable                | Default          | Description                                                      |
 | ----------------------- | ---------------- | ---------------------------------------------------------------- |
-| `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | Enabled formats                                                  |
+| `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | Enabled formats. `json` includes JSON Lines                      |
 | `MCP_SCHEMA_CACHE_DIRS` | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
 
 ---

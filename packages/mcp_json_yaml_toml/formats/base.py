@@ -36,7 +36,7 @@ def detect_file_format(file_path: str | Path) -> FormatType:
     """
     path = Path(file_path)
     suffix = path.suffix.lower().lstrip(".")
-    suffix = {"yml": "yaml", "jsonc": "json"}.get(suffix, suffix)
+    suffix = {"yml": "yaml", "jsonc": "json", "ndjson": "jsonl"}.get(suffix, suffix)
 
     try:
         return FormatType(suffix)
@@ -194,9 +194,25 @@ def check_input_file(
     )
 
 
+def check_single_document_file(path: Path) -> FormatType:
+    """Get the format of a file for a tool that works on one document.
+
+    Raises:
+        ToolError: If the format is unknown or disabled, or if it is JSON Lines.
+    """
+    input_format, _ = check_input_file(path)
+    if input_format == FormatType.JSONL:
+        raise ToolError(
+            f"{path} is a JSON Lines file, and this tool needs a file with one document. "
+            "data_query reads its records, and can return them as JSON or YAML"
+        )
+    return input_format
+
+
 __all__ = [
     "MultiDocumentYaml",
     "check_input_file",
+    "check_single_document_file",
     "detect_file_format",
     "parse_content_for_validation",
     "resolve_file_path",

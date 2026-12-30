@@ -5,7 +5,7 @@
 <h1 align="center">mcp-json-yaml-toml</h1>
 
 <p align="center">
-  <em>A token-efficient, schema-aware MCP server for reading and checking JSON, YAML, and TOML files</em>
+  <em>A token-efficient, schema-aware MCP server for reading and checking JSON, JSON Lines, YAML, and TOML files</em>
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@ AI coding tools often destroy structured data files:
 - **Schema validation**: Check files against the schemas that you choose, or against schemas in SchemaStore.org that fit the file's name.
 - **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them what breaks the schema.
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
-- **Multi-format**: JSON, YAML, and TOML through a unified interface.
+- **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `#:schema`, and `$schema` keys in all formats.
 - **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
@@ -52,6 +52,8 @@ AI coding tools often destroy structured data files:
 > [!NOTE]
 >
 > **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas.
+>
+> **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
 
 ---
 

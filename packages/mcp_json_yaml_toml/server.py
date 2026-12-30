@@ -36,11 +36,11 @@ from mcp_json_yaml_toml.version import __version__
 mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
-    description="Check, query, convert, merge, and diff JSON, YAML, and TOML files.",
+    description="Check, query, convert, merge, and diff JSON, JSON Lines, YAML, and TOML files.",
     # Clients may show only this text until an agent searches for the tools, so it has
     # to say when to use them
     instructions=(
-        "For work on JSON, YAML and TOML files. It has no tool for edits: use your own, "
+        "For work on JSON, JSON Lines (.jsonl), YAML and TOML files. It has no tool for edits: use your own, "
         "and then check the file with data_schema: it finds keys and values that the file's "
         "schema does not allow, which are easy to miss. Do the same when you are asked "
         "whether a file is right. For a large or unknown file, start with "

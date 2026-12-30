@@ -11,8 +11,11 @@ from pydantic import Field
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq, load_documents
-from mcp_json_yaml_toml.config import require_format_enabled, validate_format
-from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
+from mcp_json_yaml_toml.config import validate_format
+from mcp_json_yaml_toml.formats.base import (
+    check_single_document_file,
+    resolve_file_path,
+)
 from mcp_json_yaml_toml.models.responses import ConvertResponse, MergeResponse
 from mcp_json_yaml_toml.toml_utils import dump_toml
 from mcp_json_yaml_toml.yaml_utils import check_and_count_documents, dump_yaml
@@ -135,8 +138,7 @@ def data_convert(
     """
     path = resolve_file_path(file_path)
 
-    input_format = detect_file_format(path)
-    require_format_enabled(input_format)
+    input_format = check_single_document_file(path)
 
     output_fmt: FormatType = validate_format(output_format)
 
@@ -213,11 +215,8 @@ def data_merge(
     path1 = resolve_file_path(file_path1)
     path2 = resolve_file_path(file_path2)
 
-    format1 = detect_file_format(path1)
-    format2 = detect_file_format(path2)
-
-    require_format_enabled(format1)
-    require_format_enabled(format2)
+    format1 = check_single_document_file(path1)
+    format2 = check_single_document_file(path2)
 
     output_fmt = validate_format(output_format or format1.value)
 

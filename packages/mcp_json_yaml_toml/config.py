@@ -58,7 +58,8 @@ def parse_enabled_formats() -> tuple[FormatType, ...]:
 
     format_names = [name.strip().lower() for name in env_value.split(",")]
 
-    valid_format_names = {fmt.value for fmt in FormatType}
+    # JSON Lines is on whenever JSON is
+    valid_format_names = {fmt.value for fmt in FormatType} - {FormatType.JSONL}
 
     enabled_formats: list[FormatType] = [
         FormatType(name) for name in format_names if name in valid_format_names
@@ -108,6 +109,8 @@ def is_format_enabled(format_name: str) -> bool:
     """
     enabled_formats = parse_enabled_formats()
     normalized_name = format_name.lower()
+    if normalized_name == FormatType.JSONL:
+        normalized_name = FormatType.JSON
 
     return any(fmt.value == normalized_name for fmt in enabled_formats)
 
@@ -134,7 +137,7 @@ def validate_format(format_name: str) -> FormatType:
         >>> validate_format("invalid")
         Traceback (most recent call last):
             ...
-        ValueError: Invalid format 'invalid'. Valid formats: json, yaml, toml, xml
+        ValueError: Invalid format 'invalid'. Valid formats: json, jsonl, yaml, toml, xml
     """
     normalized_name = format_name.lower()
 

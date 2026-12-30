@@ -24,6 +24,9 @@ MAX_ARGUMENT_CHARS = 16_000
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
 
+# yq reads one JSON value after the other, and writes each on one line without indent
+OUTPUT_ARGUMENTS = {FormatType.JSONL: ("-o", FormatType.JSON, "--indent", "0")}
+
 
 def parse_yq_error(stderr: str) -> str:
     """Parse yq error message into AI-friendly format.
@@ -170,8 +173,10 @@ def run_yq(
 
         command = [str(binary_path), SPEC_MERGE, *options]
         if "-n" not in options:
-            command.extend(["-p", input_format])
-        command.extend(["-o", output_format, *expression_args])
+            is_lines = input_format == FormatType.JSONL
+            command.extend(["-p", FormatType.JSON if is_lines else input_format])
+        command.extend(OUTPUT_ARGUMENTS.get(output_format, ("-o", output_format)))
+        command.extend(expression_args)
         if input_file is not None:
             command.append(str(input_file))
         result = run_yq_subprocess(command, input_data)

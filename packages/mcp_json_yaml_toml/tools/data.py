@@ -55,7 +55,7 @@ def data(
         ),
     ] = None,
 ) -> DataResponse | SchemaResponse | ServerInfoResponse:
-    """Get a value, an outline, or the schema of a JSON, YAML, or TOML file.
+    """Get a value, an outline, or the schema of a JSON, JSON Lines, YAML, or TOML file.
 
     Use when you need to read specific values or entire sections in a structured data file.
     To change a file, use your own edit tool, then check the file with data_schema.

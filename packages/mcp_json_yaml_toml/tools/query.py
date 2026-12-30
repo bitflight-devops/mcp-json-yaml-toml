@@ -27,7 +27,8 @@ def data_query(
     expression: Annotated[
         str,
         Field(
-            description="yq expression to evaluate (e.g., '.name', '.items[]', '.data.users')"
+            description="yq expression to evaluate (e.g., '.name', '.items[]', '.data.users'). "
+            "In a JSON Lines file, it runs on each line by itself"
         ),
     ],
     output_format: Annotated[
@@ -49,7 +50,7 @@ def data_query(
 ) -> DataResponse:
     """Extract specific data, filter content, or transform structure without modification.
 
-    Use when you need to extract specific data, filter content, or transform the structure of a JSON, YAML, or TOML file without modifying it.
+    Use when you need to extract specific data, filter content, or transform the structure of a JSON, JSON Lines, YAML, or TOML file without modifying it.
 
     Output contract: Returns {"success": bool, "result": Any, "format": str, "file": str, ...}.
     Side effects: None (read-only).
