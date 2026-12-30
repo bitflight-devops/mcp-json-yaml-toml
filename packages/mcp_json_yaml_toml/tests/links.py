@@ -2,24 +2,26 @@
 
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-links_made: list[str] = []
+links_made: list[Path] = []
 
 
 def record_link(event: str, args: tuple[Any, ...]) -> None:
     """Note each link that Python makes. Python calls this for every audited event."""
     if event in {"os.link", "os.symlink"}:
-        links_made.append(f"{event}({args[0]!r}, {args[1]!r})")
+        links_made.append(Path(os.fsdecode(args[1])))
 
 
 sys.addaudithook(record_link)
 
 
-def require_marker(made: list[str], *, marked: bool) -> None:
+def require_marker(made: list[Path], *, marked: bool) -> None:
     """Fail a test that made a link and runs only on Linux.
 
     Args:
@@ -28,7 +30,7 @@ def require_marker(made: list[str], *, marked: bool) -> None:
     """
     if made and not marked:
         pytest.fail(
-            f"The test made a link with {made[0]}. Links differ between systems, and "
+            f"The test made the link {made[0]}. Links differ between systems, and "
             "only tests with the marker run on macOS and Windows. Add "
             "@pytest.mark.e2e (AGENTS.md, Test Scope)."
         )

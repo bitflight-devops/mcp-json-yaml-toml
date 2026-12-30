@@ -26,3 +26,13 @@ def test_link_when_the_test_lacks_the_marker_then_fails(
 
     with pytest.raises(pytest.fail.Exception, match=r"pytest\.mark\.e2e"):
         require_marker(links_made[before:], marked=False)
+
+
+def test_link_when_pytest_makes_it_then_the_test_needs_no_marker(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    before = len(links_made)
+
+    tmp_path_factory.mktemp("folder")
+
+    assert len(links_made) > before

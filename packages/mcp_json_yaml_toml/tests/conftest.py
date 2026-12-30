@@ -63,16 +63,17 @@ def fakes_must_run(
 
 @pytest.fixture(autouse=True)
 def links_need_the_marker(
-    request: pytest.FixtureRequest, tmp_path: Path
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
 ) -> Generator[None]:
-    """Fail a test of links that would run only on Linux.
-
-    It takes tmp_path because pytest makes a link of its own for that folder.
-    """
+    """Fail a test of links that would run only on Linux."""
     before = len(links_made)
     yield
+    # For each folder that it makes, pytest makes a link beside the folder
+    base = tmp_path_factory.getbasetemp()
+    beside = {base, base.parent}
+    made = [link for link in links_made[before:] if link.parent not in beside]
     marked = request.node.get_closest_marker("e2e") is not None
-    require_marker(links_made[before:], marked=marked)
+    require_marker(made, marked=marked)
 
 
 @pytest.fixture
