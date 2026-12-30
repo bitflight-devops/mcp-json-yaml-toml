@@ -144,6 +144,31 @@ def test_validate_when_the_file_fits_its_schema_then_it_stays_valid(
 
 
 @pytest.mark.parametrize(
+    ("value", "result"),
+    [("1100000000000000001", "valid"), ("1100000000000000002", "invalid")],
+)
+def test_validate_when_a_long_id_stands_by_a_comment_then_it_is_exact(
+    tmp_path: Path, value: str, result: str
+) -> None:
+    path = write(tmp_path, "app.json", f'{{\n  // why\n  "id": {value}\n}}\n')
+
+    checked = validate(path, {"properties": {"id": {"const": 1100000000000000001}}})
+
+    assert checked["schema_check"] == result
+    assert "has comments (first on line 2)." in checked["note"]
+
+
+def test_validate_when_a_key_repeats_by_a_comment_then_says_so(tmp_path: Path) -> None:
+    """Only yq reads a file in which a key repeats, and it refuses comments."""
+    path = write(tmp_path, "app.json", COMMENTS.replace("url", "mode"))
+
+    checked = validate(path, SCHEMA)
+
+    assert checked["schema_check"] == "valid"
+    assert "has comments (first on line 3)." in checked["note"]
+
+
+@pytest.mark.parametrize(
     "text",
     [
         '{"url": "https://a//b", "note": "a,}"}',
@@ -424,6 +449,31 @@ def test_check_when_the_edit_with_the_comment_broke_the_file_then_the_repair_nam
 
     assert "cannot be parsed" in edit(path, COMMENTS.replace('"fast"', ""))
     assert "has comments" in edit(path, COMMENTS)
+
+
+def test_check_when_there_is_no_yq_then_names_the_new_comma_and_the_wrong_value(
+    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
+    path = committed('{"mode": "fast"}\n')
+    monkeypatch.setenv("YQ_BINARY_PATH", str(tmp_path / "no-yq"))
+
+    found = edit(path, f'{{\n  "$schema": "{schema}",\n  "mode": "turbo",\n}}\n')
+
+    assert "'turbo' is not one of ['fast', 'slow']" in found
+    assert "has trailing commas (first on line 3)." in found
+    assert "was not checked" not in found
+
+
+def test_check_when_the_file_was_too_large_for_a_time_then_the_note_is_not_sent_again(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    large = COMMENTS.replace("fast", "x" * 10_000_000)
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert "has comments" not in edit(path, large)
+    assert not edit(path, COMMENTS)
 
 
 @pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
