@@ -64,7 +64,7 @@ Install [uv](https://docs.astral.sh/uv/), then run these commands in Claude Code
 
 The plugin adds the server and a hook. After Claude edits a JSON, YAML or TOML file, the hook checks the file against its schema and tells Claude what breaks it. If the schema is only a guess from the file's name, the message says so. If several schemas fit equally, the message lists them. The hook never blocks or undoes an edit.
 
-The hook also checks files that a shell command changed, if the command names them. It stays silent when a file cannot be parsed, when it has no schema, and when its schema cannot be used. If the [map of the project](tools.md#the-projects-map) cannot be read, the hook says so. Errors that the last Git commit had too, and errors that it has just reported, are left out.
+The hook also checks files that a shell command changed, if the command names them. If a file cannot be parsed after the change, the hook says so when the version in the last Git commit could be parsed, or when the file has a schema that you chose. Otherwise the file can be a template, and the hook stays silent. It also stays silent when a file has no schema, and when its schema cannot be used. If the [map of the project](tools.md#the-projects-map) cannot be read, the hook says so. Errors that the last Git commit had too, and errors that it has just reported, are left out.
 
 ---
 

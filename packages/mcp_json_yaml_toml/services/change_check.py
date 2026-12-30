@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     detect_file_format,
@@ -36,7 +35,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas import SchemaManager
 
-__all__ = ["changed_files", "schema_errors", "start_time"]
+__all__ = ["changed_files", "file_problem", "start_time"]
 
 QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 PATCHED = re.compile(
@@ -176,18 +175,59 @@ def document_errors(document: Any, schema_path: Path) -> list[ValidationError]:
         return []
 
 
+def parsed_documents(path: Path, content: str) -> list[Any]:
+    """Parse each document of a file's content.
+
+    Raises:
+        ToolError: If the content cannot be parsed.
+    """
+    data = parse_content_for_validation(content, detect_file_format(path))
+    return list(data) if isinstance(data, MultiDocumentYaml) else [data]
+
+
+def parses(path: Path, content: str) -> bool:
+    """Tell whether a file's content can be parsed."""
+    try:
+        parsed_documents(path, content)
+    except ToolError:
+        return False
+    return True
+
+
 def content_errors(
     path: Path, content: str, schema_path: Path
 ) -> list[list[ValidationError]]:
-    """Find what breaks the schema in each document of a file's content."""
+    """Find what breaks the schema in each document. Nothing if it cannot be parsed."""
     try:
-        data = parse_content_for_validation(content, detect_file_format(path))
-        documents = data if isinstance(data, MultiDocumentYaml) else [data]
-        return [document_errors(document, schema_path) for document in documents]
-    except (ToolError, YQError):
-        # Content that cannot be parsed can be right, such as JSON with comments or a
-        # YAML template
+        documents = parsed_documents(path, content)
+    except ToolError:
         return []
+    return [document_errors(document, schema_path) for document in documents]
+
+
+def file_problem(
+    path: Path, schema_manager: SchemaManager, started: float
+) -> str | None:
+    """Describe what a change broke in a file: its syntax, or else its schema.
+
+    Args:
+        path: The file.
+        schema_manager: Finds its schema.
+        started: When the change began.
+    """
+    try:
+        content = path.read_text(encoding="utf-8")
+        parsed_documents(path, content)
+    except (OSError, UnicodeDecodeError):
+        return None
+    except ToolError as e:
+        # A file that never could be parsed can be right, such as a YAML template
+        committed = committed_content(path, started)
+        chosen = any(not schema.guessed for schema in schema_manager.find_schemas(path))
+        if chosen or (committed is not None and parses(path, committed)):
+            return f"{path} cannot be parsed: {e.__cause__ or e}"
+        return None
+    return schema_errors(path, content, schema_manager, started)
 
 
 def identity(error: ValidationError) -> tuple[str, str]:
@@ -216,12 +256,13 @@ def new_errors(
 
 
 def schema_errors(
-    path: Path, schema_manager: SchemaManager, started: float
+    path: Path, content: str, schema_manager: SchemaManager, started: float
 ) -> str | None:
     """Describe how a changed file breaks its schema.
 
     Args:
         path: The file.
+        content: What it holds now.
         schema_manager: Finds its schema.
         started: When the change began.
 
@@ -231,12 +272,11 @@ def schema_errors(
         lists them. If the project's map is broken, it says so.
     """
     try:
-        content = path.read_text(encoding="utf-8")
         schemas = schema_manager.find_schemas(path)
         schema_path = (
             schema_manager.get_schema_path(schemas[0]) if len(schemas) == 1 else None
         )
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return None
     except UnusableSchemaError as e:
         broken_map = schemas[0].source == BROKEN_MAP

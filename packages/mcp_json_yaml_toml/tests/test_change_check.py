@@ -160,13 +160,39 @@ def test_check_when_a_command_ends_then_checks_what_changed_since_it_began(
     assert ("turbo" in result) is reported
 
 
-@pytest.mark.parametrize("rest", ['"mode": "fast"}', '"mode": "turbo", "a": }', "\xff"])
-def test_check_when_the_file_is_fine_or_unreadable_then_says_nothing(
+@pytest.mark.parametrize("rest", ['"mode": "fast"}', "\xff"])
+def test_check_when_the_file_is_fine_or_not_text_then_says_nothing(
     config: Path, schema_url: str, rest: str
 ) -> None:
     config.write_bytes(f'{{"$schema": "{schema_url}", {rest}'.encode("latin-1"))
 
     assert check_changed_files(str(config.parent), file_path=str(config)) == "{}"
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after", "reported"),
+    [
+        ("a.json", '{"a": 1}', '{"a": ', True),
+        ("a.yaml", "a: 1\n", "a: 1\n b: 2\n", True),
+        ("a.toml", "a = 1\n", "a = \n", True),
+        ("template.yaml", "a: {{ .Values.a }}\n", "a: {{ .Values.b }}\n", False),
+        ("new.yaml", None, "a: {{ .Values.a }}\n", False),
+        ("new.toml", None, "#:schema app.schema.json\na = \n", True),
+    ],
+)
+def test_check_when_a_file_cannot_be_parsed_then_reports_it_if_the_change_broke_it(
+    tmp_path: Path, name: str, before: str | None, after: str, reported: bool
+) -> None:
+    path = tmp_path / name
+    (tmp_path / "other.txt").touch()
+    if before is not None:
+        path.write_text(before, "utf-8")
+    commit(tmp_path)
+    path.write_text(after, "utf-8")
+
+    result = check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert ("cannot be parsed" in result) is reported
 
 
 def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(

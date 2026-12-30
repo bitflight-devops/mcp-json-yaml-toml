@@ -10,7 +10,7 @@ from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.change_check import (
     changed_files,
-    schema_errors,
+    file_problem,
     start_time,
 )
 
@@ -39,7 +39,7 @@ def check_changed_files(
     found: list[str] = []
     unread = []
     for path in changed_files(Path(cwd), file_path, command, started):
-        report = schema_errors(path, schema_manager, started)
+        report = file_problem(path, schema_manager, started)
         if report and report != last_reports.get(path):
             text = shorten(report, MAX_FILE_CHARS)
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
