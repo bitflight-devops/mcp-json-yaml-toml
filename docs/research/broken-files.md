@@ -68,8 +68,8 @@ We ran 24 Claude Code sessions on a made-up project of a parcel depot. The rules
 | Haiku  | 2.75      | 1.75                             | 1.50                 |
 | Sonnet | 3.00      | 2.00                             | 2.50                 |
 
-- **The check that reports once helped Sonnet, and probably Haiku.** The rules asked for a mean at least 0.5 lower than with no plugin. The gap also had to be wider than the spread of the runs without it. The gap is 1.00 for both models. Sonnet left 3 bad files in each run without the plugin. Haiku left 2 or 3, so its gap is only as wide as the spread.
-- **The gain is one file.** Without the check, `vans.json` was bad in 8 of 8 runs. It was bad in 0 of 8 with the check that reports once, and in 3 of 8 with reminders. An agent could not see that mistake in another way, because the schemas were not in the project.
+- **By its own rules, the trial does not settle whether the check helps.** The rules asked for a mean at least 0.5 lower than with no plugin, for both models. The gap also had to be wider than the spread of the runs without the plugin. The gap is 1.00 for both models. For Sonnet that is enough, because it left 3 bad files in each run without the plugin. Haiku left 2 or 3, so its gap is only as wide as the spread.
+- **The whole difference is one file.** Without the check, `vans.json` was bad in 8 of 8 runs. It was bad in 0 of 8 with the check that reports once, and in 3 of 8 with reminders. An agent could not see that mistake in another way, because the schemas were not in the project.
 - **The check did not cure everything.** `runs/wed.yml` and `parcels.ndjson` stayed bad in 28 of 32 cases with the check, and in 15 of 16 without it.
 - **The trial says nothing about reminders.** Only 1 of these 8 runs got a reminder, and the rules asked for a third of them. In that run, `vans.json` stayed bad. In the other two runs that left it bad, no reminder came.
 
