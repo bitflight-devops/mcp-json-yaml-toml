@@ -62,9 +62,22 @@ Install [uv](https://docs.astral.sh/uv/), then run these commands in Claude Code
 /plugin install json-yaml-toml@mcp-json-yaml-toml
 ```
 
-The plugin adds the server and a hook. After Claude edits a JSON, YAML or TOML file, the hook checks the file against its schema and tells Claude what breaks it. If the schema is only a guess from the file's name, the message says so. If several schemas fit equally, the message lists them. The hook never blocks or undoes an edit.
+The plugin adds the server and a hook. After Claude edits a JSON, JSON Lines, YAML or TOML file, the hook tells Claude if the edit broke the file, and what in it breaks its schema. If the schema is only a guess from the file's name, the message says so. If several schemas fit equally, the message lists them. The hook never blocks or undoes an edit.
 
-The hook also checks files that a shell command changed, if the command names them. It stays silent when a file cannot be parsed, when it has no schema, when its schema cannot be downloaded, and when a link inside its schema cannot be resolved. It also stays silent about a JSON Lines file over 1 MB. If the [map of the project](tools.md#the-projects-map) cannot be used, or if a schema file on your machine that was chosen for the file is missing or is not a valid schema, the hook says so. A schema that is only a guess does not count as chosen. Errors that the last Git commit had too, and errors that it has just reported, are left out.
+The hook also checks files that a shell command changed, if the command names them.
+
+A file is broken if it cannot be parsed. This needs no schema. The hook compares the file with the last Git commit from before the edit:
+
+| In the last commit | What the hook reports                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Could be parsed    | The file is broken. A template in a `templates` folder, or with `{{` in its path, is left out.                                                                    |
+| Did not exist      | The file is broken. A template is left out.                                                                                                                       |
+| Was broken too     | The file is still broken. A template is left out, and so is a YAML file whose only fault is a repeated key. In JSON Lines, only bad lines that are new are named. |
+| Had content        | The file is empty, or it is no longer UTF-8 text.                                                                                                                 |
+
+A template is a file with `{{`, `{%`, `<%` or `<$` in it. The `${{ }}` of GitHub does not count. Outside a Git repository, every file counts as new. JSON can have comments and trailing commas.
+
+The hook stays silent when a file that can be parsed has no schema, when its schema cannot be downloaded, and when a link inside its schema cannot be resolved. It also stays silent about JSON Lines and TOML files over 1 MB, YAML files over 2 MB, and JSON files over 10 MB, unless they were emptied or are not UTF-8 text. If the [map of the project](tools.md#the-projects-map) cannot be used, or if a schema file on your machine that was chosen for the file is missing or is not a valid schema, the hook says so. A schema that is only a guess does not count as chosen. Errors that the last Git commit had too, and errors that it has just reported, are left out.
 
 ---
 

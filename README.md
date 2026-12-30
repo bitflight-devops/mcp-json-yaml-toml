@@ -41,7 +41,7 @@ AI coding tools often destroy structured data files:
 
 - **Token-efficient**: Extract exactly what you need without loading entire files.
 - **Schema validation**: Check files against the schemas that you choose, or against schemas in SchemaStore.org that fit the file's name.
-- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them what breaks the schema.
+- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them when an edit broke the file, and what breaks its schema.
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.

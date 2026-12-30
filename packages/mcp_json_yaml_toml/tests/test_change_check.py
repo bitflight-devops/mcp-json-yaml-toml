@@ -169,13 +169,192 @@ def test_check_when_a_command_ends_then_checks_what_changed_since_it_began(
     assert ("turbo" in result) is reported
 
 
-@pytest.mark.parametrize("rest", ['"mode": "fast"}', '"mode": "turbo", "a": }', "\xff"])
-def test_check_when_the_file_is_fine_or_unreadable_then_says_nothing(
-    config: Path, schema_url: str, rest: str
+def test_check_when_the_file_is_fine_then_says_nothing(
+    config: Path, schema_url: str
 ) -> None:
-    config.write_bytes(f'{{"$schema": "{schema_url}", {rest}'.encode("latin-1"))
+    save(config, schema_url, mode="fast")
 
     assert check_changed_files(str(config.parent), file_path=str(config)) == "{}"
+
+
+NEW = None
+FINE = "a:\n  b: 1\n"
+BROKEN = 'a:\n  b: "1\n'
+TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
+REPEATED = "a: 1\na: 2\n"
+MAYBE_TEMPLATE = "It may be a template."
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after", "expected"),
+    [
+        pytest.param("a.json", '{"a": 1}', '{"a": 1 "b"}', "line 1", id="json"),
+        pytest.param("a.yaml", FINE, BROKEN, "L2.C6", id="yaml"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\nb = \n", "line 2", id="toml"),
+        pytest.param("a.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="became-a-template"),
+        pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
+        pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
+        pytest.param("templates/a.yaml", FINE, BROKEN, "L2.C6", id="no-marks-there"),
+        pytest.param("templates.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="only-name"),
+        pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
+        pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
+        pytest.param("a.yaml", NEW, TEMPLATE, "", id="new-template"),
+        pytest.param(
+            "a.yaml", NEW, f"c: ${{{{ x }}}}\n{BROKEN}", "L3", id="new-workflow"
+        ),
+        pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "L2.C6", id="still-broken"),
+        pytest.param("a.yaml", TEMPLATE, f"{TEMPLATE}c: 1\n", "", id="still-template"),
+        pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
+        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "line 2", id="repeated-in-toml"),
+        pytest.param("a.json", '{"a": 1}', "", "is empty,", id="json-emptied"),
+        pytest.param("a.yaml", FINE, "\n", "is empty,", id="yaml-emptied"),
+        pytest.param("a.yaml", NEW, "", "", id="new-empty-yaml"),
+        pytest.param("a.json", '{"a": 1}', '{"a": "\xe9"}', "not UTF-8", id="latin-1"),
+        pytest.param("a.json", NEW, '{"a": "\xe9"}', "not UTF-8", id="new-latin-1"),
+        pytest.param("a.json", '"\xe9"', '"\xe8"', "", id="still-latin-1"),
+    ],
+)
+def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
+    tmp_path: Path, name: str, before: str | None, after: str, expected: str
+) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True, parents=True)
+    (tmp_path / "other.txt").touch()
+    if before is not None:
+        path.write_bytes(before.encode("latin-1"))
+    commit(tmp_path)
+    path.write_bytes(after.encode("latin-1"))
+
+    result = check_changed_files(str(tmp_path), file_path=str(path))
+
+    if not expected:
+        assert result == "{}"
+        return
+    assert report(result).startswith(f"{path} ")
+    assert expected in result
+    assert (MAYBE_TEMPLATE in result) is (expected == MAYBE_TEMPLATE)
+
+
+@pytest.mark.parametrize(("content", "reported"), [(BROKEN, True), (TEMPLATE, False)])
+def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
+    tmp_path: Path, content: str, reported: bool
+) -> None:
+    (tmp_path / "a.yaml").write_text(content, "utf-8")
+
+    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+
+    assert ("cannot be parsed" in result) is reported
+
+
+def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_count(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "templates" / "app"
+    folder.mkdir(parents=True)
+    path = folder / "a.yaml"
+    path.write_text(FINE, "utf-8")
+    commit(folder)
+    path.write_text(TEMPLATE, "utf-8")
+
+    result = check_changed_files(str(folder), file_path=str(path))
+
+    assert "cannot be parsed" in report(result)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reported"),
+    [(TEMPLATE, f"{TEMPLATE}c: 1\n", False), (FINE, BROKEN, True)],
+)
+def test_check_when_a_renamed_file_changes_then_judges_it_as_a_new_one(
+    tmp_path: Path, before: str, after: str, reported: bool
+) -> None:
+    (tmp_path / "a.yaml").write_text(before, "utf-8")
+    commit(tmp_path)
+    git(tmp_path, "mv", "a.yaml", "b.yaml")
+    (tmp_path / "b.yaml").write_text(after, "utf-8")
+
+    result = check_changed_files(str(tmp_path), file_path="b.yaml")
+
+    assert ("cannot be parsed" in result) is reported
+
+
+def test_check_when_another_branch_is_checked_out_then_compares_with_its_version(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.yaml"
+    path.write_text(FINE, "utf-8")
+    commit(tmp_path)
+    git(tmp_path, "branch", "plain")
+    path.write_text(TEMPLATE, "utf-8")
+    commit(tmp_path)
+
+    def check(line: str) -> str:
+        path.write_text(f"{TEMPLATE}{line}\n", "utf-8")
+        return check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert check("c: 1") == "{}"
+    git(tmp_path, "checkout", "-qf", "plain")
+    assert MAYBE_TEMPLATE in report(check("c: 2"))
+
+
+def test_check_when_a_broken_file_was_committed_then_still_reports_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.toml"
+    path.write_text("a = 1\n", "utf-8")
+    commit(tmp_path)
+
+    def check(content: str) -> str:
+        path.write_text(content, "utf-8")
+        return report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert "line 1" in check('a = "1\n')
+    commit(tmp_path)
+    assert "line 3" in check('b = 2\n\na = "1\n')
+
+
+def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"a": 1}\n{"a": \n', "utf-8")
+    commit(tmp_path)
+
+    def check(line: str) -> str:
+        with log.open("a", encoding="utf-8") as file:
+            file.write(f"{line}\n")
+        return check_changed_files(str(tmp_path), file_path=str(log))
+
+    assert check('{"a": "{{ x }}"}') == "{}"
+    result = report(check('{"b": '))
+    assert "cannot be parsed as JSON Lines: line 4: " in result
+    assert "line 2" not in result
+
+
+def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    not_a_program = tmp_path / "yq"
+    not_a_program.touch(mode=0o644)
+    monkeypatch.setenv("YQ_BINARY_PATH", str(not_a_program))
+    (tmp_path / "a.yaml").write_text(FINE, "utf-8")
+
+    assert check_changed_files(str(tmp_path), file_path="a.yaml") == "{}"
+
+
+def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a.yaml", "b.yaml"):
+        (tmp_path / name).write_text(BROKEN, "utf-8")
+
+    def check() -> str:
+        return report(check_changed_files(str(tmp_path), command="touch a.yaml b.yaml"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+        assert check() == "2 files need a look: a.yaml, b.yaml"
+    assert check().count("cannot be parsed") == 2
 
 
 def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
@@ -187,7 +366,8 @@ def test_check_when_an_edit_broke_the_map_of_the_project_then_reports_it(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(schema_map)))
 
-    assert schema_map.as_uri() in result
+    assert result.startswith(f"{schema_map} cannot be parsed as JSON")
+    assert "line 1 column 14" in result
 
 
 @pytest.mark.parametrize("chosen_in", ["file", "association", "map"])
@@ -624,10 +804,13 @@ def test_extension_when_a_config_file_is_changed_then_adds_the_report(
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
         shell("touch app.json"),
+        shell("echo '{' > app.json"),
         waitMs=30_000,
     )
 
-    for text, name in zip(played["texts"], ["app", "b", "c", None, "app"], strict=True):
+    *checked, broken = played["texts"]
+    assert "app.json cannot be parsed as JSON" in broken
+    for text, name in zip(checked, ["app", "b", "c", None, "app"], strict=True):
         if name:
             assert text.startswith("old ")
             assert f"{name}.json breaks its schema" in text

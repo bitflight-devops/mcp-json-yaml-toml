@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastmcp.tools import tool
@@ -10,7 +11,7 @@ from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.change_check import (
     changed_files,
-    schema_errors,
+    check_file,
     start_time,
 )
 
@@ -22,8 +23,11 @@ MAX_REPORT_CHARS = 9000
 MAX_FILE_CHARS = 3000
 MAX_NAMES_CHARS = 500
 
+# The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
+CHECK_SECONDS = 6
+
 # What was last reported for each file. Saying it again would not help.
-last_reports: dict[Path, str | None] = {}
+last_reports: dict[Path, str] = {}
 
 
 @tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -35,11 +39,15 @@ def check_changed_files(
     event: str = "PostToolUse",
 ) -> str:
     """Called by a hook after each edit. There is no need to call it yourself."""
+    deadline = time.monotonic() + CHECK_SECONDS
     started = start_time(float(duration_ms) if duration_ms else None)
     found: list[str] = []
     unread = []
     for path in changed_files(Path(cwd), file_path, command, started):
-        report = schema_errors(path, schema_manager, started)
+        if time.monotonic() > deadline:
+            unread.append(path.name)
+            continue
+        report = "\n".join(check_file(path, schema_manager, started))
         if report and report != last_reports.get(path):
             text = shorten(report, MAX_FILE_CHARS)
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
@@ -48,11 +56,12 @@ def check_changed_files(
                 continue
             found.append(text)
         last_reports[path] = report
-    if not found:
-        return "{}"
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
-        found.append(f"{len(unread)} more files need a look: {names}")
+        more = " more" if found else ""
+        found.append(f"{len(unread)}{more} files need a look: {names}")
+    if not found:
+        return "{}"
     return dump_json({
         "hookSpecificOutput": {
             "hookEventName": event,

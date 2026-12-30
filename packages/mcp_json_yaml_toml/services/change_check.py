@@ -10,21 +10,22 @@ import shutil
 import subprocess
 import time
 from collections import Counter
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
-
-from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
-from mcp_json_yaml_toml.formats.base import (
-    MultiDocumentYaml,
-    detect_file_format,
-    parse_content_for_validation,
-)
-from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
+from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
+from mcp_json_yaml_toml.formats.json_lines import JsonLines
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.file_versions import (
+    Version,
+    describe_break,
+    read_version,
+)
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
     find_errors_with,
@@ -41,7 +42,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
-__all__ = ["changed_files", "schema_errors", "start_time"]
+__all__ = ["changed_files", "check_file", "start_time"]
 
 QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 PATCHED = re.compile(
@@ -51,9 +52,6 @@ PATCHED = re.compile(
 FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
 WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
 CONFIG_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
-
-# A hook has to answer in seconds, and a slow schema takes a second for 1,000 lines
-MAX_JSON_LINES_BYTES = 1_000_000
 
 # Covers the time between the end of the command and this check
 MTIME_MARGIN_SECONDS = 2.0
@@ -134,13 +132,12 @@ def changed_files(
     return changed
 
 
-def run_git(folder: Path, *args: str) -> str:
+def run_git(folder: Path, *args: str) -> bytes:
     """Run a Git command that only reads, and return what it prints.
 
     Raises:
         OSError: If there is no Git.
         subprocess.SubprocessError: If Git fails or takes too long.
-        UnicodeDecodeError: If the output is not UTF-8.
     """
     git = shutil.which("git")
     if git is None:
@@ -152,10 +149,10 @@ def run_git(folder: Path, *args: str) -> str:
         capture_output=True,
         check=True,
         timeout=GIT_SECONDS,
-    ).stdout.decode()
+    ).stdout
 
 
-def committed_content(path: Path, before: float) -> str | None:
+def committed_content(path: Path, before: float) -> bytes | None:
     """Read the version of a file in the last commit from before a time.
 
     A command can change a file and commit it, so the last commit can be too new.
@@ -166,13 +163,35 @@ def committed_content(path: Path, before: float) -> str | None:
     try:
         commit = run_git(
             path.parent, "rev-list", "-1", f"--min-age={int(before)}", "HEAD"
-        ).strip()
+        )
         # Without a commit, Git would read the file that is staged
         if not commit:
             return None
-        return run_git(path.parent, "cat-file", "blob", f"{commit}:./{path.name}")
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        file = f"{commit.decode().strip()}:./{path.name}"
+        return run_git(path.parent, "cat-file", "blob", file)
+    except (OSError, subprocess.SubprocessError):
         return None
+
+
+@dataclass(frozen=True)
+class Change:
+    """A file before and after a tool call.
+
+    Attributes:
+        path: The file.
+        now: What it holds after the call.
+        started: When the call began.
+    """
+
+    path: Path
+    now: Version
+    started: float
+
+    @cached_property
+    def before(self) -> Version | None:
+        """What the file held in the last commit from before the call, if Git has it."""
+        content = committed_content(self.path, self.started)
+        return None if content is None else read_version(self.path, content)
 
 
 def document_errors(
@@ -189,36 +208,30 @@ def document_errors(
 
 
 def line_errors(
-    content: bytes, schema: tuple[Validator, Path]
-) -> list[list[ValidationError]]:
-    """Find what breaks the schema in each line of a JSON Lines file, if it is small.
-
-    A line that is not JSON has no errors, so that the position is the line's number.
-    """
-    if len(content) > MAX_JSON_LINES_BYTES:
-        return []
-    found: list[list[ValidationError]] = [[] for _ in content.split(b"\n")]
+    lines: JsonLines, schema: tuple[Validator, Path]
+) -> dict[str, list[ValidationError]]:
+    """Find what breaks the schema in each line of a JSON Lines file."""
+    found = {}
     with contextlib.suppress(UnusableSchemaError):
-        records = parse_json_lines(content).records
-        for line, errors in find_line_errors(records, *schema):
-            found[line - 1] = errors
+        for line, errors in find_line_errors(lines.records, *schema):
+            found[f"line {line}: "] = errors
     return found
 
 
-def content_errors(
-    path: Path, content: str, schema: tuple[Validator, Path]
-) -> list[list[ValidationError]]:
-    """Find what breaks the schema in each document or JSON line of a file's content."""
-    try:
-        if detect_file_format(path) == FormatType.JSONL:
-            return line_errors(content.encode(), schema)
-        data = parse_content_for_validation(content, detect_file_format(path))
-        documents = data if isinstance(data, MultiDocumentYaml) else [data]
-        return [document_errors(document, schema) for document in documents]
-    except (ToolError, YQError):
-        # Content that cannot be parsed can be right, such as JSON with comments or a
-        # YAML template
-        return []
+def version_errors(
+    version: Version, schema: tuple[Validator, Path]
+) -> dict[str, list[ValidationError]]:
+    """Find what breaks the schema in each document or JSON line, by its name."""
+    match version.data:
+        case JsonLines() as lines:
+            return line_errors(lines, schema)
+        case MultiDocumentYaml() as documents:
+            return {
+                f"document {index}: ": document_errors(document, schema)
+                for index, document in enumerate(documents)
+            }
+        case document:
+            return {"": document_errors(document, schema)}
 
 
 def identity(error: ValidationError) -> tuple[str, str]:
@@ -230,19 +243,18 @@ def identity(error: ValidationError) -> tuple[str, str]:
 
 
 def new_errors(
-    documents: list[list[ValidationError]], old: list[list[ValidationError]]
-) -> list[list[ValidationError]]:
+    now: dict[str, list[ValidationError]], before: dict[str, list[ValidationError]]
+) -> dict[str, list[ValidationError]]:
     """Leave out the errors that the old version of a file had too."""
-    known = Counter(identity(error) for errors in old for error in errors)
-    found = []
-    for errors in documents:
-        new = []
+    known = Counter(identity(error) for errors in before.values() for error in errors)
+    found = {}
+    for name, errors in now.items():
+        found[name] = []
         for error in errors:
             if known[identity(error)] > 0:
                 known[identity(error)] -= 1
             else:
-                new.append(error)
-        found.append(new)
+                found[name].append(error)
     return found
 
 
@@ -269,15 +281,32 @@ def open_schema(
         return None
 
 
-def schema_errors(
-    path: Path, schema_manager: SchemaManager, started: float
-) -> str | None:
-    """Describe how a changed file breaks its schema.
+def check_file(path: Path, schema_manager: SchemaManager, started: float) -> list[str]:
+    """Describe what is wrong with a changed file: its syntax, or else its schema.
+
+    In JSON Lines, some lines can have wrong syntax, and others can break the schema.
 
     Args:
         path: The file.
         schema_manager: Finds its schema.
         started: When the change began.
+    """
+    try:
+        change = Change(path, read_version(path, path.read_bytes()), started)
+    except OSError:
+        return []
+    now = change.now
+    # Git is only asked if there is something to compare
+    broken = (
+        describe_break(path, now, change.before) if now.faults or now.is_blank else ""
+    )
+    if broken and not isinstance(now.data, JsonLines):
+        return [broken]
+    return [text for text in (broken, schema_errors(change, schema_manager)) if text]
+
+
+def schema_errors(change: Change, schema_manager: SchemaManager) -> str | None:
+    """Describe how a changed file breaks its schema.
 
     Returns:
         None if the file is fine, cannot be checked, or already had the same errors
@@ -285,8 +314,8 @@ def schema_errors(
         lists them. If the project's map or a chosen schema file is missing or broken,
         it says so.
     """
+    path = change.path
     try:
-        content = path.read_text(encoding="utf-8")
         schemas = schema_manager.find_schemas(path)
     except (OSError, UnicodeDecodeError):
         return None
@@ -302,31 +331,29 @@ def schema_errors(
             f"{path} was not checked. Its schema could not be used: "
             f"{schema.name} ({schema.url}): {e}"
         )
-    errors = opened and describe_new_errors(path, content, opened, started)
+    errors = opened and describe_new_errors(change, opened)
     if not errors:
         return None
     return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {errors}"
 
 
-def describe_new_errors(
-    path: Path, content: str, schema: tuple[Validator, Path], started: float
-) -> str:
+def describe_new_errors(change: Change, schema: tuple[Validator, Path]) -> str:
     """Describe the errors that a change brought into a file. Empty if there are none."""
-    documents = content_errors(path, content, schema)
-    committed = committed_content(path, started) if any(documents) else None
+    found = version_errors(change.now, schema)
+    if not any(found.values()):
+        return ""
     # Under another schema, the old content may have been right
-    if committed and (
-        schema_url_in(committed, path.name) == schema_url_in(content, path.name)
-    ):
-        documents = new_errors(documents, content_errors(path, committed, schema))
-    if detect_file_format(path) == FormatType.JSONL:
-        names = [f"line {number}: " for number in range(1, len(documents) + 1)]
-    elif len(documents) > 1:
-        names = [f"document {index}: " for index in range(len(documents))]
-    else:
-        names = [""] * len(documents)
+    if change.before and same_schema_named(change.path, change.now, change.before):
+        found = new_errors(found, version_errors(change.before, schema))
     return "; ".join(
         name + format_errors(errors, schema[0].schema)
-        for name, errors in zip(names, documents, strict=True)
+        for name, errors in found.items()
         if errors
     )
+
+
+def same_schema_named(path: Path, now: Version, before: Version) -> bool:
+    """Tell whether two versions of a file name the same schema, or both name none."""
+    if now.text is None or before.text is None:
+        return False
+    return schema_url_in(now.text, path.name) == schema_url_in(before.text, path.name)

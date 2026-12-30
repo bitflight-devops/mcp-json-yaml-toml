@@ -1,0 +1,179 @@
+"""Read the versions of a changed file, and find what a change broke in it."""
+
+from __future__ import annotations
+
+import io
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from fastmcp.exceptions import ToolError
+from tomlkit.exceptions import TOMLKitError
+
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.formats.base import (
+    detect_file_format,
+    parse_content_for_validation,
+)
+from mcp_json_yaml_toml.formats.json_lines import JsonLines, parse_json_lines
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+__all__ = ["Version", "describe_break", "read_version"]
+
+# A hook has to answer in seconds, and it can need two versions of a file. A slow schema
+# takes a second for 1,000 JSON lines. A version of these sizes takes 2.5 seconds as TOML,
+# 4.5 as YAML, and 1 as JSON.
+MAX_BYTES = {
+    FormatType.JSON: 10_000_000,
+    FormatType.JSONL: 1_000_000,
+    FormatType.TOML: 1_000_000,
+    FormatType.YAML: 2_000_000,
+}
+MAX_FAULTS = 10
+
+# GitHub's expressions stand in files that are not templates
+GITHUB_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+TEMPLATE_MARK = re.compile(r"\{\{|\{%|<%|<\$")
+REPEATED_KEY = "Invalid YAML: duplicate key"
+YQ_PREFIX = "yq command failed: bad file '-': "
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    """Why a file, or one line of a JSON Lines file, cannot be parsed.
+
+    Attributes:
+        why: The reason, with the number of the line in JSON Lines.
+        has_marks: Whether the file or the line looks like a template.
+        known_by: What an earlier version with the same fault has too. Empty if the
+            fault counts again after each change.
+    """
+
+    why: str
+    has_marks: bool = False
+    known_by: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    """What a file held at one time.
+
+    Attributes:
+        text: Its text, or None if it is not UTF-8.
+        data: The parsed value: JsonLines, MultiDocumentYaml, or a single document.
+        faults: What cannot be parsed. Without any, the version can still be unread.
+        is_read: Whether it was parsed. False if it is too large or yq did not work.
+    """
+
+    text: str | None
+    data: Any = None
+    faults: tuple[Fault, ...] = ()
+    is_read: bool = True
+
+    @property
+    def is_blank(self) -> bool:
+        """Whether the file is empty, apart from spaces and line breaks."""
+        return self.text is not None and not self.text.strip()
+
+
+def has_template_marks(text: str) -> bool:
+    return bool(TEMPLATE_MARK.search(GITHUB_EXPRESSION.sub("", text)))
+
+
+def in_template_folder(path: Path) -> bool:
+    """Tell whether a path is made for templates, seen from the top of its repository."""
+    folder = path.parent.resolve()
+    top = next((f for f in (folder, *folder.parents) if (f / ".git").exists()), None)
+    folders = folder.relative_to(top).parts if top else folder.parts
+    return "templates" in folders or any("{{" in part for part in (*folders, path.name))
+
+
+def read_version(path: Path, content: bytes) -> Version:
+    """Parse the content that a file has or had."""
+    file_format = detect_file_format(path)
+    try:
+        text = io.StringIO(content.decode(), newline=None).read()
+    except UnicodeDecodeError as e:
+        why = f"it is not UTF-8 text (byte {e.start})"
+        return Version(None, faults=(Fault(why, known_by="encoding"),))
+    if len(content) > MAX_BYTES[file_format]:
+        return Version(text, is_read=False)
+    if file_format == FormatType.JSONL:
+        return read_lines(text)
+    return read_documents(text, file_format)
+
+
+def read_documents(text: str, file_format: FormatType) -> Version:
+    """Parse JSON, YAML or TOML, where one fault makes the whole text unreadable."""
+    try:
+        return Version(text, parse_content_for_validation(text, file_format))
+    except ToolError as e:
+        cause = e.__cause__
+    # A code that is not positive means that yq did not run to its end
+    is_fault = (
+        cause.returncode > 0
+        if isinstance(cause, YQExecutionError)
+        else isinstance(cause, (ValueError, TOMLKitError))
+    )
+    if not is_fault:
+        return Version(text, is_read=False)
+    why = " ".join(str(cause).removeprefix(YQ_PREFIX).split())
+    return Version(text, faults=(Fault(why, has_template_marks(text)),))
+
+
+def read_lines(text: str) -> Version:
+    """Parse JSON Lines. A line without a fault is not affected by the others."""
+    data = parse_json_lines(text.encode())
+    lines = text.split("\n")
+    faults = []
+    for number, why in data.bad_lines.items():
+        line = lines[number - 1]
+        faults.append(Fault(f"line {number}: {why}", has_template_marks(line), line))
+    return Version(text, data, tuple(faults))
+
+
+def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
+    """Leave out the faults that a template has on purpose, and those from before.
+
+    Args:
+        path: The file.
+        now: What it holds now.
+        before: What it held in the last commit, or None if it was not there.
+    """
+    if before is None or not before.is_read:
+        return [fault for fault in now.faults if not fault.has_marks]
+    if not before.faults:
+        is_template = in_template_folder(path)
+        return [f for f in now.faults if not (f.has_marks and is_template)]
+    known = {fault.known_by for fault in before.faults if fault.known_by}
+    return [
+        fault
+        for fault in now.faults
+        if not fault.has_marks
+        and fault.known_by not in known
+        and not fault.why.startswith(REPEATED_KEY)
+    ]
+
+
+def describe_break(path: Path, now: Version, before: Version | None) -> str:
+    """Say what a change broke in a file. Empty if it can be parsed as before.
+
+    Args:
+        path: The file.
+        now: What it holds now.
+        before: What it held in the last commit, or None if it was not there.
+    """
+    if now.is_blank and before and not before.is_blank:
+        return f"{path} is empty, and the last commit had content."
+    faults = new_faults(path, now, before)
+    if not faults:
+        return ""
+    whys = [fault.why for fault in faults[:MAX_FAULTS]]
+    if len(faults) > MAX_FAULTS:
+        whys.append(f"and {len(faults) - MAX_FAULTS:,} more")
+    is_lines = isinstance(now.data, JsonLines)
+    name = "JSON Lines" if is_lines else detect_file_format(path).upper()
+    note = " It may be a template." if any(f.has_marks for f in faults) else ""
+    return f"{path} cannot be parsed as {name}: {'; '.join(whys)}.{note}"
