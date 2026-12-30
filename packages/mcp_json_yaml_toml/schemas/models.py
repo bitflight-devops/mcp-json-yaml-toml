@@ -44,7 +44,7 @@ class SchemaCatalog:
     """Schema Store catalog structure."""
 
     schemas: list[SchemaEntry] = field(default_factory=list)
-    version: int = 1
+    version: int | float = 1
     schema_ref: Annotated[str, Alias("$schema")] = ""
 
 
