@@ -630,10 +630,9 @@ def check_with_schema(
         ("a.json", '{"$ref": "#"}', "references itself"),
         ("a.json", "[]", "is not a schema"),
         ("a.json", "{", "a.json"),
-        ("a.jsonschema", "{}", ".jsonschema"),
         (f"{'a' * 300}.json", None, "Failed to load schema"),
     ],
-    ids=["regex", "dead-ref", "endless-ref", "list", "not-json", "extension", "file"],
+    ids=["regex", "dead-ref", "endless-ref", "list", "not-json", "file"],
 )
 def test_validate_when_schema_cannot_be_used_then_says_why(
     tmp_path: Path, mocker: MockerFixture, name: str, schema: str | None, reason: str
@@ -836,14 +835,24 @@ def test_data_when_the_schema_cannot_be_used_then_gives_the_same_reason_as_valid
 
 
 @pytest.mark.integration
-def test_data_when_the_schema_is_a_yaml_file_then_returns_it(tmp_path: Path) -> None:
-    (tmp_path / "rules.yaml").write_text("required: [port]\n", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("name", "schema"),
+    [
+        ("rules.yaml", "required: [port]"),
+        ("rules.jsonschema", '{"required": ["port"]}'),
+        ("rules", '{"required": ["port"]}'),
+    ],
+)
+def test_data_and_validate_when_schema_is_no_json_file_by_name_then_use_it(
+    tmp_path: Path, name: str, schema: str
+) -> None:
+    (tmp_path / name).write_text(schema, encoding="utf-8")
     config = tmp_path / "app.yaml"
-    config.write_text("# yaml-language-server: $schema=./rules.yaml\n", "utf-8")
+    config.write_text(f"# yaml-language-server: $schema=./{name}\na: 1\n", "utf-8")
 
-    result = data(str(config), data_type="schema")
-
-    assert result["schema"] == {"required": ["port"]}
+    assert data(str(config), data_type="schema")["schema"] == {"required": ["port"]}
+    message = data_schema("validate", str(config))["schema_message"]
+    assert "'port' is a required property" in message
 
 
 @pytest.mark.integration

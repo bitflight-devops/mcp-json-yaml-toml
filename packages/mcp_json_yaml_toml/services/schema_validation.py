@@ -216,13 +216,19 @@ def retrieve_linked_schema(uri: str) -> Resource:
 def load_schema(schema_path: Path) -> dict[str, Any]:
     """Load a JSON, YAML, or TOML schema file.
 
+    Any other extension, such as ".jsonschema", is read as JSON.
+
     Raises:
         TypeError: If the file does not hold a schema.
     """
+    try:
+        schema_format = detect_file_format(schema_path)
+    except ToolError:
+        schema_format = FormatType.JSON
     schema = execute_yq(
         ".",
         input_file=schema_path,
-        input_format=detect_file_format(schema_path),
+        input_format=schema_format,
         output_format=FormatType.JSON,
     ).data
     if isinstance(schema, bool):
