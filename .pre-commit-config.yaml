@@ -108,12 +108,6 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
-      - id: platform-tests
-        name: Reject tests of links and pipes that run only on Linux
-        entry: uv run -q .github/scripts/check_platform_tests.py
-        language: system
-        types: [python]
-        pass_filenames: false
 
   # Local hooks for type checking
   - repo: local

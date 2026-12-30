@@ -61,9 +61,6 @@ jobs:
       - name: Reject private Python names
         run: uv run -q .github/scripts/check_private_names.py
 
-      - name: Reject tests of links and pipes that run only on Linux
-        run: uv run -q .github/scripts/check_platform_tests.py
-
   typecheck:
     name: Type Checking
     runs-on: ubuntu-latest

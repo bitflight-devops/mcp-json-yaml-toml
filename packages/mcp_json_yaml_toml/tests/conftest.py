@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.git_reads import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
+from mcp_json_yaml_toml.tests.links import links_made, require_marker
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 if TYPE_CHECKING:
@@ -58,6 +59,20 @@ def fakes_must_run(
     name = getattr(request.node, "originalname", request.node.name)
     with require_fakes_to_run(monkeypatch, name):
         yield
+
+
+@pytest.fixture(autouse=True)
+def links_need_the_marker(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> Generator[None]:
+    """Fail a test of links that would run only on Linux.
+
+    It takes tmp_path because pytest makes a link of its own for that folder.
+    """
+    before = len(links_made)
+    yield
+    marked = request.node.get_closest_marker("e2e") is not None
+    require_marker(links_made[before:], marked=marked)
 
 
 @pytest.fixture

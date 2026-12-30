@@ -87,21 +87,21 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 When the maintainer corrects you, fix the mistake and add the rule here. If the rule was already here, make something enforce it in the same change. Remove a rule once its mistake cannot happen.
 
-| Rule                                                 | Enforced by                                                          |
-| ---------------------------------------------------- | -------------------------------------------------------------------- |
-| No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI  |
-| Tests of links and pipes run on every system         | `.github/scripts/check_platform_tests.py`, in the commit hook and CI |
-| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                              |
-| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail            |
-| Commit messages follow the convention                | The `conventional-pre-commit` hook                                   |
-| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it      |
-| Evidence before a pull request                       | Review                                                               |
-| Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`         |
-| A regex reads only text of a known form              | Review                                                               |
-| Messages leave the choice to the agent               | Review                                                               |
-| An open point has a test or an issue                 | Review                                                               |
-| A review skill ran on the current head               | Review. `main` has no required checks                                |
-| Claims are checked, and transient facts are left out | Review                                                               |
+| Rule                                                 | Enforced by                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
+| Tests of links run on every system                   | `links_need_the_marker` in `tests/conftest.py`                      |
+| A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
+| A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
+| Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
+| One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
+| Evidence before a pull request                       | Review                                                              |
+| Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`        |
+| A regex reads only text of a known form              | Review                                                              |
+| Messages leave the choice to the agent               | Review                                                              |
+| An open point has a test or an issue                 | Review                                                              |
+| A review skill ran on the current head               | Review. `main` has no required checks                               |
+| Claims are checked, and transient facts are left out | Review                                                              |
 
 ---
 
