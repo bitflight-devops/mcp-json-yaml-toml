@@ -706,10 +706,15 @@ def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
 def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     schema_url: str, edit: Callable[..., str]
 ) -> None:
-    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 20}"
+    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 9}"
+    end = f"{', a' * 11}]\n"
 
-    assert "and 1 more" in edit("app.yaml", f"{head}b]\n")
-    assert "still" not in edit("app.yaml", f"{head}c]\n")
+    first = edit("app.yaml", f"{head}b{end}")
+    changed = edit("app.yaml", f"{head}c{end}")
+
+    assert "and 1 more" in first
+    assert "'b'" not in first
+    assert changed == first
 
 
 def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
