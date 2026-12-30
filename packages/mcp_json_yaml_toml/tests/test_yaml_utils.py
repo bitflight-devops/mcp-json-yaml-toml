@@ -13,6 +13,7 @@ from mcp_json_yaml_toml.server import data_query, data_schema
 from mcp_json_yaml_toml.yaml_utils import (
     count_yaml_documents,
     dump_yaml,
+    find_anchor_uses,
     load_yaml_documents,
 )
 
@@ -193,6 +194,13 @@ def doubling_aliases(anchored: str, times: int) -> str:
 def test_load_when_aliases_multiply_then_raises(text: str) -> None:
     with pytest.raises(YQExecutionError, match="too many values"):
         load_yaml_documents(text)
+
+
+def test_anchors_when_none_has_an_alias_then_yq_does_not_read_the_text() -> None:
+    """yq would refuse this text, and needs long for a large one."""
+    text = "a: AT&T\nb: make x && make y\nc: &z 1\nd: '*bold*'\ne: ["
+
+    assert find_anchor_uses(text) == []
 
 
 def test_load_when_aliases_repeat_a_long_list_then_loads() -> None:

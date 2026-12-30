@@ -54,6 +54,11 @@ ANCHOR_ERROR_RE = re.compile(
     r"while scanning an (?:anchor|alias)\) at L([0-9]+)\.C([0-9]+)"
 )
 NON_ASCII_ANCHOR_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\x00-\x7f]")
+# The start of the name after each "&" and "*", in quoted text too. In "*a: 1" the
+# colon is not part of the name, but a name can begin with one.
+ALIAS_NAME = r"([^ \t\r\n,\[\]{}][^ \t\r\n,\[\]{}:]*)"
+ANCHOR_RE = re.compile("&" + ALIAS_NAME)
+ALIAS_RE = re.compile(r"\*" + ALIAS_NAME)
 ANCHOR_NAME_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\s,\[\]{}:]")
 
 # Characters that JSON allows in a string but YAML does not, or reads as a line break
@@ -130,6 +135,9 @@ def count_yaml_documents(text: str) -> int:
 def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
     """List the anchors and aliases of each YAML document, in file order.
 
+    The list is empty if no anchor has an alias, because yq needs several times
+    longer for the list than for a query.
+
     Args:
         source: YAML text, or a YAML file for yq to read.
 
@@ -143,7 +151,7 @@ def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
         if isinstance(source, Path)
         else source
     )
-    if "&" not in text:
+    if set(ANCHOR_RE.findall(text)).isdisjoint(ALIAS_RE.findall(text)):
         return []
     # yq gives an alias used as a key the path of a key with the anchor's name, and
     # lists only one node for each path. A random prefix keeps the paths apart.
@@ -242,7 +250,8 @@ REPEATED_KEY = "repeated-key"
 # Each result is the kind, the path of the mapping that holds the key, and the key,
 # as a list, so that a tab or a dot in a key keeps its place.
 KEY_FAULTS = (
-    f'[(... | select(is_key and kind != "scalar")'
+    # An alias shows as the value that it stands for only in JSON
+    '[(... | select(is_key and kind != "scalar" and (to_json(0) | test("^[[{]")))'
     f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
     ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
     f' | ["{REPEATED_KEY}", (path | map(to_string)),'
@@ -277,8 +286,7 @@ def describe_key_faults(path: Path, document_index: int | None) -> str | None:
     """Say how the JSON of a YAML file holds its keys differently from the file.
 
     yq reads a repeated key, or a list or mapping as a key, without an error, but
-    JSON cannot hold both of a repeated key or a key that is not text. An alias used
-    as a key is not looked at.
+    JSON cannot hold both of a repeated key or a key that is not text.
 
     Args:
         path: The YAML file.

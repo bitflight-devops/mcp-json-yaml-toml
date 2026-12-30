@@ -357,6 +357,10 @@ BAD_KEYS = {
         "There are two merge keys in '.m'",
     ),
     "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
+    "an-alias-to-a-list-as-a-key": (
+        "base: &b [1]\nm:\n  *b : 1\nok: 9\n",
+        "A list or mapping is a key in '.m'",
+    ),
 }
 
 
@@ -374,6 +378,19 @@ def test_query_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
     assert problem in str(whole.advisory)
     assert problem in str(one_value.advisory)
     assert one_value.result == 9
+
+
+@pytest.mark.integration
+def test_query_when_an_alias_to_text_is_a_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("base: &b name\nmap:\n  *b : 1\n", encoding="utf-8")
+
+    result = data_query(str(source), ".", output_format=FormatType.JSON)
+
+    assert result.result == {"base": "name", "map": {"name": 1}}
+    assert result.advisory is None
 
 
 @pytest.mark.integration
@@ -537,6 +554,10 @@ def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
 BROKEN_ALIASES = {
     "an-alias-that-contains-itself": (
         "a: &x\n  self: *x\n",
+        "refers to a value that contains it",
+    ),
+    "a-name-with-a-colon": (
+        "a: &:x\n  self: *:x\n",
         "refers to a value that contains it",
     ),
     "an-anchor-of-an-earlier-document": (
