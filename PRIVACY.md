@@ -1,19 +1,25 @@
-# Privacy Policy
+# Privacy policy
 
-## Local Operation
+The server reads and checks your files on your own computer. It sends no file contents and no usage data to anyone. It has no account and no API key.
 
-This MCP server has no runtime dependencies on external API services. All files and data are processed entirely **locally** on your machine.
+## What the server downloads
 
-No user data, file contents, or usage telemetry is collected, stored, or transmitted to any external service by this server's primary operations.
+The server makes these requests. Each one tells the other side your IP address and which file you want.
 
-## External Network Requests
+| What                                   | From where                                                                                                                                                                | When                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| The yq program                         | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement), from the releases of [mikefarah/yq](https://github.com/mikefarah/yq/releases) | When it first needs yq and the computer has no version that fits. [The yq page](docs/yq-wrapper.md) has the rules. |
+| The list of schemas of SchemaStore.org | [SchemaStore.org](https://www.schemastore.org)                                                                                                                            | When a tool looks for the schema of a file that has none chosen. The server keeps a copy for 24 hours.             |
+| A schema, and the schemas it links to  | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it. The server keeps a copy for 24 hours.                                                        |
 
-External network requests occur only in these specific scenarios:
+The check after each edit makes these requests too. To check a file without a download, [use a schema on your computer](docs/schema-choice.md).
 
-1.  **yq Binary Auto-download**: If the `yq` binary is missing for your platform/architecture, the server **will** download it from [GitHub Releases (mikefarah/yq)](https://github.com/mikefarah/yq/releases) during the first run. This is a one-time JIT (Just-In-Time) operation. These downloads are subject to [GitHub's Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement).
-2.  **JSON Schema Downloads**: When an AI agent uses the `data_schema` tool (or other tools with validation enabled), the server **will** automatically download the required JSON schemas from [SchemaStore.org](https://schemastore.org) if they are missing from your local cache and IDE directories. The server also periodically fetches the Schema Store catalog ([catalog.json](https://www.schemastore.org/api/json/catalog.json)) to support automatic schema discovery. Downloads from SchemaStore are subject to their own [privacy considerations](https://schemastore.org).
+If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
-## Transparency
+## What the server keeps
 
-This project is open-source. You can inspect the source code to verify these claims at:
-<https://github.com/bitflight-devops/mcp-json-yaml-toml>
+The server writes to your home folder: the yq program, copies of schemas, the schema associations that you save, and a log. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+
+## Check it yourself
+
+The [source code](https://github.com/bitflight-devops/mcp-json-yaml-toml) is open.
