@@ -66,11 +66,12 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
     assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
 
 
-def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
+def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first copies are the largest, so a search that takes the fastest one fails."""
-    # The user named the first two. The others are in the order of their last change.
+    # The user named the first two. The others are in the order of their last change,
+    # but the last two have the same time.
     folders = [
         home / "added",
         home / "environment",
@@ -78,13 +79,18 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
         home / "scanned" / "v10" / "schemas",
         home / ".vscode" / "extensions" / "acme.tool-1.9.0",
         home / "scanned" / "v9" / "schemas",
+        home / ".vscode" / "extensions" / "acme.tool-1.8.10",
+        home / ".vscode" / "extensions" / "acme.tool-1.8.9",
     ]
-    for age, folder in enumerate(folders):
-        size = 50_000 * (len(folders) - age)
-        copy = {"$id": URL, "title": str(folder), "enum": ["x" * 9] * size}
-        save(folder / "copy.json", copy)
-        changed = 0 if age < 2 else 1_000_000 - age
-        os.utime(folder, (changed, changed))
+    times = [0, 0, 6, 5, 4, 3, 2, 2]
+    for size, (folder, changed) in enumerate(zip(folders, times, strict=True)):
+        words = ["x" * 9] * 50_000 * (len(folders) - size)
+        copy = save(
+            folder / "copy.json", {"$id": URL, "title": str(folder), "enum": words}
+        )
+        os.utime(copy, (changed, changed))
+        # Another file in the folder does not make the copy newer
+        os.utime(folder, (100 - changed, 100 - changed))
     manager = SchemaManager()
     manager.add_custom_dir(folders[0])
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folders[1]))

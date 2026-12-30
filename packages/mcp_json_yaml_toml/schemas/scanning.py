@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
@@ -13,9 +13,6 @@ from strong_typing.serialization import json_to_object
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores, UnusableSchemaError
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
 CACHE_EXPIRY_SECONDS = 24 * 60 * 60
@@ -43,16 +40,16 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
-def newest_first(folders: Iterable[Path]) -> list[Path]:
-    """Sort folders so that the one that changed last goes first."""
+def last_change(path: Path) -> tuple[int, list[int], str]:
+    """Get the key that sorts files or folders by the time of their last change.
 
-    def last_change(folder: Path) -> tuple[int, str]:
-        try:
-            return folder.stat().st_mtime_ns, str(folder)
-        except OSError:
-            return 0, str(folder)
-
-    return sorted(folders, key=last_change, reverse=True)
+    In a restored home folder, all times can be the same. Then 1.10.0 is after 1.9.0.
+    """
+    try:
+        changed = path.stat().st_mtime_ns
+    except OSError:
+        changed = 0
+    return changed, [int(number) for number in re.findall(r"\d+", str(path))], str(path)
 
 
 def expand_ide_patterns() -> list[Path]:
@@ -81,7 +78,8 @@ def expand_ide_patterns() -> list[Path]:
         elif pattern_path.exists() and pattern_path.is_dir():
             locations.append(pattern_path)
 
-    return newest_first(locations)
+    # Of two versions of an extension, the first one counts
+    return sorted(locations, key=last_change, reverse=True)
 
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
@@ -113,18 +111,11 @@ def get_user_schema_dirs() -> list[Path]:
 
 
 def get_ide_schema_locations() -> list[Path]:
-    """Get every directory to search for schemas, in the order in which they count.
-
-    Those that the user named go first. Of the others, the one that changed last goes
-    first, because an old version of an extension or a project can stay on the disk.
-    """
+    """Get the directories to search for schemas that a scan found or an editor uses."""
     # A scan can find the server's own cache, whose copies expire
     own_cache = schema_cache_dir().resolve()
     scanned = get_saved_schema_dirs("discovered_dirs")
     return [
-        *get_user_schema_dirs(),
-        *newest_first([
-            *(folder for folder in scanned if folder.resolve() != own_cache),
-            *expand_ide_patterns(),
-        ]),
+        *(folder for folder in scanned if folder.resolve() != own_cache),
+        *expand_ide_patterns(),
     ]
