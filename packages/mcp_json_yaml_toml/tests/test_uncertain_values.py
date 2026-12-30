@@ -854,6 +854,41 @@ def test_check_when_schemas_are_random_then_no_result_is_wrong_for_any_meaning()
     assert min(results["wrong"], results["open"], results["right"]) > 50
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "a: !In {k: 1, k: 2}",
+        "a: !If [c, {k: 1, k: 2}]",
+        "a: !Out {x: !In {k: 1, k: 2}}",
+        "a: !Out {x: !In {y: [{k: 1, k: 2}]}}",
+        "!In {k: 1, k: 2}",
+        "a: !In &a {k: 1, k: 2}\nb: *a",
+        "a: !Out\n  - d: 2024-01-02\n    f: .inf\n    k: !Ref x\n    k: 0b1",
+    ],
+)
+def test_check_when_a_key_repeats_inside_a_tagged_value_then_the_file_is_broken(
+    tmp_path: Path, content: str
+) -> None:
+    report = report_after_edit(tmp_path, "a.yaml", content, with_key(TEXT))
+
+    assert "duplicate key 'k'" in report
+    file = str(tmp_path / "a.yaml")
+    schema_file = str(tmp_path / "rules.schema.json")
+    result: dict[str, Any] = data_schema("validate", file, schema_path=schema_file)
+    assert result["parses"] is False
+
+
+def test_validate_when_a_tagged_value_holds_other_tags_and_dates_then_skips_it(
+    tmp_path: Path,
+) -> None:
+    content = "a: !Out {x: !In {d: 2024-01-02, f: .inf}, y: [!Ref n, !!set {z}]}\nn: 1"
+
+    result, message = check(tmp_path, "a.yaml", content, {"properties": {"a": TEXT}})
+
+    assert result == "not checked"
+    assert "1 value with a tag was not checked (!Out)" in message
+
+
 def test_validate_when_comments_hold_a_bang_then_still_skips_the_tagged_values(
     tmp_path: Path,
 ) -> None:
