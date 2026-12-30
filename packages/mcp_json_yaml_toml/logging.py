@@ -21,6 +21,8 @@ from pathlib import Path
 
 from loguru import logger
 
+from mcp_json_yaml_toml.config import WRITABLE_HOME
+
 __all__ = ["configure_logging"]
 
 DEFAULT_LOG_DIR = Path.home() / ".local" / "share" / "mcp-json-yaml-toml" / "logs"
@@ -48,6 +50,9 @@ def configure_logging() -> None:
             to enable stderr console output.
 
     Idempotent -- safe to call multiple times.
+
+    Raises:
+        SystemExit: If the log file cannot be written.
     """
     # Remove loguru's default stderr handler
     logger.remove()
@@ -62,16 +67,27 @@ def configure_logging() -> None:
     )
 
     if not is_testing():
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        logger.add(
-            log_file,
-            level=level,
-            serialize=True,
-            rotation="10 MB",
-            retention=5,
-            enqueue=True,
-            diagnose=False,
-        )
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            logger.add(
+                log_file,
+                level=level,
+                serialize=True,
+                rotation="10 MB",
+                retention=5,
+                enqueue=True,
+                diagnose=False,
+            )
+        except OSError as e:
+            if e.filename is None:  # Not the file: enqueue needs shared memory
+                raise
+            settings = "MCP_JYT_LOG_FILE set to a file that it can write"
+            if not log_file_override:
+                settings = f"{WRITABLE_HOME}, or with {settings}"
+            sys.exit(
+                f"The server did not start, because its log file {log_file} cannot be "
+                f"written ({e}). Start it with {settings}"
+            )
 
     # Optional stderr console sink (disabled by default -- MCP stdout safety)
     if os.environ.get("MCP_JYT_LOG_CONSOLE", "").strip().lower() in {
