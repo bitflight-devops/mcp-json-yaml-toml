@@ -53,9 +53,9 @@ uv run git-cliff --bump --unreleased
 
 The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
 
-The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails, no tag exists, and the next release lists those changes too.
+The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
-If `publish` succeeded and `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag, and the next release picks the same version and PyPI refuses it.
+When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. The next release can pick that version again, and then `uv publish` fails because the files differ.
 
 Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
 

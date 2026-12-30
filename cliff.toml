@@ -21,8 +21,6 @@ body = """
 [git]
 tag_pattern = '^v\d+\.\d+\.\d+$'
 commit_preprocessors = [
-  # A breaking change of any type, such as docs, starts a major release.
-  { pattern = '(?s)^\w+(\([^)]*\))?(!:.*|:.*\nBREAKING[ -]CHANGE: .*)$', replace = "breaking$1$2" },
   # The title that GitHub gives to a pull request that reverts another
   { pattern = '^Revert "(.+)"', replace = "revert: $1" },
   { pattern = '(?im)^(co-authored-by|signed-off-by|claude-session): .*$', replace = "" },
@@ -32,12 +30,10 @@ commit_preprocessors = [
 filter_commits = true
 # The number in each comment sets the order of the sections.
 commit_parsers = [
-  { message = '^breaking\b', group = "<!-- 0 -->⚠ Breaking Changes" },
+  # A breaking change of any type, such as docs, starts a major release.
+  { field = "breaking", pattern = "true", group = "<!-- 0 -->⚠ Breaking Changes" },
   { message = '^feat\b', group = "<!-- 1 -->Features" },
   { message = '^fix\b', group = "<!-- 2 -->Bug Fixes" },
   { message = '^perf\b', group = "<!-- 3 -->Performance" },
   { message = '^revert\b', group = "<!-- 4 -->Reverts" },
 ]
-
-[bump]
-custom_major_increment_regex = "^breaking$"

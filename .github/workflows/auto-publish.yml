@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      sha: ${{ steps.version.outputs.sha }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout code
@@ -36,19 +37,25 @@ jobs:
         with:
           enable-cache: false
 
+      # PyPI never takes a version back, so refuse a commit that is not on main, and skip one
+      # that a newer release already has.
       # git-cliff prints the current version when no commit calls for a release.
+      # GitHub refuses a release text of about 125,000 characters.
       - name: Pick the version and write the notes
         id: version
         run: |
+          git merge-base --is-ancestor HEAD origin/main
           TAG=$(uv run --locked --only-group release git-cliff --bumped-version)
-          if git rev-parse --quiet --verify "refs/tags/$TAG"; then
-            echo "Nothing to release since $TAG" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$(git tag --contains HEAD --list 'v*')" ] || [ -n "$(git tag --list "$TAG")" ]; then
+            echo "Nothing to release" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           mkdir release
-          uv run --locked --only-group release git-cliff --bump --unreleased --output release/notes.md
+          uv run --locked --only-group release git-cliff --bump --unreleased --output "$RUNNER_TEMP/notes.md"
+          head -c 120000 "$RUNNER_TEMP/notes.md" | iconv -c -f utf-8 -t utf-8 > release/notes.md
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # hatch-vcs reads the version from this tag. It is not pushed.
       - name: Build package
@@ -59,6 +66,15 @@ jobs:
           git tag "$TAG"
           uv build
           test -f "dist/mcp_json_yaml_toml-${TAG#v}.tar.gz"
+
+      # Before npm runs, so that no npm package can change what goes to PyPI
+      - name: Keep the package
+        if: steps.version.outputs.tag
+        uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: dist/
+          if-no-files-found: error
 
       - name: Set up Node.js for mcpb CLI
         if: steps.version.outputs.tag
@@ -76,14 +92,6 @@ jobs:
           mv "$RUNNER_TEMP/manifest.json" manifest.json
           mcpb pack . "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
           mv "$RUNNER_TEMP"/*.mcpb release/
-
-      - name: Keep the package
-        if: steps.version.outputs.tag
-        uses: actions/upload-artifact@v7
-        with:
-          name: package
-          path: dist/
-          if-no-files-found: error
 
       - name: Keep the notes and the bundle
         if: steps.version.outputs.tag
@@ -135,7 +143,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SHA: ${{ inputs.sha }}
+          SHA: ${{ needs.build.outputs.sha }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent; then

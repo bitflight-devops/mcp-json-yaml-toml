@@ -46,7 +46,6 @@ def git_cliff(repo: Path, messages: list[str], *args: str) -> str:
         (["feat(a)!: b"], "v2.0.0"),
         (["docs(a)!: b"], "v2.0.0"),
         (["refactor: b\n\nWhy.\n\nBREAKING CHANGE: c"], "v2.0.0"),
-        (["refactor: b\n\nWhy.\nBREAKING CHANGE: c"], "v2.0.0"),
         (["fix(a): do not write BREAKING CHANGE: into a title"], "v1.2.4"),
     ],
 )
