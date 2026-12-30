@@ -95,6 +95,17 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
     assert winners == [folder.name for folder in folders]
 
 
+def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
+    home: Path,
+) -> None:
+    manager = SchemaManager()
+    old = save(manager.get_cache_path_for_url(URL), {**LOCAL, "$id": URL})
+    os.utime(old, (0, 0))
+    manager.scan_for_schema_dirs([home])
+
+    assert schema_for(home, URL) == DOWNLOADED
+
+
 @pytest.mark.parametrize("added_with", ["add_dir", "environment"])
 @pytest.mark.parametrize(
     "schema",
