@@ -88,7 +88,9 @@ We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0
 
 The choice is to use both. `jsonschema-rs` runs first, and its "yes" ends the check. The Python library explains the errors. It also takes over where the two may disagree, which `services/first_check.py` lists. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan.
 
-We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. Each number is the median of five runs of the whole server:
+We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/b6a8ba74cf2c881b5e5f456cc7f4bc677784c586/research-evidence/first-check) say how to run them again.
+
+Each number is the median of five runs of the whole server:
 
 | Case                                    | Before | After  |
 | --------------------------------------- | ------ | ------ |
