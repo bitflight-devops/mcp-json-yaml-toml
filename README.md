@@ -186,7 +186,7 @@ uv run pytest benchmarks/ --no-cov -n 0
 uv run pytest benchmarks/ --codspeed --no-cov -n 0
 ```
 
-`benchmarks/test_tools.py` calls the tools, which run yq in a subprocess. yq runs too slowly under CodSpeed's CPU simulation, so CI does not run those benchmarks. Run them yourself before and after a change to how the server uses yq. `benchmarks/test_internals.py` measures the Python steps without yq.
+`benchmarks/test_tools.py` calls the tools, which run yq in a subprocess. yq runs too slowly under CodSpeed's CPU simulation, so CI only runs each of them once as a test, and does not measure them. Measure them yourself before and after a change to how the server uses yq. `benchmarks/test_internals.py` measures the Python steps without yq.
 
 ### Code Quality
 

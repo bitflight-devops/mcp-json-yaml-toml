@@ -11,7 +11,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pull requests are compared with commits on main, so each of those keeps its own run
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -22,7 +23,8 @@ permissions:
 jobs:
   simulation:
     name: Benchmarks (CPU simulation)
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: a new system image could change every result at once
+    runs-on: ubuntu-24.04
     env:
       # Authenticated download of the yq release (5000 requests/hour vs 60/hour)
       GITHUB_TOKEN: ${{ github.token }}
@@ -41,7 +43,7 @@ jobs:
 
       # yq runs too slowly under CPU simulation, so only the pure Python benchmarks run here
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5
+        uses: CodSpeedHQ/action@v5.8.3
         with:
           mode: simulation
           run: uv run pytest benchmarks/test_internals.py --codspeed --no-cov -n 0
