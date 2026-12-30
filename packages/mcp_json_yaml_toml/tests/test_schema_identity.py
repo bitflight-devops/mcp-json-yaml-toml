@@ -66,6 +66,34 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
     assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
 
 
+def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first copies are the largest, so a search that takes the fastest one fails."""
+    folders = [
+        home / "added",
+        home / "environment",
+        home / "scanned" / "schemas",
+        home / ".vscode" / "extensions" / "acme.tool-1.1.0",
+        home / EXTENSION,
+    ]
+    for size, folder in enumerate(reversed(folders)):
+        copy = {"$id": URL, "title": folder.name, "enum": ["x" * 9] * size * 50_000}
+        save(folder / "copy.json", copy)
+    manager = SchemaManager()
+    manager.add_custom_dir(folders[0])
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folders[1]))
+    manager.scan_for_schema_dirs([home / "scanned"])
+
+    winners = []
+    for folder in folders:
+        winners.append(schema_for(home, URL)["title"])
+        (folder / "copy.json").unlink()
+        manager.get_cache_path_for_url(URL).unlink()
+
+    assert winners == [folder.name for folder in folders]
+
+
 @pytest.mark.parametrize("added_with", ["add_dir", "environment"])
 @pytest.mark.parametrize(
     "schema",
