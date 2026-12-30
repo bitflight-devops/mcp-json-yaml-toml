@@ -7,12 +7,24 @@ Each dependency of the server does something that yq and the Python standard lib
 | `yq`                 | Runs the expressions of `data_query`, converts between formats, and reads and writes all YAML. It is a program and not a Python package.                                                           |
 | `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                 |
 | `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                   |
+| `jsonschema-rs`      | Checks data against a JSON schema first, because it is much faster than `jsonschema`.                                                                                                              |
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                        |
 | `tomlkit`            | Reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`. |
 | `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                            |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                  |
 | `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                |
+
+## Why two libraries check schemas
+
+`jsonschema-rs` is written in Rust and checks the data first. If it says that the data fits, the check ends. `jsonschema` checks everything else and explains the errors.
+
+The two libraries do not agree on every schema, so `services/first_check.py` keeps their results the same:
+
+- For `multipleOf` and `pattern`, `jsonschema-rs` calls the code of `jsonschema`. For `uniqueItems`, it calls a rule of our own.
+- What the two may read differently goes only to `jsonschema`. Examples are a link to another file, `unevaluatedProperties`, dates, and data with more than 24 levels.
+
+A new minor version of `jsonschema-rs` can change results. Before you allow one, run the [scripts that compare the results](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/b90f32f949d369d8e3eedb3767a72f51b108f81b/research-evidence/first-check).
 
 ## Why the server checks the TOML that yq writes
 
