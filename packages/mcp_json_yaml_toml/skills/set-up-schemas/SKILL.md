@@ -24,9 +24,9 @@ A config file is **covered** when `data_schema` with the action `validate`, give
    {
      "schemas": [
        {
-         "name": "CI templates",
-         "url": "https://json.schemastore.org/github-workflow.json",
-         "fileMatch": ["**/my-project/templates/*/checks.yaml"]
+         "name": "Service stacks",
+         "url": "https://raw.githubusercontent.com/compose-spec/compose-spec/master/schema/compose-spec.json",
+         "fileMatch": ["**/my-project/stacks/*/services.yaml"]
        }
      ]
    }
