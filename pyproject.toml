@@ -65,6 +65,7 @@ dev = [
     "opentelemetry-sdk>=1.30.0",
     "prek>=0.2.19",
     "pytest-asyncio>=1.2.0",
+    "pytest-codspeed>=5.1.0",
     "pytest-cov>=7.0.0",
     "pytest-mock>=3.14.0",
     "pytest-xdist>=3.8.0",
@@ -234,6 +235,9 @@ max-complexity = 12
     "bad-exit-annotation", # Test __exit__ signatures can be flexible
     "S", # Security checks not needed in tests
     "T", # print() statements are intentional for CI output visibility
+]
+"benchmarks/**" = [
+    "assert", # A benchmark asserts on its result, so that it never measures a failure
 ]
 "packages/**/version.py" = ["ANN", "import-outside-top-level"]
 "typings/**" = ["A", "ANN", "N"]
