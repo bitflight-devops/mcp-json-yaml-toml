@@ -516,7 +516,7 @@ yq alone rounds JSON integers above 2^53, such as an ID with 19 digits. This ser
   - The file holds an integer above 64 bits, or the calculation passes 64 bits, such as `max + 1`.
   - The file is longer than 25 million characters. The exact run of such a file does not finish in the time a tool has.
   - The exact run takes over 20 seconds, as on a log with very many short lines.
-  - The expression uses `filename` or `eval` outside a string, because yq then reads the file itself.
+  - The expression uses `filename` or `eval` outside a string. The exact run gives yq the text of the file in place of the file, and that text has no name.
   - The expression is longer than 16,000 characters, or holds a NUL character.
   - An object in the file has the same key twice.
 - TOML output cannot hold an integer above 64 bits, so a plain path to one gives an error.
