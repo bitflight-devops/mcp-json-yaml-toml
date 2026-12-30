@@ -21,7 +21,7 @@ Each dependency of the server does something that yq and the Python standard lib
 
 The two libraries do not agree on every schema, so `services/first_check.py` keeps their results the same:
 
-- For `multipleOf` and `pattern`, `jsonschema-rs` calls the code of `jsonschema`. For `uniqueItems`, it calls a rule of our own.
+- For `pattern`, `jsonschema-rs` calls the code of `jsonschema`. For `multipleOf` and `uniqueItems`, it calls rules of our own.
 - What the two may read differently goes only to `jsonschema`. Examples are a link to another file, `unevaluatedProperties`, dates, and data with more than 24 levels.
 
 A new minor version of `jsonschema-rs` can change results. Before you allow one, run the [scripts that compare the results](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/b90f32f949d369d8e3eedb3767a72f51b108f81b/research-evidence/first-check).
