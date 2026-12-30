@@ -500,7 +500,7 @@ If the lines have several shapes, let each shape name its constant, such as `"ty
 
 yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. To keep such an integer exact, the server answers plain paths without yq.
 
-- A plain path has only keys, quoted keys, indexes, and `[]`, as in `.items[].id` or `.["items"][0]`. With JSON or JSON Lines output, `data` and `data_query` return its integers exactly.
+- A plain path has only keys, quoted keys without `*` or `?`, indexes, and `[]`, as in `.items[].id` or `.["items"][0]`. With JSON or JSON Lines output, `data` and `data_query` return its integers exactly.
 - `data_diff` and `validate` compare the exact integers.
 - Some clients round an integer above 2^53 when they read a response. Claude Code 2.1.358 is one of them. For this reason, a JSON result that holds such an integer is JSON text. `data_diff` shows such an integer as text, for example `1100000000000000001 (integer)`. The `advisory` says so.
 - yq answers every other expression. It also writes every other output format, except a table as TOML. The `advisory` then names the first integer above 2^53 in the file.
