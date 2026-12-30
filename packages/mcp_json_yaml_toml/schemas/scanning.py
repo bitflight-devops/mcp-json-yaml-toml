@@ -17,6 +17,8 @@ from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores, UnusableSchem
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
 CACHE_EXPIRY_SECONDS = 24 * 60 * 60
 
+VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,10 +42,14 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
-def numbers_in_name(name: str) -> list[str | int]:
-    """Get the key that sorts a name with 1.10.0 after one with 1.9.0."""
-    parts = re.split(r"(\d+)", name)
-    return [int(part) if index % 2 else part for index, part in enumerate(parts)]
+def newest_first(name: str) -> tuple[str, list[int], str]:
+    """Get the key that sorts 1.10.0 before 1.10.0-beta, 1.10.0.bak, and 1.9.0."""
+    parts = VERSION_RE.search(name)
+    if parts is None:
+        return name, [], ""
+    numbers = [-int(number) for number in parts[0].split(".")]
+    # The 1 puts 1.10.1 before 1.10
+    return name[: parts.start()], [*numbers, 1], name[parts.end() :]
 
 
 def expand_ide_patterns() -> list[Path]:
@@ -68,8 +74,7 @@ def expand_ide_patterns() -> list[Path]:
                     matched_path
                     for matched_path in sorted(
                         parent.glob(glob_pattern),
-                        key=lambda path: numbers_in_name(path.name),
-                        reverse=True,
+                        key=lambda path: newest_first(path.name),
                     )
                     if matched_path.is_dir()
                 )
