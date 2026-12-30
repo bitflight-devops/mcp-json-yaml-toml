@@ -21,9 +21,9 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
    The output names `https://github.com/mikefarah/yq/` and a version.
 
-3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, the server does not download yq. A copy that the server downloaded earlier still comes first. To use yours, follow step 4.
+3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, the server does not download yq. A copy that the server downloaded earlier still comes first. To use yours, follow step 4. Follow it too if your client starts the server with another `PATH`, or if your computer runs another system than Linux, macOS, or Windows, or has another processor than x86-64 or ARM64. There, the server does not look at its `PATH`.
 
-4. If your version is older, if your client starts the server with another `PATH`, or if the server already has a download, name the file in the settings of your client:
+4. In any other case, name the file in the settings of your client:
 
    ```json
    {

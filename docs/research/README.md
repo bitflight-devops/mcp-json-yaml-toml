@@ -8,23 +8,25 @@ All measurements date from December 2026. Other tools change, so check a claim a
 
 ## The choices
 
-| Question                                                                                  | Choice                                                                               | How far to trust it                                                               |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| [How do other tools check data files, and does this server earn its place?](ecosystem.md) | Keep the server. Refuse to choose between equal schema matches.                      | Medium. Several tools were run and others only read.                              |
-| [When does the check after an edit report a file that no longer parses?](broken-files.md) | Report what the edit broke. Stay silent on new files that look like templates.       | Medium. The rules were frozen before the data, but one reader wrote the labels.   |
-| [How often does it repeat an error?](broken-files.md#how-often-to-repeat-an-error)        | In full when it is new or changed, then one short reminder for each edit.            | The gap that it closes is proven. The effect on agents is not measured.           |
-| [What does an unquoted date mean?](dates.md)                                              | YAML reads it as text. TOML answers "not checked" where the schema wants plain text. | High for TOML. Medium for YAML.                                                   |
-| [What does a YAML tag such as `!Ref` mean?](yaml-tags.md)                                 | Skip the tagged value and check the rest.                                            | High that it blames fewer files. It misses mistakes at the tag itself.            |
-| [How do long whole numbers in JSON stay exact?](long-numbers.md)                          | Hide them from `yq` as marked text, then restore them.                               | High for output that must not change. Nobody has checked the checks.              |
-| [Which key is wrong when a value fits no option?](union-errors.md)                        | State what all remaining options complain about. Otherwise list the options.         | High for the choice of key. The effect on agents is not measured.                 |
-| [Which tools earn their place?](removed-tools.md)                                         | Remove merge, convert, and the constraint tools. Keep `data_diff`.                   | High for the constraint tools, medium for convert, low to medium for `data_diff`. |
+| Question                                                                                  | Choice                                                                                  | How far to trust it                                                               |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [How do other tools check data files, and does this server earn its place?](ecosystem.md) | Keep the server. Refuse to choose between equal schema matches.                         | Medium. Several tools were run and others only read.                              |
+| [When does the check after an edit report a file that no longer parses?](broken-files.md) | Report what the edit broke. Stay silent on new files that look like templates.          | Medium. The rules were frozen before the data, but one reader wrote the labels.   |
+| [How often does it repeat an error?](broken-files.md#how-often-to-repeat-an-error)        | In full when it is new or changed, then one short reminder for each edit.               | The gap that it closes is proven. The effect on agents is not measured.           |
+| [What does an unquoted date mean?](dates.md)                                              | YAML reads it as text. TOML answers "not checked" where the schema wants plain text.    | High for TOML. Medium for YAML.                                                   |
+| [What does a YAML tag such as `!Ref` mean?](yaml-tags.md)                                 | Skip the tagged value and check the rest.                                               | High that it blames fewer files. It misses mistakes at the tag itself.            |
+| [How do long whole numbers in JSON stay exact?](long-numbers.md)                          | Read plain paths in Python. For any other expression, say that `yq` may round.          | High for plain paths. An agent has to read the note for the rest.                 |
+| [Which key is wrong when a value fits no option?](union-errors.md)                        | State what all remaining options complain about. Otherwise list the options.            | High for the choice of key. The effect on agents is not measured.                 |
+| [Which tools earn their place?](removed-tools.md)                                         | Remove merge, convert, and the constraint tools. Keep `data_diff`.                      | High for the constraint tools, medium for convert, low to medium for `data_diff`. |
+| [Do other projects solve the hard parts better?](other-projects.md)                       | Read JSON with Python for plain lookups, and use `jsonschema-rs` as a fast first check. | Medium. Most tools were run, but nobody froze rules or read a second time.        |
 
 ## What is still open
 
-These two decisions are not made:
+This decision is not made:
 
-- **Trailing commas in `.json` files.** The server reads JSON leniently, so it accepts a trailing comma that Node refuses in `package.json`. In a test, the server's parser objected to 0 of 108 files with an added trailing comma, and a strict parser objected to all 108. A strict check would blame files whose own program accepts comments and commas. See [broken files](broken-files.md#what-stays-open).
 - **AWS functions in their long form, without a tag.** `{"Ref": "Name"}` and `{"Fn::Sub": "..."}` are blamed by the public AWS schemas. A rule for them would serve one vendor. See [YAML tags](yaml-tags.md#what-stays-open).
+
+Comments and trailing commas in `.json` files are decided. We chose to accept them, to say so in a note, and to leave the choice to the agent. See [broken files](broken-files.md#comments-and-trailing-commas).
 
 Each page also lists what we do not know about its own choice.
 
@@ -32,10 +34,10 @@ Each page also lists what we do not know about its own choice.
 
 1. **Freeze the rules before you see the data.** Write down the rules, how you pick the files, and how you label them. Save their hashes.
 2. **Use repositories that the rule has never seen.** A rule that was written after a look at the data describes that data.
-3. **Break the thing on purpose.** A check that passes a broken version measures nothing. One check for long numbers passed a version that ignored 16-digit numbers, because the made files almost never had one. We added them and ran everything again.
-4. **Let a second reader rerun the numbers.** The reader looks for what the number really counts. That is how the last figure in the next section was caught.
+3. **Break the thing on purpose.** A check that passes a broken version measures nothing. One check for long numbers passed a version that ignored 16-digit numbers, because our test files almost never had one. We added them and ran everything again. That was for the design with hidden numbers, which we later dropped.
+4. **Let a second reader rerun the numbers.** The reader looks for what the number counts. That is how the last figure in the next section was caught.
 
-No experiment here met all four. Each decision page says which steps are missing. The survey of [other tools](ecosystem.md) had no frozen rules and no second reader.
+No experiment here met all four. Each decision page says which steps are missing. The survey of [other tools](ecosystem.md) and the comparison with [other projects](other-projects.md) had no frozen rules and no second reader.
 
 ## Experiments that we dropped
 
@@ -48,4 +50,4 @@ These did not measure their question. Do not quote their results.
 
 ## The evidence
 
-The scripts, the frozen rules, the labels, and the small result files are in the [research-evidence folder at commit 0d9a4ae](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence) of the branch `claude/research-evidence`. Its README says which script answers which question. The script `check_counts.py` in that folder recomputes the main counts on these pages. Keep the branch, because these pages link to it.
+The scripts, the frozen rules, the labels, and the small result files are in the [research-evidence folder at commit 0d9a4ae](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence) of the branch `claude/research-evidence`. Its README says which script answers which question. The script `check_counts.py` in that folder recomputes the main counts. It does not cover [other projects](other-projects.md) and the final choice on [long numbers](long-numbers.md). Their evidence came later, and those pages link to it. Keep the branch, because all of them link to it.

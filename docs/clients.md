@@ -67,7 +67,7 @@ The documentation of VS Code describes [both files](https://code.visualstudio.co
 
 ## Zed
 
-Add this key to `~/.config/zed/settings.json`:
+Add this key to `~/.config/zed/settings.json`, or on Windows to `%APPDATA%\Zed\settings.json`:
 
 ```json
 {
@@ -121,6 +121,7 @@ Add it to the file of your client:
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) on macOS   | `~/Library/Application Support/Claude/claude_desktop_config.json`            |
 | [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) on Windows | `%APPDATA%\Claude\claude_desktop_config.json`                                |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) on Linux   | `~/.config/Claude/claude_desktop_config.json`                                |
 | [Cursor](https://cursor.com/docs/mcp)                                                           | `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for all projects |
 | [Windsurf](https://docs.windsurf.com/windsurf/cascade/mcp)                                      | `~/.codeium/windsurf/mcp_config.json`                                        |
 
@@ -180,7 +181,7 @@ To try a change to the server, clone this repository and start the server from t
    npx @modelcontextprotocol/inspector uvx mcp-json-yaml-toml
    ```
 
-   The Inspector prints the address of a page. If that page lists the tools, the server works and the fault is in the settings of your client.
+   The Inspector prints the address of a page. Open the page, connect the server that it lists, and open the tools of the server. If you see `data` and `data_schema`, the server works and the fault is in the settings of your client.
 
 3. Read the [log file](environment-variables.md#logging) of the server.
 

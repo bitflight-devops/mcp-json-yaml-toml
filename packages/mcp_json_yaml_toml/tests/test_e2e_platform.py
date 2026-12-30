@@ -223,7 +223,7 @@ def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
         assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
 
 
-def test_validate_when_a_project_has_a_map_then_its_copy_uses_it_and_others_do_not(
+def test_validate_when_a_project_has_a_catalog_then_its_copy_uses_it_and_others_do_not(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     entry = {
@@ -295,10 +295,10 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
     }
     schema = home / "schemas" / "recipe.json"
     recipe = home / "recipes" / "soup.yaml"
-    schema_map = home / ".schemas" / "catalog.json"
-    for file in (schema, recipe, schema_map):
+    project_catalog = home / ".schemas" / "catalog.json"
+    for file in (schema, recipe, project_catalog):
         file.parent.mkdir()
-    schema_map.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
+    project_catalog.write_text(json.dumps({"schemas": [entry]}), encoding="utf-8")
     recipe.write_text("port: 80\n", encoding="utf-8")
     server = start_server("--hook")
 
@@ -408,7 +408,7 @@ def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
         assert results == ["not checked"] + ["invalid"] * 15
 
 
-def test_save_when_another_program_reads_the_choices_then_waits_for_it(
+def test_save_when_another_program_reads_the_settings_then_waits_for_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     """Windows refuses to replace a file while a program has it open."""
@@ -440,7 +440,7 @@ def test_save_when_another_program_reads_the_choices_then_waits_for_it(
     assert result["schema_check"] == "invalid"
 
 
-def test_save_when_the_choices_are_a_link_then_the_file_behind_it_gets_them(
+def test_save_when_the_settings_are_a_link_then_the_file_behind_it_gets_them(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     """A home that is kept in a repository links to its files."""

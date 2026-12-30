@@ -22,13 +22,13 @@ yq can change data when it writes TOML:
 - It writes `1.0` as `1` when the data comes from JSON.
 - It writes most control characters in a form such as `\x01`, which TOML has allowed only since version 1.1.
 
-So if the result is a table, the server also writes it with `tomlkit`. If the file is TOML and Python's `tomllib` reads the same data from both outputs, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. From Python 3.15 on, `tomllib` reads `\x01` too, so the output from yq can contain it.
+The expression `.` returns a TOML file unchanged. For any other result that is a table, the server also writes it with `tomlkit`. If the file is TOML and Python's `tomllib` reads the same data from both outputs, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. From Python 3.15 on, `tomllib` reads `\x01` too, so the output from yq can contain it.
 
 TOML has no null. If the result holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
 
 yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
 
-`tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`.
+`tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`. `tomllib` stops at the first TOML 1.1 syntax, so the server misses a table that is filled twice after it.
 
 ## Why yq reads and writes YAML
 
@@ -46,7 +46,9 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. `yaml_utils.py` marks those values first and restores their types afterward. `yaml_utils.py` also refuses six kinds of YAML that yq accepts:
+yq has faults of its own when it turns YAML into JSON. It writes dates as text, and it fails on infinity and NaN. When the server itself needs the data, as for the schema check and for `data_diff`, `yaml_utils.py` marks those values first and restores their types afterward. A `data_query` with JSON output goes straight to yq, so there a date is text and infinity is an error.
+
+When `yaml_utils.py` loads YAML, it also refuses six kinds that yq accepts:
 
 - A list or a mapping as a key. yq writes such a key to JSON as an empty string.
 - A value that contains itself. yq cuts it off after a few levels.
