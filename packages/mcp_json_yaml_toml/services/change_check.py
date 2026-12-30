@@ -15,26 +15,27 @@ from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     detect_file_format,
     parse_content_for_validation,
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
-from mcp_json_yaml_toml.schemas.manager import BROKEN_MAP
+from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
     find_errors,
     format_errors,
     guess_note,
+    read_validator,
     several_schemas_message,
 )
 
 if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
 
-    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["changed_files", "schema_errors", "start_time"]
 
@@ -215,6 +216,32 @@ def new_errors(
     return found
 
 
+def usable_schema_path(
+    schema: SchemaInfo, schema_manager: SchemaManager
+) -> Path | None:
+    """Get the path of a file's schema, or None if it may only be unavailable now.
+
+    A download can fail because of the network, and a guess can be wrong. A schema
+    on this machine that somebody chose is certain.
+
+    Raises:
+        UnusableSchemaError: If the schema is certain, but missing or broken.
+    """
+    local = schema.url.startswith("file://") or not is_url(schema.url)
+    certain = local and not schema.guessed
+    try:
+        schema_path = schema_manager.get_schema_path(schema)
+        if certain:
+            read_validator(schema_path)
+    except (OSError, YQBinaryNotFoundError):
+        return None
+    except UnusableSchemaError:
+        if certain:
+            raise
+        return None
+    return schema_path
+
+
 def schema_errors(
     path: Path, schema_manager: SchemaManager, started: float
 ) -> str | None:
@@ -228,24 +255,36 @@ def schema_errors(
     Returns:
         None if the file is fine, cannot be checked, or already had the same errors
         in the last commit before the change. If several schemas fit equally, the text
-        lists them. If the project's map is broken, it says so.
+        lists them. If the project's map or a chosen schema file is missing or broken,
+        it says so.
     """
     try:
         content = path.read_text(encoding="utf-8")
         schemas = schema_manager.find_schemas(path)
-        schema_path = (
-            schema_manager.get_schema_path(schemas[0]) if len(schemas) == 1 else None
-        )
     except (OSError, UnicodeDecodeError):
         return None
-    except UnusableSchemaError as e:
-        broken_map = schemas[0].source == BROKEN_MAP
-        return f"{path} was not checked. {schemas[0].url}: {e}." if broken_map else None
+    if not schemas:
+        return None
     if len(schemas) > 1:
         return f"{path} was not checked. {several_schemas_message(schemas)}"
-    if schema_path is None:
-        return None
     [schema] = schemas
+    try:
+        schema_path = usable_schema_path(schema, schema_manager)
+    except UnusableSchemaError as e:
+        return (
+            f"{path} was not checked. Its schema could not be used: "
+            f"{schema.name} ({schema.url}): {e}"
+        )
+    errors = schema_path and describe_new_errors(path, content, schema_path, started)
+    if not errors:
+        return None
+    return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {errors}"
+
+
+def describe_new_errors(
+    path: Path, content: str, schema_path: Path, started: float
+) -> str:
+    """Describe the errors that a change brought into a file. Empty if there are none."""
     documents = content_errors(path, content, schema_path)
     committed = committed_content(path, started) if any(documents) else None
     # Under another schema, the old content may have been right
@@ -253,12 +292,8 @@ def schema_errors(
         schema_url_in(committed, path.name) == schema_url_in(content, path.name)
     ):
         documents = new_errors(documents, content_errors(path, committed, schema_path))
-    if not any(documents):
-        return None
-
-    described = "; ".join(
+    return "; ".join(
         (f"document {index}: " if len(documents) > 1 else "") + format_errors(errors)
         for index, errors in enumerate(documents)
         if errors
     )
-    return f"{path} breaks its schema ({schema.url}).{guess_note(schema)} {described}"

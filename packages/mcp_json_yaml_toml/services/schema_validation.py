@@ -333,6 +333,20 @@ def read_schema(schema_path: Path) -> dict[str, Any]:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
+def read_validator(schema_path: Path) -> Validator:
+    """Load a schema file to check data with.
+
+    Raises:
+        UnusableSchemaError: If the file cannot be read or is not a valid schema.
+        YQBinaryNotFoundError: If there is no yq to read the schema with.
+    """
+    schema = read_schema(schema_path)
+    try:
+        return build_validator(schema)
+    except SCHEMA_ERRORS as e:
+        raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+
+
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
@@ -341,13 +355,11 @@ def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
             that it did check has no errors.
         YQBinaryNotFoundError: If there is no yq to read the schema with.
     """
+    validator = read_validator(schema_path)
     errors: list[ValidationError] = []
     try:
-        validator = build_validator(load_schema(schema_path))
         for error in validator.iter_errors(data):
             insort(errors, error, key=lambda e: e.json_path)
-    except YQBinaryNotFoundError:
-        raise
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
@@ -364,6 +376,7 @@ __all__ = [
     "no_schema_message",
     "parse_content_for_validation",
     "read_schema",
+    "read_validator",
     "several_schemas_message",
     "unchecked_schema_message",
 ]
