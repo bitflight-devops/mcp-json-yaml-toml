@@ -343,6 +343,22 @@ def test_diff_when_yq_rounds_the_yaml_side_then_response_names_its_integer(
     assert f"may have rounded the integer {ABOVE_64_BIT} of {second}" in advisory
 
 
+@pytest.mark.parametrize(
+    "digits", [f"+{ABOVE_64_BIT}", f"0{ABOVE_64_BIT}", "1_000_000_000_000_000_000_001"]
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_diff_when_yaml_writes_a_rounded_integer_differently_then_names_it(
+    tmp_path: Path, digits: str, encoding: str
+) -> None:
+    first, second = tmp_path / "a.json", tmp_path / "b.yaml"
+    first.write_text(f'{{"n": {int(digits)}}}', encoding="utf-8")
+    second.write_text(f"n: {digits}\n", encoding=encoding)
+
+    advisory = data_diff(str(first), str(second))["advisory"]
+
+    assert f"may have rounded the integer {digits} of {second}" in advisory
+
+
 @pytest.mark.parametrize("ignore_order", [False, True])
 def test_diff_when_yaml_records_hold_equal_long_integers_then_files_are_identical(
     tmp_path: Path, ignore_order: bool
@@ -384,6 +400,26 @@ def test_diff_when_equal_long_numbers_are_written_differently_then_files_are_ide
     response = data_diff(first, second, ignore_order=ignore_order)
 
     assert response["has_differences"] is False
+
+
+@pytest.mark.parametrize("ignore_order", [False, True])
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [
+        ("a.json", '{"x": 1e21}', '{"x": 1e21, "z": 1000000000000000000000}'),
+        ("a.toml", "x = 1e18\n", "x = 1e18\nz = 1000000000000000000\n"),
+    ],
+)
+def test_diff_when_an_added_integer_equals_a_float_then_only_the_integer_is_new(
+    tmp_path: Path, name: str, before: str, after: str, ignore_order: bool
+) -> None:
+    first, second = tmp_path / name, tmp_path / f"new-{name}"
+    first.write_text(before, encoding="utf-8")
+    second.write_text(after, encoding="utf-8")
+
+    result = data_diff(str(first), str(second), ignore_order)
+
+    assert result["statistics"] == {"dictionary_item_added": 1}
 
 
 @pytest.mark.parametrize(("other_id", "different"), [(ID, True), (OTHER_ID, False)])
