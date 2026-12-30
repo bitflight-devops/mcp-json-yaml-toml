@@ -25,7 +25,7 @@ If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub whe
 
 ## What uv downloads
 
-The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). It downloads the server and the Python packages that it needs from [PyPI](https://pypi.org), and it can download Python. With `mcp-json-yaml-toml@latest`, it can contact PyPI at each start of the server to look for a new version. In Pi and OMP, the first check of a session starts a server of its own.
+The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). It downloads the server and the Python packages that it needs from [PyPI](https://pypi.org), and it can download Python. With `mcp-json-yaml-toml@latest`, it can contact PyPI at each start of the server to look for a new version. In Pi and OMP, the check after each edit has a server of its own. It starts with the session, even if you edit no file.
 
 ## What the server keeps
 
