@@ -434,7 +434,7 @@ def add_catalog_of(tmp_path: Path, mocker: MockerFixture, names: list[str]) -> N
 
 
 @pytest.mark.integration
-def test_find_when_several_match_then_the_name_with_most_words_is_first(
+def test_find_when_several_match_then_the_one_with_most_words_is_first(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
@@ -470,6 +470,7 @@ def test_find_when_many_match_then_lists_only_some(
         ("argocd", ["Argo CD"]),
         ('"Argo CD"', ["Argo CD"]),
         ("actions", []),
+        ("argo cd 2.1", ["Argo CD"]),
     ],
 )
 def test_find_when_words_are_written_differently_then_finds_the_tool(
@@ -477,7 +478,9 @@ def test_find_when_words_are_written_differently_then_finds_the_tool(
 ) -> None:
     answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
     add_catalog_of(
-        tmp_path, mocker, ["CI", "ProActions", "GitHub Workflow", "Argo CD", "SpecIF"]
+        tmp_path,
+        mocker,
+        ["CI", "ProActions", "GitHub Workflow", "Argo CD", "sarif-2.1.0"],
     )
 
     response = data_schema("find", schema_name=text)

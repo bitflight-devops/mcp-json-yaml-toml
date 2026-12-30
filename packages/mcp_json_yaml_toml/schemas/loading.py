@@ -198,14 +198,15 @@ def matching_words(words: list[str], text: str) -> list[int]:
 def search_entries(entries: Iterable[SchemaEntry], text: str) -> list[SchemaEntry]:
     """Find the schemas that match any word of a text.
 
-    The URL is not searched: most name the site that hosts the schema.
+    The URL is not searched: most name the site that hosts the schema. Nor are numbers
+    in the text: the version in "openapi 3.1.0" fits the names of unrelated schemas.
 
     Returns:
         The schemas with the most words in their name first, then those with the most
         words anywhere, then those with the earliest word in their name: a tool comes
         before what it does, as in "github ci".
     """
-    words = list(dict.fromkeys(words_of(text)))
+    words = [w for w in dict.fromkeys(words_of(text)) if not w.isdigit()]
     ranked = []
     for entry in entries:
         everything = " ".join([entry.name, entry.description, *entry.fileMatch])
