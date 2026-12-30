@@ -30,7 +30,7 @@ RUN_SECONDS = 30
 EXACT_RUN_SECONDS = 20
 
 # yq does not know the name of a file whose text it gets
-FILENAME = re.compile(r"(?<![.\w\"-])filename\b(?!\s*:)")
+FILENAME = re.compile(r"(?<![.\w\"-])filename\b")
 
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
@@ -249,6 +249,9 @@ def run_yq(
                 seconds=RUN_SECONDS if marked.is_path else EXACT_RUN_SECONDS,
             )
         except YQExecutionError as e:
+            # Another run would only take as long again
+            if marked.is_path and e.returncode < 0:
+                raise
             failure = e
         else:
             result.stdout = marked.restore(result.stdout, output_format)

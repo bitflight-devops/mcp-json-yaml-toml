@@ -165,12 +165,13 @@ def test_query_when_output_is_xml_then_long_attribute_keeps_its_quotes(
     assert result == f'<a id="{ID}">\n  <b>{ID}</b>\n</a>\n'
 
 
+@pytest.mark.parametrize("expression", ["[filename]", "{filename: 1}"])
 def test_query_when_expression_reads_the_filename_then_result_has_it(
-    query: Any, tmp_path: Path
+    query: Any, tmp_path: Path, expression: str
 ) -> None:
-    response = query(f'{{"id": {ID}}}', "[filename, .id | to_string]")
+    response = query(f'{{"id": {ID}}}', expression)
 
-    assert response["result"][0] == str(tmp_path / "a.json")
+    assert str(tmp_path / "a.json") in response["result"]
     assert f"rounded the integer {ID} here" in response["advisory"]
 
 
@@ -184,6 +185,23 @@ def test_query_when_exact_run_takes_too_long_then_only_a_path_waits_for_it(
     assert response["result"] == ID - 1
     assert f"rounded the integer {ID} here" in response["advisory"]
     assert query(f'{{"id": {ID}}}', ".id")["result"] == ID
+
+
+def test_query_when_a_path_takes_too_long_then_fails_at_the_first_limit(
+    query: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits = []
+
+    def time_out(command: list[str], *_: object, timeout: int, **__: object) -> None:
+        limits.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(yq_process.subprocess, "run", time_out)
+
+    with pytest.raises(ToolError, match="timed out after 30 seconds"):
+        query(f'{{"id": {ID}}}', ".id")
+
+    assert limits == [30]
 
 
 def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
