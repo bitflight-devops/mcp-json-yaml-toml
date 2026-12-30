@@ -29,7 +29,7 @@ LONG_INTEGER = re.compile(
 # yq reads the expression from this variable of its process
 EXPRESSION_VARIABLE = "MCP_YQ_EXPRESSION"
 
-NAME = r'"[^"\\*?]*"'
+NAME = r'"(?:[^"\\*?]|\\["\\])*"'
 PATH = re.compile(
     rf"\[*(?:\.(?:[A-Za-z_][\w-]*|{NAME})?(?:\[(?:-?[0-9]+|{NAME})?\])*)+\]*"
 )

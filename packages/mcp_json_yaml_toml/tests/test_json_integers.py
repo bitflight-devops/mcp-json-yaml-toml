@@ -214,6 +214,18 @@ def test_query_when_json_lines_have_long_integers_then_each_line_is_exact(
     assert found.strip() == '"b"'
 
 
+@pytest.mark.parametrize("key", ['a"b', "a\\b"])
+def test_data_when_key_is_escaped_then_more_than_64_bits_are_exact(
+    tmp_path: Path, key: str
+) -> None:
+    path = write(tmp_path / "a.json", json.dumps({key: ABOVE_64_BIT}))
+
+    response = data(path, key_path=json.dumps(key))
+
+    assert response["result"] == ABOVE_64_BIT
+    assert response["advisory"] is None
+
+
 def test_data_when_key_has_a_wildcard_then_long_integer_is_exact(
     tmp_path: Path,
 ) -> None:
