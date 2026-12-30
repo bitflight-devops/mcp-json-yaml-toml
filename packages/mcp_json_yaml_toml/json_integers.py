@@ -11,11 +11,21 @@ response into the same floats. It leaves the digits in a string as they are.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
 
-__all__ = ["first_long_integer", "long_integers_as_text", "shorten_digits"]
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+__all__ = [
+    "first_long_integer",
+    "floats_as_integers",
+    "long_integers_as_text",
+    "long_numbers",
+    "rounded_integer",
+    "shorten_digits",
+]
 
 MAX_DIGITS = 40
 MAX_FLOAT_INTEGER = 2**53
@@ -48,14 +58,49 @@ def first_long_integer(text: str) -> str | None:
     return None
 
 
+def long_numbers(value: Any) -> Iterator[int | float]:
+    """Yield every number above 2^53 in a value."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from long_numbers(item)
+    elif isinstance(value, int | float) and abs(value) > MAX_FLOAT_INTEGER:
+        yield value
+
+
+def rounded_integer(text: str, value: Any) -> str | None:
+    """Return the first integer of YAML text that lost digits when yq read it.
+
+    yq reads an integer that 64 bits cannot hold as a float.
+    """
+    floats = {number for number in long_numbers(value) if isinstance(number, float)}
+    if not floats:
+        return None
+    for match in LONG_NUMBER.finditer(text):
+        number = float(match[0])
+        if number in floats and int(number) != int(match[0]):
+            return match[0]
+    return None
+
+
+def floats_as_integers(value: Any, integers: set[int]) -> Any:
+    """Copy a value, with every float that equals one of the integers as that integer."""
+    if isinstance(value, dict):
+        return {key: floats_as_integers(v, integers) for key, v in value.items()}
+    if isinstance(value, list):
+        return [floats_as_integers(item, integers) for item in value]
+    return int(value) if isinstance(value, float) and value in integers else value
+
+
 def long_integers_as_text(value: Any) -> Any:
-    """Copy a value, with every integer above 2^53 in it as a string."""
+    """Copy a value, with every integer above 2^53 in it as text that says so."""
     if isinstance(value, dict):
         return {key: long_integers_as_text(item) for key, item in value.items()}
     if isinstance(value, list):
         return [long_integers_as_text(item) for item in value]
     if isinstance(value, int) and abs(value) > MAX_FLOAT_INTEGER:
-        return str(value)
+        return f"{value} (integer)"
     return value
 
 

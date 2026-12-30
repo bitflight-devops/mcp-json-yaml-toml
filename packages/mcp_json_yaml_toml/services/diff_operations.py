@@ -10,14 +10,9 @@ from typing import Any
 
 from deepdiff import DeepDiff
 
-from mcp_json_yaml_toml.json_lookup import MAX_INT64
+from mcp_json_yaml_toml.json_integers import floats_as_integers, long_numbers
 
-__all__ = [
-    "build_diff_statistics",
-    "build_diff_summary",
-    "compute_diff",
-    "find_rounded_pair",
-]
+__all__ = ["build_diff_statistics", "build_diff_summary", "compute_diff"]
 
 CHANGE_TYPES = (
     "values_changed",
@@ -38,41 +33,13 @@ CHANGE_LABELS: dict[str, str] = {
 }
 
 
-def is_same_long_number(first: Any, second: Any) -> bool:
-    """Check whether two equal numbers differ only in how the files write them.
-
-    yq writes a whole number that 64 bits cannot hold with an exponent, so its type
-    does not say whether the file has an integer.
-    """
-    return (
-        isinstance(first, int | float)
-        and isinstance(second, int | float)
-        and first == second
-        and abs(first) >= MAX_INT64
-    )
-
-
-def find_rounded_pair(diff: dict[str, Any]) -> tuple[str, int] | None:
-    """Find an integer that the other file seems to have too, but as yq rounds it.
-
-    yq turns an integer that 64 bits cannot hold into a float, also in YAML.
-
-    Returns:
-        The path of the first such change and its integer, or None.
-    """
-    for path, change in diff.get("type_changes", {}).items():
-        pair = (change["old_value"], change["new_value"])
-        integer = next((n for n in pair if isinstance(n, int)), 0)
-        # From the digits, because float() refuses an integer larger than any float
-        if abs(integer) >= MAX_INT64 and float(str(integer)) in pair:
-            return path, integer
-    return None
-
-
 def compute_diff(
     data1: Any, data2: Any, *, ignore_order: bool = False
 ) -> dict[str, Any]:
     """Compute structured diff between two data structures.
+
+    yq turns an integer that 64 bits cannot hold into a float. Where the other side has
+    the same number as an integer, both are compared as integers.
 
     Args:
         data1: First (base) data structure.
@@ -83,21 +50,19 @@ def compute_diff(
         DeepDiff result as a plain dict (via ``to_dict()``).
         Empty dict when data is identical.
     """
-    diff = dict(
-        DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
+    integers1, integers2 = (
+        {number for number in long_numbers(data) if isinstance(number, int)}
+        for data in (data1, data2)
     )
-    type_changes = {
-        path: change
-        | {
-            "old_type": change["old_type"].__name__,
-            "new_type": change["new_type"].__name__,
-        }
-        for path, change in diff.pop("type_changes", {}).items()
-        if not is_same_long_number(change["old_value"], change["new_value"])
-    }
-    if type_changes:
-        diff["type_changes"] = type_changes
-    return diff
+    if integers2:
+        data1 = floats_as_integers(data1, integers2)
+    if integers1:
+        data2 = floats_as_integers(data2, integers1)
+    diff = DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
+    for change in diff.get("type_changes", {}).values():
+        change["old_type"] = change["old_type"].__name__
+        change["new_type"] = change["new_type"].__name__
+    return dict(diff)
 
 
 def build_diff_statistics(diff_dict: dict[str, Any]) -> dict[str, int]:

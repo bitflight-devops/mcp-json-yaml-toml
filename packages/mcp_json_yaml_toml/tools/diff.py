@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.json_integers import (
     first_long_integer,
     long_integers_as_text,
+    rounded_integer,
     shorten_digits,
 )
 from mcp_json_yaml_toml.json_utils import dump_json
@@ -25,7 +26,6 @@ from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_statistics,
     build_diff_summary,
     compute_diff,
-    find_rounded_pair,
 )
 
 
@@ -72,11 +72,17 @@ def data_diff(
     except YQExecutionError as e:
         raise ToolError(f"Diff failed: {e}") from e
 
-    rounded = [
-        f"{shorten_digits(result.rounded)} of {path}"
-        for path, result in ((path1, result1), (path2, result2))
-        if result.rounded
-    ]
+    rounded = []
+    for path, file_format, result in (
+        (path1, format1, result1),
+        (path2, format2, result2),
+    ):
+        digits = result.rounded
+        if file_format == FormatType.YAML:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            digits = rounded_integer(text, result.data)
+        if digits:
+            rounded.append(f"{shorten_digits(digits)} of {path}")
     notes = []
     if rounded:
         notes.append(
@@ -84,19 +90,19 @@ def data_diff(
             " above 2^53 can look equal or different when they are not."
         )
 
-    diff_dict = compute_diff(result1.data, result2.data, ignore_order=ignore_order)
+    try:
+        diff_dict = compute_diff(result1.data, result2.data, ignore_order=ignore_order)
+    except OverflowError as e:
+        raise ToolError(
+            "Diff failed: a file has an integer of more than 308 digits, which can only"
+            " be compared without ignore_order."
+        ) from e
     has_differences = bool(diff_dict)
-    if pair := find_rounded_pair(diff_dict):
-        changed, integer = pair
-        notes.append(
-            f"yq may have rounded the integer {shorten_digits(str(integer))} to a float"
-            f" in the other file at {changed}, because 64 bits cannot hold it."
-        )
     if digits := first_long_integer(dump_json(diff_dict)):
         diff_dict = long_integers_as_text(diff_dict)
         notes.append(
             f"The differences show integers above 2^53, such as {shorten_digits(digits)}"
-            ", as text, because some clients round them."
+            ', as text with "(integer)" after it, because some clients round them.'
         )
 
     stats = build_diff_statistics(diff_dict) if has_differences else {}
