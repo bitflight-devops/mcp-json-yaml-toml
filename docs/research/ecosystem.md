@@ -21,7 +21,7 @@ Agents also bring checks of their own. Aider lints every file that it edits, and
 
 ### Does this server earn its place?
 
-Yes, but not everywhere. In a Claude Code 2.1.358 terminal, 27 lines of settings for three language servers caught the errors that we put into a workflow, `pyproject.toml`, `package.json`, and `tsconfig.json`. For a wrong value in a workflow, the YAML plugin's message had 180 characters and named the expected type. The message of this server's 2.1.2 release had 545 characters and did not name the cause.
+Yes, but not everywhere. We put errors into a workflow, `pyproject.toml`, `package.json`, and `tsconfig.json`. In a Claude Code 2.1.358 terminal, 27 lines of settings for three language servers caught them. For a wrong value in a workflow, the YAML plugin's message had 180 characters and named the expected type. The message of this server's 2.1.2 release had 545 characters and did not name the cause.
 
 The server did three things that the language servers did not:
 
@@ -33,7 +33,7 @@ The test used a stand-in for the model's API. It shows which text reaches the ag
 
 ## How tools choose a schema
 
-yaml-language-server looks first for a schema that the file names, then at the user's settings, and last for a match between the file's name and the [SchemaStore](https://www.schemastore.org) catalog. Other tools leave out some of these steps. They also differ when the catalog has more than one match, or when a schema is missing.
+yaml-language-server looks first for a schema that the file names, and then at the user's settings. Last, it compares the file's name with the [SchemaStore](https://www.schemastore.org) catalog. Other tools leave out some of these steps. They also differ when the catalog has more than one match, or when a schema is missing.
 
 | Tool                                                                                                                                                                 | Reads a schema named in the file                  | Several schemas match equally                     | A schema cannot be found   |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------- | -------------------------- |
@@ -48,7 +48,7 @@ yaml-language-server looks first for a schema that the file names, then at the u
 ### Where they disagree
 
 - **Equal matches.** A Bukkit `plugin.yml` got errors from the BungeeCord and PocketMine schemas in yaml-language-server, because all three claim that name. We refuse to choose, and list the candidates. No tool that we read does better.
-- **Name patterns.** Catalog entries match file names with patterns such as `**/*.yml`. We compared our matcher at commit `daaf5a7` with `minimatch`, the library that v8r uses. In 99 public repositories with 155,621 data files, it skipped 255 GitHub issue forms, and it chose a schema for 671 files where `minimatch` finds none. We chose the rule that already matches the project's own map. In a prototype, it agreed with `minimatch` on 3,274 of 3,275 patterns.
+- **Name patterns.** Catalog entries match file names with patterns such as `**/*.yml`. We compared our matcher at commit `daaf5a7` with `minimatch`, the library that v8r uses. The test had 99 public repositories with 155,621 data files. Our matcher skipped 255 GitHub issue forms, and it chose a schema for 671 files where `minimatch` finds none. We chose the rule that already matches the project's own map. In a prototype, it agreed with `minimatch` on 3,274 of 3,275 patterns.
 - **Versions.** A catalog entry's main address is the [latest version](https://github.com/SchemaStore/schemastore/blob/master/CONTRIBUTING.md), and 129 entries with file patterns list several. A correct file for an older version looks wrong. A `skaffold/v2beta29` file failed against version 3 and passed its own.
 - **Turning the check off.** The yaml-language-server [README](https://github.com/redhat-developer/yaml-language-server/blob/main/README.md) and source on its main branch accept `# yaml-language-server: $schema=none` and `# $schema: none`, in any letter case. The file then has no schema, and the later sources are not asked.
 - **A silent pass.** Tombi ends with success when the schema is missing. Our rule is to answer "not checked", with the reason.
@@ -76,17 +76,17 @@ A schema often allows several forms for one value. When the value fits none, a t
 
 The links to VS Code and hyperjump point to a main branch, so the code there can change. The version of Ajv was not recorded.
 
-We put one error into each of 314 copies of 29 real YAML files. yaml-language-server named the faulty key in 314, check-jsonschema in 312, and this server's 2.1.2 release in 112. 274 of the 314 use the workflow schema. [Errors under `anyOf` and `oneOf`](union-errors.md) has the wider test and the rule we chose.
+We put one error into each of 314 copies of 29 real YAML files. yaml-language-server named the faulty key in each one. check-jsonschema did so in 312. This server's 2.1.2 release named it in 112. 274 of the copies use the workflow schema. [Errors under `anyOf` and `oneOf`](union-errors.md) has the wider test and the rule we chose.
 
 ## Which engine checks the schema
 
-We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It gave the same verdict on all 4,836 cases of the official test suite that we ran. We do not replace `jsonschema` with it, for these reasons:
+We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
 
 - One dead link makes the whole schema unusable.
 - An endless `$ref` passes as valid.
 - TOML and YAML dates raise an error.
 
-The combination of both is an idea and not a decision.
+The choice is to use both. `jsonschema-rs` gives a fast yes or no. The Python library explains the errors, and takes over in these three cases. The server does not do this yet. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan. It also has to say what happens when the two disagree, which they did in 84 of 4,372 cases of the [official test suite](other-projects.md#what-others-do-better).
 
 ## What we left out
 

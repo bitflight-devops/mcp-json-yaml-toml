@@ -51,7 +51,7 @@ AI coding tools often destroy structured data files:
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a [schema map](docs/tools.md#the-projects-map).
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a project's [schema catalog](docs/tools.md#project-schema-associations).
 >
 > **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
 
@@ -102,7 +102,7 @@ Add this to your client's MCP configuration:
 
 ## Set Up Your Schemas
 
-If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in the project's catalog for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 
@@ -113,10 +113,10 @@ In Claude Code, the prompt is a command. Its name depends on how you installed t
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
 
-1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
+1.  **Manual Choice**: Pass `schema_url` in a call, or save a user schema association with the `data_schema` tool, by schema URL or name.
 2.  **Directives**: Recognizes `# yaml-language-server: $schema=...`, `# $schema: ...` and `#:schema ...` directives.
 3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
-4.  **The Project's Map**: Matches the file's path against `.schemas/catalog.json` in the project.
+4.  **Project Schema Associations**: Matches the file's path against `.schemas/catalog.json` in the project.
 5.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
 6.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
 

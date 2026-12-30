@@ -1,8 +1,8 @@
 """Benchmarks of the pure Python steps behind the tools.
 
 These steps run without yq, so CPU simulation measures all of their work. yq runs
-very slowly under CPU simulation, so CI leaves out the benchmarks of the tools in
-``test_tools.py``.
+very slowly under CPU simulation, so CI does not measure the benchmarks of the tools
+in ``test_tools.py``.
 """
 
 from __future__ import annotations
