@@ -92,6 +92,21 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     )
 
 
+def no_schema_message(unavailable: dict[str, str]) -> str:
+    """Say that a file has no schema, or that one could not be looked for.
+
+    Args:
+        unavailable: Why each catalog that could not be loaded is missing, by its URL.
+    """
+    if not unavailable:
+        return "No schema found for this file"
+    problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
+    return (
+        "The file was not checked, and it can have a schema that was not found, because "
+        f"a list of schemas could not be loaded ({problems}). {CHOOSE_SCHEMA}"
+    )
+
+
 def guess_note(schema: SchemaInfo) -> str:
     """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
     if not schema.guessed:
@@ -291,6 +306,7 @@ __all__ = [
     "find_errors",
     "format_errors",
     "guess_note",
+    "no_schema_message",
     "parse_content_for_validation",
     "several_schemas_message",
     "unchecked_schema_message",
