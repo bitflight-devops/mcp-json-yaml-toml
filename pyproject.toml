@@ -236,6 +236,9 @@ max-complexity = 12
     "S", # Security checks not needed in tests
     "T", # print() statements are intentional for CI output visibility
 ]
+"benchmarks/**" = [
+    "assert", # A benchmark asserts on its result, so that it never measures a failure
+]
 "packages/**/version.py" = ["ANN", "import-outside-top-level"]
 "typings/**" = ["A", "ANN", "N"]
 

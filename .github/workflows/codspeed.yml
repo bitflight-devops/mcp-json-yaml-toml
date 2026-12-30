@@ -7,28 +7,26 @@ on:
   pull_request:
     branches:
       - main
-  # CodSpeed starts this itself to measure commits it has no results for
+  # Lets CodSpeed start a run from its app, for example to measure a branch
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Each commit on main is a baseline for pull requests, so let its run finish
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
-  id-token: write # Signs in to CodSpeed without a stored token
+  # CodSpeed authenticates the upload with OIDC, so no token secret is needed
+  id-token: write
 
 jobs:
-  benchmarks:
-    name: Benchmarks
-    # Not ubuntu-latest: a new system image would change every result at once
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  simulation:
+    name: Benchmarks (CPU simulation)
+    runs-on: ubuntu-latest
     env:
-      UV_PYTHON: "3.15"
-      # Without a fixed seed, sets of text have another order in each run
-      PYTHONHASHSEED: "0"
+      # Authenticated download of the yq release (5000 requests/hour vs 60/hour)
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: "3.13"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -39,11 +37,35 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync
 
+      # yq runs too slowly under CPU simulation, so only the pure Python benchmarks run here
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5.8.3
+        uses: CodSpeedHQ/action@v5
         with:
           mode: simulation
-          # Coverage and parallel workers would distort the measurements
-          run: uv run --no-sync pytest packages/mcp_json_yaml_toml/tests/test_benchmarks.py --codspeed --no-cov -n 0
+          run: uv run pytest benchmarks/test_internals.py --codspeed --no-cov -n 0
+
+  walltime:
+    name: Benchmarks (walltime)
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@v5
+        with:
+          mode: walltime
+          run: uv run pytest benchmarks/ --codspeed --no-cov -n 0
