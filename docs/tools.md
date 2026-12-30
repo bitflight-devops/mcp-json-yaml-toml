@@ -230,7 +230,7 @@ The reply keeps the two results apart:
 - `parses` is `true` or `false`. If it is `false`, `parse_error` gives the reason.
 - `schema_check` is `valid`, `invalid`, or `not checked`. It is `valid` only if a schema checked the whole file. If no schema matches the file, or its schema cannot be loaded, it is `not checked`, and `schema_message` says why.
 
-For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not.
+For a YAML file with several documents, `document_results` gives the `schema_check` of each one. The file is `invalid` if one document is, and otherwise `not checked` if one document was not, also if you left it out with `document_index`.
 
 The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. `schema_info` shows which schema was used and whether it is a guess.
 

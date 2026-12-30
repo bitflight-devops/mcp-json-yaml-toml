@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -90,8 +89,9 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
         ({"$ref": "#/$defs/missing"}, "Cannot resolve schema reference"),
         ({"type": "nope"}, "Invalid schema"),
         ([], "is not a schema"),
+        ({"message": "Not Found"}, "is not a schema"),
     ],
-    ids=["endless-reference", "missing-reference", "bad-type", "list"],
+    ids=["endless-reference", "missing-reference", "bad-type", "list", "other-json"],
 )
 def test_validate_when_schema_is_unusable_then_reports_why(
     tmp_path: Path, schema: Any, message: str
@@ -1425,13 +1425,59 @@ def test_validate_when_another_project_has_a_file_with_the_linked_name_then_igno
 
 
 @pytest.mark.integration
-def test_validate_when_yaml_repeats_a_key_then_names_it(tmp_path: Path) -> None:
+def test_validate_when_yaml_repeats_a_key_then_does_not_parse(tmp_path: Path) -> None:
     """yq accepts the file, but Python data cannot hold it."""
     config = tmp_path / "app.yaml"
     config.write_text("x: &x {a: 1}\ny: *x\nx: 2\n", encoding="utf-8")
 
-    with pytest.raises(ToolError, match="duplicate key"):
-        data_schema("validate", str(config))
+    result = data_schema("validate", str(config))
+
+    assert not result["parses"]
+    assert "duplicate key" in result["parse_error"]
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_valid(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"properties": {"a": {"type": "integer"}}}', encoding="utf-8")
+    config = tmp_path / "docker-compose.yml"
+    config.write_text("a: 1\n---\na: x\n", encoding="utf-8")
+
+    good, bad = (
+        data_schema("validate", str(config), schema_path=str(schema), document_index=i)
+        for i in (0, 1)
+    )
+
+    assert good["schema_check"] == "not checked"
+    assert "Only document 0 was checked, and it is valid" in good["schema_message"]
+    assert [d["schema_check"] for d in good["document_results"]] == ["valid"]
+    assert bad["schema_check"] == "invalid"
+    assert [d["document_index"] for d in bad["document_results"]] == [1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("wanted", "result"),
+    [(["integer", "string"], "valid"), (["integer"], "not checked")],
+)
+def test_validate_when_documents_have_own_schemas_then_each_is_checked_against_its_own(
+    tmp_path: Path, wanted: list[str], result: str
+) -> None:
+    schemas = []
+    for kind in wanted:
+        schema = tmp_path / f"{kind}.json"
+        text = json.dumps({"properties": {"a": {"type": kind}}})
+        schema.write_text(text, encoding="utf-8")
+        schemas.append(str(schema))
+    config = tmp_path / "app.yaml"
+    config.write_text("a: 1\n---\na: x\n", encoding="utf-8")
+
+    validated = data_schema("validate", str(config), schema_paths=schemas)
+
+    assert validated["schema_check"] == result
 
 
 @pytest.mark.integration

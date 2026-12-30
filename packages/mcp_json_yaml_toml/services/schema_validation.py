@@ -139,11 +139,13 @@ class SchemaCheck:
     Attributes:
         message: The errors, or why the schema could not check. Empty if valid.
         document_results: The result for each YAML document, if there are several.
+        only_document: The one YAML document that was checked, if the others were not.
     """
 
     result: SchemaResult
     message: str = ""
     document_results: list[dict[str, Any]] | None = None
+    only_document: int | None = None
 
 
 def check_document(data: Any, schema_path: Path) -> SchemaCheck:
@@ -180,9 +182,12 @@ def check_documents(
             "message": check.message,
         })
     for result in ("invalid", "not checked"):
-        if result in messages:
-            return SchemaCheck(result, "; ".join(messages[result]), results)
-    return SchemaCheck("valid", document_results=results)
+        if found := messages[result]:
+            shown = found[:MAX_ERRORS]
+            if len(found) > MAX_ERRORS:
+                shown.append(f"and {len(found) - MAX_ERRORS} more documents")
+            return SchemaCheck(result, "; ".join(shown), results)
+    return SchemaCheck("valid", document_results=results, only_document=document_index)
 
 
 def retrieve_linked_schema(uri: str) -> Resource:
@@ -227,9 +232,12 @@ def build_validator(schema: dict[str, Any]) -> Validator:
 
     Raises:
         SchemaError: If the schema is not valid in its dialect.
+        TypeError: If it has no rule, as in JSON that is not a schema. Any data fits it.
     """
     validator_class = validator_for(schema, default=Draft202012Validator)
     validator_class.check_schema(schema)
+    if schema.keys().isdisjoint(validator_class.VALIDATORS):
+        raise TypeError("it is not a schema, or it has no rules to check a file with")
     registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
     return validator_class(schema, registry=registry)
 

@@ -72,14 +72,16 @@ def handle_schema_validate(
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-    except YQExecutionError as e:
+        data = parse_content_for_validation(
+            path.read_text(encoding="utf-8"), input_format
+        )
+    except (YQExecutionError, ToolError) as e:
         return response | {
             "parses": False,
             "parse_error": str(e),
             "schema_check": "not checked",
         }
     response["parses"] = True
-    data = parse_content_for_validation(path.read_text(encoding="utf-8"), input_format)
 
     if schema_paths:
         return response | check_with_schema_paths(data, schema_paths, document_index)
@@ -136,7 +138,7 @@ def check_with_found_schema(
         check.message += f".{guess_note(schema)}"
     elif schema.guessed:
         check.message = (
-            f"The file fits {schema.name}, but this schema is only a guess from the "
+            f"The content fits {schema.name}, but this schema is only a guess from the "
             "file's path, so it can be the wrong one"
         )
     return check_fields(check) | found
@@ -150,10 +152,17 @@ def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaChe
 
 
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
-    """Describe a check in the fields of the response."""
-    fields: dict[str, Any] = {"schema_check": check.result}
-    if check.message:
-        fields["schema_message"] = check.message
+    """Describe a check of a file in the fields of the response.
+
+    A file with documents that were left out is not valid, even if the rest is.
+    """
+    result, message = check.result, check.message
+    if result == "valid" and check.only_document is not None:
+        result = "not checked"
+        message = f"Only document {check.only_document} was checked, and it is valid. {message}"
+    fields: dict[str, Any] = {"schema_check": result}
+    if message:
+        fields["schema_message"] = message.rstrip()
     if check.document_results is not None:
         fields["document_results"] = check.document_results
     return fields
@@ -384,7 +393,7 @@ def data_schema(
     """Unified schema operations tool.
 
     Actions:
-    - validate: Validate file syntax and optionally against schema
+    - validate: Check that a file parses, and that it fits its schema
     - scan: Recursively search for schema directories
     - add_dir: Add custom schema directory
     - add_catalog: Add custom schema catalog
