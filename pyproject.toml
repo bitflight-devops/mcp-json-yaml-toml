@@ -112,7 +112,7 @@ addopts = [
 ]
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-    "e2e: tests that call a running server process; CI also runs these against the installed package on each system",
+    "e2e: tests that call a running server process or depend on the operating system; CI runs these on each system",
     "integration: integration tests that test multiple components together",
     "slow: tests that take significant time to run",
 ]
