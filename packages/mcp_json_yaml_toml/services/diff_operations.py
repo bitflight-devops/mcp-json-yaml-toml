@@ -10,6 +10,8 @@ from typing import Any
 
 from deepdiff import DeepDiff
 
+from mcp_json_yaml_toml.json_lookup import MAX_INT64
+
 __all__ = ["build_diff_statistics", "build_diff_summary", "compute_diff"]
 
 CHANGE_TYPES = (
@@ -31,6 +33,20 @@ CHANGE_LABELS: dict[str, str] = {
 }
 
 
+def is_same_long_number(first: Any, second: Any) -> bool:
+    """Check whether two equal numbers differ only in how the files write them.
+
+    yq writes a whole number that 64 bits cannot hold with an exponent, so its type
+    does not say whether the file has an integer.
+    """
+    return (
+        isinstance(first, int | float)
+        and isinstance(second, int | float)
+        and first == second
+        and abs(first) >= MAX_INT64
+    )
+
+
 def compute_diff(
     data1: Any, data2: Any, *, ignore_order: bool = False
 ) -> dict[str, Any]:
@@ -45,11 +61,21 @@ def compute_diff(
         DeepDiff result as a plain dict (via ``to_dict()``).
         Empty dict when data is identical.
     """
-    diff = DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
-    for change in diff.get("type_changes", {}).values():
-        change["old_type"] = change["old_type"].__name__
-        change["new_type"] = change["new_type"].__name__
-    return dict(diff)
+    diff = dict(
+        DeepDiff(data1, data2, verbose_level=2, ignore_order=ignore_order).to_dict()
+    )
+    type_changes = {
+        path: change
+        | {
+            "old_type": change["old_type"].__name__,
+            "new_type": change["new_type"].__name__,
+        }
+        for path, change in diff.pop("type_changes", {}).items()
+        if not is_same_long_number(change["old_value"], change["new_value"])
+    }
+    if type_changes:
+        diff["type_changes"] = type_changes
+    return diff
 
 
 def build_diff_statistics(diff_dict: dict[str, Any]) -> dict[str, int]:

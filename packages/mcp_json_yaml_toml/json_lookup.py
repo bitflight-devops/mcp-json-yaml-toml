@@ -23,7 +23,7 @@ from mcp_json_yaml_toml.json_utils import (
     reject_unpaired_surrogates,
 )
 
-__all__ = ["LOOKUP_FORMATS", "look_up_path", "plain_path"]
+__all__ = ["LOOKUP_FORMATS", "MAX_INT64", "look_up_path", "plain_path"]
 
 LOOKUP_FORMATS = {FormatType.JSON, FormatType.JSONL}
 

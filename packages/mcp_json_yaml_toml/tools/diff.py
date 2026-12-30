@@ -14,6 +14,7 @@ from mcp_json_yaml_toml.formats.base import (
     check_single_document_file,
     resolve_file_path,
 )
+from mcp_json_yaml_toml.json_integers import shorten_digits
 from mcp_json_yaml_toml.models.responses import DiffResponse
 from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_statistics,
@@ -45,7 +46,7 @@ def data_diff(
     Supports cross-format comparison (e.g. JSON vs YAML).
 
     Output contract: Returns DiffResponse with has_differences, differences dict,
-    statistics, and summary.
+    statistics, summary, and an advisory if yq may have rounded a long integer.
     Side effects: None (read-only).
     Failure modes: ToolError if files not found or formats disabled.
     """
@@ -65,6 +66,18 @@ def data_diff(
     except YQExecutionError as e:
         raise ToolError(f"Diff failed: {e}") from e
 
+    rounded = [
+        f"{shorten_digits(result.rounded)} of {path}"
+        for path, result in ((path1, result1), (path2, result2))
+        if result.rounded
+    ]
+    advisory = None
+    if rounded:
+        advisory = (
+            f"yq may have rounded the integer {' and '.join(rounded)}, so integers"
+            " above 2^53 can look equal or different when they are not."
+        )
+
     diff_dict = compute_diff(result1.data, result2.data, ignore_order=ignore_order)
     has_differences = bool(diff_dict)
 
@@ -81,4 +94,5 @@ def data_diff(
         summary=summary,
         differences=diff_dict if has_differences else None,
         statistics=stats if has_differences else None,
+        advisory=advisory,
     )

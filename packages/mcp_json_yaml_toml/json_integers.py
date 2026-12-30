@@ -11,8 +11,9 @@ import re
 
 from mcp_json_yaml_toml.json_text import BLOCK_COMMENT, LINE_COMMENT, STRING
 
-__all__ = ["first_long_integer"]
+__all__ = ["first_long_integer", "shorten_digits"]
 
+MAX_DIGITS = 40
 MAX_FLOAT_INTEGER = 2**53
 # From 16 digits that start with 9. A fraction, an exponent, or quotes make it no integer.
 LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,999})(?![\w.+-])'
@@ -38,3 +39,8 @@ def first_long_integer(text: str) -> str | None:
         if digits is not None and abs(int(digits)) > MAX_FLOAT_INTEGER:
             return digits
     return None
+
+
+def shorten_digits(digits: str) -> str:
+    """Return an integer for a message, cut if it is very long."""
+    return digits if len(digits) <= MAX_DIGITS else f"{digits[:MAX_DIGITS]}..."

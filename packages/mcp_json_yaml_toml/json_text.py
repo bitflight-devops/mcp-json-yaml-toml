@@ -20,6 +20,8 @@ TRAILING_COMMA = re.compile(
     rf"({STRING}|[{{\[][ \t\r\n]*,)|,(?=[ \t\r\n]*[}}\]])", re.DOTALL
 )
 NOT_LINE_BREAK = re.compile(r"[^\n]")
+# Python counts more characters as space, such as U+00A0, which are not JSON
+WHITESPACE = " \t\r\n"
 
 
 def blank(pattern: re.Pattern[str], text: str) -> str:
@@ -65,7 +67,7 @@ def load_json_with_comments(source: str | bytes) -> Any:
 
 
 def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> list[Any]:
-    """Decode consecutive JSON values, which is how yq prints several results.
+    """Decode consecutive JSON values, as in JSON Lines and in the output of yq.
 
     Args:
         text: The JSON text.
@@ -76,10 +78,10 @@ def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> li
     """
     decoder = decoder or json.JSONDecoder()
     values: list[Any] = []
-    text = text.rstrip()
+    text = text.rstrip(WHITESPACE)
     position = 0
     while position < len(text):
-        if text[position].isspace():
+        if text[position] in WHITESPACE:
             position += 1
             continue
         value, position = decoder.raw_decode(text, position)

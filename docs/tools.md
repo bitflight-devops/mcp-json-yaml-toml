@@ -502,8 +502,9 @@ yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. To
 
 - A plain path has only keys, quoted keys, indexes, and `[]`, as in `.items[].id` or `.["items"][0]`. With JSON or JSON Lines output, `data` and `data_query` return its integers exactly.
 - `data_diff` and `validate` compare the exact integers.
-- yq answers every other expression, and writes every other output format. The `advisory` then names the first integer above 2^53 in the file.
-- yq also answers if only yq can read the file, for example because an object has the same key twice. The `advisory` says so.
+- yq answers every other expression. It also writes every other output format, except a table as TOML. The `advisory` then names the first integer above 2^53 in the file.
+- yq also reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. A schema file like this gives no `advisory`, and its integers above 2^53 are rounded.
+- yq reads a named pipe, and no `advisory` names an integer in it.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
 - In YAML, integers are exact up to 64 bits. `data_diff` reports a longer one as different from the same integer in JSON.
 

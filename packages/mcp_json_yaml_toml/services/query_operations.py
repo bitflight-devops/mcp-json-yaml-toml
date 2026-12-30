@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml.json_integers import shorten_digits
 from mcp_json_yaml_toml.json_lookup import LOOKUP_FORMATS, plain_path
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
@@ -31,8 +32,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.backends.base import YQResult
 
 __all__ = ["build_data_response", "execute_on_file", "query_file"]
-
-MAX_DIGITS = 40
 
 
 def build_data_response(
@@ -100,9 +99,7 @@ def execute_on_file(
         output_format=output_format,
     )
     if result.rounded:
-        digits = result.rounded
-        if len(digits) > MAX_DIGITS:
-            digits = f"{digits[:MAX_DIGITS]}..."
+        digits = shorten_digits(result.rounded)
         note += f" yq may have rounded the integer {digits} here. "
         if output_format in LOOKUP_FORMATS and plain_path(expression):
             note += (
