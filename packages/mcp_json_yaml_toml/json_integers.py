@@ -33,9 +33,9 @@ MAX_FLOAT_INTEGER = 2**53
 LONG = r'(?<![\w.+"-])-?(?:9[0-9]{15}|[1-9][0-9]{16,}+)(?![\w.+-])'
 # Quick to run, so that the slower search below only runs on text that can hold one
 LONG_NUMBER = re.compile(LONG)
-# yq reads such an integer in YAML as a float if 64 bits cannot hold it
+# yq reads an integer in YAML as a float if it is below -2^63 or above 64 bits
 YAML_INTEGER = re.compile(
-    r'(?<![\w.+"-])(?P<sign>[+-]?)(?:0[0_]*+)?+(?P<digits>[1-9][0-9_]{19,}+)(?![\w.+-])'
+    r'(?<![\w.+"-])(?P<sign>[+-]?)(?:0[0_]*+)?+(?P<digits>[1-9][0-9_]{18,}+)(?![\w.+-])'
 )
 # A number used as a key is left as it is, so that yq still refuses the file
 LONG_INTEGER = re.compile(
