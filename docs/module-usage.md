@@ -13,11 +13,11 @@ This document describes each dependency and its specific usage within the MCP JS
 **Usage**:
 
 - `FastMCP` class - Main server instance
-- `@tool`, `@resource`, and `@prompt` decorators - Component definitions in `tools/`, registered in `server.py`
+- `@tool` and `@prompt` decorators - Component definitions in `tools/`, registered in `server.py`
 - `ToolError` exception - Error handling for tool failures
 - Provides the foundation for exposing tools to LLMs via MCP
 
-**Files**: `server.py`, `tools/`, `services/`, `config.py`, `formats/base.py`, `lmql_constraints.py`
+**Files**: `server.py`, `tools/`, `services/`, `config.py`, `formats/base.py`
 
 ---
 
@@ -27,7 +27,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Writing TOML for `data_query`, `data_convert` and `data_merge`
+- Writing TOML for `data_query`
 
 **Files**: `toml_utils.py`, `formats/base.py`, `schemas/loading.py`
 
@@ -88,7 +88,7 @@ This document describes each dependency and its specific usage within the MCP JS
 
 **Usage**:
 
-- Primary engine for `data_query` and `data_convert`
+- Primary engine for `data_query`
 - Handles complex path expressions and format translations
 - Reads and writes all YAML, including typed loading (`yaml_utils.py`)
 - JIT asset: Auto-downloaded and managed by `backends/binary_manager.py`.

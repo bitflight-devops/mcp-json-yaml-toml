@@ -13,14 +13,12 @@ AI agents working in this repository follow these instructions for consistency, 
 **Core Components**:
 
 - `server.py` - Composes the server from the components in `tools/`
-- `tools/` - Tools, resources, and prompts
+- `tools/` - Tools and prompts
 - `services/` - Operations behind the tools
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery
 - `formats/` - Format detection and parsing
 - `key_paths.py` - Key path rules for JSON, YAML, and TOML
-- `lmql_constraints.py` - LMQL-style constraint validation
-- `regex_prefix.py` - Patterns that continue unfinished text
 
 **Design Principles**:
 
@@ -74,7 +72,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
-- Write the `## Why` section of a pull request for the people who read the release. The release job copies that section into the release notes, under the generated list of changes.
+- Write the body of a squash commit for the people who read the release. git-cliff copies the body of each `feat`, `fix`, `perf`, `revert`, and breaking commit into the release notes.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
@@ -177,8 +175,6 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 
 **DRY & SRP**: Extract common patterns into base classes
 
-Example: `RegexConstraint` base class eliminates duplication across constraint types.
-
 **Unified Tool Design**: Use parameterized tools (`data`, `data_schema`) with operation parameters instead of creating separate tools per operation.
 
 **Format Libraries**:
@@ -207,7 +203,7 @@ Scope: Mandatory (component or area affected)
 ```text
 feat(server): add cursor-based pagination for large YAML files
 fix(yq): handle binary download on arm64 macOS
-test(constraints): add regex pattern validation tests
+test(schemas): add tests for a schema that names a missing file
 ```
 
 ---

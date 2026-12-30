@@ -1,12 +1,11 @@
 """Benchmarks of the MCP tools, called the way the server calls them for an agent.
 
-Most tools run yq in a subprocess, so walltime shows their real latency. CPU
-simulation measures the Python work around yq.
+Most tools run yq in a subprocess, so walltime shows their real latency.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -80,17 +79,15 @@ def test_data_schema_validate(
 
 
 @pytest.mark.parametrize(
-    ("source", "target"), [("yaml", "json"), ("json", "yaml"), ("json", "toml")]
+    ("source", "target"),
+    [("yaml", FormatType.JSON), ("json", FormatType.YAML), ("json", FormatType.TOML)],
 )
-def test_data_convert(
-    benchmark: BenchmarkFixture,
-    workspace: Workspace,
-    source: str,
-    target: Literal["json", "yaml", "toml"],
+def test_data_query_converts(
+    benchmark: BenchmarkFixture, workspace: Workspace, source: str, target: FormatType
 ) -> None:
     """Convert the configuration to another format, without writing a file."""
     path = str(file_for(workspace, source))
-    result = benchmark(server.data_convert, path, target)
+    result = benchmark(server.data_query, path, ".", output_format=target)
     assert result.success
 
 

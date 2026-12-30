@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.services.pagination import (
     get_pagination_hint,
     paginate_result,
 )
+from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -183,4 +184,41 @@ def query_file(
     )
     if left_out:
         response.advisory = f"{left_out} {response.advisory or ''}".rstrip()
+    faults = yaml_key_faults(path, input_format, used_format, cursor, document_index)
+    if faults:
+        response.advisory = f"{faults} {response.advisory or ''}".rstrip()
     return response
+
+
+# The check is a second yq pass over the whole file, so it always costs more than a
+# query of one key. Measured: 13 ms for 6 KB, 65 ms for 64 KB, 96 ms for 100 KB,
+# 213 ms for 256 KB, 1.0 s for 1 MB, 13 s for 16 MB, against 6 ms for 6 KB and 1.7 s
+# for 16 MB for the query. This limit keeps the check under about a tenth of a
+# second. A larger file is not checked.
+MAX_KEY_CHECK_BYTES = 100_000
+
+
+def yaml_key_faults(
+    path: Path,
+    input_format: FormatType,
+    used_format: FormatType,
+    cursor: str | None,
+    document_index: int | None,
+) -> str | None:
+    """Say how the JSON of a YAML file holds its keys differently from the file.
+
+    Only a JSON result drops such a key, so only a JSON result is checked, and only
+    on its first page. A later page of the same result says nothing about the keys.
+    """
+    if (
+        input_format != FormatType.YAML
+        or used_format != FormatType.JSON
+        or cursor is not None
+    ):
+        return None
+    try:
+        if path.stat().st_size > MAX_KEY_CHECK_BYTES:
+            return None
+        return describe_key_faults(path, document_index)
+    except (YQExecutionError, OSError) as e:
+        return f"The keys of the file could not be checked: {e}"

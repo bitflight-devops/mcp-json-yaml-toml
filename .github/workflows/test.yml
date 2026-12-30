@@ -260,57 +260,16 @@ jobs:
             }
 
   release:
-    name: Tag and Release
+    name: Start the Release
     needs:
       [format, lint, typecheck, lint-extra, test, platform, validate-manifest]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       actions: write
-      contents: write
-      pull-requests: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Bump version and push tag
-        id: tag_version
-        uses: mathieudutour/github-tag-action@v7.0.0
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          default_bump: false
-          create_annotated_tag: true
-
-      - name: Write the generated list of changes
-        if: steps.tag_version.outputs.new_tag
-        env:
-          CHANGELOG: ${{ steps.tag_version.outputs.changelog }}
-        run: printf '%s\n' "$CHANGELOG" > release-notes.md
-
-      # A failure here leaves the generated list in place, so the release still goes out.
-      - name: Add the reason each pull request gives
-        if: steps.tag_version.outputs.new_tag
-        continue-on-error: true
+      - name: Start the release of this commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --script .github/scripts/release_notes.py release-notes.md
-
-      - name: Create a GitHub release
-        if: steps.tag_version.outputs.new_tag
-        uses: ncipollo/release-action@v1
-        with:
-          tag: ${{ steps.tag_version.outputs.new_tag }}
-          name: Release ${{ steps.tag_version.outputs.new_tag }}
-          bodyFile: release-notes.md
-
-      # GitHub starts no workflow for a release created with GITHUB_TOKEN, so start it here.
-      - name: Start the PyPI publish
-        if: steps.tag_version.outputs.new_tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag_version.outputs.new_tag }}
-        run: gh workflow run auto-publish.yml --ref "$TAG"
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run auto-publish.yml --ref main -f sha="$GITHUB_SHA"

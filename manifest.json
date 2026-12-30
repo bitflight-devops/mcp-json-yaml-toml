@@ -4,7 +4,7 @@
   "display_name": "Structured Data Tools (JSON/YAML/TOML)",
   "version": "0.0.0",
   "description": "Check JSON, YAML, and TOML files against their schemas, and query and convert them with jq-style expressions",
-  "long_description": "Provides AI agents with powerful tools to work with structured data files. Use jq/yq expressions to extract and transform data, validate files against JSON schemas from SchemaStore.org, convert between formats, and deep merge files. All processing happens locally; see PRIVACY.md for details.",
+  "long_description": "Provides AI agents with powerful tools to work with structured data files. Use jq/yq expressions to extract and transform data, validate files against JSON schemas from SchemaStore.org, convert between formats, and compare files. All processing happens locally; see PRIVACY.md for details.",
   "author": {
     "name": "Jamie Nelson",
     "email": "jamie@bitflight.io",
@@ -46,20 +46,8 @@
       "description": "Validate files against schemas, and find and choose schemas"
     },
     {
-      "name": "data_convert",
-      "description": "Convert files between JSON, YAML, and TOML formats"
-    },
-    {
-      "name": "data_merge",
-      "description": "Deep merge two structured data files into one"
-    },
-    {
-      "name": "constraint_validate",
-      "description": "Validate inputs against LMQL constraints with partial match support"
-    },
-    {
-      "name": "constraint_list",
-      "description": "List available constraints for guided generation"
+      "name": "data_diff",
+      "description": "Compare the data of two files, also across formats"
     }
   ],
   "prompts_generated": true,

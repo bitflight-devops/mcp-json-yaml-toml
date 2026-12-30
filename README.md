@@ -46,13 +46,12 @@ AI coding tools often destroy structured data files:
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
-- **Constraint-based guided generation**: LMQL-style constraints for proactive validation of partial inputs.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
 - **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a [schema map](docs/tools.md#the-projects-map).
+> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a project's [schema catalog](docs/tools.md#project-schema-associations).
 >
 > **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
 
@@ -103,7 +102,7 @@ Add this to your client's MCP configuration:
 
 ## Set Up Your Schemas
 
-If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in a map for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
+If agents edit the data files of your project, a schema for each file lets every edit be checked. Many files need nothing: their schema is found by their name. For the others, run the server's prompt `set_up_schemas` once per project, and again after you add data files. The agent finds the files without a schema and shows you the one it recommends for each. After your yes, it names the schemas in the files, or in the project's catalog for JSON and for several files. Commit the changes, and everyone who works on the project gets the same schemas. The plugin then checks each file after an edit. Without the plugin, the agent has to ask for the check.
 
 In Claude Code, the prompt is a command. Its name depends on how you installed the server:
 
@@ -114,10 +113,10 @@ In Claude Code, the prompt is a command. Its name depends on how you installed t
 
 The server automatically identifies the correct JSON schema for your files using multiple strategies:
 
-1.  **Manual Choice**: Pass `schema_url` in a call, or use the `data_schema` tool to bind a file to a specific schema URL or name.
+1.  **Manual Choice**: Pass `schema_url` in a call, or save a user schema association with the `data_schema` tool, by schema URL or name.
 2.  **Directives**: Recognizes `# yaml-language-server: $schema=...`, `# $schema: ...` and `#:schema ...` directives.
 3.  **In-File Keys**: Detects `$schema` keys in JSON and YAML (also supports quoted `"$schema"` in TOML).
-4.  **The Project's Map**: Matches the file's path against `.schemas/catalog.json` in the project.
+4.  **Project Schema Associations**: Matches the file's path against `.schemas/catalog.json` in the project.
 5.  **Your Catalogs**: Matches the file's name against the catalogs that you added.
 6.  **Guesses**: Matches the file's name against the extensions of VS Code or Cursor, and against SchemaStore.org.
 
@@ -125,34 +124,17 @@ Schemas from 1 to 5 were chosen by somebody. A schema from 6 is a guess, and a r
 
 ---
 
-## LMQL & Guided Generation
-
-This server provides constraints in the style of **LMQL (Language Model Query Language)** to enable **Guided Generation**. This allows AI agents to validate partial inputs (e.g., path expressions) incrementally before execution.
-
-- **Incremental Validation**: Check partial inputs (e.g., `.data.us`) and get the remaining pattern needed.
-- **Improved Reliability**: Eliminate syntax errors by guiding the LLM toward valid tool inputs.
-- **Rich Feedback**: Get suggestions and detailed error messages for common mistakes.
-
-> [!TIP]
-> See the [Deep Dive: LMQL Constraints](docs/tools.md#deep-dive-lmql-constraints) for detailed usage examples.
-
----
-
 ## Available Tools
 
-| Tool                  | Description                                    |
-| --------------------- | ---------------------------------------------- |
-| `data`                | Get one value, or an outline of a large file   |
-| `data_query`          | Advanced yq/jq expressions for transformations |
-| `data_schema`         | Manage schemas and validate files              |
-| `data_convert`        | Convert between JSON, YAML, and TOML           |
-| `data_merge`          | Deep merge structured data files               |
-| `data_diff`           | Compare two structured data files              |
-| `constraint_validate` | Validate inputs against LMQL constraints       |
-| `constraint_list`     | List available generation constraints          |
+| Tool          | Description                                                          |
+| ------------- | -------------------------------------------------------------------- |
+| `data`        | Get one value, or an outline of a large file                         |
+| `data_query`  | Read values with a yq expression, or return a file in another format |
+| `data_schema` | Manage schemas and validate files                                    |
+| `data_diff`   | Compare two structured data files                                    |
 
 > [!NOTE]
-> TOML has no null and needs a table at the top level. Data that breaks either rule gives an error that names the location.
+> No tool writes to your data files. See [what changes when you convert a file](docs/tools.md#convert-a-file), and [how to merge two files](docs/tools.md#merge-two-files).
 
 ---
 
@@ -219,8 +201,7 @@ graph TD
     subgraph "Core Logic"
         Packages --> Server[server.py<br/>MCP Server]
         Packages --> Schemas[schemas/<br/>Schema Discovery]
-        Packages --> Constraints[lmql_constraints.py<br/>LMQL Constraints]
-        Packages --> Tools[tools/<br/>Tools, Resources & Prompts]
+        Packages --> Tools[tools/<br/>Tools & Prompts]
         Packages --> Services[services/<br/>Operations]
         Packages --> YQ[backends/<br/>yq Binary & Execution]
         Packages --> YAML[yaml_utils.py<br/>YAML Utils]
@@ -288,5 +269,5 @@ The `Read` tool loads the entire file into context. `~/.claude.json` is a large 
 ---
 
 <p align="center">
-  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>, with constraints inspired by <a href="https://github.com/eth-sri/lmql">LMQL</a>
+  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>
 </p>

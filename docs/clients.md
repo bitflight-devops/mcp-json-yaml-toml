@@ -77,7 +77,7 @@ A file is broken if it cannot be parsed. This needs no schema. The hook compares
 
 A template is a file with `{{`, `{%`, `<%` or `<$` in it. The `${{ }}` of GitHub does not count. Outside a Git repository, every file counts as new. JSON can have comments and trailing commas. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
 
-The hook stays silent when a file that can be parsed has no schema, when its schema cannot be downloaded, and when a link inside its schema cannot be resolved. JSON Lines, TOML and YAML files over 1 MB, and JSON files over 10 MB are not checked, and the hook says so once. If the [map of the project](tools.md#the-projects-map) cannot be used, or if a schema file on your machine that was chosen for the file is missing or is not a valid schema, the hook says so. A schema that is only a guess does not count as chosen. Errors in a file that breaks its schema are left out if the last Git commit had them too.
+The hook stays silent when a file that can be parsed has no schema, when its schema cannot be downloaded, and when a link inside its schema cannot be resolved. JSON Lines, TOML and YAML files over 1 MB, and JSON files over 10 MB are not checked, and the hook says so once. If the project's [schema catalog](tools.md#project-schema-associations) cannot be used, or if a schema file on your machine that was chosen for the file is missing or is not a valid schema, the hook says so. A schema that is only a guess does not count as chosen. Errors in a file that breaks its schema are left out if the last Git commit had them too.
 
 The hook describes an error in full once. If a later edit leaves everything that is wrong with the file as it was, the hook sends one short reminder with the first error and the number of others, so that a fix that failed does not look like one that worked. If anything changed, it reports all errors again. It does not remind of errors under a guessed schema, or that a file was not checked.
 
@@ -291,10 +291,7 @@ Create `.mcp.json` in your project root:
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uv",
-      "args": ["run", "mcp-json-yaml-toml"],
-      "env": {
-        "YQ_DEBUG": "true"
-      }
+      "args": ["run", "mcp-json-yaml-toml"]
     }
   }
 }
@@ -312,7 +309,6 @@ All clients support passing environment variables to customize behavior:
 | ----------------------- | ----------------------------- | ------------------------- |
 | `MCP_CONFIG_FORMATS`    | Enable specific formats       | `"json,yaml"`             |
 | `MCP_SCHEMA_CACHE_DIRS` | Additional schema directories | `"/schemas:/app/schemas"` |
-| `YQ_DEBUG`              | Enable debug output           | `"true"`                  |
 
 ### Example with Multiple Variables
 
@@ -340,8 +336,10 @@ All clients support passing environment variables to customize behavior:
 1. **Check Installation**:
 
    ```bash
-   uvx mcp-json-yaml-toml --help
+   uvx mcp-json-yaml-toml
    ```
+
+   The server waits for a client. Press Ctrl+C to stop it.
 
 2. **Verify Configuration Path**:
    - Ensure config file is in correct location
@@ -443,8 +441,5 @@ Set specific working directory for file operations:
    uvx mcp-json-yaml-toml
    ```
 
-3. **Enable debug mode**:
-   Add `"YQ_DEBUG": "true"` to environment variables
-
-4. **Report issues**:
+3. **Report issues**:
    <https://github.com/bitflight-devops/mcp-json-yaml-toml/issues>

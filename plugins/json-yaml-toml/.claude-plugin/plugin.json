@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "json-yaml-toml",
-  "description": "Check JSON, YAML and TOML files against their schemas after every change, and query, convert, merge and compare them",
+  "description": "Check JSON, YAML and TOML files against their schemas after every change, and query, convert and compare them",
   "author": {
     "name": "Bitflight",
     "url": "https://github.com/bitflight-devops"

@@ -8,20 +8,20 @@ disable-model-invocation: true
 
 Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
 
-1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
+1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the schema associations that work.
 
 2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`. A format of the project itself can have none.
 
-3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where you would assign it, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
+3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where it would go, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
 
-4. **Assign** each schema.
+4. **Give** each file its schema.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
    - TOML, first line: `#:schema <schema>`
    - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. The map has no effect on a file that names a schema itself, even one that cannot be used:
+   **In the project's catalog**, for all other JSON, JSON Lines, and several files of one kind. The server finds the project schema associations at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. An entry has no effect on a file that names a schema itself, even one that cannot be used:
 
    ```json
    {
@@ -37,4 +37,4 @@ Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `
 
 5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, or has no published schema.
 
-Tell the user what you assigned and where, which files have no schema, and to commit the changes.
+Tell the user what you wrote and where, which files have no schema, and to commit the changes.
