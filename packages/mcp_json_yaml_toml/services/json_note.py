@@ -50,7 +50,8 @@ def allowed_by(schema: Any, keys: tuple[str, ...]) -> bool | None:
     for key in keys:
         if isinstance(allowed := schema.get(key), bool):
             return allowed
-    for option in schema.get("allOf") or []:
+    options = schema.get("allOf")
+    for option in options if isinstance(options, list) else ():
         if (allowed := allowed_by(option, keys)) is not None:
             return allowed
     return None
