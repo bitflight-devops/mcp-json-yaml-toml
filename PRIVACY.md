@@ -6,12 +6,14 @@ The server reads and checks your files on your own computer. It sends no file co
 
 The server makes these requests. Each one tells the other side your IP address and which file you want.
 
-| What                                      | From where                                                                                                                                                                | When                                                                                                                                                             |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The yq program                            | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement), from the releases of [mikefarah/yq](https://github.com/mikefarah/yq/releases) | When it first needs yq and the computer has no version that fits. [The yq page](docs/yq-wrapper.md) has the rules.                                               |
-| The list of schemas of SchemaStore.org    | [SchemaStore.org](https://www.schemastore.org)                                                                                                                            | When a tool looks for the schema of a file that has none chosen, and for `find` and `associate` with the name of a schema. The server keeps a copy for 24 hours. |
-| A catalog that you add with a web address | That address                                                                                                                                                              | When you add it, and when a tool looks for a schema. The server keeps a copy for 24 hours.                                                                       |
-| A schema, and the schemas it links to     | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it. The server keeps a copy for 24 hours.                                                                                                      |
+| What                                      | From where                                                                                                                                                                | When                                                                                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| The yq program                            | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement), from the releases of [mikefarah/yq](https://github.com/mikefarah/yq/releases) | When it first needs yq and the computer has no version that fits. [The yq page](docs/yq-wrapper.md) has the rules.         |
+| The list of schemas of SchemaStore.org    | [SchemaStore.org](https://www.schemastore.org)                                                                                                                            | When a tool looks for the schema of a file that has none chosen, and for `find` and `associate` with the name of a schema. |
+| A catalog that you add with a web address | That address                                                                                                                                                              | When you add it, and when a tool looks for a schema.                                                                       |
+| A schema, and the schemas it links to     | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it.                                                                                                      |
+
+The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. If the download fails, the server uses the old copy. It does not delete old copies.
 
 The check after each edit makes these requests too. A check downloads nothing if both of these are true:
 
@@ -22,7 +24,7 @@ If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub whe
 
 ## What the server keeps
 
-The server writes to your home folder: the yq program, copies of schemas, the schema associations that you save, and a log. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
 
 ## Check it yourself
 

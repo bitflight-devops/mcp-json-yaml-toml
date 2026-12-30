@@ -90,7 +90,7 @@ The same rules apply to JSON, YAML, and TOML:
 | `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- A path that matches nothing gives `null`, as text unless the output is JSON. In YAML and TOML, a quoted key with `*` or `?` that matches nothing gives an empty text.
+- A path that matches nothing gives `null`, as text unless the output is JSON. In YAML and TOML output, a quoted key with `*` or `?` that matches nothing gives an empty text.
 - A key path is not a yq expression. To use one, call [`data_query`](#data_query).
 
 ### Reply
@@ -303,7 +303,7 @@ A file can pass the check of a wrong schema, so read the description and the pat
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server keeps a downloaded catalog for a day. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again.
+The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again.
 
 ### `add_dir`
 
@@ -433,9 +433,9 @@ These rules complete the table:
 - yq reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
-- `data_query` can read a named pipe, with yq. No `advisory` names an integer in it.
+- `data_query` can read a named pipe. yq then rounds integers above 2^53, and no `advisory` says so.
 
-In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report the first kind as different from the same integer in JSON, and its `advisory` names the integer if it lost digits. For the second kind, `data_diff` gives an error.
+In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
 
 ## Prompts and the skill
 
