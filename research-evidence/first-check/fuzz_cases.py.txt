@@ -1,5 +1,6 @@
 """Random schemas and data that are likely to meet the places where Python and Rust differ."""
-import random, datetime
+import random, datetime, os
+ODD=os.environ.get("ODD")=="1"  # odd values of "$schema" and "$id" in most schemas
 D4,D6,D7="http://json-schema.org/draft-04/schema#","http://json-schema.org/draft-06/schema#","http://json-schema.org/draft-07/schema#"
 D19,D20="https://json-schema.org/draft/2019-09/schema","https://json-schema.org/draft/2020-12/schema"
 NAMES=["a","b","x-1","é","a\n","A","","1"]
@@ -83,9 +84,10 @@ def root(r):
         for i in range(n): s["$defs"][f"l{i}"]={"$ref":f"#/$defs/l{i+1}"}
         s["$defs"][f"l{n}"]={"type":"string"}; s["$ref"]="#/$defs/l0"
     x=r.random()
-    if x<.75: s={"$schema":r.choice([D4,D6,D7,D7,D7,D19,D20,D20]),**s}
-    elif x<.8: s={"$schema":r.choice(["https://json-schema.org/draft-07/schema","http://json-schema.org/schema#","http://json-schema.org/draft-07/schema","http://json-schema.org/draft-03/schema#","https://x.test/s","",D7.upper(),D20+"#"]),**s}
-    if r.random()<.05: s["$id" if r.random()<.7 else "id"]=r.choice(["https://example.com/root.json","root.json",D4,"#x","not a uri"])
+    if ODD: x=.4+x/2
+    if x<(.55 if ODD else .75): s={"$schema":r.choice([D4,D6,D7,D7,D7,D19,D20,D20]),**s}
+    elif x<(.85 if ODD else .8): s={"$schema":r.choice(["https://json-schema.org/draft-07/schema","http://json-schema.org/schema#","http://json-schema.org/draft-07/schema","http://json-schema.org/draft-03/schema#","https://x.test/s","",D7.upper(),D20+"#"]+["#","#a"," ","?","//","a:","http://","http:","schema","/","./","urn:x",D4[:-1],D7+"#",D19+"#",D20+"/","https://json-schema.org/draft/2020-12/meta/core","https://json-schema.org/draft/2020-12/meta/validation"]*ODD),**s}
+    if r.random()<(.6 if ODD else .05): s["$id" if r.random()<.7 else "id"]=r.choice(["https://example.com/root.json","root.json",D4,"#x","not a uri"]+["","#","#/$defs/a","?","//","/","a:","urn:x",D7,D20,D20+"#","https://example.com/root.json#","https://example.com/root.json#a","#anch"]*ODD)
     return s
 def cases(seed,n):
     r=random.Random(seed)

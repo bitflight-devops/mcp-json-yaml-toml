@@ -19,13 +19,17 @@ Set `PYTHONHASHSEED=0`. `diff.py` prints each case with a different result.
 | Cases                             | Command, with `before` and with `after`                       | Python        | Different |
 | --------------------------------- | ------------------------------------------------------------- | ------------- | --------- |
 | 18,582 of the official test suite | `direct.py after suite`                                       | 3.11 and 3.15 | 0         |
-| 120,000 random ones               | `direct.py after fuzz 31 30000`                               | 3.11          | 0         |
-| 120,000 random ones               | `direct.py after fuzz 32 30000`                               | 3.15          | 0         |
+| 120,000 random ones               | `direct.py after fuzz 41 30000`                               | 3.11          | 0         |
+| 120,000 random ones               | `direct.py after fuzz 42 30000`                               | 3.15          | 0         |
+| 120,000 random ones, `ODD=1`      | `direct.py after fuzz 52 30000`                               | 3.11          | 0         |
+| 120,000 random ones, `ODD=1`      | `direct.py after fuzz 51 30000`                               | 3.15          | 0         |
 | 28,951 from SchemaStore           | `public.py after public 0 2` and `public.py after public 1 2` | 3.15          | 0         |
+
+With `ODD=1`, most schemas have an unusual `$schema` or `$id`, such as an empty one. An earlier state of the first check read an empty `$schema` differently, and seeds 41 and 42 found that.
 
 Run them on the oldest and the newest Python. Before Python 3.14, `\B` does not match an empty text, and only a run on 3.11 shows that.
 
-`keys.py 3 1500000` compares Python and `jsonschema-rs` on random patterns for keys. No pattern that the first check lets through finds different keys, out of 491,581 on Python 3.11 and 492,476 on 3.15. `uniq.py head` checks that the first check never takes two equal items for different ones, and times a list of 2,000 objects.
+`keys.py 5 1500000` compares Python and `jsonschema-rs` on random patterns for keys. No pattern that the first check lets through finds different keys, out of 406,717 on Python 3.11. With seed 6 on Python 3.15, it is none out of 407,255. `uniq.py head` checks that the first check never takes two equal items for different ones, and times a list of 2,000 objects.
 
 With `rust` in place of `after`, `jsonschema-rs` decides alone. That shows that the cases can find a difference: 169 of the official test suite then have another result.
 
