@@ -261,10 +261,14 @@ jobs:
     permissions:
       actions: write
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Bump version and push tag
         id: tag_version
@@ -274,13 +278,27 @@ jobs:
           default_bump: false
           create_annotated_tag: true
 
+      - name: Write the generated list of changes
+        if: steps.tag_version.outputs.new_tag
+        env:
+          CHANGELOG: ${{ steps.tag_version.outputs.changelog }}
+        run: printf '%s\n' "$CHANGELOG" > release-notes.md
+
+      # A failure here leaves the generated list in place, so the release still goes out.
+      - name: Add the reason each pull request gives
+        if: steps.tag_version.outputs.new_tag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --script .github/scripts/release_notes.py release-notes.md
+
       - name: Create a GitHub release
         if: steps.tag_version.outputs.new_tag
         uses: ncipollo/release-action@v1
         with:
           tag: ${{ steps.tag_version.outputs.new_tag }}
           name: Release ${{ steps.tag_version.outputs.new_tag }}
-          body: ${{ steps.tag_version.outputs.changelog }}
+          bodyFile: release-notes.md
 
       # GitHub starts no workflow for a release created with GITHUB_TOKEN, so start it here.
       - name: Start the PyPI publish
