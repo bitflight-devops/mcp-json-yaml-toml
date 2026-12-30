@@ -1587,6 +1587,25 @@ def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_val
 
 
 @pytest.mark.integration
+def test_validate_when_a_document_is_invalid_then_still_names_an_unchecked_one(
+    tmp_path: Path,
+) -> None:
+    """An invalid document must not hide that no schema checked another one."""
+    schema = tmp_path / "text.json"
+    schema.write_text(json.dumps({"properties": {"a": {"type": "string"}}}), "utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text("a: 1\n---\na: 2\n", encoding="utf-8")
+
+    validated = data_schema("validate", str(config), schema_paths=[str(schema)])
+
+    assert validated["schema_check"] == "invalid"
+    assert validated["schema_message"] == (
+        "Document 0: $.a: 1 is not of type 'string'; "
+        "Document 1: No schema path was given for it"
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("wanted", "result"),
     [(["integer", "string"], "valid"), (["integer"], "not checked")],

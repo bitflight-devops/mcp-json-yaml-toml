@@ -208,7 +208,8 @@ def check_documents(
     """Check each YAML document, or only one, against the schema at its position.
 
     One invalid document makes the result invalid. Otherwise one document that was not
-    checked makes it not checked.
+    checked makes it not checked. The message names every document of both kinds, so
+    that an invalid one does not hide a document that no schema checked.
     """
     indexes = range(len(data)) if document_index is None else [document_index]
     results: list[dict[str, Any]] = []
@@ -224,12 +225,13 @@ def check_documents(
             "schema_check": check.result,
             "message": check.message,
         })
-    for result in ("invalid", "not checked"):
-        if found := messages[result]:
-            shown = found[:MAX_ERRORS]
-            if len(found) > MAX_ERRORS:
-                shown.append(f"and {len(found) - MAX_ERRORS} more documents")
-            return SchemaCheck(result, "; ".join(shown), results)
+    reported = messages["invalid"] + messages["not checked"]
+    if reported:
+        shown = reported[:MAX_ERRORS]
+        if len(reported) > MAX_ERRORS:
+            shown.append(f"and {len(reported) - MAX_ERRORS} more documents")
+        worst = "invalid" if messages["invalid"] else "not checked"
+        return SchemaCheck(worst, "; ".join(shown), results)
     valid_part = (
         f"Only document {document_index} was checked, and it is valid."
         if document_index is not None
