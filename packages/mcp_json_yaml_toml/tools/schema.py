@@ -249,7 +249,7 @@ def handle_schema_associate(
     schema_name: str | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Handle associate action."""
+    """Handle associate action, which saves a user schema association."""
     if not file_path:
         raise ToolError("file_path required for associate action")
     file_path_obj = resolve_file_path(file_path)
@@ -279,14 +279,14 @@ def handle_schema_associate(
         "file": str(file_path_obj),
         "schema_name": name or "unknown",
         "schema_url": url,
-        "message": "File associated with schema",
+        "message": "User schema association saved",
     }
 
 
 def handle_schema_disassociate(
     file_path: str | None, schema_manager: SchemaManager
 ) -> dict[str, Any]:
-    """Handle disassociate action."""
+    """Handle disassociate action, which removes a user schema association."""
     if not file_path:
         raise ToolError("file_path required for disassociate action")
     file_path_obj = resolve_file_path(file_path, must_exist=False)
@@ -296,7 +296,9 @@ def handle_schema_disassociate(
         "action": "disassociate",
         "file": str(file_path_obj),
         "removed": removed,
-        "message": "Association removed" if removed else "No association found",
+        "message": "User schema association removed"
+        if removed
+        else "No user schema association found",
     }
 
 
@@ -415,8 +417,8 @@ def data_schema(
     - scan: Recursively search for schema directories
     - add_dir: Add custom schema directory
     - add_catalog: Add custom schema catalog
-    - associate: Bind file to schema URL or name
-    - disassociate: Remove file-to-schema association
+    - associate: Save a user schema association, by schema URL or name
+    - disassociate: Remove a file's user schema association
     - list: Show current schema configuration
     - find: Search the known schemas for a tool or format
 

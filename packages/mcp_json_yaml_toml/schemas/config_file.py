@@ -1,4 +1,4 @@
-"""The file with the saved schema choices, which all running servers share."""
+"""The file with the saved schema settings, which all running servers share."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def file_exists(path: Path) -> bool:
 
 
 def load_config(path: Path) -> SchemaConfig:
-    """Read the choices as they are now. Another server can change them at any time.
+    """Read the settings as they are now. Another server can change them at any time.
 
     Raises:
         UnusableSchemaError: If the file is there but does not hold them.
@@ -51,20 +51,20 @@ def load_config(path: Path) -> SchemaConfig:
         if not file_exists(path):
             return SchemaConfig()
         raise UnusableSchemaError(
-            f"the saved schema choices in {path} cannot be read ({e}). "
+            f"the saved schema settings in {path} cannot be read ({e}). "
             "Correct that file, or delete it to start without them"
         ) from e
 
 
 @contextlib.contextmanager
 def change_config(path: Path) -> Generator[SchemaConfig]:
-    """Change the choices in a block. No other server can save until it ends.
+    """Change the settings in a block. No other server can save until it ends.
 
     Yields:
-        The choices as they are now. The end of the block saves them.
+        The settings as they are now. The end of the block saves them.
 
     Raises:
-        UnusableSchemaError: If the file does not hold the choices. It is left alone.
+        UnusableSchemaError: If the file does not hold the settings. It is left alone.
         TimeoutError: If another server keeps the file locked.
         OSError: If the file cannot be saved.
     """

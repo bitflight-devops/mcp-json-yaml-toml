@@ -269,17 +269,17 @@ def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
     assert len(manager.find_schemas(tmp_path / "one.json")) == 1
 
 
-def write_map(project: Path, pattern: str, schema: str) -> None:
+def write_project_catalog(project: Path, pattern: str, schema: str) -> None:
     entry = {"name": "mine", "url": schema, "fileMatch": [pattern]}
     write(project / ".schemas" / "catalog.json", json.dumps({"schemas": [entry]}))
 
 
-def test_file_when_two_projects_hold_it_then_the_closest_map_wins(
+def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
     tmp_path: Path,
 ) -> None:
     inner = tmp_path / "outer" / "inner"
-    write_map(inner.parent, "**/*.yaml", "outer.json")
-    write_map(inner, "app.yaml", "inner.json")
+    write_project_catalog(inner.parent, "**/*.yaml", "outer.json")
+    write_project_catalog(inner, "app.yaml", "inner.json")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
     def schemas(path: Path) -> list[str]:
@@ -307,20 +307,20 @@ def test_file_when_two_projects_hold_it_then_the_closest_map_wins(
         ("services/**", "services/a/app.yaml", True),
     ],
 )
-def test_project_map_when_a_pattern_names_a_path_then_it_starts_in_the_top_folder(
+def test_project_association_when_a_pattern_names_a_path_then_it_starts_at_the_top(
     tmp_path: Path, pattern: str, file: str, applies: bool
 ) -> None:
     project = tmp_path / "project"
-    write_map(project, pattern, "mine.json")
+    write_project_catalog(project, pattern, "mine.json")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
     assert bool(manager.find_schemas(project / file)) is applies
 
 
-def test_file_when_it_or_the_user_names_other_schemas_then_the_map_is_in_between(
+def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_between(
     tmp_path: Path,
 ) -> None:
-    write_map(tmp_path, "*.yaml", "mapped.json")
+    write_project_catalog(tmp_path, "*.yaml", "in-project.json")
     folder = tmp_path / "mine"
     folder.mkdir()
     manager = SchemaManager(cache_dir=tmp_path / "cache")
@@ -331,11 +331,11 @@ def test_file_when_it_or_the_user_names_other_schemas_then_the_map_is_in_between
         tmp_path / "named.yaml", "# yaml-language-server: $schema=named.json\nv: 1\n"
     )
 
-    assert manager.find_schemas(Path(plain))[0].url == "mapped.json"
+    assert manager.find_schemas(Path(plain))[0].url == "in-project.json"
     assert manager.find_schemas(Path(named))[0].url == "named.json"
 
 
-def test_file_when_the_map_has_comments_then_its_schema_is_found(
+def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
     tmp_path: Path,
 ) -> None:
     entry = '{"name": "mine", "url": "mine.json", "fileMatch": ["one.json"]}'
@@ -348,11 +348,11 @@ def test_file_when_the_map_has_comments_then_its_schema_is_found(
     assert schema.url == "mine.json"
 
 
-def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_used(
+def test_validate_when_the_project_catalog_is_broken_then_no_other_schema_is_used(
     tmp_path: Path,
 ) -> None:
     project = tmp_path / "outer" / "project"
-    write_map(project.parent, "**/*.json", "outer.json")
+    write_project_catalog(project.parent, "**/*.json", "outer.json")
     write(project / ".schemas" / "catalog.json", '{"schemas": [')
     path = write(project / "one.json", '{"v": 5}')
 
@@ -366,7 +366,7 @@ def test_validate_when_the_map_of_a_project_is_broken_then_no_other_schema_is_us
 def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
     tmp_path: Path, none: str
 ) -> None:
-    write_map(tmp_path, "*.yaml", "missing.json")
+    write_project_catalog(tmp_path, "*.yaml", "missing.json")
     path = write(
         tmp_path / "app.yaml", f"# yaml-language-server: $schema={none}\nv: x\n"
     )

@@ -75,17 +75,17 @@ DOWNLOAD_SECONDS = 10.0
 # A server that does not answer costs DOWNLOAD_SECONDS, so each lookup must not try again
 RETRY_SECONDS = 60
 
-# Where a project keeps the catalog that maps its files to schemas
-PROJECT_MAP = Path(".schemas/catalog.json")
-BROKEN_MAP = "broken map"
-BROKEN_CHOICES = "broken choices"
+# Where a project keeps the catalog that holds its schema associations
+PROJECT_CATALOG = Path(".schemas/catalog.json")
+BROKEN_PROJECT_ASSOCIATIONS = "broken project associations"
+BROKEN_USER_ASSOCIATIONS = "broken user associations"
 
 # What to say in place of the schema that a broken file would have named
 BROKEN_SOURCES = {
-    BROKEN_MAP: "this map of the project's files to schemas is not a catalog in the "
-    "format of SchemaStore.org",
-    BROKEN_CHOICES: "this file holds the saved schema choices and cannot be read. "
-    "Correct it, or delete it to start without them",
+    BROKEN_PROJECT_ASSOCIATIONS: "this file holds the project schema associations and "
+    "is not a catalog in the format of SchemaStore.org",
+    BROKEN_USER_ASSOCIATIONS: "this file holds the user schema associations and cannot "
+    "be read. Correct it, or delete it to start without them",
 }
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
@@ -404,25 +404,32 @@ class SchemaManager:
             catalogs = executor.map(self.load_catalog, uris)
             return [catalog for catalog in catalogs if catalog]
 
-    def match_project_map(self, file_path: Path) -> list[SchemaInfo]:
-        """Find the schemas that a project's own map gives a file.
+    def match_project_associations(self, file_path: Path) -> list[SchemaInfo]:
+        """Find the schemas that a project's own associations give a file.
 
-        The map applies to the files below its project's folder, up to the top of a Git
-        repository. Of several maps, the closest one that fits the file counts. A map
-        that cannot be read is returned in place of a schema, so that no other schema
-        takes over.
+        They apply to the files below their project's folder, up to the top of a Git
+        repository. Of several catalogs, the closest one that fits the file counts. A
+        catalog that cannot be read is returned in place of a schema, so that no other
+        schema takes over.
         """
         path = file_path.resolve()
         for folder in path.parents:
-            map_path = folder / PROJECT_MAP
-            if file_exists(map_path):
-                raw_catalog = try_load_local_schema(map_path)
+            project_catalog = folder / PROJECT_CATALOG
+            if file_exists(project_catalog):
+                raw_catalog = try_load_local_schema(project_catalog)
                 catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
                 if catalog is None:
-                    uri = map_path.as_uri()
-                    return [SchemaInfo("The project's map", uri, BROKEN_MAP, False)]
+                    uri = project_catalog.as_uri()
+                    return [
+                        SchemaInfo(
+                            "The project schema associations",
+                            uri,
+                            BROKEN_PROJECT_ASSOCIATIONS,
+                            False,
+                        )
+                    ]
                 for entry in catalog.schemas:
-                    entry.url = resolve_reference(entry.url, map_path)
+                    entry.url = resolve_reference(entry.url, project_catalog)
                 found = best_matches(
                     path.relative_to(folder),
                     catalog_schemas(catalog, guessed=False),
@@ -453,7 +460,7 @@ class SchemaManager:
             Path to the schema file. A missing file that the user named is returned.
 
         Raises:
-            UnusableSchemaError: If the saved choices or the project's map are broken,
+            UnusableSchemaError: If the user or project schema associations are broken,
                 the schema cannot be downloaded, a catalog names a file that is
                 missing, or the URL names only a part of a schema.
         """
@@ -471,29 +478,29 @@ class SchemaManager:
 
         return self.fetch_schema_to_cache(schema.url)
 
-    def saved_choice(self, file_path: Path) -> tuple[str, str | None, str]:
+    def user_association(self, file_path: Path) -> tuple[str, str | None, str]:
         """Get the name, URL and source of the schema that is saved for a file.
 
         Returns:
-            No URL if none is saved. If the saved choices cannot be read, the URL of
-            their file, so that no other schema takes over.
+            No URL if none is saved. If the user schema associations cannot be read,
+            the URL of their file, so that no other schema takes over.
         """
         try:
             config = load_config(self.config_path)
         except UnusableSchemaError:
             uri = self.config_path.as_uri()
-            return "The saved schema choices", uri, BROKEN_CHOICES
+            return "The user schema associations", uri, BROKEN_USER_ASSOCIATIONS
         saved = config.file_associations.get(str(file_path.resolve()))
-        return "User Association", saved.schema_url if saved else None, "user"
+        return "User schema association", saved.schema_url if saved else None, "user"
 
     def find_schemas(
         self, file_path: Path, schema_url: str | None = None
     ) -> list[SchemaInfo]:
         """Find the schemas that a file could have.
 
-        A schema that somebody chose comes before any guess: in this call, in an
-        association, in the file, in the project's map, or in a catalog that the user
-        added.
+        A schema that somebody chose comes before any guess: in this call, in a user
+        schema association, in the file, in a project schema association, or in a
+        catalog that the user added.
 
         Args:
             file_path: File to find schemas for.
@@ -506,7 +513,7 @@ class SchemaManager:
         """
         named = (
             ("Chosen in this call", schema_url, "call"),
-            self.saved_choice(file_path),
+            self.user_association(file_path),
             ("In-file $schema", extract_schema_url_from_content(file_path), "content"),
         )
         for name, reference, source in named:
@@ -516,9 +523,9 @@ class SchemaManager:
                 url = resolve_reference(reference, file_path)
                 return [SchemaInfo(name, url, source, False)]
 
-        mapped = self.match_project_map(file_path)
-        if mapped:
-            return mapped
+        in_project = self.match_project_associations(file_path)
+        if in_project:
+            return in_project
 
         added = (
             catalog_schemas(catalog, guessed=False)
@@ -544,7 +551,7 @@ class SchemaManager:
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None
     ) -> None:
-        """Associate a file with a schema URL.
+        """Save the user schema association of a file.
 
         Args:
             file_path: Path to the file.
@@ -558,13 +565,13 @@ class SchemaManager:
             )
 
     def remove_file_association(self, file_path: Path) -> bool:
-        """Remove file-to-schema association.
+        """Remove the user schema association of a file.
 
         Args:
             file_path: Path to the file.
 
         Returns:
-            True if association was removed, False if it didn't exist.
+            True if an association was removed, False if there was none.
         """
         file_str = str(file_path.resolve())
         with change_config(self.config_path) as config:

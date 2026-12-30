@@ -50,7 +50,7 @@ TOOL = '{"type": "tool", "ms": 5}'
 
 @pytest.fixture
 def log(tmp_path: Path) -> Path:
-    """Path of a log that the project's map gives a schema."""
+    """Path of a log that a project schema association gives a schema."""
     (tmp_path / "logs").mkdir()
     folder = tmp_path / ".schemas"
     folder.mkdir()

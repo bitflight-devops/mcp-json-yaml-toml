@@ -282,8 +282,8 @@ def schema_errors(
     Returns:
         None if the file is fine, cannot be checked, or already had the same errors
         in the last commit before the change. If several schemas fit equally, the text
-        lists them. If the project's map or a chosen schema file is missing or broken,
-        it says so.
+        lists them. If the project schema associations or a chosen schema file is
+        missing or broken, it says so.
     """
     try:
         content = path.read_text(encoding="utf-8")
