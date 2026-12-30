@@ -18,8 +18,8 @@ The server keeps a copy of each catalog and schema, and downloads it again if it
 The check after each edit makes these requests too. A check downloads nothing if all of these are true:
 
 - The computer has a version of yq that fits.
-- The file itself, a user schema association, or a project schema association names the schema. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
-- That schema is on your computer, and it links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
+- The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
+- That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 

@@ -68,10 +68,10 @@ We ran 24 Claude Code sessions on a made-up project of a parcel depot. The rules
 | Haiku  | 2.75      | 1.75                             | 1.50                 |
 | Sonnet | 3.00      | 2.00                             | 2.50                 |
 
-- **The check helps.** Both versions of it left fewer bad files than no plugin.
-- **The gain is one file.** Without the check, `vans.json` was bad in 8 of 8 runs. With it, the file was bad in 3 of 16. An agent could not see that mistake in another way, because the schemas were not in the project.
+- **The check that reports once helped Sonnet, and probably Haiku.** The rules asked for a mean at least 0.5 lower than with no plugin. The gap also had to be wider than the spread of the runs without it. The gap is 1.00 for both models. Sonnet left 3 bad files in each run without the plugin. Haiku left 2 or 3, so its gap is only as wide as the spread.
+- **The gain is one file.** Without the check, `vans.json` was bad in 8 of 8 runs. It was bad in 0 of 8 with the check that reports once, and in 3 of 8 with reminders. An agent could not see that mistake in another way, because the schemas were not in the project.
 - **The check did not cure everything.** `runs/wed.yml` and `parcels.ndjson` stayed bad in 28 of 32 cases with the check, and in 15 of 16 without it.
-- **The trial says nothing about reminders.** Only 1 of the 8 runs with reminders got one. The rules asked for a third of the runs.
+- **The trial says nothing about reminders.** Only 1 of these 8 runs got a reminder, and the rules asked for a third of them. In that run, `vans.json` stayed bad. In the other two runs that left it bad, no reminder came.
 
 The trial is small, and it covers one project and one client. The rules, the project, and the scripts are in the [agent-check folder](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/87f6d0da9fb430c76f7c7f9b9465300a84b70804/research-evidence/agent-check).
 

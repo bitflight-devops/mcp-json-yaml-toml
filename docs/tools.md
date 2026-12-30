@@ -326,7 +326,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-`max_depth` is 5 by default. The reply lists the directories in `discovered_dirs`. Name all directories in one call, because each scan replaces the result of the last one.
+`max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. The server then looks in them for [local copies of schemas](schema-choice.md#local-copies-of-schemas). Name all directories in one call, because each scan replaces the result of the last one.
 
 ### `list`
 
