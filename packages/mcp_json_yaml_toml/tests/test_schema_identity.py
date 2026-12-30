@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.get_operations import get_schema
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -24,6 +26,7 @@ EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 def home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> Path:
+    monkeypatch.setenv("YQ_BINARY_PATH", str(get_yq_binary_path()))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
     mocker.patch(
@@ -42,7 +45,7 @@ def save(path: Path, content: Any) -> Path:
 
 def schema_for(home: Path, url: str) -> Any:
     config = save(home / "project" / "settings.json", {"$schema": url})
-    return SchemaManager().get_schema_for_file(config)
+    return get_schema(config, SchemaManager()).schema_
 
 
 def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
@@ -119,7 +122,7 @@ def test_schema_when_file_names_a_path_then_starts_in_the_folder_of_the_file(
     save(home / "my app" / "my tool.json", LOCAL)
     config = save(home / "my app" / name, text.format(path))
 
-    assert SchemaManager().get_schema_for_file(config) == LOCAL
+    assert get_schema(config, SchemaManager()).schema_ == LOCAL
 
 
 def link(path: Path, target: Path) -> None:
@@ -149,7 +152,7 @@ def test_schema_when_the_file_is_a_link_then_starts_in_the_folder_of_the_real_fi
     real = save(home / "dotfiles" / "a.json", {"$schema": "./tool.json"})
     link(home / "a.json", real)
 
-    assert SchemaManager().get_schema_for_file(home / "a.json") == LOCAL
+    assert get_schema(home / "a.json", SchemaManager()).schema_ == LOCAL
 
 
 @pytest.mark.parametrize("reference", ["./my tool.json", "./my%20tool.json"])
@@ -177,7 +180,7 @@ def test_schema_when_a_path_is_associated_then_uses_the_file(home: Path) -> None
     manager = SchemaManager()
     manager.add_file_association(config, str(schema))
 
-    assert manager.get_schema_for_file(config) == LOCAL
+    assert get_schema(config, manager).schema_ == LOCAL
 
 
 @pytest.mark.parametrize("place", ["./tool.json", "file", "https://a.example/t.json"])
@@ -192,7 +195,7 @@ def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
 
     with pytest.raises(UnusableSchemaError, match="names a part of a schema"):
         manager.get_schema_path(found)
-    assert manager.get_schema_for_file(config) is None
+    assert get_schema(config, manager).schema_ is None
 
 
 def test_schema_when_a_part_is_named_of_one_in_an_added_folder_then_it_is_not_used(

@@ -36,6 +36,10 @@ if TYPE_CHECKING:
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+CHECK_THE_CHOICE = (
+    "A file can pass the check of a wrong schema, so choose one only if its "
+    "description or files show that it is for this kind of file"
+)
 
 
 def handle_schema_validate(
@@ -363,6 +367,10 @@ def handle_schema_find(
             for entry in found[:MAX_FOUND_SCHEMAS]
         ],
     }
+    if found:
+        result["note"] = CHECK_THE_CHOICE
+    if len(found) > MAX_FOUND_SCHEMAS:
+        result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
     if schema_manager.catalog_problems:
         problems = schema_manager.catalog_problems.items()
         result["not_searched"] = "; ".join(f"{uri}: {why}" for uri, why in problems)

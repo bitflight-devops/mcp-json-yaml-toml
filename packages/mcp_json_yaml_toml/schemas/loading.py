@@ -177,21 +177,41 @@ def best_matches(
     return list((by_folder or by_name).values())
 
 
+def words_of(text: str) -> list[str]:
+    """Split a text into its words, in lower case."""
+    return re.findall(r"[^\W_]+", text.lower())
+
+
+def matching_words(words: list[str], text: str) -> list[int]:
+    """Find which of the words a word of the text starts with.
+
+    Spaces and punctuation in the text do not count: "argocd" matches "Argo CD".
+
+    Returns:
+        The positions in the list of the words that match.
+    """
+    parts = words_of(text)
+    rest = ["".join(parts[start:]) for start in range(len(parts))]
+    return [n for n, word in enumerate(words) if any(r.startswith(word) for r in rest)]
+
+
 def search_entries(entries: Iterable[SchemaEntry], text: str) -> list[SchemaEntry]:
     """Find the schemas that match any word of a text.
 
+    The URL is not searched: most name the site that hosts the schema.
+
     Returns:
         The schemas with the most words in their name first, then those with the most
-        words anywhere.
+        words anywhere, then those with the earliest word in their name: a tool comes
+        before what it does, as in "github ci".
     """
-    words = text.lower().split()
+    words = list(dict.fromkeys(words_of(text)))
     ranked = []
     for entry in entries:
-        name = entry.name.lower()
-        parts = [name, entry.description, entry.url, *entry.fileMatch]
-        everything = " ".join(parts).lower()
-        matches = sum(word in everything for word in words)
+        everything = " ".join([entry.name, entry.description, *entry.fileMatch])
+        matches = len(matching_words(words, everything))
         if matches:
-            in_name = sum(word in name for word in words)
-            ranked.append(((-in_name, -matches, len(name)), entry))
+            in_name = matching_words(words, entry.name)
+            rank = (-len(in_name), -matches, in_name[:1], len(entry.name))
+            ranked.append((rank, entry))
     return [entry for _, entry in sorted(ranked, key=itemgetter(0))]

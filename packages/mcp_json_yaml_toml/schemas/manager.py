@@ -441,31 +441,6 @@ class SchemaManager:
 
         return self.fetch_schema_to_cache(schema.url)
 
-    def get_schema_for_file(self, file_path: Path) -> Schema | None:
-        """Find and return the schema for a given file.
-
-        Args:
-            file_path: Path to the file to find a schema for.
-
-        Returns:
-            Parsed schema dict if found, None otherwise.
-        """
-        info = self.get_schema_info_for_file(file_path)
-        if not info or names_part(info.url):
-            return None
-
-        url = info.url
-        if url.startswith("file://"):
-            schema_path = local_path(url)
-            loaded = try_load_local_schema(schema_path)
-            if loaded is not None:
-                return loaded
-
-        try:
-            return self.fetch_schema(url)
-        except UnusableSchemaError:
-            return None
-
     def find_schemas(
         self, file_path: Path, schema_url: str | None = None
     ) -> list[SchemaInfo]:

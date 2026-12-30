@@ -252,7 +252,7 @@ Search the known schemas for a tool or format, when no schema matches a file's n
 }
 ```
 
-It lists at most 10 schemas with their URL. Pass the right one as `schema_url` to `validate` or `associate`.
+It lists at most 10 schemas with their URL, and `not_listed` says how many more match. A file can pass the check of a wrong schema, so read the description and files of each. Pass the right one as `schema_url` to `validate` or `associate`.
 
 #### `disassociate`
 

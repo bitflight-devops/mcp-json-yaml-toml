@@ -331,6 +331,21 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return problem
 
 
+def read_schema(schema_path: Path) -> dict[str, Any]:
+    """Load a schema file, and say why if that is not possible.
+
+    Raises:
+        UnusableSchemaError: If the file cannot be read or does not hold a schema.
+        YQBinaryNotFoundError: If there is no yq to read the schema with.
+    """
+    try:
+        return load_schema(schema_path)
+    except YQBinaryNotFoundError:
+        raise
+    except SCHEMA_ERRORS as e:
+        raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+
+
 def find_errors(data: Any, schema_path: Path) -> list[ValidationError]:
     """Find everything in the data that breaks a JSON schema, sorted by path.
 
@@ -377,6 +392,7 @@ __all__ = [
     "guess_note",
     "no_schema_message",
     "parse_content_for_validation",
+    "read_schema",
     "several_schemas_message",
     "unchecked_schema_message",
     "validate_against_schema",
