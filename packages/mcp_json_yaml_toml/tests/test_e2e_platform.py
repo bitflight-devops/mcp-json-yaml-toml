@@ -15,6 +15,7 @@ import pytest
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.backends.shared_download import fetch_and_install
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,6 +26,108 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.e2e
 
 PORT_MUST_BE_TEXT = json.dumps({"properties": {"port": {"type": "string"}}})
+HOME = "USERPROFILE" if os.name == "nt" else "HOME"
+
+
+@pytest.fixture
+def unusable(tmp_path: Path) -> Path:
+    """Name a folder that no user can create, not even root: a file is in its way."""
+    (tmp_path / "file").touch()
+    return tmp_path / "file" / "folder"
+
+
+def run_without_input(**env: str) -> subprocess.CompletedProcess[str]:
+    """Run a server that ends at once, because no client is there."""
+    variables = os.environ | {"UV_NO_CACHE": "1"} | env
+    # A server that inherits this keeps no log
+    variables.pop("PYTEST_CURRENT_TEST")
+    return subprocess.run(
+        server_command(),
+        env=variables,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def failed_start(**env: str) -> str:
+    """Start a server that should fail, and return the message without a traceback."""
+    server = run_without_input(**env)
+    assert server.returncode == 1
+    assert "Traceback" not in server.stderr
+    return server.stderr.splitlines()[-1]
+
+
+def test_start_when_the_home_is_unusable_then_one_message_says_what_to_set(
+    unusable: Path,
+) -> None:
+    message = failed_start(**{HOME: str(unusable), "MCP_JYT_LOG_FILE": ""})
+
+    assert str(unusable) in message
+    assert f"{HOME} set to a folder" in message
+    assert "MCP_JYT_LOG_FILE set to a file" in message
+
+
+@pytest.mark.parametrize("log_file", ["file/server.jsonl", "a-folder"])
+def test_start_when_the_named_log_file_is_unusable_then_the_home_is_not_blamed(
+    home: Path, tmp_path: Path, log_file: str
+) -> None:
+    (tmp_path / "file").touch()
+    (tmp_path / "a-folder").mkdir()
+    path = str(tmp_path / log_file)
+
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_FILE": path})
+
+    assert path in message
+    assert "MCP_JYT_LOG_FILE set to a file" in message
+    assert HOME not in message
+
+
+def test_start_when_the_log_level_is_unknown_then_one_message_lists_the_levels(
+    home: Path,
+) -> None:
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_LEVEL": "nonsense"})
+
+    assert "MCP_JYT_LOG_LEVEL is 'nonsense'" in message
+    assert "TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR, CRITICAL" in message
+
+
+def test_start_when_the_log_file_starts_with_a_tilde_then_the_home_holds_it(
+    home: Path,
+) -> None:
+    run_without_input(**{HOME: str(home), "MCP_JYT_LOG_FILE": "~/logs/server.jsonl"})
+
+    assert (home / "logs" / "server.jsonl").is_file()
+
+
+def test_start_when_the_home_after_a_tilde_is_unknown_then_one_message_names_the_setting(
+    home: Path,
+) -> None:
+    path = "~no-such-user/server.jsonl"
+
+    message = failed_start(**{HOME: str(home), "MCP_JYT_LOG_FILE": path})
+
+    assert f"MCP_JYT_LOG_FILE is '{path}'" in message
+
+
+def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
+    unusable: Path, tmp_path: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    schema = tmp_path / "port.schema.json"
+    schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
+    config = tmp_path / "app.json"
+    config.write_text('{"port": 80}', encoding="utf-8")
+    named = {"file_path": str(config), "schema_url": schema.as_uri()}
+    server = start_server(**{HOME: str(unusable), "UV_NO_CACHE": "1"})
+
+    with pytest.raises(RuntimeError) as error:
+        server.call_tool("data_schema", {"action": "associate", **named})
+    checked = server.call_tool("data_schema", {"action": "validate", **named})
+
+    assert str(unusable) in str(error.value)
+    assert f"{HOME} set to a folder" in str(error.value)
+    assert checked["schema_check"] == "invalid"
 
 
 def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
