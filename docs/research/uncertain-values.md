@@ -59,8 +59,8 @@ many values the message names.
 
 ## What the numbers mean
 
-On real schemas the smaller way is as good, and it is about 220 lines shorter (502
-added lines against 723). On made-up pairs it is much worse, for one reason that no
+On real schemas the smaller way is as good, and at the commit that measured it, it was
+about 220 lines shorter (502 added lines against 723). On made-up pairs it is much worse, for one reason that no
 amount of care removes: a value of no JSON type is **skipped in silence** by every rule
 that applies to one type only, such as `properties`, `minLength` or `minimum`. The
 plain validator cannot tell "nothing to check here" from "a rule said nothing because
