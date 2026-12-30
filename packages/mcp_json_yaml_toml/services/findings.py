@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.services.schema_validation import cut_middle
+from mcp_json_yaml_toml.services.schema_validation import MAX_ERRORS, cut_middle
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -26,8 +26,7 @@ class Finding:
         path: The file.
         state: What is wrong, as words that follow the path.
         detail: More about it, for the full report only.
-        problems: What is wrong in the first places.
-        count: How many places are wrong. 0 if it is the file as a whole.
+        problems: What is wrong in each place. Empty if it is the file as a whole.
         note: A sentence at the end.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
@@ -36,7 +35,6 @@ class Finding:
     state: str
     detail: str = ""
     problems: tuple[str, ...] = ()
-    count: int = 0
     note: str = ""
     is_repeated: bool = True
 
@@ -59,9 +57,9 @@ def full_report(findings: Sequence[Finding]) -> str:
     """Describe what is wrong with a file."""
     lines = []
     for finding in findings:
-        problems = list(finding.problems)
-        if finding.count > len(problems):
-            problems.append(f"and {finding.count - len(problems):,} more")
+        problems = list(finding.problems[:MAX_ERRORS])
+        if len(finding.problems) > MAX_ERRORS:
+            problems.append(f"and {len(finding.problems) - MAX_ERRORS:,} more")
         listed = f": {'; '.join(problems)}" if problems else ""
         lines.append(
             f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
@@ -75,7 +73,7 @@ def reminder(findings: Sequence[Finding]) -> str:
     if not left:
         return ""
     first = left[0]
-    others = sum(finding.count for finding in left) - 1
+    others = sum(len(finding.problems) for finding in left) - 1
     more = f" (and {others:,} more)" if others > 0 else ""
     start = (
         f"{cut_middle(str(first.path), MAX_REMINDER_PATH_CHARS)} still {first.state}"

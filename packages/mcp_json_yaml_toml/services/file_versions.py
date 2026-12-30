@@ -33,7 +33,6 @@ MAX_MB = {
     FormatType.TOML: 1,
     FormatType.YAML: 2,
 }
-MAX_FAULTS = 10
 
 # GitHub's expressions stand in files that are not templates
 GITHUB_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
@@ -180,7 +179,6 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
     return Finding(
         path,
         f"cannot be parsed as {name}",
-        problems=tuple(fault.why for fault in faults[:MAX_FAULTS]),
-        count=len(faults),
+        problems=tuple(fault.why for fault in faults),
         note=" It may be a template." if is_marked else "",
     )

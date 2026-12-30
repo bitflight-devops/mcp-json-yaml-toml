@@ -25,7 +25,6 @@ from mcp_json_yaml_toml.services.file_versions import Version, find_break, read_
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
-    MAX_ERRORS,
     blamed,
     describe_error,
     find_errors_with,
@@ -332,15 +331,14 @@ def check_schema(change: Change, schema_manager: SchemaManager) -> Finding | Non
     except UnusableSchemaError as e:
         why = f"Its schema could not be used: {schema.name} ({schema.url}): {e}"
         return not_checked(path, why)
-    problems, count = describe_new_errors(change, opened) if opened else ((), 0)
-    if not count:
+    problems = describe_new_errors(change, opened) if opened else ()
+    if not problems:
         return None
     return Finding(
         path,
         f"breaks its {'guessed ' if schema.guessed else ''}schema",
         f" ({schema.url})",
         problems,
-        count,
         is_repeated=not schema.guessed,
     )
 
@@ -352,8 +350,8 @@ def not_checked(path: Path, why: str) -> Finding:
 
 def describe_new_errors(
     change: Change, schema: tuple[Validator, Path]
-) -> tuple[tuple[str, ...], int]:
-    """Describe the first errors that a change brought into a file, and count them all."""
+) -> tuple[str, ...]:
+    """Describe the errors that a change brought into a file."""
     found = version_errors(change.now, schema)
     # Under another schema, the old content may have been right
     if (
@@ -362,17 +360,11 @@ def describe_new_errors(
         and same_schema_named(change.path, change.now, change.before)
     ):
         found = new_errors(found, version_errors(change.before, schema))
-    problems: list[str] = []
-    count = 0
-    for name, errors in found.items():
-        to_correct = blamed(errors, schema[0].schema)
-        count += len(to_correct)
-        shown = to_correct[: MAX_ERRORS - len(problems)]
-        problems += [
-            f"{'' if index else name}{describe_error(error)}"
-            for index, error in enumerate(shown)
-        ]
-    return tuple(problems), count
+    return tuple(
+        f"{'' if index else name}{describe_error(error)}"
+        for name, errors in found.items()
+        for index, error in enumerate(blamed(errors, schema[0].schema))
+    )
 
 
 def same_schema_named(path: Path, now: Version, before: Version) -> bool:
