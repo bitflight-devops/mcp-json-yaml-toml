@@ -37,6 +37,12 @@ from mcp_json_yaml_toml.schemas.loading import (
     turns_schema_off,
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.services.uncertain_check import (
+    UncertainCheck,
+    UndecidedError,
+    describe_undecided,
+)
+from mcp_json_yaml_toml.uncertain_values import uncertain_in
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -164,11 +170,17 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
     """Check one document against a schema."""
     try:
         validator = read_validator(schema_path)
-        errors = find_errors_with(validator, data, schema_path)
+        errors, undecided = find_problems(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
+    note = describe_undecided(undecided)
     if errors:
-        return SchemaCheck("invalid", format_errors(errors, validator.schema))
+        message = format_errors(errors, validator.schema)
+        return SchemaCheck("invalid", f"{message}. {note}" if note else message)
+    if note:
+        return SchemaCheck(
+            "valid", valid_part=f"Everything else fits the schema. {note}."
+        )
     return SchemaCheck("valid")
 
 
@@ -532,6 +544,35 @@ def read_validator(schema_path: Path) -> Validator:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
+def find_problems(
+    validator: Validator, data: Any, schema_path: Path
+) -> tuple[list[ValidationError], list[UndecidedError]]:
+    """Find what breaks a JSON schema in the data, and what it cannot decide.
+
+    Returns:
+        The errors, sorted by path, and one result for each uncertain value on which it
+        depends whether the data fits.
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check all of the data, and the part
+            that it did check has no errors.
+    """
+    errors: list[ValidationError] = []
+    undecided: dict[str, UndecidedError] = {}
+    if any(uncertain_in(data)):
+        validator = UncertainCheck().adapt(validator)
+    try:
+        for error in validator.iter_errors(data):
+            if isinstance(error, UndecidedError):
+                undecided.setdefault(error.json_path, error)
+            else:
+                insort(errors, error, key=lambda e: e.json_path)
+    except SCHEMA_ERRORS as e:
+        if not errors:
+            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+    return errors, [undecided[path] for path in sorted(undecided)]
+
+
 def find_errors_with(
     validator: Validator, data: Any, schema_path: Path
 ) -> list[ValidationError]:
@@ -541,13 +582,7 @@ def find_errors_with(
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
     """
-    errors: list[ValidationError] = []
-    try:
-        for error in validator.iter_errors(data):
-            insort(errors, error, key=lambda e: e.json_path)
-    except SCHEMA_ERRORS as e:
-        if not errors:
-            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+    errors, _ = find_problems(validator, data, schema_path)
     return errors
 
 

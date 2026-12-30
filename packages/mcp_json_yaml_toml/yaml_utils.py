@@ -358,9 +358,12 @@ PARSERS: dict[str, Callable[[str], Any]] = {
     EXPLICIT_FLOAT_TAG: parse_float,
     LOCAL_TIME_TAG: datetime.time.fromisoformat,
 }
+PARSERS_FOR_CHECK = PARSERS | {"!!timestamp": str}
 
 
-def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
+def load_yaml_documents(
+    text: str, expression: str = ".", *, for_check: bool = False
+) -> list[Any]:
     """Load every document in YAML text as plain Python data.
 
     A value with an unknown tag is read as if it had no tag. A key is the text in
@@ -369,6 +372,7 @@ def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
     Args:
         text: The YAML text.
         expression: yq expression whose results to load in place of the documents.
+        for_check: Load a date as its text in the file, for a check against a schema.
 
     Raises:
         YQExecutionError: If the text is not valid YAML, or Python data cannot hold
@@ -386,7 +390,10 @@ def load_yaml_documents(text: str, expression: str = ".") -> list[Any]:
             return []
     random_key = secrets.token_hex(8)
     return load_rejecting_unsafe_keys(
-        text, marking_expression(text, random_key), random_key
+        text,
+        marking_expression(text, random_key),
+        random_key,
+        PARSERS_FOR_CHECK if for_check else PARSERS,
     )
 
 
@@ -407,7 +414,10 @@ def check_and_count_documents(text: str) -> int:
 
 
 def load_rejecting_unsafe_keys(
-    text: str, expression: str, marker: str | None = None
+    text: str,
+    expression: str,
+    marker: str | None = None,
+    parsers: dict[str, Callable[[str], Any]] = PARSERS,
 ) -> list[Any]:
     has_empty_key = False
 
@@ -415,7 +425,7 @@ def load_rejecting_unsafe_keys(
         nonlocal has_empty_key
         if len(items) == 1 and items[0][0] == marker:
             tag, _, value_text = items[0][1].partition(" ")
-            return PARSERS[tag](value_text)
+            return parsers[tag](value_text)
         mapping: dict[str, Any] = {}
         for key, value in items:
             if key in mapping:

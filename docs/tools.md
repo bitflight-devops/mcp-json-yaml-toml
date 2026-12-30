@@ -261,6 +261,17 @@ For a YAML file with several documents, `document_results` gives the `schema_che
 
 The message lists up to 20 errors, each with the path of the invalid value, such as `$.server.port: 'x' is not of type 'integer'`. Validation follows the JSON Schema draft that the schema declares. `schema_info` shows which schema was used and whether it is a guess.
 
+A schema cannot say everything about a date without quotes, such as `released = 2024-01-02`:
+
+| File | The schema wants                                      | `schema_check`                                                                                      |
+| ---- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| TOML | Text                                                  | `not checked`. Many programs accept only text there, so the message says to put quotes around it    |
+| TOML | Text with the `format` `date`, `date-time`, or `time` | `valid` if the value is of that kind, and otherwise `not checked`                                   |
+| YAML | Text                                                  | YAML 1.2 has no date type, so rules such as `pattern` and `enum` apply to the text as it is written |
+| Both | A number, object, list, or boolean                    | `invalid`                                                                                           |
+
+If the rest of the file has an error, the file is `invalid`, and the message also names the values that were not checked.
+
 To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.
 
 #### `associate`

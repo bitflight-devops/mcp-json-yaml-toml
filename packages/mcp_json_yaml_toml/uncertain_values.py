@@ -1,0 +1,77 @@
+"""Values whose meaning depends on the program that reads the file."""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+Path = tuple[str | int, ...]
+
+
+class UncertainValue:
+    """A value that a schema can only partly check.
+
+    Its ``repr`` is how a message shows it.
+    """
+
+
+@dataclass(frozen=True, repr=False)
+class UnquotedDate(UncertainValue):
+    """A date or time in TOML. A program can take it as one, as text, or refuse it."""
+
+    text: str
+    value: datetime.date | datetime.time
+
+    def __repr__(self) -> str:
+        """Show the date as it is in the file."""
+        return self.text
+
+    @property
+    def format(self) -> str:
+        """The JSON Schema format for this kind of date or time."""
+        if isinstance(self.value, datetime.datetime):
+            return "date-time"
+        return "date" if isinstance(self.value, datetime.date) else "time"
+
+
+def uncertain_in(data: Any) -> Iterator[tuple[Path, UncertainValue]]:
+    """Find the uncertain values in data, or the data itself if it is one.
+
+    Yields:
+        The path of each value, and the value.
+    """
+    waiting: list[tuple[Path, Any]] = [((), data)]
+    while waiting:
+        path, value = waiting.pop()
+        match value:
+            case UncertainValue():
+                yield path, value
+            case dict():
+                waiting += [((*path, key), item) for key, item in value.items()]
+            case list():
+                waiting += [((*path, index), item) for index, item in enumerate(value)]
+
+
+def can_be_equal(one: Any, two: Any) -> bool:
+    """Tell whether two values are equal for at least one meaning of their parts."""
+    match one, two:
+        case UnquotedDate(), UnquotedDate():
+            return one.value == two.value
+        case (UnquotedDate(), str()) | (str(), UnquotedDate()):
+            # Programs write a date as text in different ways
+            return True
+        case dict(), dict():
+            return one.keys() == two.keys() and all(
+                can_be_equal(value, two[key]) for key, value in one.items()
+            )
+        case list(), list():
+            return len(one) == len(two) and all(map(can_be_equal, one, two))
+        case _:
+            return isinstance(one, bool) == isinstance(two, bool) and one == two
+
+
+__all__ = ["UncertainValue", "UnquotedDate", "can_be_equal", "uncertain_in"]

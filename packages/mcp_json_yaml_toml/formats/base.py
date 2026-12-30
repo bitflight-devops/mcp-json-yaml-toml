@@ -12,6 +12,7 @@ from typing import Any
 
 import tomlkit
 from fastmcp.exceptions import ToolError
+from tomlkit.items import Date, DateTime, Item, Time
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -20,6 +21,7 @@ from mcp_json_yaml_toml.backends.base import (
 )
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.uncertain_values import UnquotedDate
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
@@ -47,8 +49,26 @@ def detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
+def with_unquoted_dates(value: Any) -> Any:
+    """Turn TOML data into plain data, but mark its dates and times."""
+    match value:
+        case dict():
+            return {key: with_unquoted_dates(item) for key, item in value.items()}
+        case list():
+            return [with_unquoted_dates(item) for item in value]
+        case Date() | DateTime() | Time():
+            return UnquotedDate(value.as_string(), value.unwrap())
+        case Item():
+            return value.unwrap()
+        case _:
+            return value
+
+
 def parse_content(content: str, fmt: FormatType) -> Any | None:
-    """Parse content with the parser for its format.
+    """Parse content for the check against a schema.
+
+    YAML has no date type, so a date in YAML is its text in the file. A date in TOML is
+    an ``UnquotedDate``.
 
     A single YAML document is returned directly; several become a
     ``MultiDocumentYaml``. Returns None for empty YAML and unsupported formats.
@@ -57,12 +77,12 @@ def parse_content(content: str, fmt: FormatType) -> Any | None:
         case FormatType.JSON:
             return load_json_with_comments(content)
         case FormatType.YAML:
-            documents = load_yaml_documents(content)
+            documents = load_yaml_documents(content, for_check=True)
             if len(documents) > 1:
                 return MultiDocumentYaml(documents)
             return documents[0] if documents else None
         case FormatType.TOML:
-            return tomlkit.parse(content)
+            return with_unquoted_dates(tomlkit.parse(content))
         case _:
             return None
 

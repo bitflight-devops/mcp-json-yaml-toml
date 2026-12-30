@@ -1,0 +1,305 @@
+"""JSON Schema rules for data with values that only the reading program understands.
+
+A rule can find that data is wrong whatever such a value means, that it is right whatever
+the value means, or that the result depends on it. jsonschema knows two of the three, so
+``UndecidedError`` stands for the third one among its errors.
+"""
+
+from __future__ import annotations
+
+from functools import partial
+from itertools import combinations, starmap
+from typing import TYPE_CHECKING, Any
+
+from attrs import fields
+from jsonschema.exceptions import ValidationError
+from jsonschema.validators import extend, validator_for
+
+from mcp_json_yaml_toml.uncertain_values import UnquotedDate, can_be_equal, uncertain_in
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from jsonschema.protocols import Validator
+
+    # What jsonschema calls for a keyword: with the validator, the keyword's value, the
+    # data, and the schema that holds the keyword
+    Rule = Callable[[Any, Any, Any, Any], Iterable[ValidationError] | None]
+
+DATE_FORMATS = {"date", "date-time", "time"}
+TEXT_WANTED = (
+    "The schema asks for text there, so put quotes around it, unless the program needs "
+    "a real date"
+)
+OTHER_FORMAT_WANTED = "The schema asks for another kind of date or time there"
+MAX_NAMES = 10
+
+
+class UndecidedError(ValidationError):
+    """A result that depends on an uncertain value, which is not an error.
+
+    ``instance`` is the value, ``path`` leads to it, and ``message`` is the advice.
+    """
+
+
+class UncertainCheck:
+    """One check of data that holds uncertain values.
+
+    Attributes:
+        times_undecided: How often a rule was undecided until now.
+    """
+
+    def __init__(self) -> None:
+        """Start a check with no results."""
+        self.times_undecided = 0
+        self.classes: dict[Any, Any] = {}
+        self.rules = {
+            "anyOf": self.any_of,
+            "const": self.const,
+            "contains": self.contains,
+            "disallow": self.whole,
+            "enum": self.enum,
+            "if": self.if_,
+            "not": self.not_,
+            "oneOf": self.one_of,
+            "type": self.type_,
+            "unevaluatedItems": self.whole,
+            "unevaluatedProperties": self.whole,
+            "uniqueItems": self.unique_items,
+        }
+
+    def adapt(self, validator: Validator) -> Validator:
+        """Copy a validator, with rules that know uncertain values."""
+        return self.build(type(validator), validator, {})
+
+    def build(self, dialect: Any, validator: Any, changes: dict[str, Any]) -> Validator:
+        """Copy a validator with changes and with the rules of a dialect."""
+        kept = {
+            field.alias: getattr(validator, field.name)
+            for field in fields(type(validator))
+            if field.init
+        }
+        return self.adapted_class(dialect)(**kept | changes)
+
+    def adapted_class(self, dialect: Any) -> Any:
+        """Get the validator class for a dialect, with rules that know uncertain values."""
+        if dialect not in self.classes:
+            rules = {
+                keyword: partial(self.apply, keyword, rule)
+                for keyword, rule in dialect.VALIDATORS.items()
+            }
+            adapted = extend(dialect, rules)
+
+            def evolve(validator: Any, **changes: Any) -> Validator:
+                # At a schema with "$schema", jsonschema's own takes a standard class
+                schema = changes.get("schema", validator.schema)
+                inner = validator_for(schema, default=dialect)
+                return self.build(inner, validator, changes)
+
+            adapted.evolve = evolve
+            self.classes[dialect] = adapted
+        return self.classes[dialect]
+
+    def apply(
+        self,
+        keyword: str,
+        rule: Rule,
+        validator: Any,
+        value: Any,
+        data: Any,
+        schema: Any,
+    ) -> Iterable[ValidationError]:
+        """Apply a rule of a schema to data."""
+        if keyword in self.rules:
+            return self.rules[keyword](rule, validator, value, data, schema)
+        if isinstance(data, UnquotedDate) and keyword == "format":
+            other = value in DATE_FORMATS and value != data.format
+            return self.undecided(data, OTHER_FORMAT_WANTED) if other else ()
+        if isinstance(data, UnquotedDate) and keyword in {
+            "pattern",
+            "minLength",
+            "maxLength",
+        }:
+            fits_as_text = not list(rule(validator, value, data.text, schema) or ())
+            return () if fits_as_text else self.undecided(data)
+        return rule(validator, value, data, schema) or ()
+
+    def undecided(self, data: Any, advice: str = TEXT_WANTED) -> list[ValidationError]:
+        """Say that a result depends on the uncertain values in data, if there are any."""
+        found: list[ValidationError] = [
+            UndecidedError(advice, path=path, instance=value)
+            for path, value in uncertain_in(data)
+        ]
+        self.times_undecided += len(found)
+        return found
+
+    def check(
+        self, validator: Any, data: Any, schema: Any, **paths: Any
+    ) -> tuple[list[ValidationError], list[ValidationError]]:
+        """Check data against a part of the schema.
+
+        Returns:
+            The errors, and what was undecided if there are none. The data fits if both
+            are empty.
+        """
+        errors: list[ValidationError] = []
+        undecided: list[ValidationError] = []
+        for error in validator.descend(data, schema, **paths):
+            (undecided if isinstance(error, UndecidedError) else errors).append(error)
+        return errors, [] if errors else undecided
+
+    def type_(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "type", which holds the schemas of some types in Draft 3."""
+        errors = list(rule(validator, value, data, schema) or ())
+        types = [value] if isinstance(value, str) else value
+        if errors and any(isinstance(option, dict) for option in types):
+            return self.undecided(data) or errors
+        if errors and isinstance(data, UnquotedDate) and "string" in types:
+            return () if schema.get("format") in DATE_FORMATS else self.undecided(data)
+        return errors
+
+    def enum(
+        self, rule: Rule, validator: Any, values: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "enum". A value can be equal for one meaning and different for another."""
+        errors = list(rule(validator, values, data, schema) or ())
+        if errors and any(can_be_equal(data, value) for value in values):
+            return self.undecided(data)
+        return errors
+
+    def const(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "const", in the way of "enum"."""
+        errors = list(rule(validator, value, data, schema) or ())
+        return self.undecided(data) if errors and can_be_equal(data, value) else errors
+
+    def unique_items(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "uniqueItems". Items can be equal for one meaning only."""
+        errors = list(rule(validator, value, data, schema) or ())
+        if (
+            not errors
+            and value
+            and isinstance(data, list)
+            and any(uncertain_in(data))
+            and any(starmap(can_be_equal, combinations(data, 2)))
+        ):
+            return self.undecided(data)
+        return errors
+
+    def any_of(
+        self, _rule: Rule, validator: Any, options: Any, data: Any, _schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "anyOf". An option with an error does not matter, whatever else it has."""
+        context: list[ValidationError] = []
+        undecided: list[ValidationError] = []
+        for index, option in enumerate(options):
+            errors, depends = self.check(validator, data, option, schema_path=index)
+            if not errors and not depends:
+                return ()
+            context += errors
+            undecided += depends
+        return undecided or [no_option_fits(data, context)]
+
+    def one_of(
+        self, rule: Rule, validator: Any, options: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "oneOf". Two options that fit are an error whatever the others do."""
+        context: list[ValidationError] = []
+        undecided: list[ValidationError] = []
+        fitting = 0
+        for index, option in enumerate(options):
+            errors, depends = self.check(validator, data, option, schema_path=index)
+            fitting += not errors and not depends
+            context += errors
+            undecided += depends
+        if fitting > 1:
+            return rule(validator, options, data, schema) or ()
+        if undecided or fitting:
+            return undecided
+        return [no_option_fits(data, context)]
+
+    def not_(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "not"."""
+        errors, undecided = self.check(validator, data, value)
+        if errors:
+            return ()
+        return undecided or rule(validator, value, data, schema) or ()
+
+    def if_(
+        self, _rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "if". When it is undecided, the data fits if it fits both branches."""
+        errors, undecided = self.check(validator, data, value)
+        branches = ["then", "else"] if undecided else ["else"] if errors else ["then"]
+        found = [
+            error
+            for branch in branches
+            if branch in schema
+            for error in validator.descend(data, schema[branch], schema_path=branch)
+        ]
+        return undecided if undecided and found else found
+
+    def contains(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply "contains" for the fewest and for the most items that can match."""
+        if not isinstance(data, list):
+            return ()
+        checked = [
+            self.check(validator, item, value, path=index)
+            for index, item in enumerate(data)
+        ]
+        undecided = [error for _, depends in checked for error in depends]
+        if not undecided:
+            return rule(validator, value, data, schema) or ()
+        fewest = [not errors and not depends for errors, depends in checked]
+        most = [not errors for errors, _ in checked]
+        fits_anyway = not any(
+            list(rule(validator, {"const": True}, matches, schema) or ())
+            for matches in (fewest, most)
+        )
+        return () if fits_anyway else undecided
+
+    def whole(
+        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+    ) -> Iterable[ValidationError]:
+        """Apply a rule that asks jsonschema which parts of the schema fit the data.
+
+        jsonschema takes an undecided part for one that does not fit.
+        """
+        before = self.times_undecided
+        errors = list(rule(validator, value, data, schema) or ())
+        return self.undecided(data) if self.times_undecided > before else errors
+
+
+def no_option_fits(data: Any, errors: list[ValidationError]) -> ValidationError:
+    """Make the error that jsonschema makes, but without undecided results in it."""
+    return ValidationError(
+        f"{data!r} is not valid under any of the given schemas", context=errors
+    )
+
+
+def describe_undecided(undecided: list[UndecidedError]) -> str:
+    """Say which values were not checked and what to do. Empty if there are none."""
+    places: dict[str, list[str]] = {}
+    for result in undecided:
+        places.setdefault(result.message, []).append(result.json_path)
+    notes = []
+    for advice, paths in places.items():
+        names = ", ".join(paths[:MAX_NAMES])
+        if len(paths) > MAX_NAMES:
+            names += f", and {len(paths) - MAX_NAMES} more"
+        count = "1 date or time" if len(paths) == 1 else f"{len(paths)} dates or times"
+        verb = "was" if len(paths) == 1 else "were"
+        notes.append(f"{count} without quotes {verb} not checked ({names}). {advice}")
+    return ". ".join(notes)
+
+
+__all__ = ["UncertainCheck", "UndecidedError", "describe_undecided"]
