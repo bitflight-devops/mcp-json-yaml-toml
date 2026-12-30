@@ -109,3 +109,18 @@ def test_save_when_the_disk_is_full_then_the_saved_choices_stay(
 
     assert data_schema("validate", file_path=str(app))["schema_check"] == "invalid"
     assert not list(config.parent.glob("*.part"))
+
+
+def test_save_when_the_file_is_a_link_then_the_file_behind_it_gets_the_choices(
+    config: Path, app: Path, tmp_path: Path
+) -> None:
+    shared = tmp_path / "shared.json"
+    shared.write_text("{}", "utf-8")
+    shared.chmod(0o600)
+    config.symlink_to(shared)
+
+    data_schema("associate", file_path=str(app), schema_url="app.schema.json")
+
+    assert config.is_symlink()
+    assert app.name in shared.read_text("utf-8")
+    assert shared.stat().st_mode & 0o777 == 0o600

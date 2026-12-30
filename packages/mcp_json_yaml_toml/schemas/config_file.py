@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import shutil
 import time
 import uuid
 from typing import TYPE_CHECKING, TypeVar
@@ -67,6 +68,8 @@ def change_config(path: Path) -> Generator[SchemaConfig]:
         TimeoutError: If another server keeps the file locked.
         OSError: If the file cannot be saved.
     """
+    # A link to a shared file stays, and all who share that file use one lock
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     # The lock file stays. A server that waits on a deleted one would not exclude
     # another that makes a new one.
@@ -99,6 +102,8 @@ def replace_file(path: Path, content: bytes) -> None:
     part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
     try:
         part.write_bytes(content)
+        if path.exists():
+            shutil.copymode(path, part)
         retry_while_in_use(lambda: part.replace(path))
     except OSError:
         with contextlib.suppress(OSError):
