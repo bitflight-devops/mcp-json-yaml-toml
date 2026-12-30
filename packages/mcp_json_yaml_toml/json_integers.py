@@ -26,6 +26,9 @@ LONG_INTEGER = re.compile(
     re.DOTALL,
 )
 
+# yq reads the expression from this variable of its process
+EXPRESSION_VARIABLE = "MCP_YQ_EXPRESSION"
+
 NAME = r'"[^"\\*?]*"'
 PATH = re.compile(
     rf"\[*(?:\.(?:[A-Za-z_][\w-]*|{NAME})?(?:\[(?:-?[0-9]+|{NAME})?\])*)+\]*"
@@ -39,6 +42,7 @@ class MarkedJson:
     Attributes:
         text: The text for yq.
         expression: The expression for that text.
+        variables: The environment variables that this expression reads.
         mark: What each marked string starts with.
         first: The first integer above 2^53.
         rounded: The first integer that is not marked, because yq has to round it.
@@ -47,21 +51,15 @@ class MarkedJson:
 
     text: str
     expression: str
+    variables: dict[str, str]
     mark: str
     first: str
     rounded: str | None
     is_path: bool
 
-    def restore(self, output: str) -> str | None:
-        """Turn the marked strings in yq's output into integers.
-
-        Returns:
-            The output, or None if the expression used a marked string as text. yq's
-            ``..`` skips a value whose key occurs again in the same object.
-        """
-        if self.is_path:
-            return re.sub(rf'"?{self.mark}(-?[0-9]+)"?', r"\1", output)
-        return None if self.mark in output else output
+    def restore(self, output: str) -> str:
+        """Turn the marked strings that a path found into integers."""
+        return re.sub(rf'"?{self.mark}(-?[0-9]+)"?', r"\1", output)
 
 
 def mark_integers(text: str, expression: str) -> MarkedJson | None:
@@ -91,7 +89,10 @@ def mark_integers(text: str, expression: str) -> MarkedJson | None:
     marked = LONG_INTEGER.sub(replace, text)
     if first is None:
         return None
+    variables = {}
     if not is_path:
         restore = f'(.. | select(. == "{mark}*")) |= (sub("^{mark}", "") | to_number)'
-        expression = f"{restore} | ({expression.strip() or '.'}\n)"
-    return MarkedJson(marked, expression, mark, first, rounded, is_path)
+        # Behind a plain pipe, yq gives max, min and first the text before it as input
+        variables[EXPRESSION_VARIABLE] = expression
+        expression = f"{restore} | eval(strenv({EXPRESSION_VARIABLE}))"
+    return MarkedJson(marked, expression, variables, mark, first, rounded, is_path)

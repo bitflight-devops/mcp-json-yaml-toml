@@ -511,6 +511,7 @@ yq alone rounds JSON integers above 2^53, such as an ID with 19 digits. This ser
 
 - `data`, `data_diff`, and `validate` use the exact integers. So does `data_query` with a plain path, such as `.items[].id`. An integer can have up to 1,000 digits.
 - Any other expression has exact integers up to 64 bits. If the file has a longer one, or if yq cannot use the exact integers, the `advisory` names an integer that may be rounded. This also applies to `data` when the `key_path` has a key with `*` or `?`.
+- In YAML, integers are exact up to 64 bits. So `data_diff` reports a longer one as different from the same integer in JSON.
 - A division, or a calculation with a fraction, gives a 64-bit float, which is exact to about 16 digits. A number that is written with a fraction or an exponent is such a float too. The `advisory` does not mention these.
 
 ### Error Handling

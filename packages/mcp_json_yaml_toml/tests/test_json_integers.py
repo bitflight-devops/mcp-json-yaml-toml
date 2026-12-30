@@ -59,6 +59,10 @@ def query(tmp_path: Path) -> Any:
         (RECORDS, ".items[0].id | to_string", str(ID)),
         (RECORDS, '"id-\\(.items[0].id)"', f"id-{ID}"),
         (RECORDS, ".items[0].id # the first", ID),
+        (f"[{ID}, {OTHER_ID}]", "first", ID),
+        (f"[{ID}, {OTHER_ID}]", f"first == {ID}", True),
+        (f"[{ID}, {OTHER_ID}]", "# all of them", [ID, OTHER_ID]),
+        (f"[{10**16 + 1}, {10**17 + 1}]", ".[]", [10**16 + 1, 10**17 + 1]),
         (str(ID), ".", ID),
         (str(ID), ". - 1", ID - 1),
         (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", ".[]", [-ID, MAX_64_BIT, -(2**63)]),
@@ -115,8 +119,12 @@ def test_query_when_plain_path_leads_to_more_than_64_bits_then_result_is_exact(
         # yq has no integers above 64 bits
         (f'{{"a": {ABOVE_64_BIT}}}', ".a | . + 0", ABOVE_64_BIT, float(ABOVE_64_BIT)),
         (f'{{"a": {MAX_64_BIT}}}', ".a + 1", MAX_64_BIT, float(2**63)),
+        (f'{{"a": {2**63}}}', ".a | . + 0", 2**63, float(2**63)),
         # yq cannot reach the first of two values that have the same key
         (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value + 1", ID, ID),
+        (f'{{"a": {ID}, "a": 5}}', "to_entries | .[0].value | tag", ID, "!!int"),
+        (f'{{"a": {ID}, /* 1 */ "a": 5}}', "to_entries | length", ID, 2),
+        (f"[{ID}]", f".[0] | . + 0 #{'x' * 40_000}", ID, ID - 1),
     ],
 )
 def test_query_when_yq_has_to_round_then_response_names_the_integer(
@@ -126,6 +134,14 @@ def test_query_when_yq_has_to_round_then_response_names_the_integer(
 
     assert response["result"] == result
     assert f"rounded the integer {rounded} here" in response["advisory"]
+
+
+@pytest.mark.parametrize("expression", ["max + 1", f"min == {ID}", ".[0]) | (."])
+def test_query_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
+    query: Any, expression: str
+) -> None:
+    with pytest.raises(ToolError, match="yq"):
+        query(f"[{ID}, {OTHER_ID}]", expression)
 
 
 def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
@@ -243,11 +259,11 @@ def test_diff_when_system_stops_yq_then_files_are_not_called_identical(
     run = yq_process.run_yq_subprocess
 
     def stop_first_run(
-        command: list[str], input_data: str | None
+        command: list[str], input_data: str | None, variables: dict[str, str]
     ) -> subprocess.CompletedProcess[bytes]:
         if input_data is not None:
             return subprocess.CompletedProcess(command, -9, b"", b"")
-        return run(command, input_data)
+        return run(command, input_data, variables)
 
     monkeypatch.setattr(yq_process, "run_yq_subprocess", stop_first_run)
 

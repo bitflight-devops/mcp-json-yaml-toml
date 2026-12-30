@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -61,9 +62,14 @@ def parse_yq_error(stderr: str) -> str:
 
 
 def run_yq_subprocess(
-    cmd: list[str], input_data: str | None
+    cmd: list[str], input_data: str | None, variables: dict[str, str]
 ) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
+
+    Args:
+        cmd: The command.
+        input_data: What yq reads.
+        variables: Environment variables to add.
 
     Raises:
         YQExecutionError: If execution fails
@@ -75,6 +81,7 @@ def run_yq_subprocess(
             capture_output=True,
             check=False,
             timeout=30,
+            env={**os.environ, **variables},
         )
     except subprocess.TimeoutExpired as e:
         raise YQExecutionError(
@@ -109,6 +116,23 @@ def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> li
     return values
 
 
+def can_repeat_a_key(text: str) -> bool:
+    """Tell whether an object in JSON text has a key twice, or if that is unknown."""
+    is_repeated = False
+
+    def look(pairs: list[tuple[str, Any]]) -> None:
+        nonlocal is_repeated
+        is_repeated = is_repeated or len(dict(pairs)) < len(pairs)
+
+    decoder = json.JSONDecoder(object_pairs_hook=look, parse_int=str)
+    try:
+        decode_json_values(text, decoder)
+    except (ValueError, RecursionError):
+        plain = without_comments(text)
+        return plain == text or can_repeat_a_key(plain)
+    return is_repeated
+
+
 def parse_json_output(stdout: str) -> Any:
     """Parse yq's JSON output. Several results become a list.
 
@@ -131,6 +155,11 @@ def parse_json_output(stdout: str) -> Any:
     return values[0] if len(values) == 1 else values
 
 
+def is_argument(expression: str) -> bool:
+    """Tell whether an expression can be an argument or a variable of a process."""
+    return len(expression) <= MAX_ARGUMENT_CHARS and "\0" not in expression
+
+
 @contextlib.contextmanager
 def expression_arguments(expression: str) -> Generator[list[str]]:
     """Yield the arguments that pass the expression to yq.
@@ -140,7 +169,7 @@ def expression_arguments(expression: str) -> Generator[list[str]]:
 
     A long expression is passed in a temporary file. So is one with a NUL character, which no argument can hold.
     """
-    if len(expression) <= MAX_ARGUMENT_CHARS and "\0" not in expression:
+    if is_argument(expression):
         yield ["--expression", expression]
         return
     with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:
@@ -183,15 +212,22 @@ def run_yq(
     if marked is None:
         return run(expression, input_data=input_data, input_file=input_file)
     failure = None
-    try:
-        result = run(marked.expression, input_data=marked.text, input_file=None)
-        stdout = marked.restore(result.stdout)
-        if stdout is not None:
-            result.stdout = stdout
+    # An expression can reach the first of two values with the same key, but yq cannot
+    # turn it back into a number
+    if marked.is_path or (is_argument(expression) and not can_repeat_a_key(text)):
+        try:
+            result = run(
+                marked.expression,
+                input_data=marked.text,
+                input_file=None,
+                variables=marked.variables,
+            )
+        except YQExecutionError as e:
+            failure = e
+        else:
+            result.stdout = marked.restore(result.stdout)
             result.rounded = marked.rounded
             return result
-    except YQExecutionError as e:
-        failure = e
     # If the file or the expression is wrong, this raises the error that names it
     result = run(expression, input_data=input_data, input_file=input_file)
     if failure is not None and marked.is_path:
@@ -210,6 +246,7 @@ def run_yq_once(
     input_format: FormatType,
     output_format: FormatType,
     options: tuple[str, ...] = (),
+    variables: dict[str, str] | None = None,
 ) -> YQResult:
     """Run yq once and return its raw output.
 
@@ -234,7 +271,7 @@ def run_yq_once(
         command.extend(expression_args)
         if input_file is not None:
             command.append(str(input_file))
-        result = run_yq_subprocess(command, input_data)
+        result = run_yq_subprocess(command, input_data, variables or {})
         if result.returncode != 0 and input_format == FormatType.JSON and not options:
             # Only now, because looking for comments in a large file takes long
             text = input_data or ""
@@ -244,7 +281,7 @@ def run_yq_once(
             plain = without_comments(text)
             if plain != text:
                 command = command[:-1] if input_file is not None else command
-                result = run_yq_subprocess(command, plain)
+                result = run_yq_subprocess(command, plain, variables or {})
 
         stdout = result.stdout.decode("utf-8")
         stderr = result.stderr.decode("utf-8")
