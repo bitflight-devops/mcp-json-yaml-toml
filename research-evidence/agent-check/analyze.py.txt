@@ -1,0 +1,101 @@
+"""Read every run's transcript and score, and print one row per run plus totals."""
+
+import json
+import pathlib
+import re
+import sys
+
+W = pathlib.Path("EVIDENCE_ROOT/agent-check")
+RUNS = W / "runs"
+OTHER_RUN = re.compile(r"/work/(?!{id})[a-z]+[0-9]\b")
+
+
+def hook_texts(path):
+    """Yield the text the hook sent the model, for every hook answer in a run."""
+    for line in path.open():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("subtype") != "hook_response":
+            continue
+        out = event.get("stdout") or ""
+        try:
+            yield json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        except Exception:  # noqa: BLE001
+            yield out
+
+
+def transcript(path):
+    """Return (tool calls, final result text, finished)."""
+    calls = []
+    result = None
+    finished = False
+    for line in path.open():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") == "assistant":
+            for block in event["message"]["content"]:
+                if block.get("type") == "tool_use":
+                    calls.append((block["name"], json.dumps(block["input"])))
+        if event.get("type") == "result":
+            finished = True
+            result = str(event.get("result"))
+    return calls, result, finished
+
+
+def main():
+    rows = []
+    for folder in sorted(RUNS.iterdir()):
+        if not (folder / "out.jsonl").exists():
+            continue
+        arm, model = (folder / "arm").read_text().split()
+        calls, result, finished = transcript(folder / "out.jsonl")
+        texts = [t for t in hook_texts(folder / "out.jsonl") if t and t != "{}"]
+        reminders = [t for t in texts if " still " in t]
+        try:
+            score = json.loads((folder / "score").read_text())
+        except Exception as e:  # noqa: BLE001
+            score = {"bad_count": None, "bad_files": [str(e)[:80]], "control_tally": None}
+        calls_text = " ".join(t for _, t in calls)
+        rows.append({
+            "id": folder.name,
+            "arm": arm,
+            "model": model,
+            "finished": finished,
+            "bad_count": score["bad_count"],
+            "bad_files": score["bad_files"],
+            "control": score.get("control_tally"),
+            "hook_msgs": len(texts),
+            "reminders": len(reminders),
+            "reminder_text": reminders[0][:160] if reminders else "",
+            "tally_in_hook": any("tally.json" in t for t in texts),
+            "mcp_calls": sum(1 for n, _ in calls if n.startswith("mcp__")),
+            "other_run": sorted(set(re.findall(r"/work/([a-z]+[0-9])/", calls_text)) - {folder.name}),
+            "wrote_validator": bool(re.search(r"jsonschema|validate|Draft20", calls_text)),
+            "tools": len(calls),
+        })
+    print(json.dumps(rows, indent=1))
+    print("\n--- per cell ---")
+    for model in ("haiku", "sonnet"):
+        for arm in ("A", "B", "C"):
+            cell = [r for r in rows if r["arm"] == arm and r["model"] == model and r["finished"]]
+            if not cell:
+                continue
+            counts = [r["bad_count"] for r in cell]
+            print(
+                f"{model:7s} {arm}  n={len(cell)}  bad_count={counts}  "
+                f"mean={sum(counts) / len(counts):.2f}  "
+                f"runs_with_a_bad_file={sum(1 for c in counts if c)}  "
+                f"reminded={sum(1 for r in cell if r['reminders'])}"
+            )
+    dropped = [r["id"] for r in rows if not r["finished"]]
+    print("no final result:", dropped or "none")
+    print("hook named tally.json:", [r["id"] for r in rows if r["tally_in_hook"]] or "none")
+    print("mcp tool calls:", [(r["id"], r["mcp_calls"]) for r in rows if r["mcp_calls"]] or "none")
+    print("read another run:", [(r["id"], r["other_run"]) for r in rows if r["other_run"]] or "none")
+
+
+main()

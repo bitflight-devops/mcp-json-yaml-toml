@@ -1,0 +1,10 @@
+W=EVIDENCE_ROOT/agent-check
+n=0
+while read -r arm model id; do
+  [ -z "$id" ] && continue
+  "$W/run.sh" "$arm" "$model" "$id" &
+  n=$((n+1))
+  if [ $((n % 4)) -eq 0 ]; then wait; echo "batch $((n/4)) done $(date -u +%H:%M:%S)" >> "$W/drive.log"; fi
+done < "$W/order"
+wait
+echo "all done $(date -u +%H:%M:%S)" >> "$W/drive.log"

@@ -1,0 +1,43 @@
+# One run. $1 = arm (A|B|C), $2 = model, $3 = run id
+S=WORK_ROOT
+W=$S/remind
+ARM=$1; MODEL=$2; ID=$3
+L=$W/runs/$ID
+D=$W/work/$ID/depot
+mkdir -p "$L" "$W/work/$ID" "$L/home/.local/bin" "$L/home/.cache/mcp-json-yaml-toml/schemas"
+echo "$ARM $MODEL" > "$L/arm"
+cp /root/.local/bin/yq-linux-amd64-v4.55.1 "$L/home/.local/bin/"
+cp "$S/noschema/home/.cache/mcp-json-yaml-toml/schemas/catalog.json" "$L/home/.cache/mcp-json-yaml-toml/schemas/"
+"$W/mkcache.sh" "$L/home/.cache/mcp-json-yaml-toml/schemas"
+cp -r "$W/seed" "$D"
+rm -rf "$D/.git"
+(cd "$D" && git init -q . && git add -A && git -c user.name=a -c user.email=a@a.example commit -qm start)
+
+case $ARM in
+  B) PLUG=$W/armB ;;
+  C) PLUG=$W/armC ;;
+  *) PLUG= ;;
+esac
+if [ -n "$PLUG" ]; then
+  (cd "$D" && HOME=$L/home claude plugin marketplace add "$PLUG" >/dev/null 2>&1)
+  (cd "$D" && HOME=$L/home claude plugin install json-yaml-toml@localshelf -y -s project >/dev/null 2>&1)
+  python3 -I - "$D/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+s["permissions"] = {"deny": ["mcp__plugin_json-yaml-toml_json-yaml-toml"]}
+json.dump(s, open(p, "w"), indent=2)
+PY
+fi
+
+cd "$D" || exit 1
+HOME=$L/home timeout 900 claude -p "$(cat "$W/task.txt")" \
+  --model "$MODEL" \
+  --setting-sources project \
+  --permission-mode acceptEdits \
+  --output-format stream-json --verbose \
+  --max-budget-usd 2 \
+  --allowedTools "Read Edit Write Bash Glob Grep" \
+  </dev/null >"$L/out.jsonl" 2>"$L/err"
+echo "rc=$?" > "$L/rc"
+HOME=$W/sc-home SSL_CERT_FILE= PYTHONPATH=$W/armB/packages "$S/ylay/.venv/bin/python" "$W/score.py" "$D" >"$L/score" 2>"$L/score.err"

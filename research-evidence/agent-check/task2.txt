@@ -1,0 +1,7 @@
+Bring the depot records up to date:
+
+- Three vans join us on 2027-02-01: V-0041 and V-0042 in the north garage, V-0043 in the south. All three carry 900 kg.
+- V-0008 has moved to the south garage.
+- V-0044 has moved to the south garage.
+- V-0073 has moved to the south garage.
+- depot.toml needs the new van count and the new garage counts.

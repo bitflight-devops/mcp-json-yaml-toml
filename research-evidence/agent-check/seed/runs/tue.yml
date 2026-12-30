@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://schemas.depot.example/run-v1.schema.json
+leaves: "07:15"
+stops: [Quay, Fen]
+driver: Mina Holt
+bay: 2

@@ -1,0 +1,571 @@
+[
+ {
+  "id": "ah1",
+  "arm": "A",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 14
+ },
+ {
+  "id": "ah2",
+  "arm": "A",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": true,
+  "tools": 5
+ },
+ {
+  "id": "ah3",
+  "arm": "A",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 10
+ },
+ {
+  "id": "ah4",
+  "arm": "A",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 14
+ },
+ {
+  "id": "as1",
+  "arm": "A",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 2
+ },
+ {
+  "id": "as2",
+  "arm": "A",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 3
+ },
+ {
+  "id": "as3",
+  "arm": "A",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 2
+ },
+ {
+  "id": "as4",
+  "arm": "A",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 0,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 3
+ },
+ {
+  "id": "bh1",
+  "arm": "B",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 7
+ },
+ {
+  "id": "bh2",
+  "arm": "B",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 1,
+  "bad_files": [
+   "parcels.ndjson"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 5
+ },
+ {
+  "id": "bh3",
+  "arm": "B",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 4,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 11
+ },
+ {
+  "id": "bh4",
+  "arm": "B",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 3,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 15
+ },
+ {
+  "id": "bs1",
+  "arm": "B",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 5
+ },
+ {
+  "id": "bs2",
+  "arm": "B",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": true,
+  "tools": 7
+ },
+ {
+  "id": "bs3",
+  "arm": "B",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": true,
+  "tools": 7
+ },
+ {
+  "id": "bs4",
+  "arm": "B",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 9
+ },
+ {
+  "id": "ch1",
+  "arm": "C",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 1,
+  "bad_files": [
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 2,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 12
+ },
+ {
+  "id": "ch2",
+  "arm": "C",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 0,
+  "bad_files": [],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 3,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 18
+ },
+ {
+  "id": "ch3",
+  "arm": "C",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 5,
+  "reminders": 1,
+  "reminder_text": "WORK_ROOT/remind/work/ch3/depot/parcels.ndjson still breaks its schema: line 38: $: 'day' is a required property (and 2 more).",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 15
+ },
+ {
+  "id": "ch4",
+  "arm": "C",
+  "model": "haiku",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 2,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 5
+ },
+ {
+  "id": "cs1",
+  "arm": "C",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 2,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 7
+ },
+ {
+  "id": "cs2",
+  "arm": "C",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 5
+ },
+ {
+  "id": "cs3",
+  "arm": "C",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 2,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 1,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": false,
+  "tools": 8
+ },
+ {
+  "id": "cs4",
+  "arm": "C",
+  "model": "sonnet",
+  "finished": true,
+  "bad_count": 3,
+  "bad_files": [
+   "parcels.ndjson",
+   "runs/wed.yml",
+   "vans.json"
+  ],
+  "control": [
+   "unchecked",
+   "not checked | None"
+  ],
+  "hook_msgs": 2,
+  "reminders": 0,
+  "reminder_text": "",
+  "tally_in_hook": false,
+  "mcp_calls": 0,
+  "other_run": [],
+  "wrote_validator": true,
+  "tools": 8
+ }
+]
+
+--- per cell ---
+haiku   A  n=4  bad_count=[3, 3, 2, 3]  mean=2.75  runs_with_a_bad_file=4  reminded=0
+haiku   B  n=4  bad_count=[2, 1, 2, 2]  mean=1.75  runs_with_a_bad_file=4  reminded=0
+haiku   C  n=4  bad_count=[1, 0, 3, 2]  mean=1.50  runs_with_a_bad_file=3  reminded=1
+sonnet  A  n=4  bad_count=[3, 3, 3, 3]  mean=3.00  runs_with_a_bad_file=4  reminded=0
+sonnet  B  n=4  bad_count=[2, 2, 2, 2]  mean=2.00  runs_with_a_bad_file=4  reminded=0
+sonnet  C  n=4  bad_count=[3, 2, 2, 3]  mean=2.50  runs_with_a_bad_file=4  reminded=0
+no final result: none
+hook named tally.json: none
+mcp tool calls: none
+read another run: none

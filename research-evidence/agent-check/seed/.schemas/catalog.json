@@ -1,0 +1,16 @@
+{
+  "$schema": "https://www.schemastore.org/schema-catalog.json",
+  "version": 1,
+  "schemas": [
+    {
+      "name": "Parcel line",
+      "fileMatch": ["parcels.ndjson"],
+      "url": "https://schemas.depot.example/parcel-v1.schema.json"
+    },
+    {
+      "name": "Depot settings",
+      "fileMatch": ["depot.toml"],
+      "url": "https://schemas.depot.example/depot-v1.schema.json"
+    }
+  ]
+}

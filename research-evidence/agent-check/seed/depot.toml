@@ -1,0 +1,7 @@
+[counts]
+vans = 20
+drivers = 6
+
+[garages]
+north = 10
+south = 10

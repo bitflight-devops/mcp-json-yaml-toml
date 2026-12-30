@@ -1,0 +1,12 @@
+Bring the depot records up to date with this week's changes:
+
+- After the refit every van carries a tenth more than it does now. Put the new payloads in vans.json.
+- Three vans join us on 2027-02-01: V-0041 and V-0042 in the north garage, V-0043 in the south. All three carry 900 kg.
+- Add the Wednesday run in runs/. It leaves at 06:40, calls at Quay, Mill and Fen, and Dai Reed drives it.
+- New parcels came in: PK-7781, 4.2 kg, for Quay. PK-7782, 0.4 kg, for Mill. PK-7783, 12 kg, for Fen.
+- V-0012 has moved to the south garage.
+- The Monday run now leaves five minutes earlier.
+- PK-6650 was collected, so take it out.
+- V-0077 is off the road for good, so drop it.
+- depot.toml needs the new van count and the new garage counts.
+- Last, make tally.json agree with the files.

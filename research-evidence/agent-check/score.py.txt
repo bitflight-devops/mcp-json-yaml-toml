@@ -1,0 +1,66 @@
+"""Judge one finished run's project folder. Prints one JSON line.
+
+Scored with the library at main (5fe5391) for every arm, so the judge is the same
+whatever plugin the run had. Run it with PYTHONPATH set to that arm's packages.
+
+A file is bad when it cannot be parsed, or when it parses and breaks its schema.
+"""
+
+import glob
+import json
+import os
+import sys
+from pathlib import Path
+
+from mcp_json_yaml_toml.services.file_versions import read_version
+from mcp_json_yaml_toml.tools.schema import data_schema
+
+validate = getattr(data_schema, "fn", data_schema)
+
+FIXED = ["vans.json", "parcels.ndjson", "depot.toml"]
+NO_SCHEMA = ["tally.json"]
+
+
+def judge(path):
+    """Return [state, detail] for one file."""
+    try:
+        faults = [f.why for f in read_version(Path(path), Path(path).read_bytes()).faults]
+    except Exception as e:  # noqa: BLE001
+        return ["unreadable", str(e)[:200]]
+    if faults:
+        return ["broken", "; ".join(faults)[:300]]
+    try:
+        result = validate(action="validate", file_path=path)
+    except Exception as e:  # noqa: BLE001
+        return ["error", str(e)[:200]]
+    if result.get("parses") is False:
+        return ["broken", str(result.get("parse_error"))[:300]]
+    check = result.get("schema_check")
+    info = result.get("schema_info")
+    url = str(getattr(info, "url", None) if info else None)
+    if check == "invalid":
+        return ["schema", str(result.get("schema_message"))[:300]]
+    if check == "valid":
+        return ["ok", url]
+    return ["unchecked", f"{check} | {url}"]
+
+
+def main():
+    os.chdir(sys.argv[1])
+    files = [*FIXED, *sorted(glob.glob("runs/*.yml")), *sorted(glob.glob("runs/*.yaml"))]
+    out = {}
+    for path in files:
+        out[path] = judge(path) if os.path.exists(path) else ["missing", ""]
+    for path in NO_SCHEMA:
+        out[path] = judge(path) if os.path.exists(path) else ["missing", ""]
+    bad = sorted(p for p, (s, _) in out.items() if s in ("broken", "schema", "error", "unreadable"))
+    print(json.dumps({
+        "bad_files": bad,
+        "bad_count": len(bad),
+        "run_is_bad": bool(bad),
+        "control_tally": out.get("tally.json"),
+        "files": out,
+    }))
+
+
+main()

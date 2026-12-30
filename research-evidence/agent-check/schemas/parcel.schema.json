@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["code", "kg", "to", "day"],
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^PK-[0-9]{4}$"
+    },
+    "kg": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 30
+    },
+    "to": {
+      "enum": ["Quay", "Mill", "Fen", "Lock"]
+    },
+    "day": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The day the parcel came in."
+    }
+  }
+}

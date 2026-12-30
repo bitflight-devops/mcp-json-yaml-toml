@@ -1,0 +1,16 @@
+# Put the four schemas in a HOME's cache under the names their URLs hash to.
+W=EVIDENCE_ROOT/agent-check
+python3 -I - "$W/schemas" "$1" <<'PY'
+import hashlib, pathlib, shutil, sys
+src, cache = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+cache.mkdir(parents=True, exist_ok=True)
+for remote, local in {
+    "van-v1.schema.json": "van.schema.json",
+    "run-v1.schema.json": "run.schema.json",
+    "parcel-v1.schema.json": "parcel.schema.json",
+    "depot-v1.schema.json": "depot.schema.json",
+}.items():
+    url = "https://schemas.depot.example/" + remote
+    digest = hashlib.sha256(url.encode()).hexdigest()[:16]
+    shutil.copy(src / local, cache / f"{pathlib.Path(remote).stem[:50]}-{digest}.json")
+PY
