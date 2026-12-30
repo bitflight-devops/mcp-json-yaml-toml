@@ -337,6 +337,19 @@ def test_custom_catalog_when_file_matches_then_its_schema_applies(
         (".config/tool-*.yaml", "app/tool-a.yaml", False),
         ("*.tool.yaml", "app/a.tool.yaml", True),
         ("**/tool/*.yaml", "app/tool/a.yaml", True),
+        ("**/tool/*.yaml", "tool/a.yaml", True),
+        ("**/tool/*.yaml", "tool/app/a.yaml", False),
+        ("tool/**/*.yaml", "tool/a.yaml", True),
+        ("tool/**/*.yaml", "app/tool/b/c/a.yaml", True),
+        ("tool/**/*.yaml", "app/a.yaml", False),
+        ("**/tool/**/*.yaml", "app/tool/a.yaml", True),
+        ("/tool/*.yaml", "app/tool/a.yaml", True),
+        ("**/forms/!(config).yml", "app/forms/bug.yml", True),
+        ("**/forms/!(config).yml", "app/forms/config.yml", False),
+        ("**/!(old|new)/a.json", "app/a.json", True),
+        ("**/!(old|new)/a.json", "new/a.json", False),
+        ("", "a.json", False),
+        ("**/", "app/a.json", False),
     ],
 )
 def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
@@ -1250,7 +1263,98 @@ def test_validate_when_cached_schema_is_damaged_then_downloads_it_again(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "linked", ["[]", '{"multipleOf": 0}', '{"anyOf": {"a": {}}}', '{"$ref": 7}']
+    "dialect",
+    [
+        None,
+        "https://json-schema.org/draft/2020-12/schema",
+        "https://json-schema.org/draft/2019-09/schema",
+        "http://json-schema.org/draft-07/schema#",
+        "http://json-schema.org/draft-06/schema#",
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-03/schema#",
+    ],
+)
+def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
+    tmp_path: Path, dialect: str | None
+) -> None:
+    rule = "divisibleBy" if dialect and "draft-03" in dialect else "multipleOf"
+    schema: dict[str, Any] = {"items": {rule: 0.01}}
+    if dialect:
+        schema["$schema"] = dialect
+    prices = [cents / 100 for cents in range(1, 10_001)]
+
+    right = validate(tmp_path, prices, schema)
+    wrong = validate(tmp_path, [19.99, 19.995], schema)
+
+    assert right["schema_check"] == "valid"
+    assert wrong["schema_message"] == "$[1]: 19.995 is not a multiple of 0.01"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("number", "step", "result"),
+    [
+        ("0.00751", "0.0001", "invalid"),
+        ("3e-7", "1e-7", "valid"),
+        ("3.5e-7", "1e-7", "invalid"),
+        ("-19.99", "0.01", "valid"),
+        ("4.0", "2", "valid"),
+        ("4.5", "2", "invalid"),
+        ("0", "0.01", "valid"),
+        ("1e308", "0.5", "valid"),
+        ("1e308", "0.123456789", "invalid"),
+        ("1e308", "1e-308", "valid"),
+        # No float holds the nearest multiple
+        ("1.7976931348623157e308", "1e308", "invalid"),
+        # Next to it is a multiple that a division of floats takes it for
+        ("90071992547409930", "20", "invalid"),
+        ("90071992547409920", "7", "invalid"),
+        ("90071992547409930", "0.1", "valid"),
+        # The file says more digits than a float keeps
+        ("1999999999999999.75", "0.25", "valid"),
+        ("1999999999999999.75", "1", "invalid"),
+        ("0.30000000000000004", "0.1", "invalid"),
+        ("true", "2", "valid"),
+        ('"19.995"', "0.01", "valid"),
+    ],
+)
+def test_validate_when_a_number_must_be_a_multiple_then_reads_it_as_written(
+    tmp_path: Path, number: str, step: str, result: str
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text(number, encoding="utf-8")
+    schema = tmp_path / "rules.json"
+    schema.write_text(f'{{"multipleOf": {step}}}', encoding="utf-8")
+
+    checked = data_schema("validate", str(source), schema_path=str(schema))
+
+    assert checked["schema_check"] == result
+
+
+@pytest.mark.integration
+def test_validate_when_a_linked_schema_names_its_dialect_then_prices_are_exact_too(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    linked = {"$schema": "http://json-schema.org/draft-07/schema#", "multipleOf": 0.01}
+    answer_http(mocker, lambda _url: httpx.Response(200, json=linked))
+
+    result = validate(
+        tmp_path, [19.99, 19.995], {"items": {"$ref": "https://a.example/price.json"}}
+    )
+
+    assert result["schema_message"] == "$[1]: 19.995 is not a multiple of 0.01"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "linked",
+    [
+        "[]",
+        '{"multipleOf": 0}',
+        '{"multipleOf": "1"}',
+        '{"anyOf": {"a": {}}}',
+        '{"$ref": 7}',
+    ],
 )
 def test_validate_when_linked_schema_is_malformed_then_says_so(
     tmp_path: Path, mocker: MockerFixture, linked: str
@@ -1675,3 +1779,62 @@ def test_validate_when_yq_cannot_read_a_toml_value_then_the_file_still_parses(
     config.write_text(f"x = {value}\n", encoding="utf-8")
 
     assert data_schema("validate", str(config))["parses"]
+
+
+# A table that a key earlier in the file filled, a form feed, and a lone return
+BROKEN_TOML = [
+    pytest.param(b"a.b = 1\n[a.c]\nx = 0\n[a]\ny = 0\n", "twice", id="table-twice"),
+    pytest.param(
+        b"a.b = 80\n[a.c]\nx = 0\n[a.b]\ny = 0\n", "overwrite", id="key-twice"
+    ),
+    pytest.param(b"a = 1\x0c\n", "line 1", id="form-feed"),
+    pytest.param(b"a = 1\rb = 2\n", "line 1", id="lone-return"),
+]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("content", "expected"), BROKEN_TOML)
+def test_validate_when_toml_is_broken_then_it_does_not_parse(
+    tmp_path: Path, content: bytes, expected: str
+) -> None:
+    """tomlkit reads TOML that no other program does, so tomllib judges the text."""
+    config = tmp_path / "app.toml"
+    config.write_bytes(content)
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"type": "object"}), encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(rules))
+
+    assert result["parses"] is False
+    assert expected in result["parse_error"]
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ["app.toml", "app.json", "app.yaml"])
+def test_validate_when_a_file_is_not_utf_8_then_it_does_not_parse(
+    tmp_path: Path, name: str
+) -> None:
+    config = tmp_path / name
+    config.write_bytes(
+        b'{"name": "caf\xe9"}\n' if "json" in name else b'name = "caf\xe9"'
+    )
+
+    result = data_schema("validate", str(config))
+
+    assert result["parses"] is False
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+def test_validate_when_tomllib_stops_at_toml_1_0_then_only_syntax_is_its_word(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Python reads TOML 1.1 from 3.15. Before that, a 1.1 file is not broken."""
+    mocker.patch("mcp_json_yaml_toml.toml_utils.reads_toml_1_1", return_value=False)
+    config = tmp_path / "app.toml"
+
+    config.write_bytes(b"a = {b = 1,}\nc = 07:32\n")
+    assert data_schema("validate", str(config))["parses"] is True
+    config.write_bytes(b"a.b = 1\n[a.c]\nx = 0\n[a]\ny = 0\n")
+    assert data_schema("validate", str(config))["parses"] is False

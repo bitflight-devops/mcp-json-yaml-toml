@@ -183,6 +183,8 @@ BROKEN = 'a:\n  b: "1\n'
 TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
 REPEATED = "a: 1\na: 2\n"
 MAYBE_TEMPLATE = "It may be a template."
+# The last table is the one that the first line already filled
+TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
 
 
 @pytest.mark.parametrize(
@@ -191,6 +193,9 @@ MAYBE_TEMPLATE = "It may be a template."
         pytest.param("a.json", '{"a": 1}', '{"a": 1 "b"}', "line 1", id="json"),
         pytest.param("a.yaml", FINE, BROKEN, "L2.C6", id="yaml"),
         pytest.param("a.toml", "a = 1\n", "a = 1\nb = \n", "line 2", id="toml"),
+        pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
         pytest.param("a.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="became-a-template"),
         pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
         pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
@@ -207,7 +212,11 @@ MAYBE_TEMPLATE = "It may be a template."
         pytest.param("a.yaml", NEW, f"<% x %>\n{BROKEN}", "", id="new-erb"),
         pytest.param("a.json", NEW, '{"a": <$ x $>}', "", id="new-dollar-template"),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
-        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "line 2", id="repeated-in-toml"),
+        # Without a last line break, tomllib places the fault at the end of the file
+        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "overwrite", id="repeated-toml"),
+        pytest.param(
+            "a.toml", "a=1\n", "a=1\na=3\n", "line 2", id="repeated-toml-line"
+        ),
         pytest.param("a.json", '{"a": 1}', "", "is empty,", id="json-emptied"),
         pytest.param("a.yaml", FINE, "\n", "is empty,", id="yaml-emptied"),
         pytest.param("a.yaml", NEW, "", "", id="new-empty-yaml"),
@@ -372,17 +381,18 @@ def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
     assert second == "{}"
 
 
-def test_check_when_the_committed_file_was_too_large_then_reports_a_break(
-    tmp_path: Path,
+@pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
+def test_check_when_the_committed_file_was_too_large_then_still_spares_a_template(
+    tmp_path: Path, after: str, reported: bool
 ) -> None:
     path = tmp_path / "a.yaml"
     path.write_text(f'a: "{"x" * 1_000_000}"\n', "utf-8")
     commit(tmp_path)
-    path.write_text(BROKEN, "utf-8")
+    path.write_text(after, "utf-8")
 
     result = check_changed_files(str(tmp_path), file_path=str(path))
 
-    assert "cannot be parsed" in report(result)
+    assert ("cannot be parsed" in result) is reported
 
 
 def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
@@ -578,6 +588,38 @@ def test_check_when_the_file_stops_naming_its_schema_then_reports_all_errors(
     assert "turbo" in report(result)
 
 
+def test_check_when_a_price_is_written_then_reports_only_a_part_of_a_cent(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"additionalProperties": {"multipleOf": 0.01}}', "utf-8")
+    path = tmp_path / "prices.yaml"
+    head = f"# yaml-language-server: $schema={schema.as_uri()}\n"
+    path.write_text(f"{head}book: 19.99\npen: 19.995\n", "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert "$.pen: 19.995 is not a multiple of 0.01" in result
+    assert "$.book" not in result
+
+
+def test_check_when_toml_has_infinity_or_nan_then_they_are_no_multiples(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"additionalProperties": {"multipleOf": 0.1}}', "utf-8")
+    path = tmp_path / "prices.toml"
+    head = f"#:schema {schema.as_uri()}\n"
+    path.write_text(f"{head}a = 1_000.10\nb = inf\nc = -inf\nd = nan\n", "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert result.endswith(
+        " $.b: inf is not a multiple of 0.1; $.c: -inf is not a multiple of 0.1; "
+        "$.d: nan is not a multiple of 0.1."
+    )
+
+
 def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
     config: Path, schema_url: str
 ) -> None:
@@ -711,7 +753,7 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.toml",
             ["a = 1\nb = \n", "a = 2\nb = \n"],
-            "a.toml still cannot be parsed as TOML: Unexpected character: '\\n' at line 2",
+            "a.toml still cannot be parsed as TOML: Invalid value (at line 2, column 5).",
         ),
         (
             "a.json",

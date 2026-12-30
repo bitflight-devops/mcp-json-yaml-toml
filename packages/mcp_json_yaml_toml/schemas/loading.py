@@ -125,34 +125,12 @@ def turns_schema_off(in_file: str | None) -> bool:
     return in_file is not None and in_file.lower() == "none"
 
 
-def match_glob_pattern(file_path: Path, pattern: str) -> bool:
-    """Match a file path against a SchemaStore glob pattern.
-
-    Supports:
-    - ** for matching any directory depth
-    - * for matching any filename part
-    - A pattern without **, which matches in any folder
-    - Negation patterns like !(config) are not supported
-
-    Args:
-        file_path: Absolute or relative path to match.
-        pattern: Glob pattern from SchemaStore (e.g., '**/.github/workflows/*.yml').
-    """
-    if file_path.name == pattern:
-        return True
-    if "!(" in pattern:
-        return False
-
-    path_str = str(file_path)
-
-    pattern = pattern.replace("\\", "/")
-    path_str = path_str.replace("\\", "/")
-
-    if "/" not in pattern:
-        return fnmatch.fnmatch(file_path.name, pattern)
-
-    suffix = pattern.split("**/", 1)[-1].removeprefix("/")
-    return fnmatch.fnmatch(path_str, "*/" + suffix) or fnmatch.fnmatch(path_str, suffix)
+def match_in_any_folder(path: PurePath, pattern: str) -> bool:
+    """Match a path against a glob that can start in any folder, as in a catalog."""
+    start = pattern.replace("\\", "/").removeprefix("./").removeprefix("/")
+    start = start.removeprefix("**/")
+    # An empty pattern names no file
+    return bool(start) and match_from_top(path, f"**/{start}")
 
 
 def match_from_top(path: PurePath, pattern: str) -> bool:
@@ -161,7 +139,10 @@ def match_from_top(path: PurePath, pattern: str) -> bool:
     A star stays within one folder, and ** stands for any number of folders.
     """
     folders = pattern.replace("\\", "/").removeprefix("./").strip("/").split("/")
-    return parts_match(path.parts, folders)
+    # Not path.parts, where the drive of a Windows path ends in a backslash
+    names = path.as_posix().split("/")
+    # From the end, because most globs already fail at the file's name
+    return parts_match(names[::-1], folders[::-1])
 
 
 def parts_match(names: Sequence[str], patterns: Sequence[str]) -> bool:
@@ -172,9 +153,18 @@ def parts_match(names: Sequence[str], patterns: Sequence[str]) -> bool:
     if first == "**":
         return any(parts_match(names[i:], rest) for i in range(len(names) + 1))
     return (
-        bool(names)
-        and fnmatch.fnmatch(names[0], first)
-        and parts_match(names[1:], rest)
+        bool(names) and name_matches(names[0], first) and parts_match(names[1:], rest)
+    )
+
+
+def name_matches(name: str, pattern: str) -> bool:
+    """Match the name of a file or folder. "!(a|b)" stands for anything but a or b."""
+    start, negated, rest = pattern.partition("!(")
+    if not negated:
+        return fnmatch.fnmatch(name, pattern)
+    excluded, _, end = rest.partition(")")
+    return fnmatch.fnmatch(name, f"{start}*{end}") and not any(
+        fnmatch.fnmatch(name, f"{start}{other}{end}") for other in excluded.split("|")
     )
 
 
@@ -200,7 +190,7 @@ def names_folder(pattern: str) -> bool:
 def best_matches(
     file_path: Path,
     schemas: Iterable[tuple[SchemaInfo, list[str]]],
-    fits: Callable[[Path, str], bool] = match_glob_pattern,
+    fits: Callable[[Path, str], bool] = match_in_any_folder,
 ) -> list[SchemaInfo]:
     """Find the schemas whose patterns fit a file.
 

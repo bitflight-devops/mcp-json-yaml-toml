@@ -10,7 +10,8 @@ from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
 
 from mcp_json_yaml_toml.json_utils import load_json
-from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores
+from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores, UnusableSchemaError
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
 CACHE_EXPIRY_SECONDS = 24 * 60 * 60
@@ -69,16 +70,13 @@ def expand_ide_patterns() -> list[Path]:
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
     """Get the existing directories that add_dir (custom_cache_dirs) or a scan (discovered_dirs) saved."""
-    config_path = schema_cache_dir() / "schema_config.json"
-    if not config_path.exists():
-        return []
     try:
-        config = load_json(config_path.read_bytes())
-    except ValueError:
+        config = load_config(schema_cache_dir() / "schema_config.json")
+    except UnusableSchemaError:
         return []
     return [
         dir_path
-        for dir_path in map(Path, config.get(config_key, []))
+        for dir_path in map(Path, getattr(config, config_key))
         if dir_path.is_dir()
     ]
 

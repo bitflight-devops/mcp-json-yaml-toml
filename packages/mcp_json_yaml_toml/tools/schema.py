@@ -17,9 +17,11 @@ from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     parse_content_for_validation,
     resolve_file_path,
+    text_to_check,
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -105,7 +107,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
     """Parse a file for the check of its content.
 
     Raises:
-        ToolError: If the file cannot be parsed, or none of its JSON lines.
+        ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
         YQExecutionError: If yq cannot parse it.
     """
     if input_format == FormatType.JSONL:
@@ -113,6 +115,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
         if lines.bad_lines and not lines.records:
             raise ToolError(lines.problem)
         return lines
+    text = text_to_check(path.read_bytes(), input_format)
     # yq can need over 30 seconds for 0.2 MB of TOML, and refuses inf, nan and 0b11
     if input_format != FormatType.TOML:
         execute_yq(
@@ -121,7 +124,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-    return parse_content_for_validation(path.read_text(encoding="utf-8"), input_format)
+    return parse_content_for_validation(text, input_format)
 
 
 def check_with_schema_paths(
@@ -234,8 +237,7 @@ def handle_schema_add_catalog(
     """Handle add_catalog action."""
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
-    schema_manager.add_custom_catalog(name, uri)
-    saved_uri = schema_manager.config.custom_catalogs[name]
+    saved_uri = schema_manager.add_custom_catalog(name, uri)
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
@@ -337,7 +339,7 @@ def handle_schema_find(
 
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
-    config = schema_manager.config
+    config = load_config(schema_manager.config_path)
     return {"success": True, "action": "list", "config": config}
 
 

@@ -185,6 +185,10 @@ uv run prek run --files <file edited>
 > [!IMPORTANT]
 > Avoid `--all-files` during feature development to keep PR diffs clean and preserve git history.
 
+### Design Research
+
+[docs/research](docs/research/README.md) explains how other tools check data files, what we chose for this server, and how we tested each choice. Read it before you change how a file is checked.
+
 ---
 
 ## Project Structure

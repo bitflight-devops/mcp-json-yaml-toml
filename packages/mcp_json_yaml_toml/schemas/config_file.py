@@ -1,0 +1,126 @@
+"""The file with the saved schema choices, which all running servers share."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import shutil
+import time
+import uuid
+from typing import TYPE_CHECKING, TypeVar
+
+import portalocker
+from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
+from strong_typing.serialization import json_to_object, object_to_json
+
+from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.schemas.models import SchemaConfig, UnusableSchemaError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+# A server holds the lock for a few milliseconds, so one that takes longer hangs
+LOCK_SECONDS = 10.0
+IN_USE_SECONDS = 5.0
+
+T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
+
+
+def file_exists(path: Path) -> bool:
+    """Check whether a path leads to a file. One that cannot be checked does not."""
+    try:
+        return path.is_file()
+    except OSError:  # Such as a name that is too long
+        return False
+
+
+def load_config(path: Path) -> SchemaConfig:
+    """Read the choices as they are now. Another server can change them at any time.
+
+    Raises:
+        UnusableSchemaError: If the file is there but does not hold them.
+    """
+    try:
+        content = retry_while_in_use(path.read_bytes)
+        return json_to_object(SchemaConfig, load_json(content))
+    except (OSError, ValueError, JsonKeyError, JsonTypeError, JsonValueError) as e:
+        if not file_exists(path):
+            return SchemaConfig()
+        raise UnusableSchemaError(
+            f"the saved schema choices in {path} cannot be read ({e}). "
+            "Correct that file, or delete it to start without them"
+        ) from e
+
+
+@contextlib.contextmanager
+def change_config(path: Path) -> Generator[SchemaConfig]:
+    """Change the choices in a block. No other server can save until it ends.
+
+    Yields:
+        The choices as they are now. The end of the block saves them.
+
+    Raises:
+        UnusableSchemaError: If the file does not hold the choices. It is left alone.
+        TimeoutError: If another server keeps the file locked.
+        OSError: If the file cannot be saved.
+    """
+    # A link to a shared file stays, and all who share that file use one lock
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # The lock file stays. A server that waits on a deleted one would not exclude
+    # another that makes a new one.
+    lock = portalocker.Lock(
+        path.with_name(f"{path.name}.lock"), timeout=LOCK_SECONDS, check_interval=0.02
+    )
+    try:
+        lock.acquire()
+    except portalocker.AlreadyLocked as e:
+        raise TimeoutError(
+            f"Nothing was saved: another server keeps {path} locked"
+        ) from e
+    except (OSError, portalocker.LockException) as e:
+        # Some network drives have no locks. Two saves at once are rare.
+        logger.warning("Saving %s without a lock: %s", path, e)
+    try:
+        config = load_config(path)
+        yield config
+        replace_file(path, dump_json(object_to_json(config), indent=2).encode())
+    finally:
+        lock.release()
+
+
+def replace_file(path: Path, content: bytes) -> None:
+    """Write a file so that a reader finds the old content or the new, never a part.
+
+    Raises:
+        OSError: If the file cannot be written.
+    """
+    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        part.write_bytes(content)
+        if path.exists():
+            shutil.copymode(path, part)
+        retry_while_in_use(lambda: part.replace(path))
+    except OSError:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
+
+
+def retry_while_in_use(action: Callable[[], T]) -> T:
+    """Do something with a file, again if Windows refuses because a program uses it.
+
+    There, a file that is open cannot be replaced, nor opened while it is replaced.
+    """
+    deadline = time.monotonic() + IN_USE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
