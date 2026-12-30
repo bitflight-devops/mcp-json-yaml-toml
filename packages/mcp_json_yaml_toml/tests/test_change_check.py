@@ -562,6 +562,23 @@ def test_check_when_the_chosen_schema_cannot_be_downloaded_then_says_nothing(
     assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
 
 
+def test_check_when_the_own_copy_of_a_published_schema_is_broken_then_reports_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://schemas.invalid/app.json"
+    copy = tmp_path / "copies" / "app.json"
+    copy.parent.mkdir()
+    copy.write_text(f'{{"$id": "{url}"', "utf-8")
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(copy.parent))
+    config = tmp_path / "settings.json"
+    save(config, url, mode="turbo")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(config)))
+
+    assert f"{config} was not checked" in result
+    assert str(copy) in result
+
+
 def test_check_when_a_guessed_schema_is_broken_then_says_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

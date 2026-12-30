@@ -382,7 +382,7 @@ class TestExtractSchemaUrlFromContent:
         assert time.perf_counter() - started < 5
 
 
-def test_get_schema_when_settings_and_the_added_copy_are_not_utf8_then_reads_the_copy(
+def test_get_schema_when_settings_and_editor_files_are_not_utf8_then_finds_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     not_utf8 = b'{"$id": "https://example.com/s.json", "title": "\xff"}'
@@ -403,7 +403,7 @@ def test_get_schema_when_settings_and_the_added_copy_are_not_utf8_then_reads_the
     ):
         schema = get_schema(config, SchemaManager(cache_dir=tmp_path / "cache")).schema_
 
-    assert schema == {"$id": "https://example.com/s.json", "title": "\ufffd"}
+    assert schema is None
 
 
 def test_get_schema_when_config_file_holds_nan_then_finds_none(tmp_path: Path) -> None:

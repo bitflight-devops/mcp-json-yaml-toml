@@ -144,6 +144,60 @@ def test_schema_when_the_copy_in_an_added_folder_breaks_then_says_so(
     assert str(copy) in str(reply.message)
 
 
+def test_schema_when_a_broken_copy_has_a_good_one_beside_it_then_uses_that(
+    home: Path,
+) -> None:
+    good = LOCAL | {"$id": URL}
+    folder = save(home / "added" / "z.json", good).parent
+    SchemaManager().add_custom_dir(folder)
+    for name in ("config.schema.json", "README.md", "a.json"):
+        (folder / name).write_text(f'Not JSON: {{"$id": "{URL}"}}')
+
+    assert schema_for(home, URL) == good
+
+
+def test_schema_when_a_bare_name_is_also_a_script_then_uses_the_schema(
+    home: Path,
+) -> None:
+    folder = save(home / "added" / "app.json", LOCAL).parent
+    (folder / "app").write_text("#!/bin/sh")
+    SchemaManager().add_custom_dir(folder)
+
+    assert schema_for(home, "app") == LOCAL
+
+
+def test_schema_when_a_link_moves_to_another_version_then_reads_that_one(
+    home: Path,
+) -> None:
+    """Files that were unpacked together can share their times and size."""
+    versions = [f"https://acme.example/{number}/config.schema.json" for number in "12"]
+    files = [
+        save(home / "unpacked" / f"{number}.json", {"$id": url})
+        for number, url in enumerate(versions)
+    ]
+    link = home / "added" / "current.json"
+    link.parent.mkdir()
+    SchemaManager().add_custom_dir(link.parent)
+    for file, url in zip(files, versions, strict=True):
+        os.utime(file, (1, 1))
+        link.unlink(missing_ok=True)
+        link.symlink_to(file)
+
+        assert schema_for(home, url) == {"$id": url}
+
+
+@pytest.mark.parametrize("name", ["copy.toml", "copy.yaml", "copy.xml"])
+def test_schema_when_a_copy_with_another_extension_holds_json_then_is_read_as_json(
+    home: Path, name: str
+) -> None:
+    folder = home / "added"
+    folder.mkdir()
+    (folder / name).write_text(f'// Ours\n{{"$id": "{URL}", "title": "ours"}}')
+    SchemaManager().add_custom_dir(folder)
+
+    assert schema_for(home, URL) == {"$id": URL, "title": "ours"}
+
+
 def test_schema_when_a_copy_cannot_be_read_for_a_moment_then_is_found_later(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

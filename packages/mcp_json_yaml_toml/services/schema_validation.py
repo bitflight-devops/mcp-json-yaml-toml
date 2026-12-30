@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
+from mcp_json_yaml_toml.schemas.manager import try_load_local_schema
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -401,7 +402,7 @@ def retrieve_linked_schema(uri: str) -> Resource:
 def load_schema(schema_path: Path) -> dict[str, Any]:
     """Load a JSON, YAML, or TOML schema file.
 
-    Any other extension, such as ".jsonschema", is read as JSON.
+    JSON is read as JSON, whatever the extension: YAML has no "//" comments.
 
     Raises:
         TypeError: If the file does not hold a schema.
@@ -410,12 +411,16 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
         schema_format = detect_file_format(schema_path)
     except ToolError:
         schema_format = FormatType.JSON
-    schema = execute_yq(
-        ".",
-        input_file=schema_path,
-        input_format=schema_format,
-        output_format=FormatType.JSON,
-    ).data
+    schema: Any = None
+    if schema_format is not FormatType.JSON:
+        schema = try_load_local_schema(schema_path)
+    if schema is None:
+        schema = execute_yq(
+            ".",
+            input_file=schema_path,
+            input_format=schema_format,
+            output_format=FormatType.JSON,
+        ).data
     if isinstance(schema, bool):
         # true accepts everything and false nothing. These objects mean the same.
         return {} if schema else {"not": {}}

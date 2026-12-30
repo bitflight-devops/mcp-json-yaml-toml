@@ -11,7 +11,6 @@ import logging
 import math
 import operator
 import os
-import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -68,10 +67,10 @@ logger = logging.getLogger(__name__)
 GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 # Files that hold no schema and can be large
-RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
+RECORD_SUFFIXES = frozenset({".jsonl", ".log", ".ndjson"})
 
-# The $id in the text of a schema that is no JSON. Draft 4 has no dollar sign.
-ID_IN_TEXT = re.compile(r'"\$?id"\s*:\s*"([^"\\]*)"')
+# Extensions of files that hold JSON
+JSON_SUFFIXES = frozenset({".json", ".jsonc", ".jsonschema"})
 
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 MAX_CACHE_STEM_CHARS = 50
@@ -276,16 +275,15 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
     return None
 
 
-@lru_cache(maxsize=10_000)
-def id_in_file(path: Path, times: tuple[int, int], size: int) -> str:
+@lru_cache(maxsize=100_000)
+def id_in_file(path: Path, state: tuple[int, ...]) -> str:
     """Read the $id of a schema file, and only once until the file changes.
 
     A folder can hold all of SchemaStore, and is searched at each check.
 
     Args:
         path: The schema file.
-        times: When the content of the file and its permissions changed.
-        size: Its number of bytes.
+        state: The result of file_state().
 
     Raises:
         OSError: If the file cannot be read. The next search tries again.
@@ -294,17 +292,28 @@ def id_in_file(path: Path, times: tuple[int, int], size: int) -> str:
     try:
         schema = load_json_with_comments(content)
     except (ValueError, RecursionError):
-        # A broken copy is still a copy, and the reply has to say that it is broken
-        found = ID_IN_TEXT.search(content.decode(errors="replace"))
-        schema = {"$id": found[1]} if found else None
+        return ""
     return normalize_schema_url(declared_id(schema)) if isinstance(schema, dict) else ""
+
+
+def file_state(path: Path) -> tuple[int, ...]:
+    """Get what tells whether a path still leads to the same content.
+
+    Files that were unpacked together can share their times and their size. The inode
+    tells them apart when a link moves from one to the other.
+
+    Raises:
+        OSError: If the file cannot be reached.
+    """
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
 
 
 def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
     """Find the files in a folder that hold the schema of a URL.
 
     Yields:
-        The path of each file, the best one first. A file can be broken.
+        The path of each file, the best one first.
     """
     for name in editor_cache_filenames(schema_url):
         if try_load_local_schema(folder / name) is not None:
@@ -323,10 +332,7 @@ def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
         if entry.suffix in RECORD_SUFFIXES or not file_exists(entry):
             continue
         try:
-            stat = entry.stat()
-            own_id = id_in_file(
-                entry, (stat.st_mtime_ns, stat.st_ctime_ns), stat.st_size
-            )
+            own_id = id_in_file(entry, file_state(entry))
         except OSError:
             continue
         if own_id and own_id == wanted:
@@ -346,28 +352,50 @@ def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     return max(copies, key=operator.itemgetter(0))[1] if copies else None
 
 
+def is_broken_copy(path: Path, schema_url: str) -> bool:
+    """Check whether a file cannot be used, but was meant to hold a schema.
+
+    Args:
+        path: A file with the name of the schema.
+        schema_url: The URL of the schema, or its bare name.
+    """
+    if not file_exists(path) or try_load_local_schema(path) is not None:
+        return False
+    if not is_url(schema_url):
+        return path.suffix in JSON_SUFFIXES
+    address = schema_url.partition("://")[2].removesuffix("#")
+    try:
+        return address.encode() in path.read_bytes()
+    except OSError:
+        return True
+
+
 def find_user_copy(schema_url: str) -> Path | None:
     """Find the file of a schema in the folders that the user named.
 
-    It can be broken. Any other schema would give a verdict that the user does not expect.
+    Without a copy that can be used, this returns a broken one. The published schema
+    would give a verdict that the user does not expect.
     """
     folders = get_user_schema_dirs()
     for folder in folders:
         for path in find_copies(folder, schema_url):
             return path
 
+    name = schema_url.partition("#")[0]
+    if is_url(schema_url):
+        names = [schema_filename(schema_url)]
+    elif "/" in name or "\\" in name or name in GENERIC_SCHEMA_NAMES:
+        return None
+    else:
+        names = [name, f"{name}.json"]
+    files = [folder / name for folder in folders for name in names]
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.
-    if is_url(schema_url) or "/" in schema_url or "\\" in schema_url:
-        return None
-    name = schema_url.partition("#")[0]
-    if name in GENERIC_SCHEMA_NAMES:
-        return None
-    for folder in folders:
-        for filename in (name, f"{name}.json"):
-            if file_exists(folder / filename):
-                return folder / filename
-    return None
+    if not is_url(schema_url):
+        for path in files:
+            if try_load_local_schema(path) is not None:
+                return path
+    return next((path for path in files if is_broken_copy(path, schema_url)), None)
 
 
 def is_cache_valid(path: Path) -> bool:
