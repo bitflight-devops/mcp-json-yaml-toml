@@ -50,6 +50,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     SCHEMA_STORE_CATALOG_URL,
     get_ide_schema_locations,
     get_user_schema_dirs,
+    numbers_in_name,
     schema_cache_dir,
 )
 
@@ -724,7 +725,8 @@ class SchemaManager:
                 continue
 
             for root, dirs, files in os.walk(search_path):
-                dirs.sort()  # The order of the result decides which copy counts
+                # The order of the result decides which copy counts
+                dirs.sort(key=numbers_in_name, reverse=True)
                 depth = str(root).count(os.sep) - str(search_path).count(os.sep)
                 if depth > max_depth:
                     dirs[:] = []  # Don't recurse further

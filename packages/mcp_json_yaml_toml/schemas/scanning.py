@@ -40,9 +40,9 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
-def numbers_in_name(path: Path) -> list[str | int]:
+def numbers_in_name(name: str) -> list[str | int]:
     """Get the key that sorts a name with 1.10.0 after one with 1.9.0."""
-    parts = re.split(r"(\d+)", path.name)
+    parts = re.split(r"(\d+)", name)
     return [int(part) if index % 2 else part for index, part in enumerate(parts)]
 
 
@@ -67,7 +67,9 @@ def expand_ide_patterns() -> list[Path]:
                 locations.extend(
                     matched_path
                     for matched_path in sorted(
-                        parent.glob(glob_pattern), key=numbers_in_name, reverse=True
+                        parent.glob(glob_pattern),
+                        key=lambda path: numbers_in_name(path.name),
+                        reverse=True,
                     )
                     if matched_path.is_dir()
                 )
@@ -109,13 +111,13 @@ def get_ide_schema_locations() -> list[Path]:
     """Get every directory to search for schemas, in the order in which they count.
 
     Those that the user named go first, and those of the editors last. An old version of
-    an extension can stay on the disk, so the higher version goes first.
+    an extension can stay on the disk, so the higher version in an editor goes first.
     """
-    locations = [
-        *get_user_schema_dirs(),
-        *get_saved_schema_dirs("discovered_dirs"),
-        *expand_ide_patterns(),
-    ]
     # A scan can find the server's own cache, whose copies expire
     own_cache = schema_cache_dir().resolve()
-    return [location for location in locations if location.resolve() != own_cache]
+    scanned = get_saved_schema_dirs("discovered_dirs")
+    return [
+        *get_user_schema_dirs(),
+        *(folder for folder in scanned if folder.resolve() != own_cache),
+        *expand_ide_patterns(),
+    ]

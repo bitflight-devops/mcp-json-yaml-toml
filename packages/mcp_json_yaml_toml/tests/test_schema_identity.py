@@ -73,13 +73,14 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
     folders = [
         home / "added",
         home / "environment",
-        home / "scanned" / "schemas",
+        home / "scanned" / "tool-1.10.0" / "schemas",
+        home / "scanned" / "tool-1.9.0" / "schemas",
         home / ".vscode" / "extensions" / "acme.tool-1.10.0",
         home / ".vscode" / "extensions" / "acme.tool-1.9.0",
         home / EXTENSION,
     ]
     for size, folder in enumerate(reversed(folders)):
-        copy = {"$id": URL, "title": folder.name, "enum": ["x" * 9] * size * 50_000}
+        copy = {"$id": URL, "title": str(folder), "enum": ["x" * 9] * size * 50_000}
         save(folder / "copy.json", copy)
     manager = SchemaManager()
     manager.add_custom_dir(folders[0])
@@ -92,7 +93,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_same_one_always_wins(
         (folder / "copy.json").unlink()
         manager.get_cache_path_for_url(URL).unlink()
 
-    assert winners == [folder.name for folder in folders]
+    assert winners == [str(folder) for folder in folders]
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
