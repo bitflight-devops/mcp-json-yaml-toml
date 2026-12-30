@@ -16,7 +16,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.schema_validation import find_errors
 
 if TYPE_CHECKING:
@@ -672,6 +672,54 @@ def test_add_catalog_when_the_server_was_corrected_then_loads_the_new_copy(
 
     assert "could not be loaded" in first["message"]
     assert second["message"] == "Custom catalog added"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("respond", "reason"),
+    [
+        (refuse_connection, "offline"),
+        (lambda _: httpx.Response(503), "HTTP 503"),
+        (lambda _: httpx.Response(200, json=[1]), "not a schema catalog"),
+    ],
+)
+def test_validate_when_the_schema_list_cannot_be_loaded_then_says_why(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    respond: Callable[[str], httpx.Response],
+    reason: str,
+) -> None:
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.tools.data.schema_manager", manager)
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+
+    checked = data_schema("validate", str(config))["schema_message"]
+    read = data(str(config), data_type="schema")["message"]
+
+    for message in (checked, read):
+        assert reason in message
+        assert "schemastore.org" in message
+
+
+@pytest.mark.integration
+def test_validate_when_only_a_local_catalog_is_missing_then_names_it(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    missing = (tmp_path / "gone.json").as_uri()
+    manager.add_custom_catalog("mine", missing)
+    config = tmp_path / "app.yaml"
+    config.write_text("port: 80\n", encoding="utf-8")
+
+    message = data_schema("validate", str(config))["schema_message"]
+
+    assert missing in message
+    assert "schemastore.org" not in message
 
 
 @pytest.mark.integration
