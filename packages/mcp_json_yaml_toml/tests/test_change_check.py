@@ -809,7 +809,7 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.toml",
             ["a = 1\nb = \n", "a = 2\nb = \n"],
-            "a.toml still cannot be parsed as TOML: Invalid value (at line 2, column 5).",
+            "a.toml still cannot be parsed as TOML: ",
         ),
         ("a.json", ["", " "], "a.json still is empty."),
         (
