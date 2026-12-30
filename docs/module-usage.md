@@ -80,6 +80,20 @@ This document describes each dependency and its specific usage within the MCP JS
 
 ---
 
+### `jsonschema-rs` (>=0.68.0)
+
+**Purpose**: Fast first check, before `jsonschema`
+
+**Usage**:
+
+- Its "yes" ends the check. `jsonschema` checks everything else, and explains the errors.
+- It calls `jsonschema`'s own `multipleOf`, `pattern`, and `uniqueItems`, because its results differ.
+- `jsonschema` alone checks what the two may read differently. Examples are a link to another file, `unevaluatedProperties`, dates, and data with more than 24 levels.
+
+**Files**: `services/first_check.py`
+
+---
+
 ## External Tool Dependencies
 
 ### `yq` (binary)
@@ -103,6 +117,7 @@ This document describes each dependency and its specific usage within the MCP JS
 | `tomlkit`            | Style-preserving TOML          | Core            |
 | `json-strong-typing` | Type safety & dataclasses      | Core            |
 | `jsonschema`         | Schema validation              | Core            |
+| `jsonschema-rs`      | Fast first check of a schema   | Core            |
 | `referencing`        | Schema registry management     | Core (internal) |
 | `yq` (binary)        | Data manipulation & conversion | Core            |
 
