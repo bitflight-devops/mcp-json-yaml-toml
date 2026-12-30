@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
+UNEVALUATED = {"unevaluatedProperties", "unevaluatedItems"}
 MAX_SCHEMAS = 20
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -265,6 +266,22 @@ def causes(error: ValidationError) -> list[ValidationError]:
     return [cause for inner in fitting[0] for cause in causes(inner)]
 
 
+def is_side_effect(error: ValidationError, errors: list[ValidationError]) -> bool:
+    """Whether another error makes jsonschema call the values around it unexpected.
+
+    A part of a schema that a value fails does not count as having checked its keys
+    or items, so the correct ones are reported too.
+    """
+    if error.validator not in UNEVALUATED:
+        return False
+    path = list(error.absolute_path)
+    return any(
+        list(other.absolute_path)[: len(path)] == path
+        and (len(other.absolute_path) > len(path) or other.validator not in UNEVALUATED)
+        for other in errors
+    )
+
+
 def describe_error(error: ValidationError) -> str:
     """Say what is wrong with a value. Long values and lists of options are cut."""
     value = repr(error.instance)
@@ -274,7 +291,8 @@ def describe_error(error: ValidationError) -> str:
 
 def format_errors(errors: list[ValidationError]) -> str:
     """Describe validation errors with the path of each invalid value."""
-    found = [cause for error in errors for cause in causes(error)]
+    all_causes = [cause for error in errors for cause in causes(error)]
+    found = [cause for cause in all_causes if not is_side_effect(cause, all_causes)]
     shown = [describe_error(error) for error in found[:MAX_ERRORS]]
     if len(found) > MAX_ERRORS:
         shown.append(f"and {len(found) - MAX_ERRORS} more")

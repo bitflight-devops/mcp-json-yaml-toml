@@ -1359,6 +1359,36 @@ def test_validate_when_one_option_has_several_errors_then_names_each(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("optional", [True, False])
+@pytest.mark.parametrize(
+    ("port", "problem"),
+    [
+        ("80", "$.app.port: '80' is not of type 'integer'"),
+        (80, "$.app: Unevaluated properties are not allowed ('extra' was unexpected)"),
+    ],
+)
+def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
+    tmp_path: Path, port: object, problem: str, optional: bool
+) -> None:
+    app: dict[str, Any] = {
+        "type": "object",
+        "allOf": [
+            {"properties": {"image": {"type": "string"}, "port": {"type": "integer"}}}
+        ],
+        "unevaluatedProperties": False,
+    }
+    if optional:
+        app = {"anyOf": [app, {"type": "null"}]}
+    config = {"image": "web", "port": port} | ({"extra": 1} if port == 80 else {})
+
+    message = validate(tmp_path, {"app": config}, {"properties": {"app": app}})[
+        "schema_message"
+    ]
+
+    assert message == f"Schema validation failed: {problem}"
+
+
+@pytest.mark.integration
 def test_validate_when_a_value_is_long_then_still_names_the_broken_rule(
     tmp_path: Path,
 ) -> None:
