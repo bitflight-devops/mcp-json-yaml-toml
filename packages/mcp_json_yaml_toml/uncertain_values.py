@@ -19,9 +19,12 @@ class UncertainValue:
     """
 
 
-@dataclass(frozen=True, repr=False)
+@dataclass(frozen=True, order=True, repr=False)
 class UnquotedDate(UncertainValue):
-    """A date or time in TOML. A program can take it as one, as text, or refuse it."""
+    """A date or time in TOML. A program can take it as one, as text, or refuse it.
+
+    It has an order, because jsonschema sorts a list to find equal items quickly.
+    """
 
     text: str
     value: datetime.date | datetime.time
@@ -100,11 +103,32 @@ def can_be_equal(one: Any, two: Any) -> bool:
             return isinstance(one, bool) == isinstance(two, bool) and one == two
 
 
+def some_can_be_equal(items: list[Any]) -> bool:
+    """Tell whether two items, of which one is uncertain, can be equal.
+
+    A list can hold thousands of dates, so they are not compared one by one.
+    """
+    dates = [item.value for item in items if isinstance(item, UnquotedDate)]
+    others = [item for item in items if not isinstance(item, UnquotedDate)]
+    if len(set(dates)) < len(dates):
+        return True
+    if dates and any(isinstance(item, str | TaggedValue) for item in others):
+        return True
+    return any(
+        can_be_equal(one, two)
+        for one in others
+        if any(uncertain_in(one))
+        for two in others
+        if one is not two
+    )
+
+
 __all__ = [
     "TaggedValue",
     "UncertainValue",
     "UnquotedDate",
     "as_text",
     "can_be_equal",
+    "some_can_be_equal",
     "uncertain_in",
 ]

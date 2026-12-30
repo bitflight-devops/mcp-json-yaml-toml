@@ -324,7 +324,7 @@ A schema cannot say everything about a date without quotes, such as `released = 
 
 | File | The schema wants                                      | `schema_check`                                                                                      |
 | ---- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| TOML | Text                                                  | `not checked`. If quotes around the value would let it fit, the message says to put them there      |
+| TOML | Text                                                  | `not checked`. If the file would fit with quotes around its dates, the message says to add quotes   |
 | TOML | Text with the `format` `date`, `date-time`, or `time` | `valid` if the value is of that kind, and otherwise `not checked`                                   |
 | YAML | Text                                                  | YAML 1.2 has no date type, so rules such as `pattern` and `enum` apply to the text as it is written |
 | Both | A number, object, list, or boolean                    | `invalid`                                                                                           |

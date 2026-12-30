@@ -10,7 +10,11 @@ from fastmcp.prompts import prompt
 from fastmcp.tools import tool
 from pydantic import Field
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import (
+    FormatType,
+    YQBinaryNotFoundError,
+    YQExecutionError,
+)
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
@@ -109,6 +113,7 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
     Raises:
         ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
         YQExecutionError: If yq cannot parse it.
+        YQBinaryNotFoundError: If there is no yq to parse it.
     """
     if input_format == FormatType.JSONL:
         lines = read_json_lines(path)
@@ -125,7 +130,12 @@ def parse_file(path: Path, input_format: FormatType) -> Any:
             input_format=input_format,
             output_format=FormatType.JSON,
         )
-    return parse_content_for_validation(text, input_format)
+    try:
+        return parse_content_for_validation(text, input_format)
+    except ToolError as e:
+        if isinstance(e.__cause__, YQBinaryNotFoundError):
+            raise e.__cause__ from None
+        raise
 
 
 def check_with_schema_paths(

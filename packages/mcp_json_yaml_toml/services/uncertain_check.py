@@ -8,7 +8,6 @@ the value means, or that the result depends on it. jsonschema knows two of the t
 from __future__ import annotations
 
 from functools import partial
-from itertools import combinations, starmap
 from typing import TYPE_CHECKING, Any
 
 from attrs import fields
@@ -20,6 +19,7 @@ from mcp_json_yaml_toml.uncertain_values import (
     UncertainValue,
     UnquotedDate,
     can_be_equal,
+    some_can_be_equal,
     uncertain_in,
 )
 
@@ -244,13 +244,7 @@ class UncertainCheck:
     ) -> Iterable[ValidationError]:
         """Apply "uniqueItems". Items can be equal for one meaning only."""
         errors = list(rule(validator, value, data, schema) or ())
-        if (
-            not errors
-            and value
-            and isinstance(data, list)
-            and any(uncertain_in(data))
-            and any(starmap(can_be_equal, combinations(data, 2)))
-        ):
+        if not errors and value and isinstance(data, list) and some_can_be_equal(data):
             return self.undecided(data)
         return errors
 
