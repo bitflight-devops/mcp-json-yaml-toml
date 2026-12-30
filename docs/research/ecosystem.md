@@ -88,20 +88,20 @@ We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0
 
 The choice is to use both. `jsonschema-rs` runs first, and its "yes" ends the check. The Python library explains the errors. It also takes over where the two may disagree, which `services/first_check.py` lists. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan.
 
-We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/b6a8ba74cf2c881b5e5f456cc7f4bc677784c586/research-evidence/first-check) say how to run them again.
+We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. That is true for versions 0.67.0 and 0.68.0 of `jsonschema-rs`. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/a75c56d671106877225d46b0164099083ead9a85/research-evidence/first-check) say how to run them again.
 
-Each number is the median of five runs of the whole server:
+Each number is the median of five runs of the whole server, with `jsonschema-rs` 0.67.0:
 
 | Case                                    | Before | After  |
 | --------------------------------------- | ------ | ------ |
-| CloudFormation schema, small valid file | 12.6 s | 0.62 s |
-| CloudFormation schema, small wrong file | 12.0 s | 0.90 s |
-| 50 MB of JSON Lines, 1 KB a line        | 2.3 s  | 0.44 s |
-| 50 MB of JSON Lines, 194 bytes a line   | 11.0 s | 2.5 s  |
-| 9.5 MB of JSON                          | 2.6 s  | 0.53 s |
-| GitHub workflow                         | 33 ms  | 18 ms  |
+| CloudFormation schema, small valid file | 12.3 s | 0.80 s |
+| CloudFormation schema, small wrong file | 13.5 s | 1.2 s  |
+| 50 MB of JSON Lines, 1 KB a line        | 2.4 s  | 0.45 s |
+| 50 MB of JSON Lines, 194 bytes a line   | 12.5 s | 2.7 s  |
+| 9.5 MB of JSON                          | 3.4 s  | 0.60 s |
+| GitHub workflow                         | 41 ms  | 23 ms  |
 
-Most of the 2.5 seconds is Python reading 258,159 lines. A file with many errors is still slow, because Python explains them. A resource with the CloudFormation schema takes about 65 ms.
+Most of the 2.7 seconds is Python reading 258,159 lines. A file with many errors is still slow, because Python explains them. A resource with the CloudFormation schema takes about 65 ms.
 
 ## What we left out
 
