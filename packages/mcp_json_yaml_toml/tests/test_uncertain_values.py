@@ -844,7 +844,10 @@ def test_check_when_schemas_are_random_then_no_result_is_wrong_for_any_meaning()
             validator, replaced(data, path, TaggedValue("!t")), Path("schema.json")
         )
 
-        fits = {validator.is_valid(replaced(data, path, value)) for value in SAMPLES}
+        fits = {
+            validator.explainer.is_valid(replaced(data, path, value))
+            for value in SAMPLES
+        }
         case = f"{schema} on {data} with a tag at {path}"
         if errors:
             assert True not in fits, case
