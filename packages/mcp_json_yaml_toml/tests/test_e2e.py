@@ -110,7 +110,7 @@ def test_schema_when_value_is_invalid_then_names_its_path(
         {"action": "validate", "file_path": str(app_yaml), "schema_path": str(schema)},
     )
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "invalid"
     assert "$.server.port" in result["schema_message"]
 
 
@@ -199,7 +199,7 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     )
 
     services.write_text(original.replace("8003", "9003"), encoding="utf-8")
-    assert server.call_tool("data_schema", validate)["schema_validated"] is True
+    assert server.call_tool("data_schema", validate)["schema_check"] == "valid"
     port = server.call_tool("data", {**file, "key_path": "services[3].port"})
     assert port["result"].strip() == "9003"
 

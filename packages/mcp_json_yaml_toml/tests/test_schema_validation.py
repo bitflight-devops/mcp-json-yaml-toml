@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -76,7 +75,7 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
         },
     )
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "invalid"
     assert "$.name: 1 is not of type 'string'" in result["schema_message"]
     assert "$.server.port: 'x' is not of type 'integer'" in result["schema_message"]
     assert "$: 'version' is a required property" in result["schema_message"]
@@ -90,18 +89,22 @@ def test_validate_when_several_values_invalid_then_reports_each_with_path(
         ({"$ref": "#/$defs/missing"}, "Cannot resolve schema reference"),
         ({"type": "nope"}, "Invalid schema"),
         ([], "is not a schema"),
-        (False, "should not be valid"),
+        ({"message": "Not Found"}, "is not a schema"),
     ],
-    ids=["endless-reference", "missing-reference", "bad-type", "list", "false"],
+    ids=["endless-reference", "missing-reference", "bad-type", "list", "other-json"],
 )
 def test_validate_when_schema_is_unusable_then_reports_why(
     tmp_path: Path, schema: Any, message: str
 ) -> None:
-    """A broken schema gives a failed validation with a reason, not a crash."""
     result = validate(tmp_path, {"a": 1}, schema)
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "not checked"
     assert message in result["schema_message"]
+
+
+@pytest.mark.integration
+def test_validate_when_schema_is_false_then_nothing_is_valid(tmp_path: Path) -> None:
+    assert validate(tmp_path, {"a": 1}, False)["schema_check"] == "invalid"
 
 
 @pytest.mark.integration
@@ -119,7 +122,7 @@ def test_validate_when_schema_is_draft_4_then_uses_its_rules(
         },
     )
 
-    assert result["overall_valid"] is is_valid
+    assert (result["schema_check"] == "valid") is is_valid
 
 
 @pytest.mark.integration
@@ -254,7 +257,7 @@ def test_validate_when_schema_is_unavailable_then_names_the_schema(
 
     result = data_schema("validate", str(source))
 
-    assert result["schema_validated"] is False
+    assert result["schema_check"] == "not checked"
     assert "https://unavailable.example/a.json" in result["schema_message"]
 
 
@@ -275,7 +278,7 @@ def test_validate_when_schema_server_answers_without_json_then_says_so(
 
     result = data_schema("validate", str(with_schema))
 
-    assert not result["schema_validated"]
+    assert result["schema_check"] == "not checked"
     assert "https://portal.example/a.json" in result["schema_message"]
     assert "schema_info" not in data_schema("validate", str(plain))
 
@@ -415,7 +418,7 @@ def test_associate_when_schema_is_in_custom_catalog_then_finds_it_by_name(
     data_schema("add_catalog", name="mine", uri=str(catalog))
     data_schema("associate", file_path=str(config), schema_name="acme")
 
-    assert data_schema("validate", file_path=str(config))["overall_valid"] is False
+    assert data_schema("validate", file_path=str(config))["schema_check"] == "invalid"
 
 
 def add_catalog_of(tmp_path: Path, mocker: MockerFixture, names: list[str]) -> None:
@@ -592,7 +595,7 @@ def test_custom_catalog_when_uri_is_bad_then_other_files_still_work(
     result = data_schema("validate", str(config))
 
     assert "could not be loaded" in response["message"]
-    assert result["syntax_valid"]
+    assert result["parses"]
 
 
 @pytest.mark.integration
@@ -608,7 +611,7 @@ def test_validate_when_associated_url_is_bad_then_says_so(
 
     response = data_schema("validate", str(config))
 
-    assert response["syntax_valid"]
+    assert response["parses"]
     assert "https://[acme.example/schema.json" in response["schema_message"]
 
 
@@ -646,7 +649,7 @@ def test_validate_when_schema_cannot_be_used_then_says_why(
 
     result = check_with_schema(tmp_path, mocker, schema_file.as_uri(), "port: 1\n")
 
-    assert not result["schema_validated"]
+    assert result["schema_check"] == "not checked"
     assert "could not be used" in result["schema_message"]
     assert reason in result["schema_message"]
 
@@ -666,7 +669,7 @@ def test_validate_when_a_linked_schema_cannot_be_used_then_says_so(
 
     result = check_with_schema(tmp_path, mocker, schema_file.as_uri(), "port: a\n")
 
-    assert not result["schema_validated"]
+    assert result["schema_check"] == "not checked"
     assert "could not be used" in result["schema_message"]
 
 
@@ -683,7 +686,7 @@ def test_validate_when_one_document_breaks_the_schema_then_a_dead_link_does_not_
 
     result = check_with_schema(tmp_path, mocker, schema_file.as_uri(), content)
 
-    assert "Schema validation failed for document(s): 0" in result["schema_message"]
+    assert "Document 0: $.port" in result["schema_message"]
 
 
 @pytest.mark.integration
@@ -746,7 +749,7 @@ def test_validate_when_the_found_schema_cannot_be_used_then_says_what_to_do(
 
     result = data_schema("validate", str(config))
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "not checked"
     assert "missing.json" in result["schema_message"]
     assert 'action="associate"' in result["schema_message"]
 
@@ -994,7 +997,7 @@ def test_custom_catalog_when_reply_is_nested_too_deeply_then_other_files_still_w
     )
 
     assert "could not be loaded" in response["message"]
-    assert check_host(tmp_path, "app.yaml")["syntax_valid"]
+    assert check_host(tmp_path, "app.yaml")["parses"]
 
 
 class SlowBody(httpx.SyncByteStream):
@@ -1026,7 +1029,7 @@ def test_custom_catalog_when_server_sends_it_slowly_then_the_download_is_given_u
     )
 
     assert "could not be loaded" in response["message"]
-    assert check_host(tmp_path, "app.yaml")["syntax_valid"]
+    assert check_host(tmp_path, "app.yaml")["parses"]
 
 
 @pytest.mark.integration
@@ -1143,7 +1146,7 @@ def test_validate_when_one_document_cannot_be_checked_then_still_reports_each(
 
     result = data_schema("validate", str(config), schema_path=str(schema))
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "invalid"
     first, second = result["document_results"]
     assert "$.port" in first["message"]
     assert "missing.json" in second["message"]
@@ -1163,10 +1166,11 @@ def test_validate_when_no_document_breaks_the_schema_then_still_names_the_unchec
 
     result = data_schema("validate", str(config), schema_path=str(schema))
 
-    assert [document["valid"] for document in result["document_results"]] == [
-        True,
-        False,
+    assert [document["schema_check"] for document in result["document_results"]] == [
+        "valid",
+        "not checked",
     ]
+    assert result["schema_check"] == "not checked"
     assert "missing.json" in result["document_results"][1]["message"]
 
 
@@ -1278,7 +1282,7 @@ def test_validate_when_named_schema_is_unusable_then_reports_that_schema_only(
     assert result["schema_file"] == str(schema)
     assert "missing.json" in result["schema_message"]
     assert "associate" not in result["schema_message"]
-    assert each["overall_valid"] is False
+    assert each["schema_check"] == "not checked"
     assert all("missing.json" in d["message"] for d in each["document_results"])
 
 
@@ -1421,13 +1425,59 @@ def test_validate_when_another_project_has_a_file_with_the_linked_name_then_igno
 
 
 @pytest.mark.integration
-def test_validate_when_yaml_repeats_a_key_then_names_it(tmp_path: Path) -> None:
+def test_validate_when_yaml_repeats_a_key_then_does_not_parse(tmp_path: Path) -> None:
     """yq accepts the file, but Python data cannot hold it."""
     config = tmp_path / "app.yaml"
     config.write_text("x: &x {a: 1}\ny: *x\nx: 2\n", encoding="utf-8")
 
-    with pytest.raises(ToolError, match="duplicate key"):
-        data_schema("validate", str(config))
+    result = data_schema("validate", str(config))
+
+    assert not result["parses"]
+    assert "duplicate key" in result["parse_error"]
+    assert result["schema_check"] == "not checked"
+
+
+@pytest.mark.integration
+def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_valid(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"properties": {"a": {"type": "integer"}}}', encoding="utf-8")
+    config = tmp_path / "docker-compose.yml"
+    config.write_text("a: 1\n---\na: x\n", encoding="utf-8")
+
+    good, bad = (
+        data_schema("validate", str(config), schema_path=str(schema), document_index=i)
+        for i in (0, 1)
+    )
+
+    assert good["schema_check"] == "not checked"
+    assert "Only document 0 was checked, and it is valid" in good["schema_message"]
+    assert [d["schema_check"] for d in good["document_results"]] == ["valid"]
+    assert bad["schema_check"] == "invalid"
+    assert [d["document_index"] for d in bad["document_results"]] == [1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("wanted", "result"),
+    [(["integer", "string"], "valid"), (["integer"], "not checked")],
+)
+def test_validate_when_documents_have_own_schemas_then_each_is_checked_against_its_own(
+    tmp_path: Path, wanted: list[str], result: str
+) -> None:
+    schemas = []
+    for kind in wanted:
+        schema = tmp_path / f"{kind}.json"
+        text = json.dumps({"properties": {"a": {"type": kind}}})
+        schema.write_text(text, encoding="utf-8")
+        schemas.append(str(schema))
+    config = tmp_path / "app.yaml"
+    config.write_text("a: 1\n---\na: x\n", encoding="utf-8")
+
+    validated = data_schema("validate", str(config), schema_paths=schemas)
+
+    assert validated["schema_check"] == result
 
 
 @pytest.mark.integration
@@ -1517,7 +1567,7 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
         "schema_message"
     ]
 
-    assert message == f"Schema validation failed: {problem}"
+    assert message == problem
 
 
 @pytest.mark.integration
@@ -1528,7 +1578,7 @@ def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_othe
 
     message = validate(tmp_path, [[42]], schema)["schema_message"]
 
-    assert message == "Schema validation failed: $[0][0]: 42 is not of type 'string'"
+    assert message == "$[0][0]: 42 is not of type 'string'"
 
 
 @pytest.mark.integration

@@ -120,7 +120,7 @@ def test_validate_when_editor_extension_has_schema_then_applies_it(
         "data_schema", {"action": "validate", "file_path": str(widget)}
     )
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "invalid"
     assert "$.port" in result["schema_message"]
 
 
@@ -143,7 +143,7 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
         MCP_SCHEMA_CACHE_DIRS=os.pathsep.join(map(str, cache_dirs))
     ).call_tool("data_schema", {"action": "validate", "file_path": str(widget)})
 
-    assert result["overall_valid"] is False
+    assert result["schema_check"] == "invalid"
     assert "$.port" in result["schema_message"]
 
 
@@ -199,7 +199,8 @@ def test_validate_when_a_catalog_url_names_an_unknown_server_then_still_answers(
     )
 
     assert "could not be loaded" in added["message"]
-    assert result["overall_valid"] is True
+    assert result["parses"] is True
+    assert result["schema_check"] == "not checked"
 
 
 def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(

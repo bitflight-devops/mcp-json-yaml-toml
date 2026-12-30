@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated
 
 from strong_typing.auxiliary import Alias
 
 
 class UnusableSchemaError(Exception):
-    """A schema that cannot be fetched or cannot check data. The text says why.
-
-    Attributes:
-        document_results: The result for each YAML document, if there are several.
-    """
-
-    document_results: list[dict[str, Any]] | None = None
+    """A schema that cannot be fetched or cannot check data. The text says why."""
 
 
 @dataclass
