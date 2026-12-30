@@ -366,7 +366,7 @@ class SchemaManager:
         Args:
             cache_dir: Optional custom cache directory. Defaults to schema_cache_dir()
         """
-        self.cache_dir = cache_dir or schema_cache_dir()
+        self.cache_dir = (cache_dir or schema_cache_dir()).absolute()
         self.catalog_path = self.cache_dir / "catalog.json"
         self.config_path = self.cache_dir / "schema_config.json"
         self.ide_provider = IDESchemaProvider()
@@ -396,7 +396,13 @@ class SchemaManager:
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones."""
-        config = load_config(self.config_path)
+        choices = self.config_path.as_uri()
+        try:
+            config = load_config(self.config_path)
+        except UnusableSchemaError as e:
+            self.catalog_problems[choices] = str(e)
+            return []
+        self.catalog_problems.pop(choices, None)
         uris = dict.fromkeys(config.custom_catalogs.values())
         if not uris:
             return []
