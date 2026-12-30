@@ -29,8 +29,11 @@ __all__ = ["look_up_path"]
 MAX_INT64 = 2**63
 
 NAME = r"[A-Za-z_][\w-]*"
-TEXT = r'"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"'
-INDEX = "-?[0-9]+"
+# In a quoted key, yq takes * and ? as wildcards, reads two backslashes in a row as one,
+# and does not know the escapes \u and \/
+TEXT = r'"(?:[^"\\*?\x00-\x1f]|\\["bfnrt]|\\\\(?!\\\\))*"'
+# yq looks up [01] and [-0] in a mapping as the keys "01" and "-0"
+INDEX = "0|-?[1-9][0-9]{0,18}"
 SUBSCRIPT = rf"\[(?:{INDEX}|{TEXT})?\]"
 # yq takes .a and .["a"], but its lexer refuses a quoted key behind the dot
 STEP = rf"\.{NAME}(?:{SUBSCRIPT})*|\.(?:{SUBSCRIPT})+"
@@ -72,6 +75,11 @@ def read_number(text: str) -> int | float:
     return number
 
 
+def is_index(text: str) -> bool:
+    """Check whether text is an index in its usual form, and fits in yq's 64 bits."""
+    return re.fullmatch(INDEX, text) is not None and -MAX_INT64 <= int(text) < MAX_INT64
+
+
 def plain_path(expression: str) -> PlainPath | None:
     """Split an expression into the parts of a path, or return None if it is no path."""
     match = PLAIN_PATH.fullmatch(expression)
@@ -82,6 +90,8 @@ def plain_path(expression: str) -> PlainPath | None:
     for part in PART.finditer(match["path"]):
         read += len(part[0])
         if part["index"] is not None:
+            if not is_index(part["index"]):
+                return None
             parts.append(int(part["index"]))
         elif part["every"] is not None:
             parts.append(None)
@@ -111,11 +121,10 @@ def walk(value: Any, part: str | int | None) -> list[Any]:
         # An index of a mapping is the key that its digits spell
         return [value.get(part if isinstance(part, str) else str(part))]
     if isinstance(value, list):
-        try:
-            index = part if isinstance(part, int) else int(part)
-        except ValueError as e:
-            # yq reports that a key cannot stand for an index
-            raise NeedsYQError from e
+        if isinstance(part, str) and not is_index(part):
+            # yq reads a key such as "0x1" as an index too, and refuses the others
+            raise NeedsYQError
+        index = int(part)
         if index < -len(value):
             raise NeedsYQError
         return [value[index]] if index < len(value) else [None]
