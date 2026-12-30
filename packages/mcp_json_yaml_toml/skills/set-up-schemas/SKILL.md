@@ -21,7 +21,7 @@ Data files are all JSON, JSON Lines, YAML and TOML files: content, records, test
    - TOML, first line: `#:schema <schema>`
    - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder:
+   **In a map**, for all other JSON, JSON Lines, and several files of one kind. The server finds the map at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. A schema named in a file comes before the map, and a file that two entries fit gets neither schema:
 
    ```json
    {
