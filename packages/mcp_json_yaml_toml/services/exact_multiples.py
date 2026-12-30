@@ -6,6 +6,7 @@ jsonschema divides binary floats, and then 19.99 is not a multiple of 0.01.
 from __future__ import annotations
 
 import math
+import sys
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
@@ -43,7 +44,10 @@ def is_multiple(number: float, step: float) -> bool:
     # A float keeps only 15 digits of what the file says. With more, it can stand for
     # the multiple too: 1999999999999999.75 becomes 1999999999999999.8.
     has_more_digits = Fraction(f"{number:.15g}") != exact
-    return has_more_digits and Fraction(float(nearest)) == Fraction(number)
+    # The nearest multiple of a number near the largest float can be beyond it
+    if not has_more_digits or abs(nearest) > sys.float_info.max:
+        return False
+    return Fraction(float(nearest)) == Fraction(number)
 
 
 def multiple_of(
