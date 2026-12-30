@@ -12,7 +12,12 @@ from deepdiff import DeepDiff
 
 from mcp_json_yaml_toml.json_lookup import MAX_INT64
 
-__all__ = ["build_diff_statistics", "build_diff_summary", "compute_diff"]
+__all__ = [
+    "build_diff_statistics",
+    "build_diff_summary",
+    "compute_diff",
+    "find_rounded_pair",
+]
 
 CHANGE_TYPES = (
     "values_changed",
@@ -45,6 +50,22 @@ def is_same_long_number(first: Any, second: Any) -> bool:
         and first == second
         and abs(first) >= MAX_INT64
     )
+
+
+def find_rounded_pair(diff: dict[str, Any]) -> tuple[str, int] | None:
+    """Find an integer that the other file seems to have too, but as yq rounds it.
+
+    yq turns an integer that 64 bits cannot hold into a float, also in YAML.
+
+    Returns:
+        The path of the first such change and its integer, or None.
+    """
+    for path, change in diff.get("type_changes", {}).items():
+        pair = (change["old_value"], change["new_value"])
+        integer = next((n for n in pair if isinstance(n, int)), 0)
+        if abs(integer) >= MAX_INT64 and float(integer) in pair:
+            return path, integer
+    return None
 
 
 def compute_diff(

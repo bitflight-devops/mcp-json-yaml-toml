@@ -14,12 +14,18 @@ from mcp_json_yaml_toml.formats.base import (
     check_single_document_file,
     resolve_file_path,
 )
-from mcp_json_yaml_toml.json_integers import shorten_digits
+from mcp_json_yaml_toml.json_integers import (
+    first_long_integer,
+    long_integers_as_text,
+    shorten_digits,
+)
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DiffResponse
 from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_statistics,
     build_diff_summary,
     compute_diff,
+    find_rounded_pair,
 )
 
 
@@ -46,7 +52,7 @@ def data_diff(
     Supports cross-format comparison (e.g. JSON vs YAML).
 
     Output contract: Returns DiffResponse with has_differences, differences dict,
-    statistics, summary, and an advisory if yq may have rounded a long integer.
+    statistics, summary, and an advisory about long integers, if there are any.
     Side effects: None (read-only).
     Failure modes: ToolError if files not found or formats disabled.
     """
@@ -71,15 +77,27 @@ def data_diff(
         for path, result in ((path1, result1), (path2, result2))
         if result.rounded
     ]
-    advisory = None
+    notes = []
     if rounded:
-        advisory = (
+        notes.append(
             f"yq may have rounded the integer {' and '.join(rounded)}, so integers"
             " above 2^53 can look equal or different when they are not."
         )
 
     diff_dict = compute_diff(result1.data, result2.data, ignore_order=ignore_order)
     has_differences = bool(diff_dict)
+    if pair := find_rounded_pair(diff_dict):
+        changed, integer = pair
+        notes.append(
+            f"yq may have rounded the integer {shorten_digits(str(integer))} to a float"
+            f" in the other file at {changed}, because 64 bits cannot hold it."
+        )
+    if digits := first_long_integer(dump_json(diff_dict)):
+        diff_dict = long_integers_as_text(diff_dict)
+        notes.append(
+            f"The differences show integers above 2^53, such as {shorten_digits(digits)}"
+            ", as text, because some clients round them."
+        )
 
     stats = build_diff_statistics(diff_dict) if has_differences else {}
     summary = build_diff_summary(stats, has_differences=has_differences)
@@ -94,5 +112,5 @@ def data_diff(
         summary=summary,
         differences=diff_dict if has_differences else None,
         statistics=stats if has_differences else None,
-        advisory=advisory,
+        advisory=" ".join(notes) or None,
     )

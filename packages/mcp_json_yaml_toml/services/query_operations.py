@@ -15,7 +15,7 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
-from mcp_json_yaml_toml.json_integers import shorten_digits
+from mcp_json_yaml_toml.json_integers import first_long_integer, shorten_digits
 from mcp_json_yaml_toml.json_lookup import LOOKUP_FORMATS, plain_path
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
@@ -43,6 +43,9 @@ def build_data_response(
 ) -> DataResponse:
     """Return a result whole, or one page of its text if it is long.
 
+    JSON with an integer above 2^53 is also returned as text, because a client can round
+    that integer in data.
+
     Args:
         result: Text in the output format, or the data itself for JSON.
         output_format: Format of the result, or None for plain text.
@@ -56,8 +59,19 @@ def build_data_response(
     text = dump_json(result, indent=2) if output_format == FormatType.JSON else result
     format_name = output_format or "text"
     if len(text) <= PAGE_SIZE_CHARS and cursor is None:
+        digits = first_long_integer(text) if output_format == FormatType.JSON else None
+        advisory = None
+        if digits:
+            advisory = (
+                "The result is JSON text, because some clients round an integer above"
+                f" 2^53, such as {shorten_digits(digits)}."
+            )
         return DataResponse(
-            success=True, result=result, format=format_name, file=str(path)
+            success=True,
+            result=text if digits else result,
+            format=format_name,
+            file=str(path),
+            advisory=advisory,
         )
 
     page = paginate_result(text, cursor, advisory_hint=hint)

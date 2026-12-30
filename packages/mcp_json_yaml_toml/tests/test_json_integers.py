@@ -116,7 +116,7 @@ def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
     [
         # Any expression but a path runs on the file as yq reads it
         (f'{{"a": {ID}}}', ".a + 0", ID, float(ID)),
-        (f'{{"a": {ID}}}', ".a | tostring", ID, str(ID - 1)),
+        (f'{{"a": {ID}}}', ".a | tostring | [.]", ID, [str(ID - 1)]),
         (f'{{"a": {ID}}}', "[.a] | max", ID, float(ID)),
         (f'{{"a": {ID}}}', ".a # the one", ID, float(ID)),
         (f'{{"a": {ID}}}', ".a | select(. > 0)", ID, float(ID)),
@@ -134,7 +134,8 @@ def test_query_when_yq_has_to_round_then_response_names_the_integer(
 ) -> None:
     response = query(content, expression)
 
-    assert response["result"] == result
+    found = response["result"]
+    assert (json.loads(found) if isinstance(found, str) else found) == result
     assert f"rounded the integer {rounded} here" in response["advisory"]
 
 
@@ -255,7 +256,7 @@ def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
 
     response = data(path, key_path='"a*".id')
 
-    assert response["result"] == ID - 1
+    assert response["result"] == str(ID - 1)
     assert f"rounded the integer {ID} here" in response["advisory"]
 
 
@@ -284,7 +285,7 @@ def test_diff_when_only_a_long_id_differs_then_files_are_different(
             "root[0]": {"old_value": str(ID), "new_value": str(OTHER_ID)}
         }
     }
-    assert f"such as {ID} as text" in response["advisory"]
+    assert f"such as {OTHER_ID}, as text" in response["advisory"]
 
 
 def test_diff_when_a_long_id_becomes_text_then_the_types_tell_them_apart(
