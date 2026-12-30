@@ -41,7 +41,7 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class CheckedFile:
-    """The last check of a file, which the next one is compared with.
+    """What a check of a file found.
 
     Attributes:
         edited: When the file was last written, in nanoseconds.
@@ -73,7 +73,8 @@ def reminder(findings: Sequence[Finding]) -> str:
     if not left:
         return ""
     first = left[0]
-    others = sum(len(finding.problems) for finding in left) - 1
+    problems = sum(len(finding.problems) for finding in left)
+    others = problems - len(first.problems[:1])
     more = f" (and {others:,} more)" if others > 0 else ""
     start = (
         f"{cut_middle(str(first.path), MAX_REMINDER_PATH_CHARS)} still {first.state}"

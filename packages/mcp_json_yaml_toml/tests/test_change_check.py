@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import shlex
 import shutil
 import subprocess
 import time
+import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -809,11 +811,7 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
             ["a = 1\nb = \n", "a = 2\nb = \n"],
             "a.toml still cannot be parsed as TOML: Invalid value (at line 2, column 5).",
         ),
-        (
-            "a.json",
-            ["", " "],
-            "a.json still is empty, and the last commit had content.",
-        ),
+        ("a.json", ["", " "], "a.json still is empty."),
         (
             "a.jsonl",
             ["{\n[\n1\n", "{\n[\n2\n"],
@@ -859,6 +857,21 @@ def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     assert "and 1 more" in first
     assert "'b'" not in first
     assert changed == first
+
+
+def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_errors(
+    edit: Callable[..., str],
+) -> None:
+    edit("warm_up.jsonl", "{\n")
+    tracemalloc.start()
+    try:
+        assert "and 19,980 more" in edit("a.jsonl", "{\n" * 20_000)
+        gc.collect()
+        kept, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert kept < 200_000
 
 
 def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
