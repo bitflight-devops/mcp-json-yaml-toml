@@ -36,9 +36,9 @@ These rules complete the table:
 - A template has `{{`, `{%`, `<%`, or `<$` in its text. `${{ }}`, which GitHub uses, does not count.
 - A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
-- A file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
+- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
 
-Comments and trailing commas do not break a JSON file. For TOML, the same rules apply as for [`validate`](tools.md#validate).
+Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
 
 ## Schema errors
 
@@ -50,7 +50,8 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | It is a guess                                                                   | The errors, with the words "guessed schema"                             |
 | Several schemas fit equally                                                     | The list of schemas. The file is not checked.                           |
 | A chosen schema is a file on this machine that is missing or not a valid schema | The reason. The file is not checked.                                    |
-| `.schemas/catalog.json` or the file with the user schema associations is broken | The reason. The file is not checked, unless it names its schema itself. |
+| `.schemas/catalog.json` is broken                                               | The reason. The file is not checked, unless it names its schema itself. |
+| The file with the user schema associations is broken                            | The reason. The file is not checked.                                    |
 | A schema cannot be downloaded, or the download is not a valid schema            | Nothing                                                                 |
 | The check needs a link in the schema that cannot be resolved                    | Nothing                                                                 |
 | No schema fits                                                                  | Nothing                                                                 |
@@ -71,7 +72,7 @@ The server process keeps what the check reported. A session that starts a new pr
 
 ## Limits of one check
 
-A report has up to 3,000 characters for one file and 9,000 for all files. After 6 seconds, or when the report is full, the check names the other files without reading them further.
+A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left. The names come on top of the 9,000 characters.
 
 Each client also stops a check that takes too long:
 

@@ -24,7 +24,7 @@ yq can change data when it writes TOML:
 
 The expression `.` returns a TOML file unchanged. For any other result that is a table, the server also writes it with `tomlkit`. If the file is TOML and Python's `tomllib` reads the same data from both outputs, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. From Python 3.15 on, `tomllib` reads `\x01` too, so the output from yq can contain it.
 
-TOML has no null. If the result holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
+TOML has no null. If the result of `data_query` holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
 
 yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
 

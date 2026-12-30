@@ -23,21 +23,7 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
 3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, the server does not download yq. A copy that the server downloaded earlier still comes first. To use yours, follow step 4. Follow it too if your client starts the server with another `PATH`, or if your computer runs another system than Linux, macOS, or Windows, or has another processor than x86-64 or ARM64. There, the server does not look at its `PATH`.
 
-4. In any other case, name the file in the settings of your client:
-
-   ```json
-   {
-     "mcpServers": {
-       "json-yaml-toml": {
-         "command": "uvx",
-         "args": ["mcp-json-yaml-toml"],
-         "env": {
-           "YQ_BINARY_PATH": "/usr/local/bin/yq"
-         }
-       }
-     }
-   }
-   ```
+4. In any other case, set `YQ_BINARY_PATH` to the path of the file, such as `/usr/local/bin/yq`. [Change the settings of the server](clients.md#change-the-settings-of-the-server) shows where your client reads it.
 
    The server then uses that file without a check of its version. A version older than the one that the server needs can fail or give wrong results.
 

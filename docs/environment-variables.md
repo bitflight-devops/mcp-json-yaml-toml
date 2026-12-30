@@ -1,6 +1,6 @@
 # Environment variables
 
-The server reads these variables when it starts. To set them, add an `env` object to [the settings of your client](clients.md#change-the-settings-of-the-server).
+The server reads these variables when it starts. [Change the settings of the server](clients.md#change-the-settings-of-the-server) says where to set them in your client.
 
 ## Formats and schemas
 
