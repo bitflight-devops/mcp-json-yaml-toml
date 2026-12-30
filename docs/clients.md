@@ -129,20 +129,61 @@ Quit Claude Desktop and start it again after you change the file.
 
 ## Change the settings of the server
 
-Add an `env` object with the [environment variables](environment-variables.md) that you want:
+Set the [environment variables](environment-variables.md) in the place that your client reads, and restart the client. These examples turn JSON off.
+
+### Claude Code settings
+
+Add `env` to `~/.claude/settings.json`:
 
 ```json
 {
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "env": {
-        "MCP_CONFIG_FORMATS": "yaml,toml"
-      }
-    }
+  "env": {
+    "MCP_CONFIG_FORMATS": "yaml,toml"
   }
 }
+```
+
+### Codex settings
+
+Codex does not pass the variables of your shell to the server. Run this command, which puts your own entry in place of the server of the plugin:
+
+```bash
+codex mcp add json-yaml-toml --env MCP_CONFIG_FORMATS=yaml,toml -- uvx mcp-json-yaml-toml@latest --hook
+```
+
+Without `--hook`, the check after each edit fails.
+
+### OMP settings
+
+Add this line to `~/.omp/agent/.env`:
+
+```text
+MCP_CONFIG_FORMATS=yaml,toml
+```
+
+### Pi settings
+
+In Pi, the server only runs the check after each edit, so `MCP_CONFIG_FORMATS` has no effect. Set other variables in the shell that starts Pi:
+
+```bash
+MCP_JYT_LOG_LEVEL=DEBUG pi
+```
+
+### Settings of the other clients
+
+Add `env` to the entry of the server. In a JSON file, it looks like this:
+
+```json
+"env": {
+  "MCP_CONFIG_FORMATS": "yaml,toml"
+}
+```
+
+In Continue, it looks like this:
+
+```yaml
+env:
+  MCP_CONFIG_FORMATS: yaml,toml
 ```
 
 ## Run your own copy of the server
