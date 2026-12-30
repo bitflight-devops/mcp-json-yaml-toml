@@ -6,7 +6,7 @@
 
 `yq` 4.55.1 reads every JSON number as a 64-bit float, in [`setScalarFromJson`](https://github.com/mikefarah/yq/blob/v4.55.1/pkg/yqlib/candidate_node_json.go). A float cannot hold every whole number above 2^53. A read then returns another id, a search for the id finds nothing, and two different ids compare as equal.
 
-We counted 29,150 JSON files from 13 public repositories. 212 of them hold whole numbers between 2^53 and the 64-bit limit. Those files hold 2,376 such numbers, and `yq` changes 1,925 of them.
+We counted 29,150 JSON files from 13 public repositories. 212 of them hold whole numbers between 2^53 and 2^63 - 1, the limit of a signed 64-bit number. Those files hold 2,376 such numbers, and `yq` changes 1,925 of them. Another 29 numbers, in 16 files, lie between 2^63 and 2^64, and `yq` changes 27 of them.
 
 ## The options
 
@@ -25,7 +25,7 @@ At the one place where the server runs `yq`:
 1. Look for 16 digits in a row. If there are none, change nothing.
 2. Turn each whole number of 16 digits or more into a marked text. Leave strings, comments, and keys alone.
 3. If the expression is a plain path such as `.items[].id`, run it as it is and take the marks out of the output.
-4. For any other expression, first turn the marks back into numbers. `yq` holds whole numbers up to 64 bits there.
+4. For any other expression, first turn the marks back into numbers. `yq` holds whole numbers up to 2^63 - 1 there.
 
 This covers JSON and JSON Lines.
 
@@ -53,7 +53,7 @@ The cost is time. These are medians of 5 runs on a machine with other work.
 
 ## The limits
 
-- **Above 64 bits**, only a plain path is exact, for numbers of up to 1,000 digits. Any other expression rounds such a number. The reply should say so.
+- **Above 2^63 - 1**, only a plain path is exact, for numbers of up to 1,000 digits. Any other expression rounds such a number. The reply should say so.
 - **Division, or a mix with a fraction**, still gives a float. jq 1.7 rounds there too.
 - **Fractions with more than 17 digits** come back as the nearest float, as in Python. 54 of the 29,150 files have one, and 52 of those are in the test data of simdjson.
 - **Large files can time out.** The server stops `yq` after 30 seconds. By extrapolation, an expression on a file of more than about 75 MB with long numbers would hit that limit.
@@ -62,6 +62,6 @@ The cost is time. These are medians of 5 runs on a machine with other work.
 
 ## What would change the choice
 
-If `yq` reads whole numbers exactly, steps 2 to 4 can go for numbers up to 64 bits. A 6-line patch to its reader was enough in our test.
+If `yq` reads whole numbers exactly, steps 2 to 4 can go for numbers up to 2^63 - 1. A 6-line patch to its reader was enough in our test.
 
 The evidence is in [numbers](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/numbers).

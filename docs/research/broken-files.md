@@ -28,7 +28,7 @@ We chose rule D, with these additions:
 
 ## The evidence
 
-The test used 67 repositories that no earlier study had used, with 22,870 versions of files. 1,992 versions did not parse, and at least one rule reported 117 of them. A reader labeled those 117 from the path, the diff, and the parser error.
+The test used 67 repositories that no earlier study had used, with 22,870 versions of files. 1,992 versions did not parse, and at least one rule reported 117 of them. The first 33 repositories gave only 27 reports, so we added 34 more before anybody read a report. The order of the rules is the same in both groups. A reader labeled those 117 from the path, the diff, and the parser error.
 
 | Rule  | Reports | Real mistakes | Wrong reports | Real mistakes missed |
 | ----- | ------- | ------------- | ------------- | -------------------- |

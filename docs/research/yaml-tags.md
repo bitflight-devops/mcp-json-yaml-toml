@@ -25,15 +25,15 @@ We skip a value with an unknown tag, together with everything in it, and check t
 
 ## The evidence
 
-| Option                         | Files blamed           |
-| ------------------------------ | ---------------------- |
-| Drop the tag                   | 543 of 1,151           |
-| Drop the tag, with dates fixed | 503 of 1,151           |
-| **Skip the value**             | **350 of 1,151**       |
-| Translate to the long form     | 784 of 1,088 AWS files |
+| Option                               | Files blamed           |
+| ------------------------------------ | ---------------------- |
+| Drop the tag                         | 543 of 1,151           |
+| Drop the tag, with dates fixed       | 503 of 1,151           |
+| **Skip the value, with dates fixed** | **350 of 1,151**       |
+| Translate to the long form           | 784 of 1,088 AWS files |
 
-- **Skipping blames 193 fewer files.** A second reader reran 143 files and got the same verdict on all of them.
-- **It finds the same mistakes elsewhere in the file.** We put 1,332 mistakes into units that both options accept. Each option found 750, and they never disagreed.
+- **Skipping blames 153 fewer files.** That is 503 down to 350, with [dates](dates.md) read as text in both. The date fix alone removes the other 40 of the 543. A second reader reran 143 files and got the same verdict on all of them.
+- **It finds the same mistakes elsewhere in the file.** We put 1,332 mistakes into places that both options accept. A place is one resource or one document. Each option found 750, and they never disagreed.
 - **It never blamed a value because of a tag in a random test.** The second reader's 12,000 made cases gave 0 wrong blames.
 - **Translation fails because the two AWS schemas do not describe the long form.** The translated values that a reader checked were right, and the schema said `type: string`.
 - **A setting cannot describe `!Ref`.** One type for each tag does not fit a tag that can be a text or a number.
@@ -51,6 +51,7 @@ They do not fit the schema, but most of them are not wrong. A reader compared 28
 ## The limits
 
 - No rule was frozen before the data. A second reader reran the numbers and rejected one of them. The [index](README.md#experiments-that-we-dropped) says which.
+- 364 of the 1,151 files come from the test suites of two AWS projects. Without them, 422 of 787 files were blamed before, and 271 with this rule.
 - 1,088 of the 1,151 files are AWS templates. The rest are 30 authentik, 15 MkDocs, 11 GitLab, and 7 Ansible files.
 - By their names, about 654 of the 1,151 files match no schema in the catalog. A user meets this rule there only after somebody chooses a schema.
 - The linter is not a deployment. Nobody asked AWS to validate the files.

@@ -35,7 +35,7 @@ Each page also lists what we do not know about its own choice.
 3. **Break the thing on purpose.** A check that passes a broken version measures nothing. One check for long numbers passed a version that ignored 16-digit numbers, because the made files almost never had one. We added them and ran everything again.
 4. **Let a second reader rerun the numbers.** The reader looks for what the number really counts. That is how the last figure in the next section was caught.
 
-No experiment here met all four. Each page says which steps are missing.
+No experiment here met all four. Each decision page says which steps are missing. The survey of [other tools](ecosystem.md) had no frozen rules and no second reader.
 
 ## Experiments that we dropped
 
