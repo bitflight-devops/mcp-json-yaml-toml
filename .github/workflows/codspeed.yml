@@ -7,6 +7,8 @@ on:
   pull_request:
     branches:
       - main
+    # The default types, and the moment that a draft becomes ready
+    types: [opened, synchronize, reopened, ready_for_review]
   # Lets CodSpeed start a run from its app, for example to measure a branch
   workflow_dispatch:
 
@@ -48,6 +50,8 @@ jobs:
 
   walltime:
     name: Benchmarks (walltime)
+    # This runner costs money for each minute, so drafts wait until they are ready
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
     env:
       GITHUB_TOKEN: ${{ github.token }}
