@@ -1,143 +1,108 @@
-# Client Configuration Guide
+# Add the server to your client
 
-**Audience:** End users and developers configuring MCP clients (Claude Desktop, Cursor, VS Code, etc.) to use the `mcp-json-yaml-toml` server.
-
-This guide shows how to configure `mcp-json-yaml-toml` with various MCP clients. All examples use `uvx` for automatic dependency management.
-
-## Claude Desktop
-
-### Installation
-
-Claude Desktop uses `uvx` to automatically manage the MCP server.
-
-#### Configuration File Location
-
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-- **Linux**: `~/.config/Claude/claude_desktop_config.json`
-
-#### Basic Configuration
-
-```json
-{
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"]
-    }
-  }
-}
-```
-
-#### With Environment Variables
-
-```json
-{
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "env": {
-        "MCP_CONFIG_FORMATS": "json,yaml"
-      }
-    }
-  }
-}
-```
-
-### Restart Required
-
-After modifying the configuration, restart Claude Desktop for changes to take effect.
-
----
+Each client below starts the server with `uvx`, which downloads it on the first start. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first.
 
 ## Claude Code
 
-### Installation
-
-Install [uv](https://docs.astral.sh/uv/), then run these commands in Claude Code:
+Run these commands in Claude Code:
 
 ```text
 /plugin marketplace add bitflight-devops/mcp-json-yaml-toml
 /plugin install json-yaml-toml@mcp-json-yaml-toml
 ```
 
-The plugin adds the server and a hook. After Claude edits a JSON, JSON Lines, YAML or TOML file, the hook tells Claude if the edit broke the file, and what in it breaks its schema. If the schema is only a guess from the file's name, the message calls it a guessed schema. If several schemas fit equally, the message lists them. The hook never blocks or undoes an edit.
+If Claude Code asks you to run `/reload-plugins`, run it.
 
-The hook also checks files that a shell command changed, if the command names them.
+The plugin adds the tools of the server and a [check after each edit](after-edit-check.md).
 
-A file is broken if it cannot be parsed. This needs no schema. The hook compares the file with the last Git commit from before the edit:
+## Codex
 
-| In the last commit | What the hook reports                                                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Could be parsed    | The file is broken. A template in a `templates` folder, or with `{{` in its path, is left out.                                                                    |
-| Did not exist      | The file is broken. A template is left out.                                                                                                                       |
-| Was broken too     | The file is still broken. A template is left out, and so is a YAML file whose only fault is a repeated key. In JSON Lines, only bad lines that are new are named. |
-| Had content        | The file is empty, or it is no longer UTF-8 text.                                                                                                                 |
-
-A template is a file with `{{`, `{%`, `<%` or `<$` in it. The `${{ }}` of GitHub does not count. Outside a Git repository, every file counts as new. JSON can have comments and trailing commas. TOML is judged as Python's own reader reads it, so a lone carriage return, a control character, and a key or a table that the file fills twice are faults. That reader takes TOML 1.1 from Python 3.15 on. On an older Python a file in TOML 1.1 is accepted, and a key or a table that the file fills twice is missed when the 1.1 syntax stands before it.
-
-The hook stays silent when a file that can be parsed has no schema, when its schema cannot be downloaded, and when a link inside its schema cannot be resolved. JSON Lines, TOML and YAML files over 1 MB, and JSON files over 10 MB are not checked, and the hook says so once. If the [map of the project](tools.md#the-projects-map) cannot be used, or if a schema file on your machine that was chosen for the file is missing or is not a valid schema, the hook says so. A schema that is only a guess does not count as chosen. Errors in a file that breaks its schema are left out if the last Git commit had them too.
-
-The hook describes an error in full once. If a later edit leaves everything that is wrong with the file as it was, the hook sends one short reminder with the first error and the number of others, so that a fix that failed does not look like one that worked. If anything changed, it reports all errors again. It does not remind of errors under a guessed schema, or that a file was not checked.
-
----
-
-## Codex, OMP and Pi
-
-These agents get the same check after each edit. Install [uv](https://docs.astral.sh/uv/) first.
-
-Codex:
+Run these commands in a terminal:
 
 ```bash
 codex plugin marketplace add bitflight-devops/mcp-json-yaml-toml
 codex plugin add json-yaml-toml@mcp-json-yaml-toml
 ```
 
-Codex runs a hook only after you have approved it. Until then the check does not run, and Codex may not say so.
+The plugin adds the tools and the check after each edit. Codex runs the check only after you have approved the hook of the plugin.
 
-OMP (Oh My Pi):
+## OMP
+
+Run these commands in a terminal:
 
 ```bash
 omp plugin marketplace add bitflight-devops/mcp-json-yaml-toml
 omp plugin install json-yaml-toml@mcp-json-yaml-toml
 ```
 
-Pi:
+The plugin adds the tools and the check after each edit.
+
+## Pi
+
+Run this command in a terminal:
 
 ```bash
 pi install git:github.com/bitflight-devops/mcp-json-yaml-toml
 ```
 
-For Codex and OMP, the plugin also adds the server's tools. For Pi, it only adds the check. OMP and Pi run a second server process for it. If that server cannot start, for example without a network, the agent waits for it once, for at most 8 seconds, and then works without the check. In Codex, a check can take up to 15 seconds. If one check in OMP or Pi takes more than 12 seconds, the agent is told that the check is off until the session ends.
+The package adds only the check after each edit. It does not add the tools.
 
----
+## VS Code with GitHub Copilot
 
-## Cursor IDE
-
-### Installation
-
-Cursor uses the same MCP protocol but with a slightly different configuration format.
-
-#### Configuration File
-
-Edit `.cursor/mcp.json` in your project root:
+Create `.mcp.json` in the top folder of your project, or `~/.copilot/mcp-config.json` for all projects:
 
 ```json
 {
   "mcpServers": {
+    "json-yaml-toml": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["mcp-json-yaml-toml"]
+    }
+  }
+}
+```
+
+The documentation of VS Code describes [both files](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+
+## Zed
+
+Add this key to `~/.config/zed/settings.json`:
+
+```json
+{
+  "context_servers": {
     "json-yaml-toml": {
       "command": "uvx",
       "args": ["mcp-json-yaml-toml"],
-      "cwd": "${workspaceFolder}"
+      "env": {}
     }
   }
 }
 ```
 
-#### Global Configuration
+The documentation of Zed describes [MCP servers](https://zed.dev/docs/ai/mcp).
 
-For global installation, edit `~/.cursor/mcp.json`:
+## Continue
+
+Create `.continue/mcpServers/json-yaml-toml.yaml` in your project:
+
+```yaml
+name: json-yaml-toml
+version: 0.0.1
+schema: v1
+mcpServers:
+  - name: json-yaml-toml
+    command: uvx
+    args:
+      - mcp-json-yaml-toml
+```
+
+The documentation of Continue describes [MCP servers](https://docs.continue.dev/customize/deep-dives/mcp).
+
+## Claude Desktop, Cursor, and Windsurf
+
+These clients read the same JSON:
 
 ```json
 {
@@ -150,35 +115,20 @@ For global installation, edit `~/.cursor/mcp.json`:
 }
 ```
 
----
+Add it to the file of your client:
 
-## VS Code with Continue
+| Client                                                                                          | File                                                                         |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) on macOS   | `~/Library/Application Support/Claude/claude_desktop_config.json`            |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) on Windows | `%APPDATA%\Claude\claude_desktop_config.json`                                |
+| [Cursor](https://cursor.com/docs/mcp)                                                           | `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for all projects |
+| [Windsurf](https://docs.windsurf.com/windsurf/cascade/mcp)                                      | `~/.codeium/windsurf/mcp_config.json`                                        |
 
-### Installation
+Quit Claude Desktop and start it again after you change the file.
 
-The Continue extension for VS Code supports MCP servers.
+## Change the settings of the server
 
-#### Configuration
-
-Edit `~/.continue/config.json`:
-
-```json
-{
-  "models": [
-    // Your model configuration
-  ],
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"]
-    }
-  }
-}
-```
-
-#### Workspace Configuration
-
-For project-specific configuration, create `.continue/config.json` in your workspace:
+Add an `env` object with the [environment variables](environment-variables.md) that you want:
 
 ```json
 {
@@ -187,264 +137,51 @@ For project-specific configuration, create `.continue/config.json` in your works
       "command": "uvx",
       "args": ["mcp-json-yaml-toml"],
       "env": {
-        "MCP_SCHEMA_CACHE_DIRS": "${workspaceFolder}/.schemas"
+        "MCP_CONFIG_FORMATS": "yaml,toml"
       }
     }
   }
 }
 ```
 
----
+## Run your own copy of the server
 
-## Windsurf Editor
-
-### Installation
-
-Windsurf has native MCP support with automatic server discovery.
-
-#### Configuration
-
-Edit `~/.windsurf/mcp/servers.json`:
-
-```json
-{
-  "servers": [
-    {
-      "name": "json-yaml-toml",
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "enabled": true
-    }
-  ]
-}
-```
-
-#### Project Configuration
-
-Create `.windsurf/mcp.json` in your project:
-
-```json
-{
-  "servers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "autoStart": true
-    }
-  }
-}
-```
-
----
-
-## Zed Editor
-
-### Installation
-
-Zed supports MCP through its assistant panel.
-
-#### Configuration
-
-Edit `~/.config/zed/settings.json`:
-
-```json
-{
-  "assistant": {
-    "mcp_servers": {
-      "json-yaml-toml": {
-        "command": "uvx",
-        "args": ["mcp-json-yaml-toml"]
-      }
-    }
-  }
-}
-```
-
----
-
-## Terminal/CLI Usage
-
-### Using MCP Inspector for Testing
-
-For interactive testing and debugging, use the official MCP Inspector:
-
-```bash
-# Install the inspector
-npm install -g @modelcontextprotocol/inspector
-
-# Test the server (opens browser UI at localhost:5173)
-mcp-inspector uvx mcp-json-yaml-toml
-```
-
----
-
-## Local Development
-
-When developing or testing locally, use `uv run` instead of `uvx`:
-
-### Development Configuration
-
-Create `.mcp.json` in your project root:
+To try a change to the server, clone this repository and start the server from the clone. Replace the path with your own:
 
 ```json
 {
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uv",
-      "args": ["run", "mcp-json-yaml-toml"],
-      "env": {
-        "YQ_DEBUG": "true"
-      }
+      "args": [
+        "run",
+        "--directory",
+        "/path/to/mcp-json-yaml-toml",
+        "mcp-json-yaml-toml"
+      ]
     }
   }
 }
 ```
 
-This uses your local development version instead of the published package.
+## Find out why the server does not start
 
----
-
-## Environment Variables
-
-All clients support passing environment variables to customize behavior:
-
-| Variable                | Purpose                       | Example                   |
-| ----------------------- | ----------------------------- | ------------------------- |
-| `MCP_CONFIG_FORMATS`    | Enable specific formats       | `"json,yaml"`             |
-| `MCP_SCHEMA_CACHE_DIRS` | Additional schema directories | `"/schemas:/app/schemas"` |
-| `YQ_DEBUG`              | Enable debug output           | `"true"`                  |
-
-### Example with Multiple Variables
-
-```json
-{
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "env": {
-        "MCP_CONFIG_FORMATS": "yaml,toml",
-        "MCP_SCHEMA_CACHE_DIRS": "/schemas"
-      }
-    }
-  }
-}
-```
-
----
-
-## Troubleshooting
-
-### Server Not Starting
-
-1. **Check Installation**:
+1. Check that your client can find `uvx`:
 
    ```bash
-   uvx mcp-json-yaml-toml --help
-   ```
-
-2. **Verify Configuration Path**:
-   - Ensure config file is in correct location
-   - Check JSON syntax is valid
-
-3. **Check Configuration**:
-   - Review your MCP client's configuration file for syntax errors
-   - Ensure the server command path is correct
-
-### Permission Issues
-
-If the server can't access files:
-
-```json
-{
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "cwd": "/path/to/config/files"
-    }
-  }
-}
-```
-
-### Format Not Supported
-
-Check enabled formats:
-
-```bash
-MCP_CONFIG_FORMATS=json,yaml,toml uvx mcp-json-yaml-toml
-```
-
-### Schema Validation Issues
-
-Add schema directories:
-
-```json
-{
-  "env": {
-    "MCP_SCHEMA_CACHE_DIRS": "~/.schemas:/usr/share/schemas"
-  }
-}
-```
-
----
-
-## Advanced Configurations
-
-### Custom Working Directory
-
-Set specific working directory for file operations:
-
-```json
-{
-  "mcpServers": {
-    "json-yaml-toml": {
-      "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
-      "cwd": "${workspaceFolder}/configs"
-    }
-  }
-}
-```
-
----
-
-## Platform-Specific Notes
-
-### Windows
-
-- Use forward slashes in paths: `C:/Users/name/configs`
-- Or escape backslashes: `C:\\Users\\name\\configs`
-
-### macOS
-
-- Grant terminal/IDE permissions for file access if prompted
-- Homebrew Python may require additional PATH configuration
-
-### Linux
-
-- Ensure `~/.local/bin` is in PATH for uvx
-- May need to install `python3-venv` package on some distributions
-
----
-
-## Getting Help
-
-1. **Check server is accessible**:
-
-   ```bash
-   which uvx
    uvx --version
    ```
 
-2. **Test server directly**:
+   If the command works in a terminal but not in the client, the client has another `PATH`. Use the full path of `uvx` as the `command`.
+
+2. Start the MCP Inspector with the server:
 
    ```bash
-   uvx mcp-json-yaml-toml
+   npx @modelcontextprotocol/inspector uvx mcp-json-yaml-toml
    ```
 
-3. **Enable debug mode**:
-   Add `"YQ_DEBUG": "true"` to environment variables
+   The Inspector prints the address of a page. If that page lists the tools, the server works and the fault is in the settings of your client.
 
-4. **Report issues**:
-   <https://github.com/bitflight-devops/mcp-json-yaml-toml/issues>
+3. Read the [log file](environment-variables.md#logging) of the server.
+
+If the server cannot download yq, see [Run the server without downloading yq](install-yq.md). For any other fault, [open an issue](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues).

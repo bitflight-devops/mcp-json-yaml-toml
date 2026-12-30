@@ -2,7 +2,7 @@
 
 **Audience:** AI agents using the MCP server, and developers integrating the server into applications. This document provides API-level reference for all tools and parameters.
 
-For client setup instructions, see [clients.md](clients.md). For configuration options, see the [README.md](../README.md).
+To set up a client, see [Add the server to your client](clients.md). To change the settings of the server, see [Environment variables](environment-variables.md).
 
 ## Overview
 
@@ -573,12 +573,7 @@ The `data_query` tool uses yq v4 syntax (jq-compatible):
 
 ## Environment Variables
 
-Configure server behavior:
-
-| Variable                | Default          | Description                                                      |
-| ----------------------- | ---------------- | ---------------------------------------------------------------- |
-| `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | Enabled formats. `json` includes JSON Lines                      |
-| `MCP_SCHEMA_CACHE_DIRS` | None             | Extra schema directories, separated by `:`, or by `;` on Windows |
+See [Environment variables](environment-variables.md).
 
 ---
 
