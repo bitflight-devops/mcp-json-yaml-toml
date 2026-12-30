@@ -174,17 +174,11 @@ def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaChe
 
 
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
-    """Describe a check of a file in the fields of the response.
-
-    A file with parts that were left out is not valid, even if the rest is.
-    """
-    result, message = check.result, check.message
-    if result == "valid" and check.valid_part:
-        result = "not checked"
-        message = f"{check.valid_part} {message}"
-    fields: dict[str, Any] = {"schema_check": result}
+    """Describe a check of a file in the fields of the response."""
+    message = f"{check.valid_part} {check.message}".strip()
+    fields: dict[str, Any] = {"schema_check": check.whole_result}
     if message:
-        fields["schema_message"] = message.rstrip()
+        fields["schema_message"] = message
     if check.document_results is not None:
         fields["document_results"] = check.document_results
     return fields
