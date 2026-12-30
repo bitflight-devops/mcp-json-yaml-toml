@@ -1114,6 +1114,7 @@ wheels = [
 name = "mcp-json-yaml-toml"
 source = { editable = "." }
 dependencies = [
+    { name = "attrs" },
     { name = "deepdiff" },
     { name = "fastmcp" },
     { name = "httpx" },
@@ -1156,6 +1157,7 @@ release = [
 
 [package.metadata]
 requires-dist = [
+    { name = "attrs", specifier = ">=26.1.0" },
     { name = "deepdiff", specifier = ">=8.6.1" },
     { name = "fastmcp", specifier = ">=4.2.11,<5" },
     { name = "httpx", specifier = ">=0.28.1" },

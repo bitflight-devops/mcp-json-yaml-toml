@@ -390,6 +390,26 @@ class TestDownload:
         assert binary.read_bytes() == RELEASED_YQ
         assert list(downloads.iterdir()) == [binary]
 
+    def test_download_when_it_cannot_be_saved_then_gives_the_same_reason_each_time(
+        self, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse_to_lock(*_: object) -> bool:
+            return False
+
+        def refuse_to_write(_url: str, part: Path, *_: object) -> None:
+            raise PermissionError(errno.EACCES, "Permission denied", str(part))
+
+        github.publish(VERSION, LINUX_ASSET)
+        monkeypatch.setattr(shared_download, "wait_for_turn", refuse_to_lock)
+        monkeypatch.setattr(shared_download, "complete", refuse_to_write)
+
+        with pytest.raises(YQBinaryNotFoundError, match="Permission denied") as first:
+            get_yq_binary_path()
+        with pytest.raises(YQBinaryNotFoundError) as second:
+            get_yq_binary_path()
+
+        assert str(first.value) == str(second.value)
+
     def test_download_when_file_system_has_no_locks_then_downloads_at_once(
         self, github: FakeGitHub, downloads: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -432,6 +452,23 @@ class TestDownload:
         github.requested.clear()
         assert get_yq_binary_path() == binary
         assert not github.requested
+
+    def test_download_when_no_folder_is_usable_then_says_what_to_set(
+        self, github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "file").touch()
+        monkeypatch.setenv("HOME", str(tmp_path / "file"))
+        monkeypatch.setattr(
+            binary_manager, "PACKAGE_BINARIES", tmp_path / "file" / "binaries"
+        )
+        github.publish(VERSION, LINUX_ASSET)
+
+        with pytest.raises(YQBinaryNotFoundError) as error:
+            get_yq_binary_path()
+
+        assert "HOME set to a folder" in str(error.value)
+        assert f"yq {VERSION}" in str(error.value)
+        assert "YQ_BINARY_PATH set to" in str(error.value)
 
     def test_download_when_checksum_differs_then_leaves_no_binary_behind(
         self, github: FakeGitHub, downloads: Path

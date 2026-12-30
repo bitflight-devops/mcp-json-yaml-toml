@@ -14,6 +14,8 @@ The check does not read a file over these limits. It says so once, and names the
 | JSON                       | 10 MB |
 | JSON Lines, TOML, and YAML | 1 MB  |
 
+The check reads YAML with yq. If yq does not work, for example because it could not be downloaded, the check names the file and gives the reason. [The yq program that the server runs](yq-wrapper.md) describes how the server gets yq.
+
 ## How it finds what an edit changed
 
 The check compares the file with the last Git commit from before the edit. Codex does not say how long an edit took. There, the check uses the last commit that is more than two minutes old.
@@ -44,17 +46,18 @@ Comments and trailing commas do not break a JSON file, but they do break a line 
 
 If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
 
-| What the server knows about the schema                                          | What the check reports                                                  |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| It is chosen for the file                                                       | The errors                                                              |
-| It is a guess                                                                   | The errors, with the words "guessed schema"                             |
-| Several schemas fit equally                                                     | The list of schemas. The file is not checked.                           |
-| A chosen schema is a file on this machine that is missing or not a valid schema | The reason. The file is not checked.                                    |
-| `.schemas/catalog.json` is broken                                               | The reason. The file is not checked, unless it names its schema itself. |
-| The file with the user schema associations is broken                            | The reason. The file is not checked.                                    |
-| A schema cannot be downloaded, or the download is not a valid schema            | Nothing                                                                 |
-| The check needs a link in the schema that cannot be resolved                    | Nothing                                                                 |
-| No schema fits                                                                  | Nothing                                                                 |
+| What the server knows about the schema                                                                              | What the check reports                                                  |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| It is chosen for the file                                                                                           | The errors                                                              |
+| It is a guess                                                                                                       | The errors, with the words "guessed schema"                             |
+| Several schemas fit equally                                                                                         | The list of schemas. The file is not checked.                           |
+| A chosen schema is a file on this machine that is missing or not a valid schema                                     | The reason. The file is not checked.                                    |
+| `.schemas/catalog.json` is broken                                                                                   | The reason. The file is not checked, unless it names its schema itself. |
+| The file with the user schema associations is broken                                                                | The reason. The file is not checked.                                    |
+| A schema cannot be downloaded, or the download is not a valid schema                                                | Nothing                                                                 |
+| The check needs a link in the schema that cannot be resolved                                                        | Nothing                                                                 |
+| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
+| No schema fits                                                                                                      | Nothing                                                                 |
 
 ## Repeated reports
 

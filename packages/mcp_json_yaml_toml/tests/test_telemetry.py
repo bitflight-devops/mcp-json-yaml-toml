@@ -51,7 +51,7 @@ class TestYqExecuteSpan:
             return_value=test_tracer,
         ):
             result = execute_yq(
-                expression=".",
+                expression="keys",
                 input_file=str(test_file),
                 input_format=FormatType.JSON,
                 output_format=FormatType.JSON,
@@ -65,7 +65,7 @@ class TestYqExecuteSpan:
         span = yq_spans[0]
         attrs = span.attributes
         assert attrs is not None
-        assert attrs["yq.expression"] == "."
+        assert attrs["yq.expression"] == "keys"
         assert attrs["yq.input_format"] == "json"
         assert attrs["yq.output_format"] == "json"
         assert attrs["yq.returncode"] == 0

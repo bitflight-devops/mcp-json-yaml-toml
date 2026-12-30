@@ -23,7 +23,8 @@
 | YAML or TOML                         | JSON           | Dates become text. Infinity, NaN, and `0b11` give an error. In YAML, a whole number above 2^63 gives an error or loses digits.                                           |
 | YAML                                 | JSON           | JSON drops all but the last value of a repeated key, and has no list as a key. The `advisory` names the first such key.                                                  |
 | YAML                                 | Any            | An alias gives an error if its document has no such anchor, if it contains itself, or if it multiplies to millions of values.                                            |
-| JSON or JSON Lines                   | JSON or YAML   | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                      |
+| JSON or JSON Lines                   | JSON           | `1.0` becomes `1`.                                                                                                                                                       |
+| JSON or JSON Lines                   | YAML           | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. The `advisory` names the first one.                                                                         |
 | JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                           |
 | TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                     |
 | Any                                  | TOML           | A null, a list at the top level, and a whole number of more than 64 bits give an error, because TOML cannot hold them. A single value, such as `42`, comes back as text. |
@@ -65,7 +66,7 @@ The shorter `. * load("...")` can lose data, or give YAML that cannot be read. T
 
 ### Merge two JSON files
 
-JSON output changes numbers in the whole result. `1.0` becomes `1`, `2.50` becomes `2.5`, and whole numbers above 2^53 are rounded. If that matters, use jq 1.7 or newer:
+JSON output changes numbers in the whole result. `1.0` becomes `1`, `2.50` becomes `2.5`, and whole numbers above 2^53 can be rounded. The `advisory` then names the first one. If that matters, use jq 1.7 or newer:
 
 ```bash
 jq -s '.[0] * .[1]' base.json override.json

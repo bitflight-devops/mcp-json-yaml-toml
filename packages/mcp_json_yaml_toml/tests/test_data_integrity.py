@@ -255,10 +255,10 @@ def test_convert_when_yaml_has_custom_tags_then_keeps_values(tagged_yaml: Path) 
 
 
 @pytest.mark.integration
-def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
+def test_validate_and_select_document_when_yaml_has_custom_tags_then_reads_the_file(
     tagged_yaml: Path, tmp_path: Path
 ) -> None:
-    """Tagged files can be validated and read by document index."""
+    """Tagged files can be read by document index, and checked except for tagged values."""
     schema = tmp_path / "rules.json"
     schema.write_text(
         '{"properties": {"when": {"properties": {"n": {"type": "integer"}}}}}',
@@ -270,7 +270,9 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
         str(tagged_yaml), ".args[1]", output_format=FormatType.JSON, document_index=0
     )
 
-    assert validation["schema_check"] == "valid"
+    assert validation["parses"] is True
+    assert validation["schema_check"] == "not checked"
+    assert "1 value with a tag was not checked" in validation["schema_message"]
     assert selected.result == "part"
 
 
@@ -549,16 +551,21 @@ def alias_bomb() -> str:
 
 
 @pytest.mark.e2e
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no RLIMIT_AS")
 def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
     tmp_path: Path,
 ) -> None:
-    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte."""
+    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte.
+
+    The limit is set only on Linux. Elsewhere, the answer alone shows the refusal.
+    """
     source = tmp_path / "bomb.yaml"
     source.write_text(alias_bomb(), encoding="utf-8")
-    script = (
+    limit = (
         "import resource\n"
         f"resource.setrlimit(resource.RLIMIT_AS, ({MEMORY_LIMIT}, {MEMORY_LIMIT}))\n"
+    )
+    script = (
+        f"{limit if sys.platform == 'linux' else ''}"
         "from fastmcp.exceptions import ToolError\n"
         "from mcp_json_yaml_toml.server import data_query\n"
         "try:\n"
@@ -571,11 +578,11 @@ def test_query_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         timeout=300,
     )
 
-    assert "The aliases expand to too many values" in done.stdout
+    assert "The aliases expand to too many values" in done.stdout, done.stderr
 
 
 BROKEN_ALIASES = {

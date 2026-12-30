@@ -215,12 +215,35 @@ The reply keeps two results apart:
 | `schema_file`      | The file with the schema                                               |
 | `document_results` | For a YAML file with several documents, the `schema_check` of each one |
 
-- `valid` means that a schema checked the whole file. If a part of the file was not checked, and the rest is right, the result is `not checked`.
+- `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
 
 Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. That reader knows TOML 1.1 from Python 3.15 on. On an older Python, a file in TOML 1.1 still parses. The server then misses a key or a table that is filled twice after the first 1.1 syntax.
+
+#### Dates without quotes
+
+TOML has a date type, and JSON Schema has none. The result depends on what the schema wants for a value such as `released = 2024-01-02`:
+
+| File | The schema wants                                      | `schema_check`                                                    |
+| ---- | ----------------------------------------------------- | ----------------------------------------------------------------- |
+| TOML | Text                                                  | `not checked`                                                     |
+| TOML | Text with the `format` `date`, `date-time`, or `time` | `valid` if the value is of that kind, and otherwise `not checked` |
+| YAML | Text                                                  | The check of the text as it is in the file                        |
+| Both | A number, object, list, or boolean                    | `invalid`                                                         |
+
+If a TOML file would fit with quotes around its dates, the message says to add quotes.
+
+#### YAML tags
+
+A value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything. `validate` skips the value with everything in it, and checks the rest of the file:
+
+- The file is `valid` if it fits whatever the skipped values stand for. Otherwise, it is `not checked`, and the message gives the number of these values and their tags.
+- If the rest of the file has an error, the file is `invalid`. The message also names the values that were not checked.
+- A mistake in a tagged value is not found, such as `!Ref` where the schema wants an object.
+- A value with a tag that YAML defines, such as `!!binary` or `!!set`, is checked.
+- A tag on a key is dropped.
 
 ### `find`
 
@@ -362,6 +385,29 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.
+
+## Long integers
+
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON without yq where it can, so that the integer stays exact:
+
+| Call                                                                                 | Integers above 2^53 in JSON or JSON Lines              |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `data` and `data_query` with a plain path, such as `.items[].id`, and output in JSON | Exact                                                  |
+| `data` and `data_query` with a plain path to an object, and output in TOML           | Exact                                                  |
+| `data` and `data_query` with any other expression or output format                   | yq may round them. The `advisory` names the first one. |
+| `data_diff` and `validate`                                                           | Exact                                                  |
+
+A plain path has only keys, quoted keys without `*` or `?`, indexes, and `[]`.
+
+These rules complete the table:
+
+- Some clients round such an integer when they read a response. Claude Code 2.1.358 is one of them. A JSON result that holds one is therefore JSON text. `data_diff` shows it as text too, for example `1100000000000000001 (integer)`. The `advisory` says so.
+- yq reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
+- For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
+- A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
+- yq reads a named pipe. No `advisory` names an integer in it.
+
+In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can then report such an integer as different from the same integer in JSON. The `advisory` names it if it lost digits.
 
 ## Prompts and the skill
 

@@ -18,7 +18,7 @@ The server reads these variables when it starts. [Change the settings of the ser
 | Variable              | Default                                               | Effect                                                                                                                                                    |
 | --------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MCP_JYT_LOG_LEVEL`   | `WARNING`                                             | The lowest level that is logged: `TRACE`, `DEBUG`, `INFO`, `SUCCESS`, `WARNING`, `ERROR`, or `CRITICAL`. Any other value stops the server when it starts. |
-| `MCP_JYT_LOG_FILE`    | `~/.local/share/mcp-json-yaml-toml/logs/server.jsonl` | The log file. It holds one JSON object for each line. Write the full path, because the server does not expand a `~` here.                                 |
+| `MCP_JYT_LOG_FILE`    | `~/.local/share/mcp-json-yaml-toml/logs/server.jsonl` | The log file. It holds one JSON object for each line. A leading `~` stands for the home folder.                                                           |
 | `MCP_JYT_LOG_CONSOLE` | None                                                  | `1`, `true`, or `yes` also writes the log to the standard error output.                                                                                   |
 
 The server starts a new log file after 10 MB and keeps five old ones.
