@@ -50,7 +50,9 @@ SAME_DATA = {
 }
 
 
-@pytest.mark.parametrize(("source", "target"), itertools.permutations(SAME_DATA, 2))
+@pytest.mark.parametrize(
+    ("source", "target"), list(itertools.permutations(SAME_DATA, 2))
+)
 def test_query_when_output_format_differs_then_converts_the_file(
     mcp_client_module: MCPClient, tmp_path: Path, source: str, target: str
 ) -> None:

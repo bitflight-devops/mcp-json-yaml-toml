@@ -229,6 +229,7 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
         ("2024-01-02T03:04:05", " '2024-01-02T03:04:05'"),
         ("2024-01-02", " '2024-01-02'"),
         (LOCAL_DATETIME, " 2024-01-02T03:04:05"),
+        (LOCAL_DATETIME.replace(tzinfo=datetime.UTC), " 2024-01-02T03:04:05Z"),
         (DATE, " 2024-01-02"),
         (datetime.time(7, 32), " !toml-local-time 07:32:00"),
         (1.0, " 1.0"),

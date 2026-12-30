@@ -164,17 +164,17 @@ The tool returns the result and does not write a file. A result over 10KB comes 
 
 These things change or stop a conversion:
 
-| From                                 | To             | What happens                                                                                                                                     |
-| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                              |
-| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                       |
-| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. In YAML, so does `0b11`, and a whole number above 2^63 gives an error or loses digits.        |
-| YAML                                 | JSON           | Bad YAML gives no error: the last value of a repeated key wins, a list used as a key becomes `""`, and an alias that contains itself is cut off. |
-| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                              |
-| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                   |
-| TOML                                 | YAML           | Infinity and NaN become text.                                                                                                                    |
-| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error.                           |
-| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                   |
+| From                                 | To             | What happens                                                                                                                                                                         |
+| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                  |
+| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                           |
+| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
+| YAML                                 | JSON           | Bad YAML gives no error: the last value of a repeated key wins, a list used as a key becomes `""`, and an alias that contains itself is cut off.                                     |
+| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
+| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
+| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
+| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
+| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                       |
 
 ### Merge two files
 
@@ -183,11 +183,11 @@ yq's `load` reads a second file, and `*` merges it into the first one. Values of
 ```json
 {
   "file_path": "base-config.yaml",
-  "expression": ". * load(\"/path/to/production-override.yaml\")"
+  "expression": "explode(.) * (load(\"/path/to/production-override.yaml\") | explode(.) | (.. | select(kind != \"scalar\")) style=\"\")"
 }
 ```
 
-The result keeps the comments and tags of a YAML file. The tool does not write a file. The second file can be YAML or JSON, but not TOML. Use an absolute path, because a relative one starts in the server's working directory.
+The result keeps the comments and tags of a YAML file, and replaces aliases by their values. The shorter `. * load("...")` can lose data or give YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. The tool does not write a file. The second file can be YAML or JSON, but not TOML. Use an absolute path, because a relative one starts in the server's working directory.
 
 JSON files with whole numbers above 2^53 need another program, because yq rounds these numbers. jq 1.7 keeps them:
 

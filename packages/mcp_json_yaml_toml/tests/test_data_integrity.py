@@ -148,6 +148,7 @@ def test_data_when_path_is_not_a_key_path_then_error_names_data_query(
         ("a.b", 1),
         ('.a["b"]', 1),
         ('a["b*"]', 2),
+        ("a['b*']", 2),
         ("n[1]", 4),
         ("n.0", 3),
         ("missing", None),
@@ -287,21 +288,51 @@ def test_convert_when_text_does_not_fit_a_block_then_keeps_it_exact(
     assert result == {"t": text}
 
 
+MERGE = """explode(.) * (
+  load("{}") | explode(.) | (.. | select(kind != "scalar")) style=""
+)"""
+
+
 @pytest.mark.integration
-def test_merge_when_query_loads_the_overlay_then_keeps_comments_and_tags(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("name", "overlay", "changes"),
+    [
+        ("overlay.yaml", "db:\n  port: 2\n", {"port: 1": "port: 2"}),
+        (
+            "overlay.json",
+            '{"db": {"port": 2}}',
+            {"db:": '"db":', "port: 1": '"port": 2'},
+        ),
+        ("overlay.yaml", "defaults:\n  cpu: 2\n", {"cpu: 1": "cpu: 2"}),
+    ],
+)
+def test_merge_when_query_loads_the_overlay_then_the_rest_stays(
+    tmp_path: Path, name: str, overlay: str, changes: dict[str, str]
 ) -> None:
+    text = """# app
+id: !Ref Name # keep
+country: "NO"
+on:
+  push:
+db: # main
+  host: a
+  port: 1
+defaults:
+  cpu: 1 # low
+web:
+  cpu: 5
+"""
     base = tmp_path / "base.yaml"
-    base.write_text(
-        '# app\nid: !Ref Name # keep\ncountry: "NO"\ndb:\n  host: a\n  port: 1\n',
-        encoding="utf-8",
-    )
-    overlay = tmp_path / "overlay.yaml"
-    overlay.write_text("db:\n  port: 2\n", encoding="utf-8")
+    anchored = text.replace("defaults:", "defaults: &d") + "  <<: *d\n"
+    base.write_text(anchored, encoding="utf-8")
+    overlay_file = tmp_path / name
+    overlay_file.write_text(overlay, encoding="utf-8")
 
-    result = data_query(str(base), f'. * load("{overlay.as_posix()}")').result
+    result = data_query(str(base), MERGE.format(overlay_file.as_posix())).result
 
-    assert result == base.read_text(encoding="utf-8").replace("port: 1", "port: 2")
+    for old, new in changes.items():
+        text = text.replace(old, new)
+    assert result == text
 
 
 @pytest.mark.integration

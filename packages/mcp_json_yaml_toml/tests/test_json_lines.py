@@ -207,6 +207,15 @@ def test_validate_when_a_line_is_not_json_then_still_checks_the_others(
     assert "Line 3: $.ms" in result["schema_message"]
 
 
+@pytest.mark.parametrize("value", ["1e400", r'"\ud800"'])
+def test_validate_when_no_program_can_store_a_value_then_the_line_is_not_json(
+    log: Path, value: str
+) -> None:
+    result = validate(log, USER, f'{{"a": {value}}}')
+
+    assert "1 of 2 lines are not JSON. Line 2: " in result["parse_error"]
+
+
 def test_validate_when_only_lines_that_are_not_json_are_wrong_then_is_not_valid(
     log: Path,
 ) -> None:
