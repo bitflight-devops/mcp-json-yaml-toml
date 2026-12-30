@@ -15,6 +15,7 @@ import portalocker
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object, object_to_json
 
+from mcp_json_yaml_toml.config import WRITABLE_HOME
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.models import SchemaConfig, UnusableSchemaError
 
@@ -71,7 +72,8 @@ def change_config(path: Path) -> Generator[SchemaConfig]:
     """
     # A link to a shared file stays, and all who share that file use one lock
     path = path.resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    with explain_failed_save(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
     # The lock file stays. A server that waits on a deleted one would not exclude
     # another that makes a new one.
     lock = portalocker.Lock(
@@ -89,9 +91,27 @@ def change_config(path: Path) -> Generator[SchemaConfig]:
     try:
         config = load_config(path)
         yield config
-        replace_file(path, dump_json(object_to_json(config), indent=2).encode())
+        content = dump_json(object_to_json(config), indent=2).encode()
+        with explain_failed_save(path):
+            replace_file(path, content)
     finally:
         lock.release()
+
+
+@contextlib.contextmanager
+def explain_failed_save(path: Path) -> Generator[None]:
+    """Name the file and the setting that moves it, if the system refuses to save it.
+
+    Raises:
+        OSError: If the block raises one.
+    """
+    try:
+        yield
+    except OSError as e:
+        raise OSError(
+            f"The setting was not saved, because {path} cannot be written ({e}). "
+            f"Start the server with {WRITABLE_HOME}"
+        ) from e
 
 
 def replace_file(path: Path, content: bytes) -> None:
