@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import shlex
 import shutil
 import subprocess
 import time
+import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -438,7 +440,7 @@ def test_check_when_the_committed_file_was_too_large_then_still_spares_a_templat
     assert ("cannot be parsed" in result) is reported
 
 
-def test_check_when_many_lines_are_broken_then_names_ten_and_counts_the_rest(
+def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "a.jsonl"
@@ -446,9 +448,9 @@ def test_check_when_many_lines_are_broken_then_names_ten_and_counts_the_rest(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert "line 10:" in result
-    assert "line 11:" not in result
-    assert "and 1,002 more" in result
+    assert "line 20:" in result
+    assert "line 21:" not in result
+    assert "and 992 more" in result
 
 
 def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
@@ -670,7 +672,7 @@ def test_check_when_toml_has_infinity_or_nan_then_they_are_no_multiples(
 
     assert result.endswith(
         " $.b: inf is not a multiple of 0.1; $.c: -inf is not a multiple of 0.1; "
-        "$.d: nan is not a multiple of 0.1"
+        "$.d: nan is not a multiple of 0.1."
     )
 
 
@@ -764,6 +766,172 @@ def test_check_when_nothing_changed_since_the_report_then_does_not_repeat_it(
     assert check() == "{}"
     save(config, schema_url, mode="turbo")
     assert "turbo" in check()
+
+
+@pytest.fixture
+def edit(tmp_path: Path) -> Callable[..., str]:
+    """Write a file and get what the check then tells the agent, or empty text."""
+
+    def write(name: str, text: str) -> str:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+        result = check_changed_files(str(tmp_path), file_path=str(path))
+        return "" if result == "{}" else report(result)
+
+    return write
+
+
+def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
+    tmp_path: Path, schema_url: str, edit: Callable[..., str]
+) -> None:
+    head = f"# yaml-language-server: $schema={schema_url}\nmode: turbo\n"
+    path = tmp_path / "app.yaml"
+    left = (
+        f"{path} still breaks its schema: $.mode: 'turbo' is not one of "
+        "['fast', 'slow'] (and 2 more)."
+    )
+
+    first = edit("app.yaml", f"{head}ports: [a, b]\n")
+    assert first.startswith(f"{path} breaks its schema ({schema_url}): ")
+    assert first.count(" is not ") == 3
+
+    assert edit("app.yaml", f"{head}ports: [a, b]\nmodes: fast\n") == left
+    assert edit("app.yaml", f"{head}ports: [a, b]\nMode: fast\n") == left
+    changed = edit("app.yaml", f"{head}ports: [1, b]\n")
+    assert changed.startswith(f"{path} breaks its schema ({schema_url}): ")
+    assert not edit("app.yaml", "mode: fast\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "texts", "left"),
+    [
+        (
+            "a.toml",
+            ["a = 1\nb = \n", "a = 2\nb = \n"],
+            "a.toml still cannot be parsed as TOML: ",
+        ),
+        ("a.json", ["", " "], "a.json still is empty."),
+        (
+            "a.jsonl",
+            ["{\n[\n1\n", "{\n[\n2\n"],
+            "a.jsonl still cannot be parsed as JSON Lines: line 1: ",
+        ),
+        ("a.yaml", [TEMPLATE, f"{TEMPLATE}b: 1\n"], f". {MAYBE_TEMPLATE}"),
+    ],
+)
+def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
+    tmp_path: Path, edit: Callable[..., str], name: str, texts: list[str], left: str
+) -> None:
+    (tmp_path / name).write_text("" if name.endswith("jsonl") else "a: 1\n", "utf-8")
+    if name.endswith("toml"):
+        (tmp_path / name).write_text("a = 1\n", "utf-8")
+    commit(tmp_path)
+
+    first, second = [edit(name, text) for text in texts]
+
+    assert " still " not in first
+    assert left in second
+
+
+def test_check_when_edits_alternate_between_two_files_then_reminds_of_each(
+    schema_url: str, edit: Callable[..., str]
+) -> None:
+    head = f"# yaml-language-server: $schema={schema_url}\nmode: turbo\n"
+
+    for name in ("a.yaml", "b.yaml"):
+        assert "breaks its schema" in edit(name, head)
+    for name in ("a.yaml", "b.yaml"):
+        assert f"{name} still breaks its schema" in edit(name, f"{head}x: 1\n")
+
+
+def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
+    schema_url: str, edit: Callable[..., str]
+) -> None:
+    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 9}"
+    end = f"{', a' * 11}]\n"
+
+    first = edit("app.yaml", f"{head}b{end}")
+    changed = edit("app.yaml", f"{head}c{end}")
+
+    assert "and 1 more" in first
+    assert "'b'" not in first
+    assert changed == first
+
+
+def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_errors(
+    edit: Callable[..., str],
+) -> None:
+    edit("warm_up.jsonl", "{\n")
+    tracemalloc.start()
+    try:
+        assert "and 19,980 more" in edit("a.jsonl", "{\n" * 20_000)
+        gc.collect()
+        kept, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert kept < 200_000
+
+
+def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
+    tmp_path: Path, schema_url: str, edit: Callable[..., str]
+) -> None:
+    write_map(tmp_path, schema_url)
+    schema_map = tmp_path / ".schemas" / "catalog.json"
+    schema_map.write_text(schema_map.read_text("utf-8").replace("p.json", "p.jsonl"))
+    log = '{"mode": \n{"mode": "turbo"}\n{"mode": "hyper"}\n'
+
+    first = edit("app.jsonl", log)
+    again = edit("app.jsonl", f'{log}{{"mode": "fast"}}\n')
+
+    assert "line 1: " in first
+    assert "line 2: $.mode: 'turbo'" in first
+    assert len(again.splitlines()) == 1
+    assert again.startswith(f"{tmp_path / 'app.jsonl'} still cannot be parsed")
+    assert again.endswith("(and 2 more).")
+
+
+def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_short(
+    tmp_path: Path, schema_url: str, edit: Callable[..., str]
+) -> None:
+    name = f"{'a' * 100}/{'b' * 100}/app.yaml"
+    head = f"# yaml-language-server: $schema={schema_url}\n"
+    text = f"{head}mode: {'x' * 5000}\nports: [{', '.join('abcdefgh')}]\n"
+
+    edit(name, text)
+    again = edit(name, f"{text}more: 1\n")
+
+    assert len(again) <= 300
+    assert "app.yaml still breaks its schema: $.mode: 'xxx" in again
+    assert again.endswith("(and 8 more).")
+
+
+def test_check_when_the_schema_is_a_guess_then_reports_an_error_only_once(
+    tmp_path: Path,
+    schema_url: str,
+    edit: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    guess = SchemaInfo("widget", schema_url, "catalog", guessed=True)
+    monkeypatch.setattr(
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
+    )
+
+    assert "breaks its guessed schema" in edit("app.json", '{"mode": "turbo"}')
+    assert not edit("app.json", '{"mode": "turbo", "a": 1}')
+    assert "'hyper'" in edit("app.json", '{"mode": "hyper"}')
+    edit("app.json", '{"mode": "hyper"')
+    assert "still cannot be parsed" in edit("app.json", '{"mode": "hyped"')
+
+
+def test_check_when_a_file_still_cannot_be_checked_then_does_not_remind_of_it(
+    edit: Callable[..., str],
+) -> None:
+    text = "#:schema missing.json\na = 1\n"
+
+    assert "was not checked" in edit("a.toml", text)
+    assert not edit("a.toml", f"{text}b = 1\n")
 
 
 def test_check_when_a_repository_hides_another_with_a_program_then_does_not_run_it(
