@@ -1250,7 +1250,95 @@ def test_validate_when_cached_schema_is_damaged_then_downloads_it_again(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "linked", ["[]", '{"multipleOf": 0}', '{"anyOf": {"a": {}}}', '{"$ref": 7}']
+    "dialect",
+    [
+        None,
+        "https://json-schema.org/draft/2020-12/schema",
+        "https://json-schema.org/draft/2019-09/schema",
+        "http://json-schema.org/draft-07/schema#",
+        "http://json-schema.org/draft-06/schema#",
+        "http://json-schema.org/draft-04/schema#",
+        "http://json-schema.org/draft-03/schema#",
+    ],
+)
+def test_validate_when_prices_are_multiples_of_a_cent_then_none_is_blamed(
+    tmp_path: Path, dialect: str | None
+) -> None:
+    rule = "divisibleBy" if dialect and "draft-03" in dialect else "multipleOf"
+    schema: dict[str, Any] = {"items": {rule: 0.01}}
+    if dialect:
+        schema["$schema"] = dialect
+    prices = [cents / 100 for cents in range(1, 10_001)]
+
+    right = validate(tmp_path, prices, schema)
+    wrong = validate(tmp_path, [19.99, 19.995], schema)
+
+    assert right["schema_check"] == "valid"
+    assert wrong["schema_message"] == "$[1]: 19.995 is not a multiple of 0.01"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("number", "step", "result"),
+    [
+        ("0.00751", "0.0001", "invalid"),
+        ("3e-7", "1e-7", "valid"),
+        ("3.5e-7", "1e-7", "invalid"),
+        ("-19.99", "0.01", "valid"),
+        ("4.0", "2", "valid"),
+        ("4.5", "2", "invalid"),
+        ("0", "0.01", "valid"),
+        ("1e308", "0.5", "valid"),
+        ("1e308", "0.123456789", "invalid"),
+        ("1e308", "1e-308", "valid"),
+        # Next to it is a multiple that a division of floats takes it for
+        ("90071992547409930", "20", "invalid"),
+        ("90071992547409930", "0.1", "valid"),
+        # The file says more digits than a float keeps
+        ("1999999999999999.75", "0.25", "valid"),
+        ("1999999999999999.75", "1", "invalid"),
+        ("0.30000000000000004", "0.1", "invalid"),
+        ("true", "2", "valid"),
+        ('"19.995"', "0.01", "valid"),
+    ],
+)
+def test_validate_when_a_number_must_be_a_multiple_then_reads_it_as_written(
+    tmp_path: Path, number: str, step: str, result: str
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text(number, encoding="utf-8")
+    schema = tmp_path / "rules.json"
+    schema.write_text(f'{{"multipleOf": {step}}}', encoding="utf-8")
+
+    checked = data_schema("validate", str(source), schema_path=str(schema))
+
+    assert checked["schema_check"] == result
+
+
+@pytest.mark.integration
+def test_validate_when_a_linked_schema_names_its_dialect_then_prices_are_exact_too(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    linked = {"$schema": "http://json-schema.org/draft-07/schema#", "multipleOf": 0.01}
+    answer_http(mocker, lambda _url: httpx.Response(200, json=linked))
+
+    result = validate(
+        tmp_path, [19.99, 19.995], {"items": {"$ref": "https://a.example/price.json"}}
+    )
+
+    assert result["schema_message"] == "$[1]: 19.995 is not a multiple of 0.01"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "linked",
+    [
+        "[]",
+        '{"multipleOf": 0}',
+        '{"multipleOf": "1"}',
+        '{"anyOf": {"a": {}}}',
+        '{"$ref": 7}',
+    ],
 )
 def test_validate_when_linked_schema_is_malformed_then_says_so(
     tmp_path: Path, mocker: MockerFixture, linked: str
