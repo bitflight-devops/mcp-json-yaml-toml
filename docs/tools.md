@@ -496,7 +496,7 @@ The server automatically detects file format from extensions:
 
 ### JSON with comments
 
-The server reads comments and trailing commas in every JSON file. Programs disagree about them: yq and prettier read them, while Python's own reader and `check-jsonschema` refuse them. So for a file whose name ends in `.json`, `validate` and the check after an edit say in a `note` what the file holds, on which line it starts, and the choices: record in `.gitattributes` that it is intended, rename the file to `.jsonc`, or take it out. They never say which choice to take.
+The server reads comments and trailing commas in every JSON file. Programs disagree about them: prettier reads them, while Python's own reader, `check-jsonschema` and the `yq` binary itself refuse them. So for a file whose name ends in `.json`, `validate` and the check after an edit say in a `note` what the file holds, on which line it starts, and the choices: record in `.gitattributes` that it is intended, rename the file to `.jsonc`, or take it out. They never say which choice to take.
 
 There is no note for:
 

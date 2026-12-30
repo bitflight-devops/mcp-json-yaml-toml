@@ -1,7 +1,8 @@
 """Tell an agent that a ``.json`` file holds comments or trailing commas.
 
-The JSON standard has neither, and programs disagree about them: Python's reader and
-``check-jsonschema`` refuse them, while yq, prettier and this server read them. The
+The JSON standard has neither, and programs disagree about them: Python's reader,
+``check-jsonschema`` and the yq binary refuse them, while prettier reads them. This
+server reads them too, by taking them out of the text when yq refuses it. The
 note states that, names the choices, and leaves the choice to the agent. It is left
 out where somebody already made the choice, by giving the file the JSON with Comments
 language in ``.gitattributes``, or by its schema allowing what the file holds.
