@@ -1664,3 +1664,14 @@ def test_validate_when_the_allowed_values_are_many_then_the_message_stays_short(
 
     assert "$[1]: 'TCH' is not one of ['R0', 'R1'" in message
     assert len(message) < 1000
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("value", ["inf", "nan", "0b11", "18446744073709551616"])
+def test_validate_when_yq_cannot_read_a_toml_value_then_the_file_still_parses(
+    tmp_path: Path, value: str
+) -> None:
+    config = tmp_path / "app.toml"
+    config.write_text(f"x = {value}\n", encoding="utf-8")
+
+    assert data_schema("validate", str(config))["parses"]

@@ -204,6 +204,8 @@ MAYBE_TEMPLATE = "It may be a template."
         ),
         pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "L2.C6", id="still-broken"),
         pytest.param("a.yaml", TEMPLATE, f"{TEMPLATE}c: 1\n", "", id="still-template"),
+        pytest.param("a.yaml", NEW, f"<% x %>\n{BROKEN}", "", id="new-erb"),
+        pytest.param("a.json", NEW, '{"a": <$ x $>}', "", id="new-dollar-template"),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
         pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "line 2", id="repeated-in-toml"),
         pytest.param("a.json", '{"a": 1}', "", "is empty,", id="json-emptied"),
@@ -344,21 +346,56 @@ def test_check_when_yq_does_not_work_then_does_not_blame_the_file(
     assert check_changed_files(str(tmp_path), file_path="a.yaml") == "{}"
 
 
+@pytest.mark.parametrize(
+    ("name", "text", "limit"),
+    [
+        ("a.jsonl", '{"a": "%s"}\n', 1),
+        ("a.toml", 'a = "%s"\n', 1),
+        ("a.yaml", 'a: "%s"\n', 1),
+        ("a.json", '{"a": "%s"}', 10),
+    ],
+)
 def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
-    tmp_path: Path,
+    tmp_path: Path, name: str, text: str, limit: int
 ) -> None:
-    log = tmp_path / "log.jsonl"
-    log.write_text(f'{{"text": "{"x" * 1_000_000}"}}\n', "utf-8")
+    path = tmp_path / name
+    path.write_text(text % ("x" * limit * 1_000_000), "utf-8")
 
-    first = report(check_changed_files(str(tmp_path), file_path=str(log)))
-    log.touch()
-    second = check_changed_files(str(tmp_path), file_path=str(log))
+    first = report(check_changed_files(str(tmp_path), file_path=str(path)))
+    path.touch()
+    second = check_changed_files(str(tmp_path), file_path=str(path))
 
     assert first == (
-        f"{log} was not checked. It is over 1 MB. "
+        f"{path} was not checked. It is over {limit} MB. "
         'Check it with data_schema action="validate".'
     )
     assert second == "{}"
+
+
+def test_check_when_the_committed_file_was_too_large_then_reports_a_break(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.yaml"
+    path.write_text(f'a: "{"x" * 1_000_000}"\n', "utf-8")
+    commit(tmp_path)
+    path.write_text(BROKEN, "utf-8")
+
+    result = check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert "cannot be parsed" in report(result)
+
+
+def test_check_when_many_lines_are_broken_then_names_ten_and_counts_the_rest(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a.jsonl"
+    path.write_text("{\n" * 1_012, "utf-8")
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert "line 10:" in result
+    assert "line 11:" not in result
+    assert "and 1,002 more" in result
 
 
 def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
