@@ -109,6 +109,15 @@ def test_schema_when_a_missing_file_is_named_then_only_a_bare_name_finds_another
     assert schema_for(home, path) == (schema if used else None)
 
 
+def test_schema_when_an_older_version_saved_a_copy_for_a_missing_path_then_not_used(
+    home: Path,
+) -> None:
+    path = "../missing/config.schema.json"
+    save(SchemaManager().get_cache_path_for_url(path), LOCAL)
+
+    assert schema_for(home, path) is None
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [

@@ -677,7 +677,8 @@ class SchemaManager:
         if linked:
             # The other file can hold a local copy
             cache_path = cache_path.with_name(f"linked-{cache_path.name}")
-        if is_cache_valid(cache_path):
+        # What a path or a name finds on this machine can change at any time
+        if is_url(url) and is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
             except (OSError, ValueError):
