@@ -80,13 +80,28 @@ We put one error into each of 314 copies of 29 real YAML files. yaml-language-se
 
 ## Which engine checks the schema
 
-We keep the Python library `jsonschema` for the messages. `jsonschema-rs` 0.68.0 is much faster. With a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
+We keep the Python library `jsonschema` for the messages. `jsonschema-rs` is much faster. In a test with version 0.68.0 and a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
 
 - One dead link makes the whole schema unusable.
 - An endless `$ref` passes as valid.
 - TOML and YAML dates raise an error.
 
-The choice is to use both. `jsonschema-rs` gives a fast yes or no. The Python library explains the errors, and takes over in these three cases. The server does not do this yet. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan. It also has to say what happens when the two disagree, which they did in 84 of 4,372 cases of the [official test suite](other-projects.md#what-others-do-better).
+The choice is to use both. `jsonschema-rs` runs first, and its "yes" ends the check. The Python library explains the errors. It also takes over where the two may disagree, which `services/first_check.py` lists. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan.
+
+We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. That is true for Python 3.11 and 3.15, except that the SchemaStore files ran only on 3.15. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/4ad7e4782c523473d8dc60d9dfc8dff2f6123b1e/research-evidence/first-check) say how to run them again.
+
+Each number is the median of five runs of the whole server, with `jsonschema-rs` 0.67.0:
+
+| Case                                    | Before | After  |
+| --------------------------------------- | ------ | ------ |
+| CloudFormation schema, small valid file | 12.3 s | 0.80 s |
+| CloudFormation schema, small wrong file | 13.5 s | 1.2 s  |
+| 50 MB of JSON Lines, 1 KB a line        | 2.4 s  | 0.45 s |
+| 50 MB of JSON Lines, 194 bytes a line   | 12.5 s | 2.7 s  |
+| 9.5 MB of JSON                          | 3.4 s  | 0.60 s |
+| GitHub workflow                         | 41 ms  | 23 ms  |
+
+Most of the 2.7 seconds is Python reading 258,159 lines. A file with many errors is still slow, because Python explains them. A resource with the CloudFormation schema takes about 65 ms.
 
 ## What we left out
 
