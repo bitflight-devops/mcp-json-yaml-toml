@@ -15,13 +15,17 @@ The server makes these requests. Each one tells the other side your IP address a
 
 The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. If the download fails, the server uses the old copy. It does not delete a copy because of its age.
 
-The check after each edit makes these requests too. A check downloads nothing if all of these are true:
+The check after each edit makes these requests too. Once the server runs, a check downloads nothing if all of these are true:
 
 - The computer has a version of yq that fits.
 - The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
 - That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema is one.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
+
+## What uv downloads
+
+The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). It downloads the server and the Python packages that it needs from [PyPI](https://pypi.org), and it can download Python. With `mcp-json-yaml-toml@latest`, it can contact PyPI at each start of the server to look for a new version. In Pi and OMP, the first check of a session starts a server of its own.
 
 ## What the server keeps
 
