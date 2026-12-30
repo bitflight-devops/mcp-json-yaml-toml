@@ -1,12 +1,4 @@
-"""Tell an agent that a ``.json`` file holds comments or trailing commas.
-
-The JSON standard has neither, and programs disagree about them: Python's reader,
-``check-jsonschema`` and the yq binary refuse them, while prettier reads them. This
-server reads them too, by taking them out of the text when yq refuses it. The
-note states that, names the choices, and leaves the choice to the agent. It is left
-out where somebody already made the choice, by giving the file the JSON with Comments
-language in ``.gitattributes``, or by its schema allowing what the file holds.
-"""
+"""Tell an agent that a ``.json`` file holds comments or trailing commas."""
 
 from __future__ import annotations
 
@@ -40,19 +32,14 @@ COMMA_KEYS = ("allowTrailingCommas", "allowsTrailingCommas")
 
 @dataclass(frozen=True, slots=True)
 class JsonNote:
-    """What to say about a ``.json`` file that holds more than JSON.
-
-    Attributes:
-        has: What the file holds, as words that follow its name.
-        advice: Why that matters, and the choices, as its own sentences.
-    """
+    """What to say about a ``.json`` file that holds more than JSON."""
 
     has: str
     advice: str
 
 
 def may_hold_more(path: Path, outside: OutsideJson) -> bool:
-    """Tell whether a file can need the note, before Git and its schema are read."""
+    """Tell whether a file can need the note."""
     return bool(outside) and path.suffix.lower() == ".json"
 
 
@@ -72,13 +59,13 @@ def allowed_by(schema: Any, keys: tuple[str, ...]) -> bool | None:
 def not_allowed(outside: OutsideJson, schema: Any) -> OutsideJson:
     """Leave out what a file's schema allows it to hold."""
     return OutsideJson(
-        0 if allowed_by(schema, COMMENT_KEYS) else outside.comment_line,
-        0 if allowed_by(schema, COMMA_KEYS) else outside.comma_line,
+        None if allowed_by(schema, COMMENT_KEYS) else outside.comment_line,
+        None if allowed_by(schema, COMMA_KEYS) else outside.comma_line,
     )
 
 
 def read_quietly(schema_file: Path | None) -> Any:
-    """Read a schema to see what it allows, or nothing if it cannot be read."""
+    """Read a schema, or nothing if it cannot be read."""
     if schema_file is None:
         return None
     try:
@@ -88,23 +75,17 @@ def read_quietly(schema_file: Path | None) -> Any:
 
 
 def language_attribute(path: Path) -> str | None:
-    """Get the language that ``.gitattributes`` gives a file.
-
-    Returns:
-        The value, empty if the file is in a repository that gives it none, or None
-        if the file is in no repository or Git cannot be run.
-    """
+    """Get what Git says about a file's language, or None without a repository."""
     attribute = "linguist-language"
     try:
         printed = run_git(path.parent, "check-attr", "-z", attribute, "--", path.name)
     except (OSError, subprocess.SubprocessError):
         return None
-    values = printed.decode(errors="replace").split("\0")[2:3]
-    return values[0] if values else ""
+    return printed.decode(errors="replace").split("\0")[2]
 
 
 def attribute_pattern(path: Path) -> str | None:
-    """Write the ``.gitattributes`` pattern that names one file, or None without Git."""
+    """Write the ``.gitattributes`` pattern that names one file."""
     try:
         printed = run_git(path.parent, "rev-parse", "--show-toplevel")
         top = printed.decode().strip()
@@ -128,23 +109,13 @@ def found_in(outside: OutsideJson) -> list[tuple[str, int]]:
         ("comments", outside.comment_line),
         ("trailing commas", outside.comma_line),
     ]
-    return [(name, line) for name, line in lines if line]
+    return [(name, line) for name, line in lines if line is not None]
 
 
 def json_note(
     path: Path, outside: OutsideJson, schema_file: Path | None
 ) -> JsonNote | None:
-    """Say what a ``.json`` file holds beyond JSON, and name the choices about it.
-
-    Args:
-        path: The file.
-        outside: What its text holds that JSON has not.
-        schema_file: Its schema on this machine, also if that is only a guess.
-
-    Returns:
-        None for a file that holds none of it, for one that ``.gitattributes`` gives
-        the JSON with Comments language, and for one whose schema allows what it holds.
-    """
+    """Say what a ``.json`` file holds beyond JSON, and name the choices about it."""
     if not may_hold_more(path, outside):
         return None
     language = language_attribute(path)
@@ -160,13 +131,7 @@ def json_note(
 
 
 def advice(pattern: str | None, named: str) -> str:
-    """Say that programs disagree about what a file holds, and name the choices.
-
-    Args:
-        pattern: What names the file in ``.gitattributes``, or None if it is in no
-            repository, where a line there would say nothing.
-        named: What the file holds, as the words to put in the choices.
-    """
+    """Say that programs disagree about what a file holds, and name the choices."""
     choices = []
     if pattern is not None:
         choices.append(

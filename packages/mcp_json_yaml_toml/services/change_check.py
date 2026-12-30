@@ -286,28 +286,18 @@ def check_file(
 
 
 def new_outside(now: OutsideJson, before: Version | None) -> OutsideJson:
-    """Leave out what a file held in the last commit from before the change.
-
-    Args:
-        now: What it holds now that JSON has not.
-        before: What it held in the last commit, or None if it was not there.
-    """
+    """Leave out what a file held in the last commit from before the change."""
     if before is None or not before.is_read:
         return now
     held = before.outside_json
     return OutsideJson(
-        0 if held.comment_line else now.comment_line,
-        0 if held.comma_line else now.comma_line,
+        now.comment_line if held.comment_line is None else None,
+        now.comma_line if held.comma_line is None else None,
     )
 
 
 def check_json_text(change: Change, schema_manager: SchemaManager) -> Finding | None:
-    """Say that a change brought the first comment or trailing comma into a file.
-
-    Returns:
-        None unless the file is a ``.json`` file that holds one of them, and the last
-        commit from before the change held none of that kind.
-    """
+    """Say that a change brought the first comment or trailing comma into a file."""
     if not may_hold_more(change.path, change.now.outside_json):
         return None
     outside = new_outside(change.now.outside_json, change.before)

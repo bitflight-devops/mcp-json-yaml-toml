@@ -54,36 +54,26 @@ def without_comments(text: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class OutsideJson:
-    """Where text first holds what the JSON standard has not.
+    """The lines of the first comment and the first trailing comma."""
 
-    Attributes:
-        comment_line: The line that the first comment starts on, or 0 for none.
-        comma_line: The line that the first trailing comma stands on, or 0 for none.
-    """
-
-    comment_line: int = 0
-    comma_line: int = 0
+    comment_line: int | None = None
+    comma_line: int | None = None
 
     def __bool__(self) -> bool:
         """Tell whether the text holds a comment or a trailing comma."""
-        return bool(self.comment_line or self.comma_line)
+        return self.comment_line is not None or self.comma_line is not None
 
 
-def line_of(text: str, position: int) -> int:
-    """Count the lines of the text up to a position, from 1. Zero for no position."""
-    return 0 if position < 0 else text.count("\n", 0, position) + 1
-
-
-def outside_strings(pattern: re.Pattern[str], text: str) -> int:
-    """Find where a pattern first matches outside a string, or -1 if it does not."""
-    return next((match.start() for match in pattern.finditer(text) if not match[1]), -1)
+def first_line(pattern: re.Pattern[str], text: str) -> int | None:
+    """Get the line where a pattern first matches outside a string."""
+    for match in pattern.finditer(text):
+        if not match[1]:
+            return text.count("\n", 0, match.start()) + 1
+    return None
 
 
 def read_json_with_comments(source: str | bytes) -> tuple[Any, OutsideJson]:
     """Parse JSON that can have comments and trailing commas, and say where they are.
-
-    Text that the standard allows is not searched, because a comment or a trailing
-    comma keeps text from parsing.
 
     Raises:
         ValueError: If the source is not valid JSON apart from those.
@@ -100,8 +90,7 @@ def read_json_with_comments(source: str | bytes) -> tuple[Any, OutsideJson]:
             raise
         data = load_json(plain)
     return data, OutsideJson(
-        line_of(start, outside_strings(COMMENT, start)),
-        line_of(no_comments, outside_strings(TRAILING_COMMA, no_comments)),
+        first_line(COMMENT, start), first_line(TRAILING_COMMA, no_comments)
     )
 
 

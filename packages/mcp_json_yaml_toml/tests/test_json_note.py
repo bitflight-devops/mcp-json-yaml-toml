@@ -28,7 +28,6 @@ SCHEMA: dict[str, Any] = {
 
 @pytest.fixture(autouse=True)
 def empty_schema_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the schemas that one test downloads away from the next test."""
     monkeypatch.setattr(schema_manager, "cache_dir", tmp_path / "schema-cache")
 
 
@@ -56,7 +55,6 @@ def write(folder: Path, name: str, text: str) -> Path:
 
 
 def validate(path: Path, schema: Any = None) -> dict[str, Any]:
-    """Check a file, against a schema file if one is given, and return the response."""
     schema_path = None
     if schema is not None:
         schema_file = write(path.parent, "rules.json", json.dumps(schema))

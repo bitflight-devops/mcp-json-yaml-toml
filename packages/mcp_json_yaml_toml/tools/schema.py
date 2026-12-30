@@ -108,13 +108,7 @@ def handle_schema_validate(
 def note_fields(
     path: Path, outside: OutsideJson, schema_file: str | None
 ) -> dict[str, str]:
-    """Say what a ``.json`` file holds that JSON has not, if there is a note to make.
-
-    Args:
-        path: The file.
-        outside: What its text holds that JSON has not.
-        schema_file: The schema that the file was checked against, if there is one.
-    """
+    """Say what a ``.json`` file holds that JSON has not, if there is a note to make."""
     note = json_note(path, outside, Path(schema_file) if schema_file else None)
     if note is None:
         return {}
@@ -123,9 +117,6 @@ def note_fields(
 
 def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
     """Parse a file for the check of its content.
-
-    Returns:
-        The parsed content, and where JSON text holds what JSON has not.
 
     Raises:
         ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.

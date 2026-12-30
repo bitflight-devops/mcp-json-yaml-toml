@@ -77,9 +77,6 @@ def parse_content(content: str, fmt: FormatType) -> tuple[Any | None, OutsideJso
 
     A single YAML document is returned directly; several become a
     ``MultiDocumentYaml``. The value is None for empty YAML and unsupported formats.
-
-    Returns:
-        The parsed value, and where JSON text holds what the JSON standard has not.
     """
     match fmt:
         case FormatType.JSON:
@@ -103,8 +100,7 @@ def parse_content_for_validation(
     tomlkit reads TOML that other programs refuse, so tomllib judges TOML text first.
 
     Returns:
-        The parsed data structure, or None if the format is not recognized, and where
-        JSON text holds what the JSON standard has not.
+        The parsed value, None if the format is not recognized, and its OutsideJson
 
     Raises:
         ToolError: If parsing fails
