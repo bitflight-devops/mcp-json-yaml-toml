@@ -272,24 +272,6 @@ def can_hold_a_tag(text: str) -> bool:
     return "!" in COMMENT_LINE_RE.sub("", text)
 
 
-def tagged_values_marked(marker: str) -> list[str]:
-    """Write the yq steps that mark each value with a tag that YAML does not define.
-
-    A mapping with such a tag on a key is marked too, because its keys are not known.
-    """
-    is_unknown = (
-        'test("^(!|!!(str|int|float|bool|null|timestamp|map|seq|merge))$") | not'
-    )
-    unknown_keys = f"(to_entries | map(.key | tag | select({is_unknown})))"
-    return [
-        (
-            f'(.. | select(kind == "map" and ({unknown_keys} | length) > 0))'
-            f' |= {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}}'
-        ),
-        f'(.. | select(tag | {is_unknown})) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}',
-    ]
-
-
 def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     typed = [
         'tag == "!!float"',
@@ -303,15 +285,18 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     if BASED_INTEGER_RE.search(text):
         typed.append(yq_is_text_like(BASED_INTEGER))
     steps = ["explode(.)"]
-    tagged = can_hold_a_tag(text)
-    if tagged and for_check:
-        steps += tagged_values_marked(marker)
-    if tagged:
+    if can_hold_a_tag(text):
         custom = (
             '.. | select(kind == "scalar" and (tag | '
             'test("^!!(str|int|float|bool|null|timestamp)$") | not))'
         )
         tagged_plain = f'{custom} | select(style == "tagged" and tag != "!!binary")'
+        # A value of any kind whose tag YAML does not define, for a check against a
+        # schema. The tags that YAML defines stand for data that a schema can check.
+        known = "str|int|float|bool|null|timestamp|map|seq|merge|set|omap|binary"
+        unknown = (
+            f'.. | select(tag | test("^(!|!!({known}))$|^{LOCAL_TIME_TAG}$") | not)'
+        )
         local_time = f'{custom} | select(tag == "{LOCAL_TIME_TAG}")'
         # In a list, because "---" or "..." alone would mark a document. The parser
         # for "!!timestamp" returns text that is not a date as it is.
@@ -321,9 +306,16 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
         )
         string_tag = '"!!str"'
         explicit_float = '.. | select(tag == "!!float" and style != "")'
+        # One walk of the file either way: a tagged value is marked once, with the
+        # tag that its text implies, or with the tag itself for a check
+        with_its_tag = (
+            f'({unknown}) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}'
+            if for_check
+            else f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}"
+        )
         steps += [
             f"({local_time}) |= {mark_with_tag(marker, 'tag')}",
-            f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}",
+            with_its_tag,
             f"({custom}) |= {mark_with_tag(marker, string_tag)}",
             f"({explicit_float}) |= "
             + mark_with_tag(marker, f'"{EXPLICIT_FLOAT_TAG}"'),

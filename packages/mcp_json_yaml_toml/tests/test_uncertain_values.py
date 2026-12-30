@@ -453,9 +453,6 @@ def test_validate_when_a_toml_date_can_match_contains_then_counts_with_and_witho
         ("v: !Ref Name", INTEGER, "1 value with a tag was not checked (!Ref)"),
         ("v: !Sub {a: !Ref Name}", TEXT, "1 value with a tag was not checked (!Sub)"),
         ("v: &x !Ref Name\nw: *x", TEXT, "1 value with a tag was not checked (!Ref)"),
-        ("v: !!binary aGk=", TEXT, "1 value with a tag was not checked (!!binary)"),
-        ("v: !!set {a, b}", {"type": "array"}, "was not checked (!!set)"),
-        ("v: {!env NAME: 1}", {"required": ["x"]}, "was not checked (!env)"),
         (
             "v: [!Sub a, !Ref b, 'c', !Ref d]",
             {"items": TEXT},
@@ -493,6 +490,32 @@ def test_validate_when_the_result_depends_on_a_tagged_value_then_says_so(
     assert result == "not checked"
     assert message.startswith("No other problem was found. ")
     assert message.endswith(f"{note}.")
+
+
+@pytest.mark.parametrize(
+    ("content", "rules", "expected", "note"),
+    [
+        ("v: !!binary aGk=", TEXT, "valid", ""),
+        ("v: !!set {a, b}", {"type": "array"}, "invalid", "is not of type 'array'"),
+        (
+            "v: !!omap\n  - a: 1",
+            {"type": "object"},
+            "invalid",
+            "is not of type 'object'",
+        ),
+        ("v: {!env NAME: 1}", {"required": ["x"]}, "invalid", "is a required property"),
+    ],
+)
+def test_validate_when_a_tag_stands_for_data_then_checks_it(
+    tmp_path: Path, content: str, rules: Any, expected: str, note: str
+) -> None:
+    """YAML defines !!binary, !!set and !!omap, and a key is the text in the file."""
+    schema = with_key(rules)
+
+    result, message = check(tmp_path, "a.yaml", content, schema)
+
+    assert result == expected
+    assert note in message
 
 
 @pytest.mark.parametrize(
