@@ -1218,3 +1218,29 @@ def test_find_errors_when_yq_is_missing_then_does_not_blame_the_schema(
 
     with pytest.raises(YQBinaryNotFoundError):
         find_errors({}, schema)
+
+
+@pytest.mark.integration
+def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
+    tmp_path: Path,
+) -> None:
+    lint = {"type": "object", "properties": {"fix": {"type": "boolean"}}}
+    schema = {"properties": {"lint": {"anyOf": [lint, {"type": "null"}]}}}
+    content = {"lint": {"fix": "yes", "select": ["rule"] * 1000}}
+
+    message = validate(tmp_path, content, schema)["schema_message"]
+
+    assert "$.lint.fix: 'yes' is not of type 'boolean'" in message
+    assert "rule" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_the_allowed_values_are_many_then_the_message_stays_short(
+    tmp_path: Path,
+) -> None:
+    schema = {"items": {"enum": [f"R{number}" for number in range(5000)]}}
+
+    message = validate(tmp_path, ["R1", "TCH"], schema)["schema_message"]
+
+    assert "$[1]: 'TCH' is not one of ['R0', 'R1'" in message
+    assert len(message) < 1000
