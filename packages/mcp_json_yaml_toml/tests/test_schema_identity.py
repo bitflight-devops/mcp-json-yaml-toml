@@ -92,6 +92,8 @@ def test_schema_when_user_folder_has_it_by_name_then_uses_it(
     ("path", "used"),
     [
         ("config.schema.json", True),
+        ("config.schema.json#", True),
+        ("config.schema", True),
         ("./config.schema.json", False),
         ("../missing/config.schema.json", False),
         ("C:\\schemas/config.schema.json", False),
