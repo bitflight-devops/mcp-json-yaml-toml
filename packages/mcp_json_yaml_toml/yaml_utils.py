@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import decode_json_values, run_yq
+from mcp_json_yaml_toml.uncertain_values import TaggedValue
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOCAL_TIME_TAG = "!toml-local-time"
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
+UNKNOWN_TAG = "!!unknown"
 
 # In a test, yq reached its 30-second time limit before it wrote this many values
 MAX_ALIASED_VALUES = 1_000_000
@@ -263,7 +265,25 @@ def mark_with_tag(marker: str, tag: str) -> str:
     return f'{{"{marker}": {tag} + " " + to_string}}'
 
 
-def marking_expression(text: str, marker: str) -> str:
+def tagged_values_marked(marker: str) -> list[str]:
+    """Write the yq steps that mark each value with a tag that YAML does not define.
+
+    A mapping with such a tag on a key is marked too, because its keys are not known.
+    """
+    is_unknown = (
+        'test("^(!|!!(str|int|float|bool|null|timestamp|map|seq|merge))$") | not'
+    )
+    unknown_keys = f"(to_entries | map(.key | tag | select({is_unknown})))"
+    return [
+        (
+            f'(.. | select(kind == "map" and ({unknown_keys} | length) > 0))'
+            f' |= {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}}'
+        ),
+        f'(.. | select(tag | {is_unknown})) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}',
+    ]
+
+
+def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
     typed = [
         'tag == "!!float"',
         'tag == "!!timestamp"',
@@ -276,6 +296,8 @@ def marking_expression(text: str, marker: str) -> str:
     if BASED_INTEGER_RE.search(text):
         typed.append(yq_is_text_like(BASED_INTEGER))
     steps = ["explode(.)"]
+    if "!" in text and for_check:
+        steps += tagged_values_marked(marker)
     if "!" in text:
         custom = (
             '.. | select(kind == "scalar" and (tag | '
@@ -358,7 +380,7 @@ PARSERS: dict[str, Callable[[str], Any]] = {
     EXPLICIT_FLOAT_TAG: parse_float,
     LOCAL_TIME_TAG: datetime.time.fromisoformat,
 }
-PARSERS_FOR_CHECK = PARSERS | {"!!timestamp": str}
+PARSERS_FOR_CHECK = PARSERS | {"!!timestamp": str, UNKNOWN_TAG: TaggedValue}
 
 
 def load_yaml_documents(
@@ -372,7 +394,8 @@ def load_yaml_documents(
     Args:
         text: The YAML text.
         expression: yq expression whose results to load in place of the documents.
-        for_check: Load a date as its text in the file, for a check against a schema.
+        for_check: Load a date as its text in the file, and a value with an unknown tag
+            as a ``TaggedValue``, for a check against a schema.
 
     Raises:
         YQExecutionError: If the text is not valid YAML, or Python data cannot hold
@@ -391,7 +414,7 @@ def load_yaml_documents(
     random_key = secrets.token_hex(8)
     return load_rejecting_unsafe_keys(
         text,
-        marking_expression(text, random_key),
+        marking_expression(text, random_key, for_check=for_check),
         random_key,
         PARSERS_FOR_CHECK if for_check else PARSERS,
     )

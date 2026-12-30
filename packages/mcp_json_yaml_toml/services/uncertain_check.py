@@ -15,7 +15,12 @@ from attrs import fields
 from jsonschema.exceptions import ValidationError
 from jsonschema.validators import extend, validator_for
 
-from mcp_json_yaml_toml.uncertain_values import UnquotedDate, can_be_equal, uncertain_in
+from mcp_json_yaml_toml.uncertain_values import (
+    TaggedValue,
+    UnquotedDate,
+    can_be_equal,
+    uncertain_in,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -26,6 +31,19 @@ if TYPE_CHECKING:
     # data, and the schema that holds the keyword
     Rule = Callable[[Any, Any, Any, Any], Iterable[ValidationError] | None]
 
+# Rules that only pass the value on to other schemas, or that jsonschema does not check
+OUTER_RULES = {
+    "$dynamicRef",
+    "$recursiveRef",
+    "$ref",
+    "allOf",
+    "anyOf",
+    "extends",
+    "format",
+    "if",
+    "not",
+    "oneOf",
+}
 DATE_FORMATS = {"date", "date-time", "time"}
 TEXT_WANTED = (
     "The schema asks for text there, so put quotes around it, unless the program needs "
@@ -38,7 +56,8 @@ MAX_NAMES = 10
 class UndecidedError(ValidationError):
     """A result that depends on an uncertain value, which is not an error.
 
-    ``instance`` is the value, ``path`` leads to it, and ``message`` is the advice.
+    ``instance`` is the value, ``path`` leads to it, and ``message`` is the advice, if
+    there is any.
     """
 
 
@@ -110,6 +129,8 @@ class UncertainCheck:
         schema: Any,
     ) -> Iterable[ValidationError]:
         """Apply a rule of a schema to data."""
+        if isinstance(data, TaggedValue) and keyword not in OUTER_RULES:
+            return self.undecided(data)
         if keyword in self.rules:
             return self.rules[keyword](rule, validator, value, data, schema)
         if isinstance(data, UnquotedDate) and keyword == "format":
@@ -127,7 +148,11 @@ class UncertainCheck:
     def undecided(self, data: Any, advice: str = TEXT_WANTED) -> list[ValidationError]:
         """Say that a result depends on the uncertain values in data, if there are any."""
         found: list[ValidationError] = [
-            UndecidedError(advice, path=path, instance=value)
+            UndecidedError(
+                advice if isinstance(value, UnquotedDate) else "",
+                path=path,
+                instance=value,
+            )
             for path, value in uncertain_in(data)
         ]
         self.times_undecided += len(found)
@@ -286,19 +311,34 @@ def no_option_fits(data: Any, errors: list[ValidationError]) -> ValidationError:
     )
 
 
+def not_checked(one: str, several: str, times: int, names: list[str]) -> str:
+    """Say how many values of a kind were not checked, and name them or their places."""
+    shown = ", ".join(names[:MAX_NAMES])
+    if len(names) > MAX_NAMES:
+        shown += f", and {len(names) - MAX_NAMES} more"
+    values = f"1 {one} was" if times == 1 else f"{times:,} {several} were"
+    return f"{values} not checked ({shown})"
+
+
 def describe_undecided(undecided: list[UndecidedError]) -> str:
     """Say which values were not checked and what to do. Empty if there are none."""
+    tags: list[str] = []
     places: dict[str, list[str]] = {}
     for result in undecided:
-        places.setdefault(result.message, []).append(result.json_path)
-    notes = []
-    for advice, paths in places.items():
-        names = ", ".join(paths[:MAX_NAMES])
-        if len(paths) > MAX_NAMES:
-            names += f", and {len(paths) - MAX_NAMES} more"
-        count = "1 date or time" if len(paths) == 1 else f"{len(paths)} dates or times"
-        verb = "was" if len(paths) == 1 else "were"
-        notes.append(f"{count} without quotes {verb} not checked ({names}). {advice}")
+        if isinstance(result.instance, TaggedValue):
+            tags.append(result.instance.tag)
+        else:
+            places.setdefault(result.message, []).append(result.json_path)
+    one, several = "date or time without quotes", "dates or times without quotes"
+    notes = [
+        f"{not_checked(one, several, len(paths), paths)}. {advice}"
+        for advice, paths in places.items()
+    ]
+    if tags:
+        names = sorted(set(tags))
+        notes.append(
+            not_checked("value with a tag", "values with tags", len(tags), names)
+        )
     return ". ".join(notes)
 
 

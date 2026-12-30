@@ -38,6 +38,17 @@ class UnquotedDate(UncertainValue):
         return "date" if isinstance(self.value, datetime.date) else "time"
 
 
+@dataclass(frozen=True, eq=False, repr=False)
+class TaggedValue(UncertainValue):
+    """A YAML value with a tag such as ``!Ref``, which can stand for any data."""
+
+    tag: str
+
+    def __repr__(self) -> str:
+        """Show the tag, because the content is not the value."""
+        return f"{self.tag} ..."
+
+
 def uncertain_in(data: Any) -> Iterator[tuple[Path, UncertainValue]]:
     """Find the uncertain values in data, or the data itself if it is one.
 
@@ -59,6 +70,8 @@ def uncertain_in(data: Any) -> Iterator[tuple[Path, UncertainValue]]:
 def can_be_equal(one: Any, two: Any) -> bool:
     """Tell whether two values are equal for at least one meaning of their parts."""
     match one, two:
+        case (TaggedValue(), _) | (_, TaggedValue()):
+            return True
         case UnquotedDate(), UnquotedDate():
             return one.value == two.value
         case (UnquotedDate(), str()) | (str(), UnquotedDate()):
@@ -74,4 +87,10 @@ def can_be_equal(one: Any, two: Any) -> bool:
             return isinstance(one, bool) == isinstance(two, bool) and one == two
 
 
-__all__ = ["UncertainValue", "UnquotedDate", "can_be_equal", "uncertain_in"]
+__all__ = [
+    "TaggedValue",
+    "UncertainValue",
+    "UnquotedDate",
+    "can_be_equal",
+    "uncertain_in",
+]

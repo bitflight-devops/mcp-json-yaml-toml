@@ -42,7 +42,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
     UndecidedError,
     describe_undecided,
 )
-from mcp_json_yaml_toml.uncertain_values import uncertain_in
+from mcp_json_yaml_toml.uncertain_values import UncertainValue, uncertain_in
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -165,6 +165,14 @@ class SchemaCheck:
     document_results: list[dict[str, Any]] | None = None
     valid_part: str = ""
 
+    @property
+    def whole_result(self) -> SchemaResult:
+        """The result for all of the content.
+
+        Content with parts that were left out is not valid, even if the rest is.
+        """
+        return "not checked" if self.valid_part else self.result
+
 
 def check_document(data: Any, schema_path: Path) -> SchemaCheck:
     """Check one document against a schema."""
@@ -178,9 +186,9 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
         message = format_errors(errors, validator.schema)
         return SchemaCheck("invalid", f"{message}. {note}" if note else message)
     if note:
-        return SchemaCheck(
-            "valid", valid_part=f"Everything else fits the schema. {note}."
-        )
+        rest = "Everything else fits the schema. "
+        rest = "" if isinstance(data, UncertainValue) else rest
+        return SchemaCheck("valid", valid_part=f"{rest}{note}.")
     return SchemaCheck("valid")
 
 
@@ -194,29 +202,34 @@ def check_documents(
     """
     indexes = range(len(data)) if document_index is None else [document_index]
     results: list[dict[str, Any]] = []
-    messages: dict[SchemaResult, list[str]] = defaultdict(list)
+    checks: list[tuple[str, SchemaCheck]] = []
     for index in indexes:
         if index < len(schema_paths):
             check = check_document(data[index], schema_paths[index])
         else:
             check = SchemaCheck("not checked", "No schema path was given for it")
-        messages[check.result].append(f"Document {index}: {check.message}")
+        message = check.message or check.valid_part
+        checks.append((f"Document {index}: {message.rstrip('.')}", check))
         results.append({
             "document_index": index,
-            "schema_check": check.result,
-            "message": check.message,
+            "schema_check": check.whole_result,
+            "message": message,
         })
-    for result in ("invalid", "not checked"):
-        if found := messages[result]:
-            shown = found[:MAX_ERRORS]
-            if len(found) > MAX_ERRORS:
-                shown.append(f"and {len(found) - MAX_ERRORS} more documents")
-            return SchemaCheck(result, "; ".join(shown), results)
-    valid_part = (
-        f"Only document {document_index} was checked, and it is valid."
-        if document_index is not None
-        else ""
+    only = (
+        "" if document_index is None else f"Only document {document_index} was checked"
     )
+    for result in ("invalid", "not checked"):
+        found = [text for text, check in checks if check.whole_result == result]
+        if not found:
+            continue
+        shown = "; ".join(found[:MAX_ERRORS])
+        if len(found) > MAX_ERRORS:
+            shown += f"; and {len(found) - MAX_ERRORS} more documents"
+        if all(check.result == "valid" for _, check in checks):
+            valid_part = f"{only}. {shown}." if only else f"{shown}."
+            return SchemaCheck("valid", "", results, valid_part)
+        return SchemaCheck(result, shown, results)
+    valid_part = f"{only}, and it is valid." if only else ""
     return SchemaCheck("valid", document_results=results, valid_part=valid_part)
 
 

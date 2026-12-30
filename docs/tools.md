@@ -270,6 +270,8 @@ A schema cannot say everything about a date without quotes, such as `released = 
 | YAML | Text                                                  | YAML 1.2 has no date type, so rules such as `pattern` and `enum` apply to the text as it is written |
 | Both | A number, object, list, or boolean                    | `invalid`                                                                                           |
 
+A YAML value with a tag that YAML does not define, such as `!Ref Name`, `!include x.yaml`, or `!!binary`, can stand for anything. `validate` skips it with everything in it, and checks the rest. A mapping with such a tag on one of its keys is skipped too. The file is `valid` if it fits whatever the skipped values stand for, and otherwise `not checked`. The message then gives their number and their tags. So a mistake in a tagged value is not found, such as `!Ref` where the schema wants an object.
+
 If the rest of the file has an error, the file is `invalid`, and the message also names the values that were not checked.
 
 To check against another schema once, pass its URL as `schema_url`, or its path as `schema_path`.

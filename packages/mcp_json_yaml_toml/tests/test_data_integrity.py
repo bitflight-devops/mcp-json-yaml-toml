@@ -344,10 +344,10 @@ def test_data_merge_when_yaml_has_custom_tags_then_merges_values(
 
 
 @pytest.mark.integration
-def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
+def test_validate_and_select_document_when_yaml_has_custom_tags_then_reads_the_file(
     tagged_yaml: Path, tmp_path: Path
 ) -> None:
-    """Tagged files can be validated and read by document index."""
+    """Tagged files can be read by document index, and checked except for tagged values."""
     schema = tmp_path / "rules.json"
     schema.write_text(
         '{"properties": {"when": {"properties": {"n": {"type": "integer"}}}}}',
@@ -359,7 +359,9 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_succeed(
         str(tagged_yaml), ".args[1]", output_format=FormatType.JSON, document_index=0
     )
 
-    assert validation["schema_check"] == "valid"
+    assert validation["parses"] is True
+    assert validation["schema_check"] == "not checked"
+    assert "1 value with a tag was not checked" in validation["schema_message"]
     assert selected.result == "part"
 
 

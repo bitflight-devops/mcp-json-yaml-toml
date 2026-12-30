@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+import random
+from collections import Counter
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.services.schema_validation import build_validator, find_problems
 from mcp_json_yaml_toml.tools.hook import check_changed_files
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from mcp_json_yaml_toml.uncertain_values import TaggedValue
 
 DRAFT_7 = "http://json-schema.org/draft-07/schema#"
 TEXT = {"type": "string"}
@@ -243,3 +245,285 @@ def test_hook_when_a_toml_date_stands_for_text_then_reports_only_real_errors(
     report = report_after_edit(tmp_path, "b.toml", "v = 2024-01-02\nn = 'x'\n", schema)
     assert "$.n: 'x' is not of type 'integer'" in report
     assert "$.v" not in report
+
+
+@pytest.mark.parametrize(
+    ("content", "rules", "note"),
+    [
+        ("v: !Ref Name", INTEGER, "1 value with a tag was not checked (!Ref)"),
+        ("v: !Sub {a: !Ref Name}", TEXT, "1 value with a tag was not checked (!Sub)"),
+        ("v: &x !Ref Name\nw: *x", TEXT, "1 value with a tag was not checked (!Ref)"),
+        ("v: !!binary aGk=", TEXT, "1 value with a tag was not checked (!!binary)"),
+        ("v: !!set {a, b}", {"type": "array"}, "was not checked (!!set)"),
+        ("v: {!env NAME: 1}", {"required": ["x"]}, "was not checked (!env)"),
+        (
+            "v: [!Sub a, !Ref b, 'c', !Ref d]",
+            {"items": TEXT},
+            "3 values with tags were not checked (!Ref, !Sub)",
+        ),
+        ("v: [!Ref a, 1]", {"uniqueItems": True}, "was not checked (!Ref)"),
+        ("v: [!Ref a, 1]", {"contains": TEXT}, "was not checked (!Ref)"),
+        ("v: [!Ref a]", {"enum": [["x"], ["y"]]}, "was not checked (!Ref)"),
+        ("v: {a: !Ref a}", {"const": {"a": 1}}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"not": TEXT}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"if": TEXT, "then": False}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"if": TEXT, "else": False}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"anyOf": [TEXT, INTEGER]}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"oneOf": [{}, TEXT]}, "was not checked (!Ref)"),
+        ("v: !Ref a", {"$ref": "#/$defs/draft7"}, "was not checked (!Ref)"),
+    ],
+)
+def test_validate_when_the_result_depends_on_a_tagged_value_then_says_so(
+    tmp_path: Path, content: str, rules: Any, note: str
+) -> None:
+    schema = with_key(rules) | {"$defs": {"draft7": {"$schema": DRAFT_7} | TEXT}}
+
+    result, message = check(tmp_path, "a.yaml", content, schema)
+
+    assert result == "not checked"
+    assert message.startswith("Everything else fits the schema. ")
+    assert message.endswith(f"{note}.")
+
+
+@pytest.mark.parametrize(
+    ("content", "rules"),
+    [
+        ("v: !Ref a", True),
+        ("v: !Ref a", {"description": "Anything"}),
+        ("v: !Ref a", {"$ref": "#/$defs/any"}),
+        ("v: !Ref a", {"anyOf": [TEXT, {}]}),
+        ("v: {a: !Ref a}", {"type": "object", "required": ["a"]}),
+        ("v: [!Ref a, x]", {"contains": TEXT, "maxItems": 2}),
+        ("v: [!Ref a, x]", {"not": INTEGER}),
+        ("v: {a: 1, b: !Ref a}", {"if": {"required": ["c"]}, "then": False}),
+        ("v: {a: 1, b: !Ref a}", {"properties": {"a": INTEGER}}),
+        ("v: {b: !Ref a}", {"properties": {"b": {}}, "unevaluatedProperties": False}),
+    ],
+)
+def test_validate_when_a_tagged_value_can_be_anything_then_is_valid(
+    tmp_path: Path, content: str, rules: Any
+) -> None:
+    schema = with_key(rules) | {"$defs": {"any": {}}}
+
+    assert check(tmp_path, "a.yaml", content, schema) == ("valid", "")
+
+
+@pytest.mark.parametrize(
+    ("content", "rules", "error"),
+    [
+        ("v: !!str 1", INTEGER, "$.v: '1' is not of type 'integer'"),
+        ("v: ! 1", INTEGER, "$.v: '1' is not of type 'integer'"),
+        ("v: !!int '1'", TEXT, "$.v: 1 is not of type 'string'"),
+        ("v: {a: !Ref a}", {"required": ["b"]}, "$.v: 'b' is a required property"),
+        ("v: {a: !Ref a}", TEXT, "$.v: {'a': !Ref ...} is not of type 'string'"),
+        (
+            "v: {a: !Ref a, b: x}",
+            {"properties": {"b": INTEGER}},
+            "$.v.b: 'x' is not of type 'integer'",
+        ),
+        (
+            "v: {a: !Ref a, b: x}",
+            {"anyOf": [{"properties": {"a": TEXT, "b": INTEGER}}, TEXT]},
+            "$.v.b: 'x' is not of type 'integer'",
+        ),
+        ("v: {a: !Ref a}", {"not": {"required": ["a"]}}, "should not be valid under"),
+        (
+            "v: {a: !Ref a, b: x}",
+            {"if": {"required": ["b"]}, "then": {"required": ["c"]}},
+            "$.v: 'c' is a required property",
+        ),
+        ("v: [!Ref a, 1, 1]", {"uniqueItems": True}, "has non-unique elements"),
+        (
+            "v: [!Ref a, 1, 1]",
+            {"contains": INTEGER, "maxContains": 1, "items": INTEGER},
+            "1 value with a tag was not checked",
+        ),
+    ],
+)
+def test_validate_when_there_is_an_error_whatever_the_tag_means_then_reports_it(
+    tmp_path: Path, content: str, rules: Any, error: str
+) -> None:
+    result, message = check(tmp_path, "a.yaml", f"{content}\nn: x\n", with_key(rules))
+
+    assert result == "invalid"
+    assert "$.n: 'x' is not of type 'integer'" in message
+    assert error in message
+
+
+def test_validate_when_the_whole_file_is_a_tagged_value_then_is_not_checked(
+    tmp_path: Path,
+) -> None:
+    result, message = check(tmp_path, "a.yaml", "!include b.yaml\n", {"type": "object"})
+
+    assert result == "not checked"
+    assert message == "1 value with a tag was not checked (!include)."
+
+
+@pytest.mark.parametrize(
+    ("documents", "index", "expected", "message"),
+    [
+        (
+            ["v: x", "v: !Ref a", "v: !Sub b"],
+            None,
+            ["valid", "not checked", "not checked"],
+            (
+                "Document 1: Everything else fits the schema. 1 value with a tag was not "
+                "checked (!Ref); Document 2: Everything else fits the schema. 1 value with "
+                "a tag was not checked (!Sub)."
+            ),
+        ),
+        (
+            ["v: !Ref a", "v: 1"],
+            None,
+            ["not checked", "invalid"],
+            "Document 1: $.v: 1 is not of type 'string'",
+        ),
+        (
+            ["v: !Ref a", "v: 1"],
+            0,
+            ["not checked"],
+            (
+                "Only document 0 was checked. Document 0: Everything else fits the schema. "
+                "1 value with a tag was not checked (!Ref)."
+            ),
+        ),
+    ],
+)
+def test_validate_when_some_documents_hold_tagged_values_then_gives_each_result(
+    tmp_path: Path,
+    documents: list[str],
+    index: int | None,
+    expected: list[str],
+    message: str,
+) -> None:
+    file = tmp_path / "a.yaml"
+    file.write_text("\n---\n".join(documents), encoding="utf-8")
+    schema_file = tmp_path / "rules.json"
+    schema_file.write_text(json.dumps(with_key(TEXT)), encoding="utf-8")
+
+    result = data_schema(
+        "validate", str(file), schema_path=str(schema_file), document_index=index
+    )
+
+    assert [each["schema_check"] for each in result["document_results"]] == expected
+    worst = "invalid" if "invalid" in expected else "not checked"
+    assert result["schema_check"] == worst
+    assert result["schema_message"] == message
+
+
+def test_validate_when_a_found_schema_leaves_a_tagged_value_open_then_does_not_blame_it(
+    tmp_path: Path,
+) -> None:
+    schema_file = tmp_path / "rules.json"
+    schema_file.write_text(json.dumps(with_key(TEXT)), encoding="utf-8")
+    file = tmp_path / "a.yaml"
+    file.write_text("v: !Ref a\n---\nv: !Ref a\n", encoding="utf-8")
+
+    result = data_schema("validate", str(file), schema_url=schema_file.as_uri())
+
+    assert result["schema_check"] == "not checked"
+    assert "could not be used" not in result["schema_message"]
+
+
+def test_hook_when_a_file_has_tagged_values_then_reports_only_real_errors(
+    tmp_path: Path,
+) -> None:
+    schema = with_key(INTEGER)
+
+    assert report_after_edit(tmp_path, "a.yaml", "v: !Ref a\n", schema) == "{}"
+    report = report_after_edit(tmp_path, "b.yaml", "v: !Ref a\nn: x\n", schema)
+    assert "$.n: 'x' is not of type 'integer'" in report
+    assert "!Ref" not in report
+
+
+SAMPLES = [None, True, 1, 2, "a", "b", [], [1], ["a"], {}, {"a": 1}, {"b": "a"}]
+
+
+def random_data(rng: random.Random, depth: int = 0) -> Any:
+    """Make data from a few values, so that a rule often meets the value it names."""
+    kind = rng.choice("vvll" if depth < 2 else "v") if depth else rng.choice("lm")
+    if kind == "v":
+        return rng.choice(SAMPLES)
+    if kind == "l" and rng.random() < 0.5:
+        return [random_data(rng, depth + 1) for _ in range(rng.randint(1, 3))]
+    return {key: random_data(rng, depth + 1) for key in rng.sample("abc", 2)}
+
+
+def random_schema(rng: random.Random, depth: int = 0) -> dict[str, Any]:
+    """Make a schema whose rules depend on each other."""
+
+    def inner() -> dict[str, Any]:
+        return random_schema(rng, depth + 1)
+
+    simple = {
+        "type": lambda: rng.choice(["string", "integer", "array", "object"]),
+        "enum": lambda: rng.sample(SAMPLES, 3),
+        "const": lambda: rng.choice(SAMPLES),
+        "required": lambda: rng.sample("abc", 1),
+        "uniqueItems": lambda: True,
+        "minItems": lambda: 2,
+        "maxProperties": lambda: 1,
+    }
+    nested = {
+        "properties": lambda: {key: inner() for key in rng.sample("abc", 2)},
+        "additionalProperties": lambda: rng.choice([False, inner()]),
+        "unevaluatedProperties": lambda: False,
+        "unevaluatedItems": lambda: rng.choice([False, inner()]),
+        "items": inner,
+        "contains": inner,
+        "not": inner,
+        "if": inner,
+        "allOf": lambda: [inner()],
+        "anyOf": lambda: [inner(), inner()],
+        "oneOf": lambda: [inner(), inner()],
+    }
+    rules = simple if depth > 2 else simple | nested | nested
+    schema = {key: rules[key]() for key in rng.sample(sorted(rules), rng.randint(1, 3))}
+    if "if" in schema:
+        schema |= {"then": inner(), "else": inner()}
+    if "contains" in schema:
+        schema["maxContains"] = 1
+    # A schema with "$schema" makes jsonschema look for the class of its draft
+    return schema if rng.random() < 0.8 else {"$schema": DRAFT_7} | schema
+
+
+def replaced(data: Any, path: list[Any], value: Any) -> Any:
+    """Copy data with another value at a path."""
+    if not path:
+        return value
+    copied = data.copy()
+    copied[path[0]] = replaced(data[path[0]], path[1:], value)
+    return copied
+
+
+def random_path(rng: random.Random, data: Any) -> list[Any]:
+    """Choose a place in data."""
+    if not data or not isinstance(data, (dict, list)) or rng.random() < 0.3:
+        return []
+    key = rng.choice(list(data) if isinstance(data, dict) else range(len(data)))
+    return [key, *random_path(rng, data[key])]
+
+
+def test_check_when_schemas_are_random_then_no_result_is_wrong_for_any_meaning() -> (
+    None
+):
+    """A result must hold for each value that the tag can stand for."""
+    rng = random.Random(20261230)
+    results: Counter[str] = Counter()
+    for _ in range(500):
+        schema, data = random_schema(rng), random_data(rng)
+        path = random_path(rng, data)
+        validator = build_validator({"allOf": [schema]})
+
+        errors, undecided = find_problems(
+            validator, replaced(data, path, TaggedValue("!t")), Path("schema.json")
+        )
+
+        fits = {validator.is_valid(replaced(data, path, value)) for value in SAMPLES}
+        case = f"{schema} on {data} with a tag at {path}"
+        if errors:
+            assert True not in fits, case
+        elif not undecided:
+            assert False not in fits, case
+        results["wrong" if errors else "open" if undecided else "right"] += 1
+    assert min(results["wrong"], results["open"], results["right"]) > 50
