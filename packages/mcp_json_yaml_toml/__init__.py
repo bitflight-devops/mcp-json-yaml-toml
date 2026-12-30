@@ -1,4 +1,4 @@
-"""MCP JSON/YAML/TOML - MCP server for JSON, YAML, and TOML configuration files."""
+"""MCP JSON/YAML/TOML - MCP server for JSON, YAML, and TOML data files."""
 
 from __future__ import annotations
 

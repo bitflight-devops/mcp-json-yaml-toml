@@ -1,7 +1,7 @@
 """Benchmark comparing token usage between raw file operations and MCP tools.
 
 This script measures and compares the token efficiency of different approaches
-for reading JSON configuration files, including:
+for reading JSON files, including:
 - Raw file reads (full file)
 - Smart raw reads (grep + context)
 - MCP tool reads (specific queries)

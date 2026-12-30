@@ -193,7 +193,7 @@ def data_merge(
         ),
     ] = None,
 ) -> MergeResponse:
-    """Merge two files into a single deep-merged configuration.
+    """Deep merge two files into one.
 
     Performs a deep merge where values from the second (overlay) file override or extend
     those in the first (base) file. If output_file is provided the merged result is written

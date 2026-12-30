@@ -1,14 +1,14 @@
 ---
 name: set-up-schemas
-description: Give each config file of this project its schema. Run it once per project, and again after you add config files.
+description: Give each data file of this project its schema. Run it once per project, and again after you add a new kind of file.
 disable-model-invocation: true
 ---
 
 # Set up schemas
 
-A config file is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
+Data files are all JSON, JSON Lines, YAML and TOML files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
 
-1. **Explore.** `validate` every config file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
+1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the assignments that work.
 
 2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`. A format of the project itself can have none.
 
@@ -27,9 +27,9 @@ A config file is **covered** when `data_schema` with the action `validate`, give
    {
      "schemas": [
        {
-         "name": "Service settings",
-         "url": "../contracts/settings.schema.json",
-         "fileMatch": ["services/*/settings.json"]
+         "name": "Product",
+         "url": "../contracts/product.schema.json",
+         "fileMatch": ["shop/*/product.json"]
        }
      ]
    }
