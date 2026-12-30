@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable
 
     from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
 
@@ -129,32 +129,38 @@ def match_in_any_folder(path: PurePath, pattern: str) -> bool:
     """Match a path against a glob that can start in any folder, as in a catalog."""
     start = pattern.replace("\\", "/").removeprefix("./").removeprefix("/")
     start = start.removeprefix("**/")
-    # An empty pattern names no file
-    return bool(start) and match_from_top(path, f"**/{start}")
+    # A pattern that is empty or ends in a slash names no file
+    names_file = bool(start) and not start.endswith("/")
+    return names_file and match_from_top(path, f"**/{start}")
 
 
 def match_from_top(path: PurePath, pattern: str) -> bool:
     """Match a path in a project against a glob that starts in its top folder.
 
-    A star stays within one folder, and ** stands for any number of folders.
+    A star stays within one folder, and ** stands for any number of folders. A glob
+    that ends in a slash names a folder, so it matches no file.
     """
-    folders = pattern.replace("\\", "/").removeprefix("./").strip("/").split("/")
+    glob = pattern.replace("\\", "/")
+    if glob.endswith("/"):
+        return False
+    folders = glob.removeprefix("./").strip("/").split("/")
     # Not path.parts, where the drive of a Windows path ends in a backslash
-    names = path.as_posix().split("/")
     # From the end, because most globs already fail at the file's name
-    return parts_match(names[::-1], folders[::-1])
-
-
-def parts_match(names: Sequence[str], patterns: Sequence[str]) -> bool:
-    """Match each name of a path against its part of a glob."""
-    if not patterns:
-        return not names
-    first, *rest = patterns
-    if first == "**":
-        return any(parts_match(names[i:], rest) for i in range(len(names) + 1))
-    return (
-        bool(names) and name_matches(names[0], first) and parts_match(names[1:], rest)
-    )
+    names = path.as_posix().split("/")[::-1]
+    # How many names the parts so far can stand for
+    counts = {0}
+    for folder in folders[::-1]:
+        if folder == "**":
+            counts = set(range(min(counts), len(names) + 1))
+        else:
+            counts = {
+                count + 1
+                for count in counts
+                if count < len(names) and name_matches(names[count], folder)
+            }
+        if not counts:
+            return False
+    return len(names) in counts
 
 
 def name_matches(name: str, pattern: str) -> bool:
