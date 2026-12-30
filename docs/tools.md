@@ -164,17 +164,20 @@ The tool returns the result and does not write a file. A result over 10KB comes 
 
 These things change or stop a conversion:
 
-| From                                 | To             | What happens                                                                                                                                                                                                            |
-| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                                                     |
-| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                                                              |
-| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                                                   |
-| YAML                                 | Any            | A repeated key, or a list used as a key, gives a result with an `advisory` that says what the result holds in its place. An alias that no anchor in the same document matches, or that contains itself, gives an error. |
-| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                                                     |
-| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                                                          |
-| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                                                    |
-| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text.                                    |
-| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                                                          |
+| From                                 | To             | What happens                                                                                                                                                                         |
+| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Any                                  | Another format | Comments are lost. TOML to YAML keeps them, unless the file has a date or time without a time zone.                                                                                  |
+| YAML                                 | JSON or TOML   | Tags such as `!Ref` are dropped, and aliases are replaced by their values.                                                                                                           |
+| YAML or TOML                         | JSON           | Dates become text. Infinity and NaN give an error. So does `0b11`. In YAML, a whole number above 2^63 gives an error or loses digits.                                                |
+| YAML                                 | JSON           | A repeated key, or a list used as a key, gives a result with an `advisory` that names the first such key and says what JSON holds in its place.                                      |
+| YAML                                 | Any            | An alias that no anchor in the same document matches, or that contains itself, gives an error.                                                                                       |
+| JSON or JSON Lines                   | Another format | `1.0` becomes `1`, and whole numbers above 2^53 are rounded. JSON to TOML is exact.                                                                                                  |
+| JSON or TOML                         | YAML           | Text such as `NO`, `on`, and `10:30` has no quotes. YAML 1.1 readers, such as PyYAML, read it as another type.                                                                       |
+| TOML                                 | YAML           | Infinity and NaN become text. `0b11` gives an error.                                                                                                                                 |
+| Any                                  | TOML           | TOML has no null, needs a table at the top level, and holds whole numbers of up to 64 bits. Other data gives an error, except that a single value, such as `42`, comes back as text. |
+| Several YAML documents or JSON lines | JSON           | They become one list. TOML output gives an error. For one YAML document, use `document_index`.                                                                                       |
+
+That `advisory` costs a second read of the whole file, which grows with its size. So the keys are only looked at for a file of up to 100,000 bytes, on the first page of a JSON result, and in the document that `document_index` asks for. A larger file is not looked at.
 
 ### Merge two files
 

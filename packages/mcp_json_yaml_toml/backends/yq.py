@@ -51,19 +51,6 @@ def read_input(input_data: str | None, input_file: Path | str | None) -> str:
     return input_data or ""
 
 
-def read_input_for_a_check(
-    input_data: str | None, input_file: Path | str | None
-) -> str:
-    """Return the input text for a check, with every byte that is not UTF-8 replaced.
-
-    yq rejects such a file itself, and its error names the byte, so a check before
-    it must not raise its own error for one.
-    """
-    if input_file is not None:
-        return Path(input_file).read_text(encoding="utf-8", errors="replace")
-    return input_data or ""
-
-
 def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
     """Parse JSON, YAML, or TOML text directly, which keeps every type exact.
 
@@ -240,7 +227,9 @@ def execute_yq(
         if input_format == FormatType.YAML and not null_input:
             # yq needs gigabytes of memory for aliases that multiply, and invents
             # data for an alias that it cannot resolve
-            check_aliases(read_input_for_a_check(input_data, input_file))
+            check_aliases(
+                Path(input_file) if input_file is not None else input_data or ""
+            )
         result = run_yq(
             expression,
             input_data=input_data,

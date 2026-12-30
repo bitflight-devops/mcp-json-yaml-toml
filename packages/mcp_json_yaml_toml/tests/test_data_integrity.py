@@ -17,6 +17,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
+from mcp_json_yaml_toml.services.query_operations import MAX_KEY_CHECK_BYTES
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -376,12 +377,113 @@ def test_query_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
 
 
 @pytest.mark.integration
-def test_query_when_yaml_is_not_utf8_then_the_error_names_the_file(
+def test_query_when_the_result_is_yaml_then_the_keys_are_not_checked(
     tmp_path: Path,
+) -> None:
+    """A YAML result holds both of a repeated key, and only JSON has to drop one."""
+    source = tmp_path / "source.yaml"
+    source.write_text("a: 1\na: 2\n", encoding="utf-8")
+
+    as_yaml = data_query(str(source), ".", output_format=FormatType.YAML)
+    as_json = data_query(str(source), ".", output_format=FormatType.JSON)
+
+    assert as_yaml.result == "a: 1\na: 2\n"
+    assert as_yaml.advisory is None
+    assert "The key 'a' is twice" in str(as_json.advisory)
+
+
+@pytest.mark.integration
+def test_query_when_another_document_has_the_repeated_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("ok: 9\n---\ndup: 1\ndup: 2\n", encoding="utf-8")
+
+    sound = data_query(
+        str(source), ".", output_format=FormatType.JSON, document_index=0
+    )
+    faulty = data_query(
+        str(source), ".", output_format=FormatType.JSON, document_index=1
+    )
+
+    assert sound.advisory is None
+    assert "The key 'dup' is twice" in str(faulty.advisory)
+
+
+@pytest.mark.integration
+def test_query_when_the_keys_fail_in_two_ways_then_the_advisory_describes_one(
+    tmp_path: Path,
+) -> None:
+    """A list key and two repeated keys are three faults, and no two are alike."""
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        "? [a, b]\n: v\nfirst:\n  k: 1\n  k: 2\nsecond:\n  j: 1\n  j: 2\n",
+        encoding="utf-8",
+    )
+
+    result = data_query(str(source), ".", output_format=FormatType.JSON)
+
+    assert result.advisory == (
+        'A list or mapping is a key in the top level, and JSON has "" for it.'
+    )
+
+
+@pytest.mark.integration
+def test_query_when_a_key_holds_a_tab_then_the_advisory_names_the_key(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text('outer:\n  "a\\tb":\n    k: 1\n    k: 2\n', encoding="utf-8")
+
+    result = data_query(str(source), ".", output_format=FormatType.JSON)
+
+    assert result.advisory == (
+        "The key 'k' is twice in '.outer[\"a\\tb\"]'. "
+        "JSON and a path to the key give the last one."
+    )
+
+
+@pytest.mark.integration
+def test_query_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
+    tmp_path: Path,
+) -> None:
+    """The check is a second pass over the whole file, so a large file is skipped."""
+    repeated = "dup: 1\ndup: 2\n"
+    small = tmp_path / "small.yaml"
+    small.write_text(repeated, encoding="utf-8")
+    large = tmp_path / "large.yaml"
+    filler = "".join(f"key_{n}: value {n}\n" for n in range(MAX_KEY_CHECK_BYTES // 10))
+    large.write_text(repeated + filler, encoding="utf-8")
+
+    assert large.stat().st_size > MAX_KEY_CHECK_BYTES
+    assert "The key 'dup' is twice" in str(
+        data_query(str(small), ".dup", output_format=FormatType.JSON).advisory
+    )
+    assert (
+        data_query(str(large), ".dup", output_format=FormatType.JSON).advisory is None
+    )
+
+
+@pytest.mark.integration
+def test_query_when_broken_yaml_has_an_ampersand_then_the_error_names_the_file(
+    tmp_path: Path,
+) -> None:
+    """The check for aliases runs yq too, and it must read the file, not stdin."""
+    source = tmp_path / "source.yaml"
+    source.write_text("name: AT&T\nbad: [\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match=r"Query failed.*source\.yaml"):
+        data_query(str(source), ".name", output_format=FormatType.JSON)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("anchors", [b"", b"base: &b 1\n"], ids=["plain", "anchors"])
+def test_query_when_yaml_is_not_utf8_then_the_error_names_the_file(
+    tmp_path: Path, anchors: bytes
 ) -> None:
     """A check before yq reads the same bytes, and only yq's error helps here."""
     source = tmp_path / "source.yaml"
-    source.write_bytes(b"name: caf\xe9\nok: 9\n")
+    source.write_bytes(anchors + b"name: caf\xe9\nok: 9\n")
 
     with pytest.raises(ToolError, match=r"Query failed.*source\.yaml"):
         data_query(str(source), ".ok", output_format=FormatType.JSON)

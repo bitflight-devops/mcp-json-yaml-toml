@@ -12,6 +12,7 @@ import math
 import re
 import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
@@ -82,17 +83,29 @@ def is_blank(text: str) -> bool:
 
 
 def query_json(
-    text: str, expression: str, decoder: json.JSONDecoder | None = None
+    source: str | Path, expression: str, decoder: json.JSONDecoder | None = None
 ) -> list[Any]:
+    """Evaluate an expression on YAML text or a YAML file, and decode the results.
+
+    yq reads a file itself, so that its error names the file and not ``-``.
+    """
+    from_file = isinstance(source, Path)
     result = run_yq(
         expression,
-        input_data=text,
-        input_file=None,
+        input_data=None if from_file else source,
+        input_file=source if from_file else None,
         input_format=FormatType.YAML,
         output_format=FormatType.JSON,
         options=("-I0",),
     )
     return decode_json_values(result.stdout, decoder)
+
+
+def select_document(expression: str, document_index: int | None) -> str:
+    """Restrict a yq expression to one document of a file, by its index."""
+    if document_index is None:
+        return expression
+    return f"select(documentIndex == {document_index}) | ({expression})"
 
 
 def query_first_document(text: str, expression: str) -> Any:
@@ -114,12 +127,22 @@ def count_yaml_documents(text: str) -> int:
     return 0 if is_blank(text) else len(query_json(text, "documentIndex"))
 
 
-def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
+def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
     """List the anchors and aliases of each YAML document, in file order.
 
+    Args:
+        source: YAML text, or a YAML file for yq to read.
+
     Raises:
-        YQExecutionError: If the text is not valid YAML.
+        YQExecutionError: If the YAML is not valid.
     """
+    # A byte that is not UTF-8 is replaced, because this read only decides whether
+    # to look for anchors at all. yq's own error names the byte.
+    text = (
+        source.read_text(encoding="utf-8", errors="replace")
+        if isinstance(source, Path)
+        else source
+    )
     if "&" not in text:
         return []
     # yq gives an alias used as a key the path of a key with the anchor's name, and
@@ -127,7 +150,7 @@ def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
     prefix = secrets.token_hex(8)
     is_alias_key = f'(is_key and (to_string | test("^{prefix}")))'
     documents = query_json(
-        text,
+        source,
         f'(... | select(is_key and kind == "alias")) |= ("{prefix}" + alias)'
         f' | [... | select(anchor != "" or kind == "alias" or {is_alias_key})'
         " | [(path | map(to_string)), anchor,"
@@ -149,15 +172,15 @@ def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
     ]
 
 
-def check_aliases(text: str) -> None:
-    """Check that yq can expand every alias in YAML text.
+def check_aliases(source: str | Path) -> None:
+    """Check that yq can expand every alias in YAML text or a YAML file.
 
     yq cuts off a value that contains itself, and runs out of memory on aliases
     that multiply.
     """
     total = 0
     earlier_names: set[str] = set()
-    for uses in find_anchor_uses(text):
+    for uses in find_anchor_uses(source):
         total += count_aliased_values(uses, earlier_names)
         earlier_names |= {use.name for use in uses if not use.is_alias}
     if total > MAX_ALIASED_VALUES:
@@ -216,53 +239,64 @@ def check_merge_keys(text: str) -> None:
 LIST_KEY = "list-key"
 REPEATED_KEY = "repeated-key"
 
-# Each result is a tab-separated kind, path, and key. yq leaves out a result of a
-# selection that matched nothing, because a path cannot be added to text.
+# Each result is the kind, the path of the mapping that holds the key, and the key,
+# as a list, so that a tab or a dot in a key keeps its place.
 KEY_FAULTS = (
-    f'[(... | select(is_key and kind != "scalar") | ("{LIST_KEY}\\t"'
-    ' + (path | .[:-1] | map(to_string) | join(".")) + "\\t")),'
+    f'[(... | select(is_key and kind != "scalar")'
+    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
     ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
-    f' | ("{REPEATED_KEY}\\t" + (path | map(to_string) | join(".")) + "\\t"'
-    " + (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)))]"
+    f' | ["{REPEATED_KEY}", (path | map(to_string)),'
+    " (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)])]"
 )
 
+PLAIN_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
-def key_fault_message(kind: str, place: str, key: str) -> str:
-    """Say what yq makes of a key that it cannot keep as the file has it."""
-    where = f"'.{place}'" if place else "the top level"
+
+def key_path_text(parts: list[str]) -> str:
+    """Write a path as a key path, with quotes around a part that needs them."""
+    return "".join(
+        f".{part}" if PLAIN_KEY_RE.fullmatch(part) else f"[{json.dumps(part)}]"
+        for part in parts
+    )
+
+
+def key_fault_message(kind: str, parts: list[str], key: str) -> str:
+    """Say what the JSON of a document holds for a key that it cannot keep."""
+    where = f"'{key_path_text(parts)}'" if parts else "the top level"
     if kind == LIST_KEY:
-        return f'A list or mapping is a key in {where}, and JSON output has "" for it.'
+        return f'A list or mapping is a key in {where}, and JSON has "" for it.'
     if key == "<<":
         return f"There are two merge keys in {where}, and yq merges both."
     return (
         f"The key '{key}' is twice in {where}. "
-        "JSON output and a path to the key give the last one."
+        "JSON and a path to the key give the last one."
     )
 
 
-def describe_key_faults(text: str) -> str | None:
-    """Say how yq reads the keys of YAML text differently from the file.
+def describe_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say how the JSON of a YAML file holds its keys differently from the file.
 
-    yq reads a repeated key, or a list or mapping as a key, without an error, but it
-    cannot give all of them in a result. An alias used as a key is not looked at.
+    yq reads a repeated key, or a list or mapping as a key, without an error, but
+    JSON cannot hold both of a repeated key or a key that is not text. An alias used
+    as a key is not looked at.
+
+    Args:
+        path: The YAML file.
+        document_index: The document to look at, or None for every document.
 
     Returns:
-        A description of the first fault, or None if the keys are sound.
+        A description of the first such key, or None if the keys are sound.
 
     Raises:
-        YQExecutionError: If the text is not valid YAML.
+        YQExecutionError: If the file is not valid YAML.
     """
     faults = [
-        fault.split("\t", 2)
-        for document in query_json(text, KEY_FAULTS)
-        for fault in document
+        fault
+        for document in query_json(path, select_document(KEY_FAULTS, document_index))
+        # yq writes an empty selection as one empty item
+        for fault in filter(None, document)
     ]
-    if not faults:
-        return None
-    message = key_fault_message(*faults[0])
-    if len(faults) > 1:
-        message += f" {len(faults)} places in the file are like this."
-    return message
+    return key_fault_message(*faults[0]) if faults else None
 
 
 def with_ascii_anchor_names(text: str) -> str:
@@ -573,4 +607,5 @@ __all__ = [
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
+    "select_document",
 ]
