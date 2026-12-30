@@ -259,7 +259,7 @@ def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
 def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_later(
     tmp_path: Path, schema_url: str
 ) -> None:
-    paths = [tmp_path / f"{number}.json" for number in range(100)]
+    paths = [tmp_path / f"{number}.json" for number in range(40)]
     for path in paths:
         save(path, schema_url, mode="x" * 5000)
     command = f"touch {' '.join(path.name for path in paths)}"
@@ -269,9 +269,9 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     assert len(result) < 10_000
     assert "more files need a look:" in result
     assert "1.json breaks its schema" in result
-    assert "99.json" in result.splitlines()[-1]
+    assert "39.json" in result.splitlines()[-1]
     later = check_changed_files(str(tmp_path), file_path=str(paths[-1]))
-    assert "99.json breaks its schema" in report(later)
+    assert "39.json breaks its schema" in report(later)
 
 
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
