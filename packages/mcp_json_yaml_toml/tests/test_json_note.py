@@ -593,6 +593,20 @@ def test_validate_when_the_server_inherits_another_repository_then_ignores_it(
     assert "has comments" in validate(path)["note"]
 
 
+def test_check_when_the_server_inherits_the_repository_of_the_file_then_uses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some keep their home folder in a repository that only these variables name."""
+    home = tmp_path / "home"
+    path = write(home, "app.json", COMMENTS)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "dotfiles"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(home))
+    git(home, "init", "-q")
+    commit(home)
+
+    assert not edit(path, COMMENTS.replace("fast", "slow"))
+
+
 def test_check_when_the_file_is_outside_a_repository_then_leaves_out_that_choice(
     tmp_path: Path,
 ) -> None:

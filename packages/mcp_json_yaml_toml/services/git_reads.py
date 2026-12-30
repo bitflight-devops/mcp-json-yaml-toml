@@ -27,6 +27,8 @@ REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMO
 def run_git(folder: Path, *args: str) -> bytes:
     """Run a Git command that only reads, and return what it prints.
 
+    The repository around the folder comes before one that the environment names.
+
     Raises:
         OSError: If there is no Git.
         subprocess.SubprocessError: If Git fails or takes too long.
@@ -34,15 +36,25 @@ def run_git(folder: Path, *args: str) -> bytes:
     git = shutil.which("git")
     if git is None:
         raise FileNotFoundError("git")
-    inherited = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in REPOSITORY_VARIABLES
+    command = [git, *GIT_ARGS, *args]
+    named = os.environ | GIT_ENV
+    around = {
+        name: value for name, value in named.items() if name not in REPOSITORY_VARIABLES
     }
+    try:
+        return read_output(command, folder, around)
+    except subprocess.CalledProcessError:
+        if around == named:
+            raise
+        return read_output(command, folder, named)
+
+
+def read_output(command: list[str], folder: Path, env: dict[str, str]) -> bytes:
+    """Run a command in a folder and return what it prints."""
     return subprocess.run(
-        [git, *GIT_ARGS, *args],
+        command,
         cwd=folder,
-        env={**inherited, **GIT_ENV},
+        env=env,
         capture_output=True,
         check=True,
         timeout=GIT_SECONDS,
