@@ -140,6 +140,33 @@ def test_query_when_a_line_is_cut_off_then_uses_the_others_and_names_it(
     assert "Line 3: " in result["advisory"]
 
 
+@pytest.mark.parametrize("key_path", [None, "type"])
+def test_outline_when_no_line_is_json_then_says_why_it_is_empty(
+    log: Path, key_path: str | None
+) -> None:
+    result = data(write(log, "x", "y"), key_path, return_type="keys")
+
+    assert result["result"] is None
+    assert "2 of 2 lines are not JSON" in result["advisory"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "bad"),
+    [
+        ([f"{USER} {USER}", TOOL], "Line 1: "),
+        (['{"type":', '"user"}', TOOL], "Line 2: "),
+    ],
+    ids=["two values on a line", "a value on two lines"],
+)
+def test_query_when_yq_would_accept_the_lines_then_still_leaves_them_out(
+    log: Path, lines: list[str], bad: str
+) -> None:
+    result = data_query(write(log, *lines), ".type")
+
+    assert result["result"] == '"tool"\n'
+    assert bad in result["advisory"]
+
+
 def test_query_when_the_expression_is_wrong_then_blames_no_line(log: Path) -> None:
     with pytest.raises(ToolError, match="Query failed") as error:
         data_query(write(log, USER, "{"), ".type |")

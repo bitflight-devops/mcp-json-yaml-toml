@@ -80,27 +80,23 @@ def execute_on_file(
     Raises:
         YQExecutionError: If the expression fails.
     """
-    try:
-        result = execute_yq(
-            expression,
-            input_file=path,
-            input_format=input_format,
-            output_format=output_format,
-        )
-    except YQExecutionError:
-        if input_format != FormatType.JSONL:
-            raise
-        # A log can end in the middle of a line, for example
+    if input_format == FormatType.JSONL:
+        # yq also accepts two values on one line, or a value on two lines
         content = read_json_lines(path)
-        if not content.bad_lines:
-            raise
-        result = execute_yq(
-            expression,
-            input_data="\n".join(dump_json(r.value) for r in content.records),
-            input_format=input_format,
-            output_format=output_format,
-        )
-        return result, content.left_out
+        if content.bad_lines:
+            result = execute_yq(
+                expression,
+                input_data="\n".join(dump_json(r.value) for r in content.records),
+                input_format=input_format,
+                output_format=output_format,
+            )
+            return result, content.left_out
+    result = execute_yq(
+        expression,
+        input_file=path,
+        input_format=input_format,
+        output_format=output_format,
+    )
     return result, ""
 
 

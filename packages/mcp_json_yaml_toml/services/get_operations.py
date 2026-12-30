@@ -153,6 +153,7 @@ def get_structure(
             format=FormatType.JSON,
             file=str(path),
             structure_summary="Empty or invalid data",
+            advisory=left_out or None,
         )
 
     text, deeper = outline(documents, key.parts)
