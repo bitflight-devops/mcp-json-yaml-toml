@@ -1092,7 +1092,7 @@ needs_node = pytest.mark.skipif(
 
 @needs_node
 @pytest.mark.e2e
-def test_extension_when_a_config_file_is_changed_then_adds_the_report(
+def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
     for name in ("b", "c"):
@@ -1140,7 +1140,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # For the start and for the check. The first command names no config file
+    # For the start and for the check. The first command names no data file
     assert played["waits"] == 2
 
 
