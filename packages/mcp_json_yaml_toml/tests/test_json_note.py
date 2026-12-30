@@ -1,0 +1,645 @@
+"""Tests for the note about comments and trailing commas in a ``.json`` file."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+COMMENTS = '{\n  "url": "https://a//b",\n  // why\n  "mode": "fast"\n}\n'
+COMMAS = '{\n  "mode": "fast",\n  "ports": [1, 2,]\n}\n'
+BOTH = '{\n  "mode": "fast",\n  // why\n  "ports": [1, 2,],\n}\n'
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"mode": {"enum": ["fast", "slow"]}},
+}
+
+
+@pytest.fixture(autouse=True)
+def empty_schema_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(schema_manager, "cache_dir", tmp_path / "schema-cache")
+
+
+def git(folder: Path, *args: str) -> None:
+    settings = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
+    subprocess.run(
+        ["git", *settings, *args],
+        cwd=folder,
+        env={**os.environ, "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"},
+        check=True,
+        capture_output=True,
+    )
+
+
+def commit(folder: Path) -> None:
+    git(folder, "add", "-A", "-f")
+    git(folder, "commit", "-qm", "x", "--no-gpg-sign")
+
+
+def link_to(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("This account cannot create links")
+
+
+def write(folder: Path, name: str, text: str) -> Path:
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def validate(path: Path, schema: Any = None) -> dict[str, Any]:
+    schema_path = None
+    if schema is not None:
+        schema_file = write(path.parent, "rules.json", json.dumps(schema))
+        schema_path = str(schema_file)
+    result: dict[str, Any] = data_schema("validate", str(path), schema_path=schema_path)
+    return result
+
+
+def report(result: str) -> str:
+    return json.loads(result)["hookSpecificOutput"]["additionalContext"]
+
+
+def edit(path: Path, text: str) -> str:
+    """Write a file and get what the check after that edit says, or nothing."""
+    path.write_text(text, encoding="utf-8")
+    result = check_changed_files(str(path.parent), file_path=str(path))
+    return "" if result == "{}" else report(result)
+
+
+@pytest.fixture
+def committed(tmp_path: Path) -> Callable[[str], Path]:
+    """Start a repository with one file in it."""
+
+    def make(text: str) -> Path:
+        git(tmp_path, "init", "-q", ".")
+        path = write(tmp_path, "app.json", text)
+        commit(tmp_path)
+        return path
+
+    return make
+
+
+def test_validate_when_the_file_has_comments_then_names_the_line_and_the_choices(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMENTS)
+
+    note = validate(path)["note"]
+
+    assert note == (
+        f"`{path}` has comments (first on line 3). The JSON standard has none, so "
+        "whether this file can be read depends on the program. Make the choice "
+        "explicit: rename the file to `.jsonc`; or take the comments out."
+    )
+
+
+def test_validate_when_the_file_has_trailing_commas_then_says_so(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMAS)
+
+    note = validate(path)["note"]
+
+    assert "has trailing commas (first on line 3)." in note
+    assert "take the trailing commas out." in note
+    assert "comments" not in note.replace("trailing commas", "")
+
+
+def test_validate_when_the_file_has_both_then_sends_one_note(tmp_path: Path) -> None:
+    path = write(tmp_path, "app.json", BOTH)
+
+    note = validate(path)["note"]
+
+    assert (
+        "has comments (first on line 3) and trailing commas (first on line 4)." in note
+    )
+    assert "take the comments and trailing commas out." in note
+
+
+def test_validate_when_the_file_fits_its_schema_then_it_stays_valid(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMENTS)
+
+    result = validate(path, SCHEMA)
+
+    assert result["schema_check"] == "valid"
+    assert "has comments" in result["note"]
+
+
+@pytest.mark.parametrize(
+    ("value", "result"),
+    [("1100000000000000001", "valid"), ("1100000000000000002", "invalid")],
+)
+def test_validate_when_a_long_id_stands_by_a_comment_then_it_is_exact(
+    tmp_path: Path, value: str, result: str
+) -> None:
+    path = write(tmp_path, "app.json", f'{{\n  // why\n  "id": {value}\n}}\n')
+
+    checked = validate(path, {"properties": {"id": {"const": 1100000000000000001}}})
+
+    assert checked["schema_check"] == result
+    assert "has comments (first on line 2)." in checked["note"]
+
+
+def test_validate_when_a_key_repeats_by_a_comment_then_says_so(tmp_path: Path) -> None:
+    """Only yq reads a file in which a key repeats, and it refuses comments."""
+    path = write(tmp_path, "app.json", COMMENTS.replace("url", "mode"))
+
+    checked = validate(path, SCHEMA)
+
+    assert checked["schema_check"] == "valid"
+    assert "has comments (first on line 3)." in checked["note"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"url": "https://a//b", "note": "a,}"}',
+        '{"both": "/* no */", "list": [1, 2]}',
+        '{"a": 1}\n',
+    ],
+)
+def test_validate_when_json_holds_none_of_them_then_says_nothing(
+    tmp_path: Path, text: str
+) -> None:
+    path = write(tmp_path, "app.json", text)
+
+    assert "note" not in validate(path)
+
+
+def test_validate_when_the_name_ends_in_jsonc_then_says_nothing(tmp_path: Path) -> None:
+    path = write(tmp_path, "app.jsonc", BOTH)
+
+    assert "note" not in validate(path)
+
+
+def test_validate_when_the_file_does_not_parse_then_sends_no_note(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", '{\n  // why\n  "mode": \n}\n')
+
+    result = validate(path)
+
+    assert result["parses"] is False
+    assert "note" not in result
+
+
+@pytest.mark.parametrize(
+    ("allows", "text"),
+    [
+        ({"allowComments": True}, COMMENTS),
+        ({"allowTrailingCommas": True}, COMMAS),
+        ({"allowsTrailingCommas": True}, COMMAS),
+        ({"allOf": [{"allowComments": True}]}, COMMENTS),
+        ({"allOf": [{"allOf": [{"allowTrailingCommas": True}]}]}, COMMAS),
+    ],
+)
+def test_validate_when_the_schema_allows_them_then_says_nothing(
+    tmp_path: Path, allows: dict[str, Any], text: str
+) -> None:
+    path = write(tmp_path, "app.json", text)
+
+    assert "note" not in validate(path, SCHEMA | allows)
+
+
+def test_validate_when_the_schema_allows_one_of_them_then_names_the_other(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", BOTH)
+
+    note = validate(path, SCHEMA | {"allowComments": True})["note"]
+
+    assert "has trailing commas (first on line 4)." in note
+
+
+def test_validate_when_the_schema_turns_them_off_again_then_says_so(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMENTS)
+    allows = {"allOf": [{"allowComments": False}, {"allowComments": True}]}
+
+    assert "has comments" in validate(path, SCHEMA | allows)["note"]
+
+
+@pytest.mark.parametrize("options", [True, 5])
+def test_schema_when_all_of_is_not_a_list_then_says_that_the_schema_is_invalid(
+    tmp_path: Path, options: Any
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps({"allOf": options}))
+    text = f'{{\n  // why\n  "$schema": "{schema.as_uri()}"\n}}\n'
+    path = write(tmp_path, "app.json", text)
+
+    result = validate(path)
+
+    assert result["schema_check"] == "not checked"
+    assert "Invalid schema: " in result["schema_message"]
+    assert "Invalid schema: " in edit(path, text)
+
+
+def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    path = write(tmp_path, "web/app.json", COMMENTS)
+
+    note = validate(path)["note"]
+
+    assert (
+        "to record that the comments are intended, add "
+        "`web/app.json linguist-language=JSON-with-Comments` to `.gitattributes` "
+        "at the top of the repository, which turns this note off; or rename the file to `.jsonc`; "
+        "or take the comments out." in note
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "app.json",
+        "my web/app.json",
+        "[id]/app.json",
+        "a [1]/é #1.json",
+        "#d/app.json",
+        "!d/app.json",
+        "!my web/app.json",
+        pytest.param(
+            '"q"/app.json',
+            marks=pytest.mark.skipif(os.name == "nt", reason="not a name on Windows"),
+        ),
+    ],
+)
+def test_validate_when_the_suggested_line_is_added_then_only_that_file_is_quiet(
+    tmp_path: Path, name: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    path = write(tmp_path, name, COMMENTS)
+    other = write(tmp_path, f"i/{path.name}", COMMENTS)
+    line = re.findall(r"add `(.+?)` to", validate(path)["note"])[0]
+
+    write(tmp_path, ".gitattributes", f"{line}\n")
+
+    assert "note" not in validate(path)
+    assert "note" in validate(other)
+
+
+@pytest.mark.parametrize(
+    "language", ["JSON-with-Comments", "json-with-comments", "jsonc", "JSONC"]
+)
+def test_validate_when_gitattributes_gives_it_that_language_then_says_nothing(
+    tmp_path: Path, language: str
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    write(tmp_path, ".gitattributes", f"web/app.json linguist-language={language}\n")
+    path = write(tmp_path, "web/app.json", BOTH)
+
+    assert "note" not in validate(path)
+
+
+@pytest.mark.parametrize("language", ["JavaScript", "set"])
+def test_validate_when_gitattributes_gives_it_another_language_then_says_so(
+    tmp_path: Path, language: str
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    line = "web/app.json linguist-language"
+    text = f"{line}\n" if language == "set" else f"{line}={language}\n"
+    write(tmp_path, ".gitattributes", text)
+    path = write(tmp_path, "web/app.json", COMMENTS)
+
+    assert (
+        "change the `linguist-language` that `.gitattributes` gives the file to "
+        "`JSON-with-Comments`, which turns this note off" in validate(path)["note"]
+    )
+
+
+def test_check_when_an_edit_brought_the_first_comment_then_reports_it(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    path = write(tmp_path, "app.json", '{"mode": "fast"}\n')
+    commit(tmp_path)
+    path.write_text(COMMENTS, encoding="utf-8")
+
+    found = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert f"{path} has comments (first on line 3)." in found
+
+
+def test_check_when_the_last_commit_had_comments_too_then_says_nothing(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    path = write(tmp_path, "app.json", COMMENTS)
+    commit(tmp_path)
+    path.write_text(COMMENTS.replace("fast", "slow"), encoding="utf-8")
+
+    assert check_changed_files(str(tmp_path), file_path=str(path)) == "{}"
+
+
+def test_check_when_the_commit_had_only_comments_then_names_the_new_comma(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    path = write(tmp_path, "app.json", COMMENTS)
+    commit(tmp_path)
+    path.write_text(BOTH, encoding="utf-8")
+
+    found = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert "has trailing commas (first on line 4)." in found
+    assert "comments (first" not in found
+
+
+def test_check_when_an_edit_leaves_the_comment_then_does_not_remind_of_it(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", ".")
+    path = write(tmp_path, "app.json", '{"mode": "fast"}\n')
+    commit(tmp_path)
+    path.write_text(COMMENTS, encoding="utf-8")
+    check_changed_files(str(tmp_path), file_path=str(path))
+    path.write_text(COMMENTS.replace("fast", "slow"), encoding="utf-8")
+
+    assert check_changed_files(str(tmp_path), file_path=str(path)) == "{}"
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        COMMENTS.replace("{", '{\n  "z": 0,', 1),
+        COMMENTS.replace("{", "{ // first", 1),
+        COMMENTS.replace("}", "  // last\n}"),
+    ],
+    ids=["moved", "added before it", "added after it"],
+)
+def test_check_when_the_note_was_sent_then_more_edits_do_not_send_it_again(
+    committed: Callable[[str], Path], second: str
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert not edit(path, second)
+
+
+def test_check_when_another_fault_comes_and_goes_then_the_note_is_not_sent_again(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
+    text = f'{{\n  "$schema": "{schema}",\n  // why\n  "mode": "fast"\n}}\n'
+    path = committed('{"mode": "fast"}\n')
+
+    assert "has comments" in edit(path, text)
+    for changed in ('"turbo"', "", '"slow"'):
+        assert "has comments" not in edit(path, text.replace('"fast"', changed))
+
+
+def test_check_when_the_faults_fill_the_report_then_the_note_is_still_whole(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    names = {f"{'long' * 100}{number}": {"type": "string"} for number in range(20)}
+    schema = write(tmp_path, "rules.json", json.dumps({"properties": names})).as_uri()
+    values = json.dumps({"$schema": schema} | dict.fromkeys(names, 1))
+    path = committed('{"mode": "fast"}\n')
+
+    found = edit(path, f"// why\n{values}\n")
+
+    assert "... (cut)" in found
+    assert found.endswith("or take the comments out.")
+
+
+def test_check_when_a_later_edit_brings_commas_then_names_only_those(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    edit(path, COMMENTS)
+
+    found = edit(path, BOTH)
+
+    assert "has trailing commas (first on line 4)." in found
+    assert "comments (first" not in found
+
+
+def test_check_when_the_comments_went_and_came_back_then_says_so_again(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    edit(path, COMMENTS)
+
+    assert not edit(path, '{"mode": "slow"}\n')
+    assert "has comments" in edit(path, COMMENTS)
+
+
+def test_check_when_the_edit_with_the_comment_broke_the_file_then_the_repair_names_it(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+
+    assert "cannot be parsed" in edit(path, COMMENTS.replace('"fast"', ""))
+    assert "has comments" in edit(path, COMMENTS)
+
+
+def test_check_when_there_is_no_yq_then_names_the_new_comma_and_the_wrong_value(
+    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
+    path = committed('{"mode": "fast"}\n')
+    monkeypatch.setenv("YQ_BINARY_PATH", str(tmp_path / "no-yq"))
+
+    found = edit(path, f'{{\n  "$schema": "{schema}",\n  "mode": "turbo",\n}}\n')
+
+    assert "'turbo' is not one of ['fast', 'slow']" in found
+    assert "has trailing commas (first on line 3)." in found
+    assert "was not checked" not in found
+
+
+def test_check_when_the_file_was_too_large_for_a_time_then_the_note_is_not_sent_again(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    large = COMMENTS.replace("fast", "x" * 10_000_000)
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert "has comments" not in edit(path, large)
+    assert not edit(path, COMMENTS)
+
+
+def test_check_when_the_committed_version_was_too_large_then_does_not_search_it(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed(COMMENTS.replace("fast", "x" * 10_000_000))
+
+    assert "has comments" in edit(path, COMMENTS)
+
+
+@pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
+@pytest.mark.parametrize("broken", ["", '"fast', "fast"])
+def test_check_when_the_last_commit_did_not_parse_then_old_ones_are_not_blamed(
+    committed: Callable[[str], Path], text: str, broken: str
+) -> None:
+    path = committed(text.replace('"fast"', broken))
+
+    assert not edit(path, text)
+
+
+def test_check_when_the_last_commit_did_not_parse_then_new_ones_are_named(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"url": "https://a//b", "mode": }\n')
+
+    assert "has comments (first on line 3)." in edit(path, COMMENTS)
+
+
+def test_check_when_the_file_is_a_link_then_the_suggested_line_turns_the_note_off(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    line = re.findall(r"add `(.+?)` to", edit(link, COMMENTS))[0]
+    edit(link, '{"mode": "fast"}\n')
+
+    write(tmp_path, ".gitattributes", f"{line}\n")
+
+    assert not edit(link, COMMENTS)
+
+
+def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+
+    assert "has comments" in edit(link, COMMENTS)
+    assert not edit(path, COMMENTS)
+
+
+def test_check_when_a_command_names_a_file_and_a_link_to_it_then_reports_once(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    path.write_text('{"mode": ', encoding="utf-8")
+    command = f"cat {path.name} {link.name}"
+
+    first = report(check_changed_files(str(tmp_path), command=command))
+
+    assert path.name in first
+    assert link.name in first
+    assert check_changed_files(str(tmp_path), command=command) == "{}"
+
+
+def test_check_when_a_link_replaced_the_file_then_old_errors_are_not_blamed(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    rules = write(tmp_path, "rules.json", json.dumps(SCHEMA))
+    text = json.dumps({"$schema": rules.as_uri(), "mode": "turbo"})
+    path = committed(text)
+    moved = tmp_path / "shared.json"
+    path.rename(moved)
+    link_to(path, moved)
+
+    assert not edit(path, text.replace("}", ', "port": 1}'))
+
+
+def test_check_when_the_file_behind_a_link_had_comments_then_says_nothing(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    path = committed(COMMENTS)
+    link = tmp_path / "link.json"
+    link_to(link, path)
+    commit(tmp_path)
+
+    assert not edit(link, COMMENTS.replace("fast", "slow"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the program is a shell script")
+def test_note_when_a_repository_names_a_program_to_watch_files_then_does_not_run_it(
+    committed: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Git runs the fsmonitor setting when it reads its index."""
+    path = committed('{"mode": "fast"}\n')
+    ran = tmp_path / "ran"
+    program = write(tmp_path, "watch", f"#!/bin/sh\necho > '{ran}'\n")
+    program.chmod(0o755)
+    git(tmp_path, "config", "core.fsmonitor", str(program))
+
+    assert "has comments" in edit(path, COMMENTS)
+    assert ".gitattributes" in validate(path)["note"]
+    assert not ran.exists()
+
+
+def test_validate_when_the_server_inherits_another_repository_then_ignores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        git(tmp_path / name, "init", "-q")
+    write(tmp_path, "a/.gitattributes", "* linguist-language=jsonc\n")
+    path = write(tmp_path, "b/app.json", COMMENTS)
+
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "a/.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "a"))
+
+    assert "has comments" in validate(path)["note"]
+
+
+def test_check_when_the_server_inherits_the_repository_of_the_file_then_uses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some keep their home folder in a repository that only these variables name."""
+    home = tmp_path / "home"
+    path = write(home, "app.json", COMMENTS)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "dotfiles"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(home))
+    git(home, "init", "-q")
+    commit(home)
+
+    assert not edit(path, COMMENTS.replace("fast", "slow"))
+
+
+def test_check_when_a_hook_names_the_repository_then_compares_the_right_file(
+    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = committed(COMMENTS)
+    new = write(tmp_path, f"sub/{path.name}", "{}")
+
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+
+    assert "has comments" in edit(new, COMMENTS)
+
+
+def test_check_when_the_file_is_outside_a_repository_then_leaves_out_that_choice(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMENTS)
+
+    found = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    assert ".gitattributes" not in found
+    assert "Make the choice explicit: rename the file to `.jsonc`;" in found
+
+
+def test_validate_when_the_file_has_carriage_returns_then_counts_its_lines(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, "app.json", COMMENTS.replace("\n", "\r\n"))
+
+    assert "has comments (first on line 3)." in validate(path)["note"]

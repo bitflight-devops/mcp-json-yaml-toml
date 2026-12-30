@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
+import socket
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -29,6 +34,25 @@ def app_toml(tmp_path: Path) -> Path:
     path = tmp_path / "app.toml"
     path.write_text("[server]\nport = 81\n", encoding="utf-8")
     return path
+
+
+def test_server_when_it_starts_then_sends_no_request(tmp_path: Path) -> None:
+    """FastMCP asks PyPI for its newest version when it shows its banner."""
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        address = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        env = os.environ | {
+            "FASTMCP_HOME": str(tmp_path),
+            "https_proxy": address,
+            "no_proxy": "",
+        }
+        # Without input, the server starts and ends
+        subprocess.run(
+            server_command(), env=env, input=b"", capture_output=True, check=True
+        )
+
+        proxy.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            proxy.accept()
 
 
 def test_query_when_expression_filters_then_returns_value(
@@ -101,6 +125,21 @@ def test_schema_when_value_is_invalid_then_names_its_path(
 
     assert result["schema_check"] == "invalid"
     assert "$.server.port" in result["schema_message"]
+
+
+def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
+    mcp_client_module: MCPClient, tmp_path: Path
+) -> None:
+    """A ``.json`` file that holds a comment is read, and the note says so."""
+    path = tmp_path / "app.json"
+    path.write_text('{\n  // why\n  "port": 80\n}\n', encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data_schema", {"action": "validate", "file_path": str(path)}
+    )
+
+    assert result["parses"] is True
+    assert "has comments (first on line 2)." in result["note"]
 
 
 def test_diff_when_value_changes_type_then_names_both_types(

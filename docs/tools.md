@@ -214,15 +214,16 @@ Without a schema in the call, the server [finds the schema of the file](schema-c
 
 The reply keeps two results apart:
 
-| Field              | Meaning                                                                |
-| ------------------ | ---------------------------------------------------------------------- |
-| `parses`           | `true` or `false`                                                      |
-| `parse_error`      | Why the file does not parse                                            |
-| `schema_check`     | `valid`, `invalid`, or `not checked`                                   |
-| `schema_message`   | The errors, or why the file was not checked                            |
-| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess  |
-| `schema_file`      | The file with the schema                                               |
-| `document_results` | For a YAML file with several documents, the `schema_check` of each one |
+| Field              | Meaning                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `parses`           | `true` or `false`                                                                                               |
+| `parse_error`      | Why the file does not parse                                                                                     |
+| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                            |
+| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results. |
+| `schema_message`   | The errors, or why the file was not checked                                                                     |
+| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                           |
+| `schema_file`      | The file with the schema                                                                                        |
+| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                          |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.
@@ -375,6 +376,24 @@ In this example, the port is 80 in the first file and 81 in the second, and `hos
 ```
 
 `root` stands for the whole file. If both files hold the same data, `has_differences` is `false` and `differences` is `null`.
+
+## JSON with comments
+
+The server reads comments and trailing commas in every JSON file. Other programs differ. Prettier reads them. Python's `json` module, `check-jsonschema`, and yq refuse them.
+
+If a file whose name ends in `.json` has them, `validate` adds a `note`. The note names the line of the first comment and the line of the first trailing comma. It lists these choices and recommends none of them:
+
+- Record in `.gitattributes` that they are intended. The note says what to add or change there, and that turns the note off for this file. Outside a Git repository, the note leaves this choice out.
+- Rename the file to `.jsonc`.
+- Take them out.
+
+`validate` adds no `note` in these cases:
+
+- `git check-attr linguist-language` prints `JSON-with-Comments` or `jsonc` for the file, in capital or small letters. You do not have to commit `.gitattributes` first.
+- The schema of the file allows them, at its top or in its `allOf`. `allowComments: true` allows comments. `allowTrailingCommas: true` and `allowsTrailingCommas: true` allow trailing commas.
+- The file does not parse. `parse_error` gives the reason.
+
+The [check after each edit](after-edit-check.md) sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check or in the last Git commit. It skips a file whose extension has capital letters, such as `.JSON`.
 
 ## JSON Lines
 

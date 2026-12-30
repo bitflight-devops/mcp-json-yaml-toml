@@ -72,7 +72,8 @@ def main() -> None:  # pragma: no cover
     configure_logging()
     if "--hook" in sys.argv[1:]:
         mcp.add_tool(check_changed_files)
-    mcp.run()
+    # The banner asks PyPI for the newest version of FastMCP
+    mcp.run(show_banner=False)
 
 
 if __name__ == "__main__":  # pragma: no cover
