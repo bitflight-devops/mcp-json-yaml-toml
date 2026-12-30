@@ -174,8 +174,9 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
         errors, undecided = find_problems(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
-    quotable = quoting_fits(validator, data, schema_path, undecided)
-    note = describe_undecided(undecided, quotable)
+    note = describe_undecided(
+        undecided, quoting_fits=quoting_fits(validator, data, schema_path, undecided)
+    )
     if errors:
         message = format_errors(errors, validator.schema)
         return SchemaCheck("invalid", f"{message}. {note}" if note else message)
@@ -186,31 +187,20 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
 
 def quoting_fits(
     validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
-) -> set[tuple[str | int, ...]]:
-    """Find where putting quotes around a date or time would let the schema fit it.
+) -> bool:
+    """Tell whether the schema fits the content once every date in it is written as text.
 
-    Returns:
-        The path of each date that the advice is about, and that the schema has
-        nothing against once every date in the data is written as text. Empty if no
-        result carries that advice.
+    Only then is putting quotes around a date or time the way to a checked file. A rule
+    such as "not" or "oneOf" can make a date that fits the reason the file does not, so
+    where the date is does not say it.
     """
-    advised = {
-        tuple(result.absolute_path)
-        for result in undecided
-        if result.message == TEXT_WANTED
-    }
-    if not advised:
-        return set()
+    if not any(result.message == TEXT_WANTED for result in undecided):
+        return False
     try:
         errors, _ = find_problems(validator, as_text(data), schema_path)
     except UnusableSchemaError:
-        return set()
-    broken = [tuple(error.absolute_path) for error in errors]
-    return {
-        path
-        for path in advised
-        if not any(place[: len(path)] == path for place in broken)
-    }
+        return False
+    return not errors
 
 
 def check_documents(
