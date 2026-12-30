@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
@@ -39,6 +40,18 @@ def load_default_ide_patterns() -> list[str]:
     return []
 
 
+def last_change(path: Path) -> tuple[int, list[int], str]:
+    """Get the key that sorts files or folders by the time of their last change.
+
+    In a restored home folder, all times can be the same. Then 1.10.0 is after 1.9.0.
+    """
+    try:
+        changed = path.stat().st_mtime_ns
+    except OSError:
+        changed = 0
+    return changed, [int(number) for number in re.findall(r"\d+", str(path))], str(path)
+
+
 def expand_ide_patterns() -> list[Path]:
     """Expand IDE patterns to actual paths.
 
@@ -65,7 +78,8 @@ def expand_ide_patterns() -> list[Path]:
         elif pattern_path.exists() and pattern_path.is_dir():
             locations.append(pattern_path)
 
-    return locations
+    # Of two versions of an extension, the first one counts
+    return sorted(locations, key=last_change, reverse=True)
 
 
 def get_saved_schema_dirs(config_key: str) -> list[Path]:
@@ -97,9 +111,11 @@ def get_user_schema_dirs() -> list[Path]:
 
 
 def get_ide_schema_locations() -> list[Path]:
-    """Get every directory to search for schemas, including those that IDEs use."""
+    """Get the directories to search for schemas that a scan found or an editor uses."""
+    # A scan can find the server's own cache, whose copies expire
+    own_cache = schema_cache_dir().resolve()
+    scanned = get_saved_schema_dirs("discovered_dirs")
     return [
-        *get_user_schema_dirs(),
-        *get_saved_schema_dirs("discovered_dirs"),
+        *(folder for folder in scanned if folder.resolve() != own_cache),
         *expand_ide_patterns(),
     ]

@@ -12,7 +12,7 @@ import math
 import os
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -50,6 +50,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     SCHEMA_STORE_CATALOG_URL,
     get_ide_schema_locations,
     get_user_schema_dirs,
+    last_change,
     schema_cache_dir,
 )
 
@@ -269,19 +270,19 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
     return None
 
 
-def search_hash_based_cache(cache_dir: Path, schema_url: str) -> Schema | None:
-    """Find a schema in an editor's cache folder, by the URL that it came from."""
+def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
+    """Find the file in a folder that holds the schema of a URL, and load it."""
     for name in editor_cache_filenames(schema_url):
-        schema = try_load_local_schema(cache_dir / name)
+        schema = try_load_local_schema(folder / name)
         if schema is not None:
-            return schema
+            return folder / name, schema
 
     wanted = normalize_schema_url(schema_url)
     filename = schema_filename(schema_url)
     try:
         # Versions of a schema can share an $id, so the file named like the URL goes first
         entries = sorted(
-            cache_dir.iterdir(), key=lambda path: (path.name != filename, path.name)
+            folder.iterdir(), key=lambda path: (path.name != filename, path.name)
         )
     except OSError:
         return None
@@ -292,28 +293,28 @@ def search_hash_based_cache(cache_dir: Path, schema_url: str) -> Schema | None:
         except OSError:
             continue
         schema = try_load_local_schema(entry)
-        own_id = declared_id(schema) if schema else ""
+        if not schema:
+            continue
+        own_id = declared_id(schema)
         if own_id and normalize_schema_url(own_id) == wanted:
-            return schema
+            return entry, schema
     return None
 
 
 def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     """Find a schema that an editor or the user already has on this machine."""
-    cache_dirs = get_ide_schema_locations()
+    for folder in get_user_schema_dirs():
+        copy = find_copy(folder, schema_url)
+        if copy is not None:
+            return copy[1]
 
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        futures = {
-            executor.submit(search_hash_based_cache, cache_dir, schema_url)
-            for cache_dir in cache_dirs
-        }
-
-        for future in as_completed(futures):
-            result = future.result()
-            if result is not None:
-                for f in futures:
-                    f.cancel()
-                return result
+    # An old version of an extension or a project can stay on the disk
+    copies = [find_copy(folder, schema_url) for folder in get_ide_schema_locations()]
+    found = max(
+        filter(None, copies), key=lambda copy: last_change(copy[0]), default=None
+    )
+    if found is not None:
+        return found[1]
 
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.

@@ -66,6 +66,56 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
     assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
 
 
+def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first copies are the largest, so a search that takes the fastest one fails."""
+    # The user named the first two. The others are in the order of their last change,
+    # but the last two have the same time.
+    folders = [
+        home / "added",
+        home / "environment",
+        home / ".cursor" / "extensions" / "acme.tool-1.10.0",
+        home / "scanned" / "v10" / "schemas",
+        home / ".vscode" / "extensions" / "acme.tool-1.9.0",
+        home / "scanned" / "v9" / "schemas",
+        home / ".vscode" / "extensions" / "acme.tool-1.8.10",
+        home / ".vscode" / "extensions" / "acme.tool-1.8.9",
+    ]
+    times = [0, 0, 6, 5, 4, 3, 2, 2]
+    for size, (folder, changed) in enumerate(zip(folders, times, strict=True)):
+        words = ["x" * 9] * 50_000 * (len(folders) - size)
+        copy = save(
+            folder / "copy.json", {"$id": URL, "title": str(folder), "enum": words}
+        )
+        os.utime(copy, (changed, changed))
+        # Another file in the folder does not make the copy newer
+        os.utime(folder, (100 - changed, 100 - changed))
+    manager = SchemaManager()
+    manager.add_custom_dir(folders[0])
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folders[1]))
+    manager.scan_for_schema_dirs([home / "scanned"])
+
+    winners = []
+    for folder in folders:
+        winners.append(schema_for(home, URL)["title"])
+        (folder / "copy.json").unlink()
+        manager.get_cache_path_for_url(URL).unlink()
+
+    assert winners == [str(folder) for folder in folders]
+
+
+def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
+    home: Path,
+) -> None:
+    manager = SchemaManager()
+    old = save(manager.get_cache_path_for_url(URL), {**LOCAL, "$id": URL})
+    os.utime(old, (0, 0))
+    manager.scan_for_schema_dirs([home])
+
+    assert schema_for(home, URL) == DOWNLOADED
+
+
 @pytest.mark.parametrize("added_with", ["add_dir", "environment"])
 @pytest.mark.parametrize(
     "schema",
