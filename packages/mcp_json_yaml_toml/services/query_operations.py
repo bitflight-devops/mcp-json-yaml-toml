@@ -15,6 +15,8 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml.json_integers import first_long_integer, shorten_digits
+from mcp_json_yaml_toml.json_lookup import LOOKUP_FORMATS, plain_path
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.pagination import (
@@ -41,6 +43,9 @@ def build_data_response(
 ) -> DataResponse:
     """Return a result whole, or one page of its text if it is long.
 
+    JSON with an integer above 2^53 is also returned as text, because a client can round
+    that integer in data.
+
     Args:
         result: Text in the output format, or the data itself for JSON.
         output_format: Format of the result, or None for plain text.
@@ -54,8 +59,19 @@ def build_data_response(
     text = dump_json(result, indent=2) if output_format == FormatType.JSON else result
     format_name = output_format or "text"
     if len(text) <= PAGE_SIZE_CHARS and cursor is None:
+        digits = first_long_integer(text) if output_format == FormatType.JSON else None
+        advisory = None
+        if digits:
+            advisory = (
+                "The result is JSON text, because some clients round an integer above"
+                f" 2^53, such as {shorten_digits(digits)}."
+            )
         return DataResponse(
-            success=True, result=result, format=format_name, file=str(path)
+            success=True,
+            result=text if digits else result,
+            format=format_name,
+            file=str(path),
+            advisory=advisory,
         )
 
     page = paginate_result(text, cursor, advisory_hint=hint)
@@ -76,29 +92,40 @@ def execute_on_file(
     """Evaluate a yq expression on a file, without any JSON Lines that are not JSON.
 
     Returns:
-        The result, and a note on the lines that were left out, if any.
+        The result, and a note on lines that were left out and on a rounded integer.
 
     Raises:
         YQExecutionError: If the expression fails.
     """
+    note = ""
+    records = None
     if input_format == FormatType.JSONL:
         # yq also accepts two values on one line, or a value on two lines
         content = read_json_lines(path)
         if content.bad_lines:
-            result = execute_yq(
-                expression,
-                input_data="\n".join(dump_json(r.value) for r in content.records),
-                input_format=input_format,
-                output_format=output_format,
-            )
-            return result, content.left_out
+            note = content.left_out
+            records = "\n".join(dump_json(r.value) for r in content.records)
     result = execute_yq(
         expression,
-        input_file=path,
+        input_data=records,
+        input_file=path if records is None else None,
         input_format=input_format,
         output_format=output_format,
     )
-    return result, ""
+    if result.rounded:
+        digits = shorten_digits(result.rounded)
+        note += f" yq may have rounded the integer {digits} here. "
+        if output_format in LOOKUP_FORMATS and plain_path(expression):
+            note += (
+                "Only yq can answer this path on this file, for example because an"
+                " object has the same key twice."
+            )
+        else:
+            note += (
+                "A plain path, such as .items[].id, returns it exactly in JSON and"
+                " JSON Lines output."
+            )
+    return result, note.strip()
 
 
 def evaluate(

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import time
-from bisect import insort
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cache
@@ -37,9 +36,16 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
+from mcp_json_yaml_toml.services.uncertain_check import (
+    TEXT_WANTED,
+    UncertainCheck,
+    UndecidedError,
+    describe_undecided,
+)
+from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
     from jsonschema.protocols import Validator
@@ -160,17 +166,52 @@ class SchemaCheck:
     document_results: list[dict[str, Any]] | None = None
     valid_part: str = ""
 
+    @property
+    def whole_result(self) -> SchemaResult:
+        """The result for all of the content.
+
+        Content with parts that were left out is not valid, even if the rest is.
+        """
+        return "not checked" if self.valid_part else self.result
+
 
 def check_document(data: Any, schema_path: Path) -> SchemaCheck:
     """Check one document against a schema."""
     try:
         validator = read_validator(schema_path)
-        errors = find_errors_with(validator, data, schema_path)
+        errors, undecided = find_problems(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
+    note = describe_undecided(
+        undecided, quoting_fits=quoting_fits(validator, data, schema_path, undecided)
+    )
     if errors:
-        return SchemaCheck("invalid", format_errors(errors, validator.schema))
+        message = format_errors(errors, validator.schema)
+        return SchemaCheck("invalid", f"{message}. {note}" if note else message)
+    if note:
+        rest = (
+            "" if isinstance(data, UncertainValue) else "No other problem was found. "
+        )
+        return SchemaCheck("valid", valid_part=f"{rest}{note}.")
     return SchemaCheck("valid")
+
+
+def quoting_fits(
+    validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
+) -> bool:
+    """Tell whether the schema fits the content once every date in it is written as text.
+
+    Only then is putting quotes around a date or time the way to a checked file. A rule
+    such as "not" or "oneOf" can make a date that fits the reason the file does not, so
+    where the date is does not say it.
+    """
+    if not any(result.message == TEXT_WANTED for result in undecided):
+        return False
+    try:
+        errors, _ = find_problems(validator, as_text(data), schema_path)
+    except UnusableSchemaError:
+        return False
+    return not errors
 
 
 def check_documents(
@@ -179,34 +220,48 @@ def check_documents(
     """Check each YAML document, or only one, against the schema at its position.
 
     One invalid document makes the result invalid. Otherwise one document that was not
-    checked makes it not checked.
+    checked makes it not checked. The message names every document of both kinds, so
+    that an invalid one does not hide a document that no schema checked.
     """
     indexes = range(len(data)) if document_index is None else [document_index]
     results: list[dict[str, Any]] = []
-    messages: dict[SchemaResult, list[str]] = defaultdict(list)
+    checks: list[tuple[str, SchemaCheck]] = []
     for index in indexes:
         if index < len(schema_paths):
             check = check_document(data[index], schema_paths[index])
         else:
             check = SchemaCheck("not checked", "No schema path was given for it")
-        messages[check.result].append(f"Document {index}: {check.message}")
+        message = check.message or check.valid_part
+        checks.append((f"Document {index}: {message.rstrip('.')}", check))
         results.append({
             "document_index": index,
-            "schema_check": check.result,
-            "message": check.message,
+            "schema_check": check.whole_result,
+            "message": message,
         })
-    for result in ("invalid", "not checked"):
-        if found := messages[result]:
-            shown = found[:MAX_ERRORS]
-            if len(found) > MAX_ERRORS:
-                shown.append(f"and {len(found) - MAX_ERRORS} more documents")
-            return SchemaCheck(result, "; ".join(shown), results)
-    valid_part = (
-        f"Only document {document_index} was checked, and it is valid."
-        if document_index is not None
-        else ""
+    only = (
+        "" if document_index is None else f"Only document {document_index} was checked"
     )
-    return SchemaCheck("valid", document_results=results, valid_part=valid_part)
+    reported = [
+        text
+        for result in ("invalid", "not checked")
+        for text, check in checks
+        if check.whole_result == result
+    ]
+    if not reported:
+        valid_part = f"{only}, and it is valid." if only else ""
+        return SchemaCheck("valid", document_results=results, valid_part=valid_part)
+    shown = "; ".join(reported[:MAX_ERRORS])
+    if len(reported) > MAX_ERRORS:
+        shown += f"; and {len(reported) - MAX_ERRORS} more documents"
+    if all(check.result == "valid" for _, check in checks):
+        valid_part = f"{only}. {shown}." if only else f"{shown}."
+        return SchemaCheck("valid", "", results, valid_part)
+    worst = (
+        "invalid"
+        if any(check.result == "invalid" for _, check in checks)
+        else "not checked"
+    )
+    return SchemaCheck(worst, shown, results)
 
 
 def find_line_errors(
@@ -351,6 +406,11 @@ def build_validator(schema: dict[str, Any]) -> Validator:
         raise TypeError("it is not a schema, or it has no rules to check a file with")
     registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
     return validator_class(schema, registry=registry)
+
+
+def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
+    """Order a path by where it is in the data, so that item 2 comes before item 10."""
+    return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
 
 
 def cut_middle(text: str, limit: int) -> str:
@@ -533,6 +593,36 @@ def read_validator(schema_path: Path) -> Validator:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 
 
+def find_problems(
+    validator: Validator, data: Any, schema_path: Path
+) -> tuple[list[ValidationError], list[UndecidedError]]:
+    """Find what breaks a JSON schema in the data, and what it cannot decide.
+
+    Returns:
+        The errors, sorted by path, and one result for each uncertain value on which it
+        depends whether the data fits.
+
+    Raises:
+        UnusableSchemaError: If the schema cannot check all of the data, and the part
+            that it did check has no errors.
+    """
+    errors: list[ValidationError] = []
+    undecided: dict[tuple[str | int, ...], UndecidedError] = {}
+    if any(uncertain_in(data)):
+        validator = UncertainCheck().adapt(validator)
+    try:
+        for error in validator.iter_errors(data):
+            if isinstance(error, UndecidedError):
+                undecided.setdefault(tuple(error.absolute_path), error)
+            else:
+                errors.append(error)
+    except SCHEMA_ERRORS as e:
+        if not errors:
+            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+    errors.sort(key=lambda error: by_position(error.absolute_path))
+    return errors, [undecided[path] for path in sorted(undecided, key=by_position)]
+
+
 def find_errors_with(
     validator: Validator, data: Any, schema_path: Path
 ) -> list[ValidationError]:
@@ -542,13 +632,7 @@ def find_errors_with(
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
     """
-    errors: list[ValidationError] = []
-    try:
-        for error in validator.iter_errors(data):
-            insort(errors, error, key=lambda e: e.json_path)
-    except SCHEMA_ERRORS as e:
-        if not errors:
-            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+    errors, _ = find_problems(validator, data, schema_path)
     return errors
 
 

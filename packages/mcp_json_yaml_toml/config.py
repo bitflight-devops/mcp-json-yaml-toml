@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.backends.base import FormatType
 
 __all__ = [
     "DEFAULT_FORMATS",
+    "WRITABLE_HOME",
     "get_enabled_formats_str",
     "is_format_enabled",
     "parse_enabled_formats",
@@ -28,6 +29,11 @@ DEFAULT_FORMATS: tuple[FormatType, ...] = (
     FormatType.JSON,
     FormatType.YAML,
     FormatType.TOML,
+)
+
+# What to set, in the message about a file that the home folder cannot hold
+WRITABLE_HOME = (
+    f"{'USERPROFILE' if os.name == 'nt' else 'HOME'} set to a folder that it can write"
 )
 
 

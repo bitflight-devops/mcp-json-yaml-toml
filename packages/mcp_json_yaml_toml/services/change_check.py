@@ -290,16 +290,14 @@ def check_file(
     broken = find_break(path, now, change.before) if may_be_broken else None
     found = [broken]
     note = ""
-    if now.size_limit:
-        size = f"It is over {now.size_limit} MB"
-        call = 'Check it with data_schema action="validate"'
-        found.append(not_checked(path, f"{size}. {call}"))
+    if now.unread:
+        found.append(not_checked(path, now.unread))
     elif not broken or isinstance(now.data, JsonLines):
         schemas = schemas_of(path, schema_manager)
         found.append(check_schema(change, schemas, schema_manager))
         note = check_json_text(change, settled, schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
-    if now.is_read and not now.faults:
+    if not now.unread and not now.faults:
         settled = now.outside_json
     return CheckedFile(edited, tuple(filter(None, found)), note, settled)
 

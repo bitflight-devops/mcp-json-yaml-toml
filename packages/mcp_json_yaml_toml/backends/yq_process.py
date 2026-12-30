@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.json_text import without_comments
+from mcp_json_yaml_toml.json_integers import first_long_integer
+from mcp_json_yaml_toml.json_lookup import look_up_path
+from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
 
 if TYPE_CHECKING:
@@ -84,29 +86,6 @@ def run_yq_subprocess(
         ) from e
 
 
-def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> list[Any]:
-    """Decode consecutive JSON values, which is how yq prints several results.
-
-    Args:
-        text: The JSON text.
-        decoder: Decoder to use in place of the standard one.
-
-    Raises:
-        json.JSONDecodeError: If the text is not JSON.
-    """
-    decoder = decoder or json.JSONDecoder()
-    values: list[Any] = []
-    text = text.rstrip()
-    position = 0
-    while position < len(text):
-        if text[position].isspace():
-            position += 1
-            continue
-        value, position = decoder.raw_decode(text, position)
-        values.append(value)
-    return values
-
-
 def parse_json_output(stdout: str) -> Any:
     """Parse yq's JSON output. Several results become a list.
 
@@ -148,6 +127,50 @@ def expression_arguments(expression: str) -> Generator[list[str]]:
 
 
 def run_yq(
+    expression: str,
+    *,
+    input_data: str | None,
+    input_file: Path | str | None,
+    input_format: FormatType,
+    output_format: FormatType,
+    options: tuple[str, ...] = (),
+) -> YQResult:
+    """Run an expression on input and return the raw output.
+
+    A plain path on JSON is answered without yq, which keeps every integer of the file
+    exact. Any other expression goes to yq, and the result then names the first integer
+    above 2^53 that the file holds, because yq rounds it.
+
+    Raises:
+        YQBinaryNotFoundError: If yq binary cannot be found
+        YQExecutionError: If yq execution fails
+    """
+    rounded = None
+    if not options and input_format in {FormatType.JSON, FormatType.JSONL}:
+        text = input_data
+        # A pipe can be read only once, and only yq has a time limit
+        if input_file is not None and Path(input_file).is_file():
+            # A file yq cannot read either is left to yq, so that it names the file
+            with contextlib.suppress(OSError):
+                text = Path(input_file).read_text("utf-8", errors="replace")
+        if text is not None:
+            found = look_up_path(expression, text, output_format)
+            if found is not None:
+                return YQResult(stdout=found)
+            rounded = first_long_integer(text)
+    result = run_yq_once(
+        expression,
+        input_data=input_data,
+        input_file=input_file,
+        input_format=input_format,
+        output_format=output_format,
+        options=options,
+    )
+    result.rounded = rounded
+    return result
+
+
+def run_yq_once(
     expression: str,
     *,
     input_data: str | None,
@@ -203,4 +226,4 @@ def run_yq(
     return YQResult(stdout=stdout, stderr=stderr, returncode=result.returncode)
 
 
-__all__ = ["decode_json_values", "parse_json_output", "parse_yq_error", "run_yq"]
+__all__ = ["parse_json_output", "parse_yq_error", "run_yq"]

@@ -103,6 +103,7 @@ class DiffResponse(ToolResponse):
     summary: str = ""
     differences: dict[str, Any] | None = None  # DeepDiff to_dict() output
     statistics: dict[str, int] | None = None  # Count of changes by type
+    advisory: str | None = None
 
 
 class SchemaResponse(DictAccessMixin, BaseModel):

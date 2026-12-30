@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -10,6 +11,7 @@ from mcp_json_yaml_toml.json_utils import load_json
 
 __all__ = [
     "OutsideJson",
+    "decode_json_values",
     "holds_comment",
     "holds_trailing_comma",
     "load_json_with_comments",
@@ -28,6 +30,8 @@ TRAILING_COMMA = re.compile(
     rf"({STRING}|[{{\[][ \t\r\n]*,)|,(?=[ \t\r\n]*[}}\]])", re.DOTALL
 )
 NOT_LINE_BREAK = re.compile(r"[^\n]")
+# Python counts more characters as space, such as U+00A0, which are not JSON
+WHITESPACE = " \t\r\n"
 
 
 def blank(pattern: re.Pattern[str], text: str) -> tuple[str, int | None]:
@@ -116,3 +120,26 @@ def load_json_with_comments(source: str | bytes) -> Any:
         ValueError: If the source is not valid JSON apart from those.
     """
     return read_json_with_comments(source)[0]
+
+
+def decode_json_values(text: str, decoder: json.JSONDecoder | None = None) -> list[Any]:
+    """Decode consecutive JSON values, as in JSON Lines and in the output of yq.
+
+    Args:
+        text: The JSON text.
+        decoder: Decoder to use in place of the standard one.
+
+    Raises:
+        json.JSONDecodeError: If the text is not JSON.
+    """
+    decoder = decoder or json.JSONDecoder()
+    values: list[Any] = []
+    text = text.rstrip(WHITESPACE)
+    position = 0
+    while position < len(text):
+        if text[position] in WHITESPACE:
+            position += 1
+            continue
+        value, position = decoder.raw_decode(text, position)
+        values.append(value)
+    return values
