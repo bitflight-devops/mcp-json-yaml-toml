@@ -30,6 +30,7 @@ keywords = [
 ]
 requires-python = ">=3.11,<3.16"
 dependencies = [
+    "attrs>=26.1.0",
     "deepdiff>=8.6.1",
     "fastmcp>=4.2.11,<5",
     "httpx>=0.28.1",
@@ -60,6 +61,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    {include-group = "release"},
     "hatch-vcs>=0.5.0",
     "hatchling>=1.14.0",
     "opentelemetry-sdk>=1.30.0",
@@ -76,6 +78,9 @@ dev = [
     "ty>=0.0.75",
     "types-jsonschema>=4.26.0.20251224",
     "uv-sort>=0.7.0",
+]
+release = [
+    "git-cliff>=2.14.2",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -280,7 +285,6 @@ sort_first = [
     "tool.pylint",
     "tool.isort",
     "tool.black",
-    "tool.semantic_release",
     "tool.*",
     "tool.tomlsort",
 ]
@@ -320,9 +324,6 @@ inline_arrays = false
 inline_arrays = true
 
 [tool.tomlsort.overrides."tool.ruff.*"]
-inline_arrays = true
-
-[tool.tomlsort.overrides."tool.semantic_release.commit_parser_options"]
 inline_arrays = true
 
 [tool.tomlsort.overrides."tool.tomlsort"]

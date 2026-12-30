@@ -19,6 +19,7 @@ DRAFT_7 = "http://json-schema.org/draft-07/schema#"
 TEXT = {"type": "string"}
 INTEGER = {"type": "integer"}
 DAY = {"type": "string", "format": "date"}
+DATE = "2024-01-02"
 DRAFT_3 = "http://json-schema.org/draft-03/schema#"
 MAP_WITH_TEXT = {"type": "object", "properties": {"a": TEXT}}
 
@@ -134,6 +135,66 @@ def test_validate_when_toml_date_has_another_format_then_does_not_advise_quotes(
     assert result == "not checked"
     assert "another kind of date or time" in message
     assert "quotes around" not in message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"not": {"properties": {"v": DAY}}},
+        {"oneOf": [{"properties": {"v": DAY}}, {"properties": {"other": TEXT}}]},
+        {"if": {"properties": {"v": DAY}}, "then": False},
+    ],
+    ids=["not", "oneOf", "if"],
+)
+def test_validate_when_a_rule_refuses_what_a_toml_date_fits_as_text_then_waits(
+    tmp_path: Path, schema: Any
+) -> None:
+    """The date fits the format as text, and the rule above it then refuses the file."""
+    result, message = check(tmp_path, "a.toml", "v = 2024-01-02\n", schema)
+
+    assert result == "not checked"
+    assert "1 date or time without quotes was not checked ($.v)" in message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"properties": {"v": TEXT}, "not": {"properties": {"v": {"const": DATE}}}},
+        {
+            "anyOf": [
+                {"properties": {"v": {"type": "string", "maxLength": 3}}},
+                {"properties": {"v": INTEGER}},
+            ]
+        },
+    ],
+    ids=["not", "anyOf"],
+)
+def test_validate_when_quotes_would_break_a_rule_above_a_toml_date_then_advises_none(
+    tmp_path: Path, schema: Any
+) -> None:
+    """The quoted text breaks a rule whose error sits above the date, not at it."""
+    result, message = check(tmp_path, "a.toml", f"v = {DATE}\n", schema)
+
+    assert result == "not checked"
+    assert "quotes around" not in message
+
+
+def test_validate_when_a_toml_date_beside_an_undecided_one_fits_then_names_only_it(
+    tmp_path: Path,
+) -> None:
+    """The date in "deep" fits its format, so the file waits for the other one alone."""
+    schema = {
+        "if": {"properties": {"a": TEXT}},
+        "then": {"properties": {"q": {}}},
+        "properties": {"a": {}, "deep": {"properties": {"z": DAY}}},
+        "unevaluatedProperties": False,
+    }
+    content = f"a = {DATE}\n\n[deep]\nz = 2024-05-06\n"
+
+    result, message = check(tmp_path, "a.toml", content, schema)
+
+    assert result == "not checked"
+    assert "1 date or time without quotes was not checked ($.a)" in message
 
 
 @pytest.mark.parametrize(
@@ -609,7 +670,10 @@ def test_validate_when_the_whole_file_is_a_tagged_value_then_is_not_checked(
             ["v: !Ref a", "v: 1"],
             None,
             ["not checked", "invalid"],
-            "Document 1: $.v: 1 is not of type 'string'",
+            (
+                "Document 1: $.v: 1 is not of type 'string'; Document 0: No other "
+                "problem was found. 1 value with a tag was not checked (!Ref)"
+            ),
         ),
         (
             ["v: !Ref a", "v: 1"],

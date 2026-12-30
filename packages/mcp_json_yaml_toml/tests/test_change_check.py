@@ -848,11 +848,10 @@ def test_check_when_edits_alternate_between_two_files_then_reminds_of_each(
 def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     schema_url: str, edit: Callable[..., str]
 ) -> None:
-    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 9}"
-    end = f"{', a' * 11}]\n"
+    head = f"# yaml-language-server: $schema={schema_url}\nports: [{'a, ' * 20}"
 
-    first = edit("app.yaml", f"{head}b{end}")
-    changed = edit("app.yaml", f"{head}c{end}")
+    first = edit("app.yaml", f"{head}b]\n")
+    changed = edit("app.yaml", f"{head}c]\n")
 
     assert "and 1 more" in first
     assert "'b'" not in first

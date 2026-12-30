@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import time
-from bisect import insort
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cache
@@ -46,7 +45,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
     from jsonschema.protocols import Validator
@@ -182,8 +181,9 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
         errors, undecided = find_problems(validator, data, schema_path)
     except UnusableSchemaError as e:
         return SchemaCheck("not checked", str(e))
-    quotable = quoting_fits(validator, data, schema_path, undecided)
-    note = describe_undecided(undecided, quotable)
+    note = describe_undecided(
+        undecided, quoting_fits=quoting_fits(validator, data, schema_path, undecided)
+    )
     if errors:
         message = format_errors(errors, validator.schema)
         return SchemaCheck("invalid", f"{message}. {note}" if note else message)
@@ -197,31 +197,20 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
 
 def quoting_fits(
     validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
-) -> set[tuple[str | int, ...]]:
-    """Find where putting quotes around a date or time would let the schema fit it.
+) -> bool:
+    """Tell whether the schema fits the content once every date in it is written as text.
 
-    Returns:
-        The path of each date that the advice is about, and that the schema has
-        nothing against once every date in the data is written as text. Empty if no
-        result carries that advice.
+    Only then is putting quotes around a date or time the way to a checked file. A rule
+    such as "not" or "oneOf" can make a date that fits the reason the file does not, so
+    where the date is does not say it.
     """
-    advised = {
-        tuple(result.absolute_path)
-        for result in undecided
-        if result.message == TEXT_WANTED
-    }
-    if not advised:
-        return set()
+    if not any(result.message == TEXT_WANTED for result in undecided):
+        return False
     try:
         errors, _ = find_problems(validator, as_text(data), schema_path)
     except UnusableSchemaError:
-        return set()
-    broken = [tuple(error.absolute_path) for error in errors]
-    return {
-        path
-        for path in advised
-        if not any(place[: len(path)] == path for place in broken)
-    }
+        return False
+    return not errors
 
 
 def check_documents(
@@ -230,7 +219,8 @@ def check_documents(
     """Check each YAML document, or only one, against the schema at its position.
 
     One invalid document makes the result invalid. Otherwise one document that was not
-    checked makes it not checked.
+    checked makes it not checked. The message names every document of both kinds, so
+    that an invalid one does not hide a document that no schema checked.
     """
     indexes = range(len(data)) if document_index is None else [document_index]
     results: list[dict[str, Any]] = []
@@ -250,19 +240,27 @@ def check_documents(
     only = (
         "" if document_index is None else f"Only document {document_index} was checked"
     )
-    for result in ("invalid", "not checked"):
-        found = [text for text, check in checks if check.whole_result == result]
-        if not found:
-            continue
-        shown = "; ".join(found[:MAX_ERRORS])
-        if len(found) > MAX_ERRORS:
-            shown += f"; and {len(found) - MAX_ERRORS} more documents"
-        if all(check.result == "valid" for _, check in checks):
-            valid_part = f"{only}. {shown}." if only else f"{shown}."
-            return SchemaCheck("valid", "", results, valid_part)
-        return SchemaCheck(result, shown, results)
-    valid_part = f"{only}, and it is valid." if only else ""
-    return SchemaCheck("valid", document_results=results, valid_part=valid_part)
+    reported = [
+        text
+        for result in ("invalid", "not checked")
+        for text, check in checks
+        if check.whole_result == result
+    ]
+    if not reported:
+        valid_part = f"{only}, and it is valid." if only else ""
+        return SchemaCheck("valid", document_results=results, valid_part=valid_part)
+    shown = "; ".join(reported[:MAX_ERRORS])
+    if len(reported) > MAX_ERRORS:
+        shown += f"; and {len(reported) - MAX_ERRORS} more documents"
+    if all(check.result == "valid" for _, check in checks):
+        valid_part = f"{only}. {shown}." if only else f"{shown}."
+        return SchemaCheck("valid", "", results, valid_part)
+    worst = (
+        "invalid"
+        if any(check.result == "invalid" for _, check in checks)
+        else "not checked"
+    )
+    return SchemaCheck(worst, shown, results)
 
 
 def find_line_errors(
@@ -407,6 +405,11 @@ def build_validator(schema: dict[str, Any]) -> Validator:
         raise TypeError("it is not a schema, or it has no rules to check a file with")
     registry: Registry = Registry(retrieve=cache(retrieve_linked_schema))
     return validator_class(schema, registry=registry)
+
+
+def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
+    """Order a path by where it is in the data, so that item 2 comes before item 10."""
+    return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
 
 
 def cut_middle(text: str, limit: int) -> str:
@@ -603,19 +606,20 @@ def find_problems(
             that it did check has no errors.
     """
     errors: list[ValidationError] = []
-    undecided: dict[str, UndecidedError] = {}
+    undecided: dict[tuple[str | int, ...], UndecidedError] = {}
     if any(uncertain_in(data)):
         validator = UncertainCheck().adapt(validator)
     try:
         for error in validator.iter_errors(data):
             if isinstance(error, UndecidedError):
-                undecided.setdefault(error.json_path, error)
+                undecided.setdefault(tuple(error.absolute_path), error)
             else:
-                insort(errors, error, key=lambda e: e.json_path)
+                errors.append(error)
     except SCHEMA_ERRORS as e:
         if not errors:
             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
-    return errors, [undecided[path] for path in sorted(undecided)]
+    errors.sort(key=lambda error: by_position(error.absolute_path))
+    return errors, [undecided[path] for path in sorted(undecided, key=by_position)]
 
 
 def find_errors_with(

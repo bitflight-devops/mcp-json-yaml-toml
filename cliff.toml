@@ -1,0 +1,37 @@
+[changelog]
+body = """
+{% set repo = "https://github.com/bitflight-devops/mcp-json-yaml-toml" -%}
+## [{{ version }}]({{ repo }}/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags }}
+{% for commit in commits %}
+#### {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }} \
+([{{ commit.id | truncate(length=7, end="") }}]({{ repo }}/commit/{{ commit.id }}))
+{% set text = commit.raw_message | split(pat="\\n") | slice(start=1) | join(sep="\\n") | trim -%}
+{% if text %}
+{{ text }}
+{% endif -%}
+{% endfor -%}
+{% endfor %}
+"""
+
+[git]
+tag_pattern = '^v\d+\.\d+\.\d+$'
+commit_preprocessors = [
+  # git-cliff skips a commit without a blank line after its title, and does not see a
+  # breaking change without one before it.
+  { pattern = '^([^\n]+)\n([^\n])', replace = "$1\n\n$2" },
+  { pattern = '([^\n])\n(BREAKING[ -]CHANGE: )', replace = "$1\n\n$2" },
+  { pattern = '^Revert "(.+)"', replace = "revert: $1" },
+  { pattern = '(?im)^(co-authored-by|signed-off-by|claude-session): .*$', replace = "" },
+  { pattern = '\(#(\d+)\)', replace = "([#$1](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/$1))" },
+]
+filter_commits = true
+# The number in each comment sets the order of the sections.
+commit_parsers = [
+  { field = "breaking", pattern = "true", group = "<!-- 0 -->⚠ Breaking Changes" },
+  { message = '^feat\b', group = "<!-- 1 -->Features" },
+  { message = '^fix\b', group = "<!-- 2 -->Bug Fixes" },
+  { message = '^perf\b', group = "<!-- 3 -->Performance" },
+  { message = '^revert\b', group = "<!-- 4 -->Reverts" },
+]

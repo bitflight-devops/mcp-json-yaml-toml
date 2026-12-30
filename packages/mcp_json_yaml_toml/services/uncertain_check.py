@@ -17,6 +17,7 @@ from jsonschema.validators import extend, validator_for
 
 from mcp_json_yaml_toml.uncertain_values import (
     TaggedValue,
+    UncertainValue,
     UnquotedDate,
     can_be_equal,
     uncertain_in,
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from jsonschema.protocols import Validator
+
+    from mcp_json_yaml_toml.uncertain_values import Path
 
     # What jsonschema calls for a keyword: with the validator, the keyword's value, the
     # data, and the schema that holds the keyword
@@ -66,7 +69,11 @@ class UncertainCheck:
     """One check of data that holds uncertain values.
 
     Attributes:
-        times_undecided: How often a rule was undecided until now.
+        undecided_values: The uncertain values that a rule could not decide, in the
+            order the rules met them.
+        accepted_dates: The dates that a rule took for their text, because a "format"
+            next to the rule asks for a date. That holds only where the data fits if
+            the date does, so a rule that turns a fit into a refusal looks here.
         uncertain_fits: Whether a rule that an uncertain value reaches counts as one
             that the data fits.
         undecided_if: Whether an "if" was undecided while ``uncertain_fits`` was set.
@@ -74,7 +81,8 @@ class UncertainCheck:
 
     def __init__(self) -> None:
         """Start a check with no results."""
-        self.times_undecided = 0
+        self.undecided_values: list[UncertainValue] = []
+        self.accepted_dates: list[UnquotedDate] = []
         self.uncertain_fits = False
         self.undecided_if = False
         self.classes: dict[Any, Any] = {}
@@ -164,16 +172,24 @@ class UncertainCheck:
 
     def undecided(self, data: Any, advice: str = "") -> list[ValidationError]:
         """Say that a result depends on the uncertain values in data, if there are any."""
-        found: list[ValidationError] = [
+        return self.depends_on(list(uncertain_in(data)), advice)
+
+    def depends_on(
+        self, found: list[tuple[Path, UncertainValue]], advice: str = ""
+    ) -> list[ValidationError]:
+        """Say that a result depends on the values at these places in the data.
+
+        The advice is about a date without quotes, so a tagged value never carries it.
+        """
+        self.undecided_values += [value for _, value in found]
+        return [
             UndecidedError(
                 advice if isinstance(value, UnquotedDate) else "",
                 path=path,
                 instance=value,
             )
-            for path, value in uncertain_in(data)
+            for path, value in found
         ]
-        self.times_undecided += len(found)
-        return found
 
     def check(
         self, validator: Any, data: Any, schema: Any, **paths: Any
@@ -200,6 +216,7 @@ class UncertainCheck:
             return self.undecided(data) or errors
         if errors and isinstance(data, UnquotedDate) and "string" in types:
             if schema.get("format") in DATE_FORMATS:
+                self.accepted_dates.append(data)
                 return ()
             return self.undecided(data, TEXT_WANTED)
         return errors
@@ -254,17 +271,31 @@ class UncertainCheck:
     def one_of(
         self, rule: Rule, validator: Any, options: Any, data: Any, schema: Any
     ) -> Iterable[ValidationError]:
-        """Apply "oneOf". Two options that fit are an error whatever the others do."""
+        """Apply "oneOf". Two options that fit are an error whatever the others do.
+
+        An option that only a date taken for its text lets fit is no second option,
+        because the date can mean something that the option refuses.
+        """
         context: list[ValidationError] = []
         undecided: list[ValidationError] = []
+        accepted: list[UnquotedDate] = []
         fitting = 0
+        sure = 0
         for index, option in enumerate(options):
+            mark = len(self.accepted_dates)
             errors, depends = self.check(validator, data, option, schema_path=index)
-            fitting += not errors and not depends
             context += errors
             undecided += depends
+            if errors or depends:
+                continue
+            fitting += 1
+            taken = self.accepted_dates[mark:]
+            sure += not taken
+            accepted += taken
         if fitting > 1:
-            return rule(validator, options, data, schema) or ()
+            if sure > 1:
+                return rule(validator, options, data, schema) or ()
+            return self.depends_on(places_of(data, accepted))
         if undecided or fitting:
             return undecided
         return [no_option_fits(data, context)]
@@ -272,17 +303,25 @@ class UncertainCheck:
     def not_(
         self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
     ) -> Iterable[ValidationError]:
-        """Apply "not"."""
+        """Apply "not". A date that fits only as text leaves the result open."""
+        mark = len(self.accepted_dates)
         errors, undecided = self.check(validator, data, value)
         if errors:
             return ()
+        accepted = self.accepted_dates[mark:]
+        if accepted and not undecided:
+            undecided = self.depends_on(places_of(data, accepted))
         return undecided or rule(validator, value, data, schema) or ()
 
     def if_(
         self, _rule: Rule, validator: Any, value: Any, data: Any, schema: Any
     ) -> Iterable[ValidationError]:
         """Apply "if". When it is undecided, the result holds if both branches give it."""
+        mark = len(self.accepted_dates)
         errors, undecided = self.check(validator, data, value)
+        accepted = [] if errors else self.accepted_dates[mark:]
+        if accepted and not undecided:
+            undecided = self.depends_on(places_of(data, accepted))
         if not undecided:
             branch = "else" if errors else "then"
             if branch not in schema:
@@ -332,11 +371,15 @@ class UncertainCheck:
     ) -> Iterable[ValidationError]:
         """Apply a rule that asks jsonschema which parts of the schema fit the data.
 
-        jsonschema takes an undecided part for one that does not fit.
+        jsonschema takes an undecided part for one that does not fit. Only the values
+        that the rule could not decide are named, not every uncertain value beside them.
         """
-        before = self.times_undecided
+        mark = len(self.undecided_values)
         errors = list(rule(validator, value, data, schema) or ())
-        return self.undecided(data) if self.times_undecided > before else errors
+        blamed = self.undecided_values[mark:]
+        if not blamed:
+            return errors
+        return self.depends_on(places_of(data, blamed)) or errors
 
     def fits_for_now(self, validator: Any, data: Any) -> bool:
         """Tell jsonschema whether data fits a schema, while uncertain values count as fitting.
@@ -377,6 +420,15 @@ class UncertainCheck:
         return self.whole(rule, validator, value, data, schema)
 
 
+def places_of(data: Any, values: list[Any]) -> list[tuple[Path, UncertainValue]]:
+    """Find where these values of the data are, leaving the other values out."""
+    return [
+        (path, value)
+        for path, value in uncertain_in(data)
+        if any(value is one for one in values)
+    ]
+
+
 def no_option_fits(data: Any, errors: list[ValidationError]) -> ValidationError:
     """Make the error that jsonschema makes, but without undecided results in it."""
     return ValidationError(
@@ -400,15 +452,13 @@ def text_advice(data: Any, values: Iterable[Any]) -> str:
     return ""
 
 
-def describe_undecided(
-    undecided: list[UndecidedError], quotable: set[tuple[str | int, ...]]
-) -> str:
+def describe_undecided(undecided: list[UndecidedError], *, quoting_fits: bool) -> str:
     """Say which values were not checked and what to do. Empty if there are none.
 
     Args:
         undecided: What the rules could not decide.
-        quotable: The path of each date that the schema fits as text. The advice to
-            put quotes around a date holds only there.
+        quoting_fits: Whether the schema fits the content once every date or time in
+            it is written as text. The advice to put quotes around one holds only then.
     """
     tags: list[str] = []
     places: dict[str, list[str]] = {}
@@ -417,7 +467,7 @@ def describe_undecided(
             tags.append(result.instance.tag)
             continue
         advice = result.message
-        if advice == TEXT_WANTED and tuple(result.absolute_path) not in quotable:
+        if advice == TEXT_WANTED and not quoting_fits:
             advice = ""
         places.setdefault(advice, []).append(result.json_path)
     one, several = "date or time without quotes", "dates or times without quotes"
