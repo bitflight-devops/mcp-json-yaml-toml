@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from functools import cache
+from threading import local
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
@@ -24,7 +25,7 @@ from jsonschema.validators import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Hashable, Iterator
 
     from jsonschema.protocols import Validator
 
@@ -40,7 +41,7 @@ MAX_STEPS = 9
 MAX_LEVELS = 24
 
 # Python and Rust read these differently, so jsonschema-rs calls jsonschema's rule
-PYTHON_RULES = ("multipleOf", "pattern", "uniqueItems")
+PYTHON_RULES = ("multipleOf", "pattern")
 
 # Rules with a different result in at least one case of the official test suite
 DIFFERENT_RULES = {
@@ -93,15 +94,32 @@ BY_NAME = {"dependencies", "dependentSchemas", "patternProperties", "properties"
 QUANTIFIER = r"(?:[*+?]|\{\d+(?:,\d*)?\})\??(?![*+?{])"
 CLASS_ITEM = r"(?:[^\]\[\\&~|-]|\\[dDwWsS\].\-/\\\[^$*+?(){}|]|-(?!-))"
 ATOM = (
-    r"(?:[^\\\[\](){}*+?|^$]|\\[dDwWsSbB.\-/\\\[\]^$*+?(){}|]"
-    rf"|\[\^?{CLASS_ITEM}+\]|\((?:\?[:=!])?|[)|^$])"
+    r"(?:[^\\\[\](){}*+?|^$]|\\[dDwWsSb.\-/\\\[\]^$*+?(){}|]"
+    rf"|\[(?!\^\])\^?{CLASS_ITEM}+\]|\((?:\?[:=!])?|[)|^$])"
 )
 READ_ALIKE = re.compile(rf"(?:{ATOM}(?:{QUANTIFIER})?)+", re.ASCII)
 PRINTABLE_ASCII = "^[ -~]*$"
 
 
 class DifferenceError(Exception):
-    """jsonschema and jsonschema-rs may not agree about a schema."""
+    """jsonschema and jsonschema-rs may not agree about a schema or its data."""
+
+
+class StoppedRule(local):
+    """What stopped a Python rule in this thread, other than an error in the data.
+
+    jsonschema-rs reads any exception as "does not fit", which is a "yes" below "not".
+    """
+
+    error: BaseException | None = None
+
+    def forget(self) -> BaseException | None:
+        """Get what stopped a rule since the last call."""
+        error, self.error = self.error, None
+        return error
+
+
+STOPPED_RULE = StoppedRule()
 
 
 def ask_rust(ask: Callable[..., Any], *args: Any, **options: Any) -> Any:
@@ -168,24 +186,70 @@ def meets_metaschema(dialect: Dialect, schema: Any) -> bool:
     )
 
 
+def comparable(value: Any) -> Hashable:
+    """Turn JSON data into a value that is the same for all data that is equal.
+
+    It is also the same for 1 and true, which are not equal in JSON.
+    """
+    if isinstance(value, dict):
+        return frozenset((key, comparable(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return tuple(map(comparable, value))
+    return value
+
+
+class PythonRule:
+    """A rule that jsonschema-rs calls. A subclass says what the rule is."""
+
+    def __init__(self, schema: Any, value: Any, path: Any) -> None:
+        """Take the schema that has the rule, and the value of the rule in it."""
+        self.schema = schema
+        self.value = value
+
+    def find_error(self, data: Any) -> Exception | None:
+        """Get the first error in the data."""
+        raise NotImplementedError
+
+    def validate(self, data: Any) -> None:
+        """Raise the first error in the data."""
+        try:
+            error = self.find_error(data)
+        except BaseException as e:
+            STOPPED_RULE.error = e
+            raise
+        if error:
+            raise error
+
+
+class UniqueItems(PythonRule):
+    """The rule "uniqueItems", for which jsonschema compares each item with each other."""
+
+    def find_error(self, data: Any) -> None:
+        """Leave a list to jsonschema if two of its items may be equal."""
+        if (
+            self.value
+            and isinstance(data, list)
+            and len(set(map(comparable, data))) < len(data)
+        ):
+            raise DifferenceError("uniqueItems")
+
+
 @cache
-def python_rules(dialect: Dialect) -> dict[str, Any]:
+def python_rules(dialect: Dialect) -> dict[str, type[PythonRule]]:
     """Make jsonschema's rules callable for jsonschema-rs."""
     validator = dialect({})
 
-    def adapt(rule: Callable[..., Any]) -> type:
-        class PythonRule:
-            def __init__(self, schema: Any, value: Any, path: Any) -> None:
-                self.schema = schema
-                self.value = value
+    def adapt(rule: Callable[..., Any]) -> type[PythonRule]:
+        class RuleOfJsonschema(PythonRule):
+            def find_error(self, data: Any) -> Exception | None:
+                return next(
+                    iter(rule(validator, self.value, data, self.schema) or ()), None
+                )
 
-            def validate(self, data: Any) -> None:
-                for error in rule(validator, self.value, data, self.schema) or ():
-                    raise error
+        return RuleOfJsonschema
 
-        return PythonRule
-
-    return {keyword: adapt(dialect.VALIDATORS[keyword]) for keyword in PYTHON_RULES}
+    adapted = {keyword: adapt(dialect.VALIDATORS[keyword]) for keyword in PYTHON_RULES}
+    return {**adapted, "uniqueItems": UniqueItems}
 
 
 class SchemaWalk:
@@ -253,7 +317,7 @@ class SchemaWalk:
                 self.waiting += held(keyword, value)
             if keyword == "patternProperties":
                 self.has_key_patterns = True
-                if not all(map(READ_ALIKE.fullmatch, value)):
+                if not all(map(read_alike, value)):
                     raise DifferenceError(keyword)
 
     def follow(self, link: str) -> Any:
@@ -275,6 +339,17 @@ class SchemaWalk:
             raise DifferenceError(link)
         self.targets[link] = found
         return found
+
+
+def read_alike(pattern: str) -> bool:
+    """Tell whether Python and jsonschema-rs find the same keys with a pattern."""
+    if not READ_ALIKE.fullmatch(pattern):
+        return False
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
 
 
 def held(keyword: str, value: Any) -> list[Any]:
@@ -313,9 +388,12 @@ def find_first_check(dialect: Dialect, schema: dict[str, Any]) -> FirstCheck:
     plain = plain_data(with_ascii_keys=walk.has_key_patterns)
 
     def surely_fits(data: Any) -> bool:
-        return bool(
-            ask_rust(plain.is_valid, data) and ask_rust(validator.is_valid, data)
-        )
+        STOPPED_RULE.forget()
+        fits = ask_rust(plain.is_valid, data) and ask_rust(validator.is_valid, data)
+        stopped_by = STOPPED_RULE.forget()
+        if stopped_by and not isinstance(stopped_by, Exception):
+            raise stopped_by
+        return bool(fits) and stopped_by is None
 
     return surely_fits
 

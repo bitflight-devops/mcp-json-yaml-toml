@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -12,6 +13,7 @@ import jsonschema_rs
 import pytest
 
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.services.first_check import metaschema_check
 from mcp_json_yaml_toml.services.schema_validation import (
     UnusableSchemaError,
     build_validator,
@@ -19,6 +21,8 @@ from mcp_json_yaml_toml.services.schema_validation import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from pytest_mock import MockerFixture
 
 DRAFT_3 = "http://json-schema.org/draft-03/schema#"
@@ -217,6 +221,11 @@ def test_check_when_drafts_differ_then_applies_the_rules_of_the_named_one(
             "False schema does not allow 1",
         ),
         (EMPTY_PATTERN, {"a": 1}, "'a' does not match any of the regexes: ''"),
+        (
+            {"patternProperties": {"[^][a]": False}},
+            {"b": 1},
+            "False schema does not allow 1",
+        ),
     ],
     ids=[
         "digit",
@@ -227,12 +236,38 @@ def test_check_when_drafts_differ_then_applies_the_rules_of_the_named_one(
         "key-with-line-break",
         "key-pattern-only-for-python",
         "empty-key-pattern",
+        "key-pattern-with-a-bracket",
     ],
 )
 def test_check_when_a_pattern_has_two_meanings_then_uses_the_one_of_python(
     schema: dict[str, Any], data: Any, expected: str
 ) -> None:
     assert check(schema, data) == expected
+
+
+def test_check_when_the_key_is_empty_then_a_pattern_has_the_meaning_of_this_python() -> (
+    None
+):
+    """Before Python 3.14, "\\B" does not match an empty text."""
+    schema = {"patternProperties": {r"\B": {}}, "additionalProperties": False}
+    matches = re.search(r"\B", "") is not None
+
+    message = check(schema, {"": 1})
+
+    assert message == (
+        "" if matches else r"'' does not match any of the regexes: '\\B'"
+    )
+
+
+def test_check_when_python_cannot_read_a_key_pattern_then_says_so() -> None:
+    """The metaschema of draft 4 does not look at these patterns."""
+    schema = {
+        "$schema": DRAFT_4,
+        "patternProperties": {"^*a": {}},
+        "additionalProperties": False,
+    }
+
+    assert "bad regex: nothing to repeat" in check(schema, {"a": 1})
 
 
 @pytest.mark.parametrize(
@@ -266,6 +301,12 @@ def test_check_when_a_pattern_has_two_meanings_then_uses_the_one_of_python(
             "[[1], [True], [1]] should not be valid under {'uniqueItems': True}",
         ),
         ({"uniqueItems": True}, [1, 1.0], "[1, 1.0] has non-unique elements"),
+        (
+            {"uniqueItems": True},
+            [{"a": [1], "b": 2}, {"b": 2.0, "a": [1.0]}],
+            "[{'a': [1], 'b': 2}, {'b': 2.0, 'a': [1.0]}] has non-unique elements",
+        ),
+        ({"uniqueItems": True}, [{"a": 1}, {"a": True}, {"a": [1]}], ""),
         ({"format": "date"}, "tomorrow", ""),
     ],
     ids=[
@@ -281,6 +322,8 @@ def test_check_when_a_pattern_has_two_meanings_then_uses_the_one_of_python(
         "one-and-true",
         "one-and-true-in-lists",
         "one-and-one-point-zero",
+        "equal-objects",
+        "nearly-equal-objects",
         "format",
     ],
 )
@@ -399,6 +442,15 @@ class PanicException(BaseException):
     """Stands for what a bug in Rust raises. It cannot be imported."""
 
 
+@pytest.fixture
+def no_saved_checks() -> Iterator[None]:
+    """Let a test replace jsonschema-rs without an effect on other tests."""
+    metaschema_check.cache_clear()
+    yield
+    metaschema_check.cache_clear()
+
+
+@pytest.mark.usefixtures("no_saved_checks")
 @pytest.mark.parametrize("error", [PanicException, ValueError])
 def test_check_when_the_first_check_breaks_then_jsonschema_still_answers(
     mocker: MockerFixture, error: type[BaseException]
@@ -409,6 +461,31 @@ def test_check_when_the_first_check_breaks_then_jsonschema_still_answers(
     assert check({"type": "string"}, 1) == "1 is not of type 'string'"
 
 
+def test_check_when_a_rule_breaks_in_the_first_check_then_jsonschema_answers(
+    mocker: MockerFixture,
+) -> None:
+    schema = {"not": {"pattern": "a"}}
+    validator = build_validator(schema)
+    mocker.patch("re.search", side_effect=[MemoryError, True])
+
+    errors, _ = find_problems(validator, "a", Path("rules.json"))
+
+    assert [error.message for error in errors] == [
+        "'a' should not be valid under {'pattern': 'a'}"
+    ]
+
+
+def test_check_when_the_user_stops_the_server_in_a_rule_then_it_stops(
+    mocker: MockerFixture,
+) -> None:
+    validator = build_validator({"not": {"pattern": "a"}})
+    mocker.patch("re.search", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        find_problems(validator, "a", Path("rules.json"))
+
+
+@pytest.mark.usefixtures("no_saved_checks")
 def test_check_when_the_user_stops_the_server_then_it_stops(
     mocker: MockerFixture,
 ) -> None:
