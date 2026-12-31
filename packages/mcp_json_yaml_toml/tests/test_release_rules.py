@@ -277,6 +277,7 @@ def test_check_when_the_release_can_print_the_reason_or_leaves_the_change_out_th
 NO_WHY = "`## Why`"
 NO_TYPE = "does not start with a type"
 BREAKING = "`BREAKING CHANGE:`"
+UNREADABLE = "cannot read"
 
 
 @pytest.mark.parametrize(
@@ -291,6 +292,9 @@ BREAKING = "`BREAKING CHANGE:`"
         ("Fix(a): b", TEMPLATE, ["lower case", NO_WHY]),
         ("fixup! fix(a): b", fill(WHY), [NO_TYPE]),
         ("Merge branch a", TEMPLATE, [NO_TYPE]),
+        ("fix(a): b", "## Why\n\n  <!-- Hint. -->", [NO_WHY]),
+        ("fix(a): b", f"{fill(WHY)}\n\nCloses:", [UNREADABLE]),
+        ("Fix(a): b", f"{fill(WHY)}\n\nCloses:", ["lower case"]),
         ("chore(deps): bump a", "Bumps a.\n\nBREAKING CHANGE: b", [BREAKING]),
         ("chore(deps): bump a", "Bumps a.\r\nBREAKING CHANGE: b\r\n", [BREAKING]),
         ("fix(a): b", fill(f"{WHY}\n\nBREAKING CHANGE: c"), [BREAKING]),

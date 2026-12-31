@@ -40,8 +40,8 @@ def read_why(body: str) -> str:
                 break
             if following and following.content == "Why":
                 start = after
-        elif token.type == "html_block" and token.content.startswith("<!--"):
-            rest = token.content
+        elif token.type == "html_block" and token.content.lstrip().startswith("<!--"):
+            rest = token.content.lstrip()
             while rest.startswith("<!--"):
                 rest = rest.partition("-->")[2].strip()
             lines[first:after] = [rest, *[""] * (after - first - 1)]
@@ -76,7 +76,7 @@ def classify(message: str) -> dict[str, Any] | None:
 def find_problems(title: str, body: str) -> list[str]:
     """Return what the release would get wrong if a squash commit of this title and body landed."""
     problems = []
-    commit = classify(title)
+    commit = kept = classify(title)
     if commit is None and (commit := classify(title.lower())):
         problems.append(
             "The type in the title has a capital letter, so git-cliff would leave this change out of the release. Write the type in lower case."
@@ -97,6 +97,10 @@ def find_problems(title: str, body: str) -> list[str]:
         problems.append(
             "A line in the description starts with `BREAKING CHANGE:`. The description becomes the commit message, so that line would start a major release, and the release would print everything after it."
             " If this change breaks something, put `!` before the colon of the title, and say in `## Why` what stops working. In both cases, reword the line."
+        )
+    if kept and landed is None:
+        problems.append(
+            "git-cliff cannot read this description as a commit message, so it would leave this change out of the release. A last line that is a label without a value, such as `Closes:`, does this. Complete that line or remove it."
         )
     return problems
 
