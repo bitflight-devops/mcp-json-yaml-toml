@@ -598,8 +598,12 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
         case re.error():
             problem = f"Invalid schema: bad regex: {error}"
         # The texts of these two errors hold all of the document that the link leads to
-        case Unresolvable(
-            __cause__=PointerToNowhere(ref=missing) | NoSuchAnchor(anchor=missing)
+        case (
+            PointerToNowhere(ref=missing)
+            | NoSuchAnchor(anchor=missing)
+            | Unresolvable(
+                __cause__=PointerToNowhere(ref=missing) | NoSuchAnchor(anchor=missing)
+            )
         ):
             problem = (
                 f"Cannot resolve schema reference: {missing!r} does not exist "

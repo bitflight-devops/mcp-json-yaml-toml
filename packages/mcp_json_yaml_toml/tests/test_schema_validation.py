@@ -740,13 +740,18 @@ def test_validate_when_a_linked_schema_cannot_be_used_then_says_so(
     ],
     ids=["pointer", "anchor", "bad-anchor", "file", "far-pointer", "far-anchor"],
 )
+@pytest.mark.parametrize("before", [{}, {"unevaluatedProperties": False}])
 def test_validate_when_a_link_leads_nowhere_then_names_it_without_the_document(
-    tmp_path: Path, mocker: MockerFixture, link: str, named: str
+    tmp_path: Path,
+    mocker: MockerFixture,
+    link: str,
+    named: str,
+    before: dict[str, bool],
 ) -> None:
     definitions = {"$defs": {"a": {"description": "text of the document"}}}
     answer_http(mocker, lambda _url: httpx.Response(200, json=definitions))
 
-    result = validate(tmp_path, {"a": 1}, {"$ref": link, **definitions})
+    result = validate(tmp_path, {"a": 1}, {**before, "$ref": link, **definitions})
 
     assert result["schema_check"] == "not checked"
     assert named in result["schema_message"]
