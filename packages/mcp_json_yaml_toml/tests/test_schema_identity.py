@@ -183,23 +183,11 @@ def test_schema_when_a_copy_with_another_extension_holds_json_then_is_read_as_js
     assert schema_for(home, URL) == {"$id": URL, "title": "ours"}
 
 
-def test_schema_when_a_copy_cannot_be_read_for_a_moment_then_is_found_later(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    copy = save(home / "added" / "copy.json", LOCAL | {"$id": URL})
-    SchemaManager().add_custom_dir(copy.parent)
-    read_bytes = Path.read_bytes
+def test_schema_when_a_file_names_no_address_then_uses_no_copy(home: Path) -> None:
+    folder = save(home / "added" / "a.json", LOCAL).parent
+    SchemaManager().add_custom_dir(folder)
 
-    def refuse_copy(path: Path) -> bytes:
-        if path == copy:
-            raise PermissionError
-        return read_bytes(path)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "read_bytes", refuse_copy)
-        assert schema_for(home, URL) == DOWNLOADED
-
-    assert schema_for(home, URL) == LOCAL | {"$id": URL}
+    assert schema_for(home, "#") is None
 
 
 def test_validate_when_a_copy_is_in_an_added_folder_then_names_its_file(

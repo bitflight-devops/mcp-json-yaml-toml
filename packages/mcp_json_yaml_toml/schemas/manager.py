@@ -14,7 +14,6 @@ import os
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -67,7 +66,7 @@ logger = logging.getLogger(__name__)
 GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 # Files that hold no schema and can be large
-RECORD_SUFFIXES = frozenset({".jsonl", ".log", ".ndjson"})
+RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 MAX_CACHE_STEM_CHARS = 50
@@ -272,38 +271,18 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
     return None
 
 
-@lru_cache(maxsize=100_000)
-def id_in_file(path: Path, state: tuple[int, ...]) -> str:
-    """Read the $id of a schema file, and only once until the file changes.
-
-    A folder can hold all of SchemaStore, and is searched at each check.
-
-    Args:
-        path: The schema file.
-        state: The result of file_state().
-
-    Raises:
-        OSError: If the file cannot be read. The next search tries again.
-    """
-    content = path.read_bytes()
+def has_id(path: Path, url: str) -> bool:
+    """Tell whether a schema file declares a normalized URL as its $id."""
     try:
+        content = path.read_bytes()
+        # Much faster than parsing, and a folder can hold all of SchemaStore
+        if url.rpartition("/")[2].encode() not in content:
+            return False
         schema = load_json_with_comments(content)
-    except (ValueError, RecursionError):
-        return ""
-    return normalize_schema_url(declared_id(schema)) if isinstance(schema, dict) else ""
-
-
-def file_state(path: Path) -> tuple[int, ...]:
-    """Get what tells whether a path still leads to the same content.
-
-    Files that were unpacked together can share their times and their size. The inode
-    tells them apart when a link moves from one to the other.
-
-    Raises:
-        OSError: If the file cannot be reached.
-    """
-    stat = path.stat()
-    return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+    except (OSError, ValueError, RecursionError):
+        return False
+    own_id = declared_id(schema) if isinstance(schema, dict) else ""
+    return bool(own_id) and normalize_schema_url(own_id) == url
 
 
 def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
@@ -326,13 +305,11 @@ def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
     except OSError:
         return
     for entry in entries:
-        if entry.suffix in RECORD_SUFFIXES or not file_exists(entry):
-            continue
-        try:
-            own_id = id_in_file(entry, file_state(entry))
-        except OSError:
-            continue
-        if own_id and own_id == wanted:
+        if (
+            entry.suffix not in RECORD_SUFFIXES
+            and file_exists(entry)
+            and has_id(entry, wanted)
+        ):
             yield entry
 
 
