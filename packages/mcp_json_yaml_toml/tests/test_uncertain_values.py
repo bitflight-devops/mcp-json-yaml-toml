@@ -489,6 +489,22 @@ def test_validate_when_a_toml_date_decides_an_if_then_blames_no_key_of_a_branch(
     assert result == "not checked"
 
 
+def test_validate_when_a_tag_decides_an_if_in_a_form_then_does_not_blame_the_other_form(
+    tmp_path: Path,
+) -> None:
+    form = {
+        "if": {"properties": {"v": {"const": "x"}}},
+        "then": {"properties": {"n": INTEGER}},
+        "else": {"properties": {"n": {"type": "boolean"}}},
+    }
+    schema = {"anyOf": [{**form, "properties": {"n": {}}}, {"type": "null"}]}
+
+    result, message = check(tmp_path, "a.yaml", "v: !Ref x\nn: text\n", schema)
+
+    assert result == "invalid"
+    assert "null" not in message
+
+
 def test_validate_when_another_key_decides_an_if_then_reports_an_unknown_key(
     tmp_path: Path,
 ) -> None:
@@ -642,6 +658,11 @@ def test_validate_when_a_tagged_value_can_be_anything_then_is_valid(
             "v: {a: !Ref a, b: x}",
             {"properties": {"b": INTEGER}},
             "$.v.b: 'x' is not of type 'integer'",
+        ),
+        (
+            "v: {a: !Ref a, b: x}",
+            {"properties": {"b": False}},
+            "$.v.b: False schema does not allow 'x'",
         ),
         (
             "v: {a: !Ref a, b: x}",

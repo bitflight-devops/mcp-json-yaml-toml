@@ -20,12 +20,14 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from mcp_json_yaml_toml.services.exact_multiples import FORBIDDEN
 from mcp_json_yaml_toml.uncertain_values import can_be_equal
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    Path = tuple[str | int, ...]
+    from mcp_json_yaml_toml.uncertain_values import Path
+
     Forms = dict[int, list[ValidationError]]
 
 UNIONS = ("anyOf", "oneOf")
@@ -51,17 +53,25 @@ MAX_FORM_VALUE_CHARS = 20
 
 
 class Fit(NamedTuple):
-    """How much of a value a schema describes. Of two forms, the greater one is closer.
+    """How a schema fits a value. Of two forms, the one of higher rank is closer.
 
     Attributes:
         is_listed: Whether the value is one that the schema lists.
-        values: How many keys or items have a value that fits and says something.
-        keys: How many keys or items the schema describes.
+        good: The keys or items whose value fits and says something.
+        described: The keys or items that the schema describes, also those it forbids.
+        refused: The keys or items that the schema forbids with `false`.
     """
 
     is_listed: bool = False
-    values: int = 0
-    keys: int = 0
+    good: frozenset[Any] = frozenset()
+    described: frozenset[Any] = frozenset()
+    refused: frozenset[Any] = frozenset()
+
+    @property
+    def rank(self) -> tuple[bool, int, int]:
+        """How close the schema is. A key that it forbids does not count."""
+        good, described = self.good - self.refused, self.described - self.refused
+        return self.is_listed, len(good), len(described)
 
 
 class Cause(NamedTuple):
@@ -267,30 +277,40 @@ class UnionErrors:
 
     def count(self, rule: Any, value: Any, errors: Iterable[tuple[Path, Any]]) -> Fit:
         """Count for ``fit``."""
-        is_listed, values, keys = Fit()
+        is_listed = False
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
+        refused: set[Any] = set()
         for path, error in errors:
             inside[path[0] if path else None].append((path[1:], error))
+            if len(path) == 1 and error.validator == FORBIDDEN:
+                refused.add(path[0])
+        good: set[Any] = set()
+        described: set[Any] = set()
         for part in self.parts(rule):
             is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
-            for options in (part[name] for name in UNIONS if name in part):
-                failed = (e for _, e in inside[None] if e.validator_value is options)
-                forms = {i: es for e in failed for i, es in errors_by_form(e).items()}
+            for forms in (part[name] for name in UNIONS if name in part):
+                failed = (e for _, e in inside[None] if e.validator_value is forms)
+                by_form = {i: es for e in failed for i, es in errors_by_form(e).items()}
                 best = max(
                     (
-                        self.fit(option, value, with_paths(forms.get(index, ())))
-                        for index, option in enumerate(options)
+                        self.fit(form, value, with_paths(by_form.get(index, ())))
+                        for index, form in enumerate(forms)
                     ),
+                    key=lambda fit: fit.rank,
                     default=Fit(),
                 )
                 is_listed |= best.is_listed
-                values += best.values
-                keys += best.keys
+                good |= best.good
+                described |= best.described
+                refused |= best.refused
             for key, item, inner in children(part, value):
                 found = self.fit(inner, item, inside[key])
-                keys += 1
-                values += found.is_listed or bool(found.keys and not inside[key])
-        return Fit(is_listed, values, keys)
+                described.add(key)
+                if found.is_listed or (found.described and not inside[key]):
+                    good.add(key)
+        if not described and not refused:
+            return Fit(is_listed)
+        return Fit(is_listed, frozenset(good), frozenset(described), frozenset(refused))
 
     def explain(self, error: ValidationError) -> list[Cause]:
         """Find what to correct in a value, by the form that it is closest to."""
@@ -323,9 +343,11 @@ class UnionErrors:
         If several do, only those count that have the fewest things to correct.
         """
         fits = self.fits_of(error, forms)
-        best = max(fits.values())
+        best = max(fit.rank for fit in fits.values())
         found = [
-            self.explain_all(forms[index]) for index in forms if fits[index] == best
+            self.explain_all(forms[index])
+            for index in forms
+            if fits[index].rank == best
         ]
         fewest = min(map(len, found))
         return [causes for causes in found if len(causes) == fewest]
