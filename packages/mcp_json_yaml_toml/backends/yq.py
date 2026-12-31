@@ -1,16 +1,17 @@
 """Query execution backend for yq.
 
 ``execute_yq`` runs yq against JSON, YAML, TOML, or XML and covers for what yq
-gets wrong with TOML: it cannot read local dates and times, and its TOML writer
-loses or corrupts some values.
+gets wrong with TOML: its reader refuses some valid files and loses values of others,
+and its writer loses or corrupts some values.
 """
 
 from __future__ import annotations
 
 import contextlib
 import tomllib
+from datetime import datetime, time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -24,8 +25,20 @@ from mcp_json_yaml_toml.backends.yq_process import (
     run_yq,
 )
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
-from mcp_json_yaml_toml.toml_utils import dump_toml
-from mcp_json_yaml_toml.yaml_utils import check_aliases, dump_yaml, load_yaml_documents
+from mcp_json_yaml_toml.toml_utils import dump_toml, load_toml, to_toml_value
+from mcp_json_yaml_toml.yaml_utils import (
+    PLAIN_STYLE,
+    Tags,
+    check_aliases,
+    closes_a_bracket_too_early,
+    dump_yaml,
+    load_yaml_documents,
+    rewrite_not_finite,
+    write_flow,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The check is a second yq pass over the whole file, and its cost grows faster than that of a query.
 # Measured for a query of one key, without and with the check: 0.1 s and 1.8 s for
@@ -49,11 +62,28 @@ def validate_execute_args(
         raise ValueError("null_input cannot be used with input_data or input_file")
 
 
-def read_input(input_data: str | None, input_file: Path | str | None) -> str:
-    """Return the input text from whichever source was given."""
-    if input_file is not None:
-        return Path(input_file).read_text(encoding="utf-8")
-    return input_data or ""
+def read_input(
+    input_data: str | None, input_file: Path | str | None, input_format: FormatType
+) -> str:
+    """Return the input text from whichever source was given.
+
+    TOML keeps its line breaks, because a lone carriage return is a fault there.
+
+    Raises:
+        YQExecutionError: If the file cannot be read or is not UTF-8 text.
+    """
+    if input_file is None:
+        return input_data or ""
+    try:
+        line_breaks = "" if input_format == FormatType.TOML else None
+        with Path(input_file).open(encoding="utf-8", newline=line_breaks) as file:
+            return file.read()
+    except OSError as e:
+        raise YQExecutionError(str(e), stderr=str(e), returncode=1) from e
+    except UnicodeDecodeError as e:
+        raise YQExecutionError(
+            f"The file is not UTF-8 text (byte {e.start})", stderr=str(e), returncode=1
+        ) from e
 
 
 def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
@@ -64,22 +94,42 @@ def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
     """
     try:
         if input_format == FormatType.TOML:
-            return [tomllib.loads(text)]
+            return [load_toml(text)]
         if input_format == FormatType.YAML:
             return load_yaml_documents(text)
         try:
             return decode_json_values(text)
         except ValueError:
             return decode_json_values(without_comments(text))
+    except RecursionError as e:
+        raise nested_too_deeply(input_format) from e
     except ValueError as e:
         raise YQExecutionError(
             f"Invalid {input_format.upper()}: {e}", stderr=str(e), returncode=1
         ) from e
 
 
-def toml_as_yaml(text: str, *, tag_times: bool) -> str:
-    """Rewrite TOML as YAML, because yq cannot read local dates and times in TOML."""
-    return dump_yaml(*parse_whole_input(text, FormatType.TOML), tag_times=tag_times)
+def nested_too_deeply(input_format: FormatType) -> YQExecutionError:
+    message = f"The {input_format.upper()} is nested too deeply to read"
+    return YQExecutionError(message, stderr=message, returncode=1)
+
+
+def toml_as_yaml(text: str, write: Callable[[Any, Tags], str], tags: Tags) -> str:
+    """Rewrite TOML as YAML, because yq loses values when it reads TOML.
+
+    A key with ``*`` or ``?`` replaces the values of the keys that it matches, and of the
+    keys ``a.b`` and ``a.c`` in an inline table only the last one stays.
+
+    Raises:
+        YQExecutionError: If the text is not TOML, or has an integer above 64 bits.
+    """
+    [data] = parse_whole_input(text, FormatType.TOML)
+    try:
+        return write(to_toml_value(data), tags)
+    except RecursionError as e:
+        raise nested_too_deeply(FormatType.TOML) from e
+    except ValueError as e:
+        raise YQExecutionError(str(e), stderr=str(e), returncode=1) from e
 
 
 def evaluate_to_python(
@@ -96,18 +146,12 @@ def evaluate_to_python(
     Raises:
         YQExecutionError: If yq fails or its output cannot be parsed.
     """
-    if expression == "." and input_format in {
-        FormatType.JSON,
-        FormatType.TOML,
-        FormatType.YAML,
-    }:
-        text = read_input(input_data, input_file)
+    if expression == "." and input_format in {FormatType.JSON, FormatType.YAML}:
+        text = read_input(input_data, input_file, input_format)
         return parse_whole_input(text, input_format), None
 
-    if input_format in {FormatType.YAML, FormatType.TOML}:
-        text = read_input(input_data, input_file)
-        if input_format == FormatType.TOML:
-            text = toml_as_yaml(text, tag_times=True)
+    if input_format == FormatType.YAML:
+        text = read_input(input_data, input_file, input_format)
         return load_yaml_documents(text, expression), None
     result = run_yq(
         expression,
@@ -117,11 +161,6 @@ def evaluate_to_python(
         output_format=FormatType.JSON,
     )
     return decode_json_values(result.stdout), result.rounded
-
-
-def is_unsupported_toml_date(error: YQExecutionError, input_format: FormatType) -> bool:
-    """Check whether yq failed because the TOML input has a local date or time."""
-    return input_format == FormatType.TOML and "unsupported type Local" in error.stderr
 
 
 def single_table(values: list[Any]) -> dict[Any, Any] | None:
@@ -141,6 +180,87 @@ def single_table(values: list[Any]) -> dict[Any, Any] | None:
     return values[0]
 
 
+def is_same_toml(one: Any, other: Any) -> bool:
+    """Compare TOML data by type and value, because Python takes 1 as equal to true.
+
+    It also takes two dates with other offsets as equal if they are the same moment.
+    """
+    if type(one) is not type(other):
+        return False
+    match one:
+        case dict():
+            return one.keys() == other.keys() and all(
+                is_same_toml(value, other[key]) for key, value in one.items()
+            )
+        case list():
+            return len(one) == len(other) and all(map(is_same_toml, one, other))
+        case datetime() | time():
+            return one.isoformat() == other.isoformat()
+        case _:
+            return one == other
+
+
+def yq_reading(expression: str, toml_text: str) -> str:
+    """Return the TOML that yq gives if it reads the file itself, or an empty text.
+
+    It has the comments and the notation of the file, but some values can be wrong.
+
+    Raises:
+        YQExecutionError: If yq cannot run, or takes too long. The result would have no
+            comments then, on a slow computer only.
+    """
+    try:
+        return run_yq(
+            expression,
+            input_data=toml_text,
+            input_file=None,
+            input_format=FormatType.TOML,
+            output_format=FormatType.TOML,
+        ).stdout
+    except YQExecutionError as e:
+        if e.returncode < 0:
+            raise
+        return ""
+
+
+def with_toml_notation(
+    lines: list[str], values: list[Any], expression: str, toml_text: str
+) -> list[str]:
+    """Write each number in the results as the TOML file does, such as ``0o755``.
+
+    A number stays as it is if yq reads another value from the file.
+    """
+    native = yq_reading(expression, toml_text).split("\n")
+    numbers: list[float | None] = []
+    for value in values:
+        if isinstance(value, int | float):
+            numbers.append(value)
+        else:
+            numbers += [None] * len(str(value).split("\n"))
+    numbers.append(None)  # after the last line break
+    if len(lines) == len(numbers) == len(native):
+        return [
+            written
+            if number is not None
+            # Each run of an expression such as shuffle has another order
+            and is_toml_number(line, number)
+            and is_toml_number(written, number)
+            else line
+            for line, number, written in zip(lines, numbers, native, strict=True)
+        ]
+    return lines
+
+
+def is_toml_number(text: str, number: float) -> bool:
+    """Tell whether text is this number and nothing else, such as a comment."""
+    if "#" in text:
+        return False
+    try:
+        return is_same_toml(tomllib.loads(f"number = {text}")["number"], number)
+    except tomllib.TOMLDecodeError:
+        return False
+
+
 def query_as_toml(
     expression: str,
     *,
@@ -157,41 +277,51 @@ def query_as_toml(
         TOMLOutputError: If TOML cannot represent the result.
         YQExecutionError: If yq fails.
     """
-    if expression == "." and input_format == FormatType.TOML:
-        text = read_input(input_data, input_file)
-        parse_whole_input(text, input_format)
-        return YQResult(stdout=text)
+    toml_text = None
+    yaml_expression = expression
+    if input_format == FormatType.TOML:
+        toml_text = read_input(input_data, input_file, input_format)
+        if expression == ".":
+            parse_whole_input(toml_text, input_format)
+            return YQResult(stdout=toml_text)
+        # load_yaml_documents loses dates in the one-line text of write_flow (issue 275)
+        tags = Tags(times=True, not_finite=True)
+        input_data = toml_as_yaml(toml_text, dump_yaml, tags)
+        yaml_expression = rewrite_not_finite(expression, FormatType.TOML)
+        input_file, input_format = None, FormatType.YAML
 
     values, rounded = evaluate_to_python(
-        expression,
+        yaml_expression,
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
     )
     table = single_table(values)
-    content: str | None = None
-    if table is not None:
-        try:
-            content = dump_toml(table)
-        except (TypeError, ValueError) as e:
-            raise TOMLOutputError(str(e)) from e
-        if input_format != FormatType.TOML:
-            return YQResult(stdout=content, rounded=rounded)
-
-    native = run_yq(
-        expression,
-        input_data=input_data,
-        input_file=input_file,
-        input_format=input_format,
-        output_format=FormatType.TOML,
-    )
-    if content is None:
-        return native
-    # yq keeps comments, so prefer its output when it holds the same data.
-    with contextlib.suppress(tomllib.TOMLDecodeError):
-        if tomllib.loads(native.stdout) == tomllib.loads(content):
-            return native
-    return YQResult(stdout=content)
+    if table is None:
+        result = run_yq(
+            yaml_expression,
+            input_data=input_data,
+            input_file=input_file,
+            input_format=input_format,
+            output_format=FormatType.TOML,
+        )
+        if toml_text is None or not any(isinstance(v, int | float) for v in values):
+            return result
+        lines = with_toml_notation(
+            result.stdout.split("\n"), values, expression, toml_text
+        )
+        return YQResult(stdout="\n".join(lines))
+    try:
+        content = dump_toml(table)
+    except (TypeError, ValueError) as e:
+        raise TOMLOutputError(str(e)) from e
+    if toml_text is not None:
+        # yq keeps comments, so prefer its output when it holds the same data.
+        native = yq_reading(expression, toml_text)
+        with contextlib.suppress(tomllib.TOMLDecodeError, RecursionError):
+            if is_same_toml(tomllib.loads(native), tomllib.loads(content)):
+                return YQResult(stdout=native)
+    return YQResult(stdout=content, rounded=rounded)
 
 
 def check_small_input_aliases(
@@ -241,37 +371,40 @@ def execute_yq(
     validate_execute_args(input_data, input_file, null_input)
 
     options = ("-n",) if null_input else ()
-    try:
-        if output_format == FormatType.TOML and not options:
-            return query_as_toml(
-                expression,
-                input_data=input_data,
-                input_file=input_file,
-                input_format=input_format,
-            )
-        if input_format == FormatType.YAML and not null_input:
-            check_small_input_aliases(input_data, input_file)
-        result = run_yq(
+    if input_format == FormatType.TOML and closes_a_bracket_too_early(expression):
+        # yq reports it here. Below, it would stand between brackets that make it valid.
+        run_yq(
+            expression,
+            input_data=None,
+            input_file=None,
+            input_format=FormatType.YAML,
+            output_format=FormatType.YAML,
+            options=("-n",),
+        )
+    if output_format == FormatType.TOML and not options:
+        return query_as_toml(
             expression,
             input_data=input_data,
             input_file=input_file,
             input_format=input_format,
-            output_format=output_format,
-            options=options,
         )
-    except YQExecutionError as e:
-        if not is_unsupported_toml_date(e, input_format):
-            raise
-        return execute_yq(
-            expression,
-            input_data=toml_as_yaml(
-                read_input(input_data, input_file),
-                tag_times=output_format == FormatType.TOML,
-            ),
-            input_format=FormatType.YAML,
-            output_format=output_format,
-        )
-
+    if input_format == FormatType.TOML and not null_input:
+        text = read_input(input_data, input_file, input_format)
+        tags = Tags(not_finite=True)
+        input_data, input_file = toml_as_yaml(text, write_flow, tags), None
+        expression = rewrite_not_finite(expression, output_format)
+        expression = f"{PLAIN_STYLE} | {expression}"
+        input_format = FormatType.YAML
+    elif input_format == FormatType.YAML and not null_input:
+        check_small_input_aliases(input_data, input_file)
+    result = run_yq(
+        expression,
+        input_data=input_data,
+        input_file=input_file,
+        input_format=input_format,
+        output_format=output_format,
+        options=options,
+    )
     if output_format == FormatType.JSON:
         result.data = parse_json_output(result.stdout)
     return result
