@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import tomllib
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -200,6 +201,10 @@ def query_as_toml(
     )
     table = single_table(values)
     if table is None:
+        match values:
+            case [float() as value] if toml_text is not None and not isfinite(value):
+                # YAML and yq write .inf, which TOML does not allow
+                return YQResult(stdout=f"{value}\n")
         return run_yq(
             expression,
             input_data=input_data,

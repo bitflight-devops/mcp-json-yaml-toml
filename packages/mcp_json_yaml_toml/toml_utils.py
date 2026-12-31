@@ -82,22 +82,22 @@ def with_unquoted_dates(value: Any) -> Any:
             return value
 
 
-def has_dates(value: Any) -> bool:
-    """Tell whether TOML data has a date or a time at any depth."""
+def has_times(value: Any) -> bool:
+    """Tell whether TOML data has a time, alone or with a date, at any depth."""
     match value:
         case dict():
-            return any(map(has_dates, value.values()))
+            return any(map(has_times, value.values()))
         case list():
-            return any(map(has_dates, value))
+            return any(map(has_times, value))
         case _:
-            return isinstance(value, datetime.date | datetime.time)
+            return isinstance(value, datetime.datetime | datetime.time)
 
 
 def load_toml(content: str) -> dict[str, Any]:
     """Read TOML text, also TOML 1.1 that this Python's tomllib refuses.
 
-    tomllib cuts a fraction of a second to six digits. So a date is an ``UnquotedDate``
-    with its text, unless tomlkit refuses a file that tomllib reads.
+    tomllib cuts a fraction of a second to six digits. So if the file has a time, each
+    date and time is an ``UnquotedDate`` with its text, unless tomlkit refuses the file.
 
     Raises:
         ValueError: If the text is not TOML, or only tomlkit could read it and fails.
@@ -108,7 +108,7 @@ def load_toml(content: str) -> dict[str, Any]:
     except tomllib.TOMLDecodeError as e:
         if judges_toml(e, content):
             raise
-    if data is not None and not has_dates(data):
+    if data is not None and not has_times(data):
         return data
     try:
         # tomllib reads a line break in a string as a line feed, and tomlkit does not

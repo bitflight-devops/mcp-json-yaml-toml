@@ -485,3 +485,14 @@ def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_date_then_reads_it() 
         "a": {"b": [{"d": [{"n": 1}]}]},
         "c": {"day": datetime.date(2024, 1, 2)},
     }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+def test_get_when_toml_value_is_not_finite_then_returns_valid_toml(
+    tmp_path: Path, value: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f"a = {value}\n", encoding="utf-8")
+
+    assert data(str(source), key_path="a")["result"] == f"{value}\n"
