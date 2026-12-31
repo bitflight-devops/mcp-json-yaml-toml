@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.server import data, data_diff, data_schema
+from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -267,13 +267,6 @@ def test_validate_when_the_check_takes_too_long_then_says_how_far_it_came(
 
     assert result["schema_check"] == "not checked"
     assert "Only the first 1 lines, out of 3, were checked" in result["schema_message"]
-
-
-def test_diff_when_file_is_json_lines_then_refuses_it(log: Path) -> None:
-    path = write(log, USER)
-
-    with pytest.raises(ToolError, match="is a JSON Lines file"):
-        data_diff(path, path)
 
 
 @pytest.mark.parametrize(("formats", "allowed"), [("json", True), ("yaml", False)])

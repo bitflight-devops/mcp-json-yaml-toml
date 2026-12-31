@@ -90,20 +90,6 @@ class ServerInfoResponse(ToolResponse):
     start_time_epoch: float = 0.0
 
 
-class DiffResponse(ToolResponse):
-    """Response for data_diff tool."""
-
-    file1: str = ""
-    file2: str = ""
-    file1_format: str = ""
-    file2_format: str = ""
-    has_differences: bool = False
-    summary: str = ""
-    differences: dict[str, Any] | None = None  # DeepDiff to_dict() output
-    statistics: dict[str, int] | None = None  # Count of changes by type
-    advisory: str | None = None
-
-
 class SchemaResponse(DictAccessMixin, BaseModel):
     """Response format for schema retrieval.
 
@@ -121,10 +107,4 @@ class SchemaResponse(DictAccessMixin, BaseModel):
     model_config = {"populate_by_name": True, "serialize_by_alias": True}
 
 
-__all__ = [
-    "DataResponse",
-    "DiffResponse",
-    "SchemaResponse",
-    "ServerInfoResponse",
-    "ToolResponse",
-]
+__all__ = ["DataResponse", "SchemaResponse", "ServerInfoResponse", "ToolResponse"]

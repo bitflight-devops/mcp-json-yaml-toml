@@ -106,7 +106,6 @@ Somebody chose the schemas from 1 to 5. A schema from 6 is a guess, and the repl
 | ------------- | --------------------------------------------------------------- |
 | `data`        | Shows the structure of a file, or the schema that it has        |
 | `data_schema` | Checks files against their schemas, and finds and saves schemas |
-| `data_diff`   | Compares two files, also in different formats                   |
 
 [The tools](docs/tools.md) describes every parameter.
 
