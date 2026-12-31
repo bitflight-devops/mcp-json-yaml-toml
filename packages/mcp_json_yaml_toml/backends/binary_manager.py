@@ -259,7 +259,8 @@ def find_system_yq() -> Path | None:
         Path to system yq binary if found with compatible version, None otherwise
     """
     yq_path = shutil.which("yq")
-    if yq_path:
+    # Windows looks in the current folder first, where a project can have a "yq" of its own
+    if yq_path and Path(yq_path).is_absolute():
         path = Path(yq_path)
         system_version = get_yq_version_string(path)
         if system_version is None:
