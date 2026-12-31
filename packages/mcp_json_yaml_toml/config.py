@@ -2,7 +2,6 @@
 
 This module handles:
 - Environment variable parsing for enabled formats
-- Format validation
 - Default configuration values
 """
 
@@ -22,7 +21,6 @@ __all__ = [
     "is_format_enabled",
     "parse_enabled_formats",
     "require_format_enabled",
-    "validate_format",
 ]
 
 DEFAULT_FORMATS: tuple[FormatType, ...] = (
@@ -119,41 +117,6 @@ def is_format_enabled(format_name: str) -> bool:
         normalized_name = FormatType.JSON
 
     return any(fmt.value == normalized_name for fmt in enabled_formats)
-
-
-def validate_format(format_name: str) -> FormatType:
-    """Validate and convert a format name to FormatType.
-
-    Args:
-        format_name: Format name to validate (case-insensitive)
-
-    Returns:
-        FormatType enum value
-
-    Raises:
-        ValueError: If format_name is not a valid format
-
-    Examples:
-        >>> validate_format("json")
-        <FormatType.JSON: 'json'>
-
-        >>> validate_format("YAML")
-        <FormatType.YAML: 'yaml'>
-
-        >>> validate_format("invalid")
-        Traceback (most recent call last):
-            ...
-        ValueError: Invalid format 'invalid'. Valid formats: json, jsonl, yaml, toml, xml
-    """
-    normalized_name = format_name.lower()
-
-    try:
-        return FormatType(normalized_name)
-    except ValueError as e:
-        valid_formats = ", ".join(fmt.value for fmt in FormatType)
-        raise ValueError(
-            f"Invalid format '{format_name}'. Valid formats: {valid_formats}"
-        ) from e
 
 
 def get_enabled_formats_str() -> str:

@@ -1,4 +1,4 @@
-"""The ``data`` tool -- read data in JSON, YAML, and TOML files."""
+"""The ``data`` tool -- show the structure of JSON, YAML, and TOML files."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from mcp_json_yaml_toml.models.responses import (
 )
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.get_operations import (
-    get_data,
     get_schema,
     get_server_info,
+    get_structure,
 )
 
 
@@ -27,27 +27,17 @@ def data(
     key_path: Annotated[
         str | None,
         Field(
-            description="Path to one value, such as 'servers[0].name' or "
-            "'files[\"a.txt\"]'. Needed unless return_type is 'keys' or data_type is not "
-            "'data'. Not a yq expression: use data_query to read with one"
+            description="Outline only the part at this path, such as 'servers[0]' or "
+            "'files[\"a.txt\"]'"
         ),
     ] = None,
     data_type: Annotated[
         Literal["data", "schema", "meta"],
-        Field(description="What to get: 'data', 'schema', or 'meta' (server info)"),
-    ] = "data",
-    return_type: Annotated[
-        Literal["keys", "all"],
         Field(
-            description="'all' (full data) or 'keys' (outline: every "
-            "path once with its type, count, size and few values, however large the "
-            "file is. Use it first on a file that is large or that you do not know)"
+            description="What to get: 'data' for the outline, 'schema' for the schema of "
+            "the file, or 'meta' for server info"
         ),
-    ] = "all",
-    output_format: Annotated[
-        Literal["json", "yaml", "toml"] | None, Field(description="Output format")
-    ] = None,
-    cursor: Annotated[str | None, Field(description="Pagination cursor")] = None,
+    ] = "data",
     document_index: Annotated[
         int | None,
         Field(
@@ -55,14 +45,20 @@ def data(
         ),
     ] = None,
 ) -> DataResponse | SchemaResponse | ServerInfoResponse:
-    """Get a value, an outline, or the schema of a JSON, JSON Lines, YAML, or TOML file.
+    """Show what a JSON, JSON Lines, YAML, or TOML file holds, or get its schema.
 
-    Use when you need to read specific values or entire sections in a structured data file.
-    To change a file, use your own edit tool, then check the file with data_schema.
+    Use before you read from a file that is large or that you do not know. The outline
+    is short, however large the file is: one line for each path, with its type, count and
+    size. If it leaves parts out, advisory says how to see them. It does not return the
+    data: read values with your own tools. Use jq 1.7 or Python for JSON,
+    Python's tomllib for TOML, and yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives
+    wrong values for some TOML files, for long integers in JSON, and without that flag
+    for some merge keys. Paths are in yq's language. jq needs quotes around a key with a
+    hyphen, as in .["a-b"], and yq reads * and ? in a key as wildcards, even in quotes. Check the file with data_schema.
 
-    Output contract: Returns {"success": bool, "result": Any, "file": str, ...}.
+    Output contract: Returns {"success": bool, "result": str, "file": str, ...}.
     Side effects: None (read-only).
-    Failure modes: FileNotFoundError if file missing. ToolError if format disabled or key_path invalid.
+    Failure modes: ToolError if the file is missing, its format is disabled, or key_path is invalid.
     """
     if data_type == "meta":
         return get_server_info()
@@ -70,12 +66,4 @@ def data(
     path = resolve_file_path(file_path)
     if data_type == "schema":
         return get_schema(path, schema_manager)
-    return get_data(
-        path,
-        key_path,
-        return_type=return_type,
-        output_format=output_format,
-        cursor=cursor,
-        document_index=document_index,
-        schema_manager=schema_manager,
-    )
+    return get_structure(path, key_path, document_index, schema_manager)

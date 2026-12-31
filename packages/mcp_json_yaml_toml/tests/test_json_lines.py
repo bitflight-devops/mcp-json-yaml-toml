@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
+from mcp_json_yaml_toml.server import data, data_diff, data_schema
 from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -18,8 +17,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
-
-PAGE_CHARS = 10_000
 
 
 def shape(kind: str, **properties: Any) -> dict[str, Any]:
@@ -72,7 +69,7 @@ def validate(path: Path, *lines: str) -> dict[str, Any]:
 def test_outline_when_records_have_several_shapes_then_describes_them_together(
     log: Path,
 ) -> None:
-    result = data(write(log, USER, "", TOOL, TOOL), return_type="keys")["result"]
+    result = data(write(log, USER, "", TOOL, TOOL))["result"]
 
     assert '.type  string, 3x, 18 chars, values: "tool" (2x), "user" (1x)' in result
     assert ".ms  number, 2x" in result
@@ -83,36 +80,9 @@ def test_outline_when_a_key_path_is_given_then_describes_it_in_each_record(
 ) -> None:
     lines = ['{"a": {"b": 1}}', '{"a": {"b": 2}}']
 
-    result = data(write(log, *lines), "a", return_type="keys")["result"]
+    result = data(write(log, *lines), "a")["result"]
 
     assert ".a.b  number, 2x" in result
-
-
-@pytest.mark.parametrize("name", ["app.jsonl", "app.ndjson", "APP.JSONL"])
-def test_query_when_records_match_then_returns_one_on_each_line(
-    tmp_path: Path, name: str
-) -> None:
-    path = write(tmp_path / name, USER, TOOL, USER)
-
-    result = data_query(path, 'select(.type == "user")')
-
-    assert [json.loads(line) for line in result["result"].splitlines()] == [
-        json.loads(USER)
-    ] * 2
-
-
-def test_query_when_json_is_asked_for_then_returns_a_list(log: Path) -> None:
-    result = data_query(write(log, USER, TOOL), ".type", FormatType.JSON)
-
-    assert result["result"] == ["user", "tool"]
-
-
-def test_query_when_the_result_is_long_then_says_how_many_results_there_are(
-    log: Path,
-) -> None:
-    result = data_query(write(log, *[USER] * 2000), ".")
-
-    assert "2,000 results" in result["advisory"]
 
 
 @pytest.mark.parametrize("key_path", [None, "type"])
@@ -121,7 +91,7 @@ def test_outline_when_a_line_is_cut_off_then_uses_the_others_and_names_it(
 ) -> None:
     path = write(log, USER, "", TOOL, '{"type": "us')
 
-    result = data(path, key_path, return_type="keys")
+    result = data(path, key_path)
 
     assert ".type  string, 2x" in result["result"]
     assert (
@@ -130,20 +100,11 @@ def test_outline_when_a_line_is_cut_off_then_uses_the_others_and_names_it(
     )
 
 
-def test_query_when_a_line_is_cut_off_then_uses_the_others_and_names_it(
-    log: Path,
-) -> None:
-    result = data_query(write(log, USER, "", '{"type": "us', TOOL), ".type")
-
-    assert result["result"] == '"user"\n"tool"\n'
-    assert "Line 3: " in result["advisory"]
-
-
 @pytest.mark.parametrize("key_path", [None, "type"])
 def test_outline_when_no_line_is_json_then_says_why_it_is_empty(
     log: Path, key_path: str | None
 ) -> None:
-    result = data(write(log, "x", "y"), key_path, return_type="keys")
+    result = data(write(log, "x", "y"), key_path)
 
     assert result["result"] is None
     assert "2 of 2 lines are not JSON" in result["advisory"]
@@ -157,20 +118,13 @@ def test_outline_when_no_line_is_json_then_says_why_it_is_empty(
     ],
     ids=["two values on a line", "a value on two lines"],
 )
-def test_query_when_yq_would_accept_the_lines_then_still_leaves_them_out(
+def test_outline_when_yq_would_accept_the_lines_then_still_leaves_them_out(
     log: Path, lines: list[str], bad: str
 ) -> None:
-    result = data_query(write(log, *lines), ".type")
+    result = data(write(log, *lines), "type")
 
-    assert result["result"] == '"tool"\n'
+    assert result["result"] == '.type  string, 1x, 6 chars, values: "tool"'
     assert bad in result["advisory"]
-
-
-def test_query_when_the_expression_is_wrong_then_blames_no_line(log: Path) -> None:
-    with pytest.raises(ToolError, match="Query failed") as error:
-        data_query(write(log, USER, "{"), ".type |")
-
-    assert "Line" not in str(error.value)
 
 
 def test_validate_when_a_json_file_has_several_values_then_does_not_parse(
@@ -273,7 +227,7 @@ def test_validate_when_every_line_is_wrong_in_its_own_way_then_fits_on_a_page(
     assert "300 of 300 lines that are JSON do not fit" in result["schema_message"]
     assert "and 292 other kinds of errors" in result["schema_message"]
     assert "300 of 600 lines are not JSON" in result["parse_error"]
-    assert len(str(result)) < PAGE_CHARS
+    assert len(str(result)) < 10_000
 
 
 def test_validate_when_a_line_has_a_schema_key_then_uses_the_schema_of_the_file(
@@ -323,17 +277,17 @@ def test_diff_when_file_is_json_lines_then_refuses_it(log: Path) -> None:
 
 
 @pytest.mark.parametrize(("formats", "allowed"), [("json", True), ("yaml", False)])
-def test_query_when_formats_are_limited_then_json_lines_follow_json(
+def test_outline_when_formats_are_limited_then_json_lines_follow_json(
     log: Path, monkeypatch: pytest.MonkeyPatch, formats: str, allowed: bool
 ) -> None:
     monkeypatch.setenv("MCP_CONFIG_FORMATS", formats)
     path = write(log, USER)
 
     if allowed:
-        assert data_query(path, ".type")["result"] == '"user"\n'
+        assert data(path)["success"]
     else:
         with pytest.raises(ToolError, match="'jsonl' is not enabled"):
-            data_query(path, ".type")
+            data(path)
 
 
 def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> None:
@@ -346,7 +300,7 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> No
 
 
 @pytest.mark.e2e
-def test_server_when_a_log_has_windows_line_ends_then_checks_and_queries_it(
+def test_server_when_a_log_has_windows_line_ends_then_checks_and_outlines_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     log = home / "app.jsonl"
@@ -355,15 +309,13 @@ def test_server_when_a_log_has_windows_line_ends_then_checks_and_queries_it(
     schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
     server = start_server()
 
-    found = server.call_tool(
-        "data_query", {"file_path": str(log), "expression": ".type"}
-    )
+    found = server.call_tool("data", {"file_path": str(log), "key_path": "type"})
     checked = server.call_tool(
         "data_schema",
         {"action": "validate", "file_path": str(log), "schema_path": str(schema)},
     )
 
-    assert found["result"].splitlines() == ['"user"', '"tool"']
+    assert ".type  string, 2x" in found["result"]
     assert "Line 3: $.ms: " in checked["schema_message"]
     assert "'x' is not of type 'integer'" in checked["schema_message"]
 
