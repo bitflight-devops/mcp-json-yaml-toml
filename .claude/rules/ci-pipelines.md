@@ -68,7 +68,7 @@ Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and
 
 ## Release Notes — `.github/workflows/pull-request.yml`
 
-Triggers: a pull request to main that is opened or reopened, gets a commit, or has its title or body edited.
+Triggers: a pull request to any branch that is opened or reopened, gets a commit, or has its title or body edited.
 
 The check fails when `cliff.toml` puts the title in the release and the `## Why` section is missing or empty. It also refuses a title that git-cliff would leave out by mistake: one without a type, such as `fixup! …`, or with a type that is not in lower case. And it refuses a line in the body that starts with `BREAKING CHANGE:`, because the title says with `!` that a change breaks something. The same goes for a body that git-cliff cannot read, such as one that ends in `Closes:` without a value, and for a `## Why` section that the notes would cut short, such as one with a line in a code block that starts with `##`.
 
@@ -76,7 +76,7 @@ The repository allows only squash merges, and the squash commit gets the title a
 
 ## Quality Gates — `.github/workflows/test.yml`
 
-Jobs run on push to main and pull requests to main, unless the table names one of them.
+Jobs run on push to main and on every pull request, also one that is stacked on another branch, unless the table names one of them.
 
 | Job                 | What it checks                                                                                      |
 | ------------------- | --------------------------------------------------------------------------------------------------- |

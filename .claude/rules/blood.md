@@ -22,15 +22,13 @@ uv run pytest --no-cov -k "test_core or test_outline"
 
 `scripts/build_core.sh` puts the program where the package looks for it. Git ignores it there. The tests that need it are skipped until it is built, and it is not rebuilt for you: build it again after each change in `blood/`.
 
-## Two versions of the outline
+## The Python outline goes next
 
-`outline_in_python` answers where no program is: on Windows, Intel Macs, and other systems without a wheel of their own, in a package built from source, and when the program fails. Both versions have to give the same text for the same data (goal 4), so change both in one pull request. `test_core.py` compares them on generated data. When you add a case to the outline, add data that reaches it to `Generator`, and then break the Blood code on purpose to see that the comparison notices.
-
-The Python version can go when every system that `manifest.json` names has a wheel, and the bundle runs such a wheel.
+`outline_in_python` still answers where no program is, and when the program fails. It goes, with `test_core.py`, in the pull request that moves the rest of the tool `data` to Blood. Until then both have to give the same text for the same data (goal 4), so change both in one pull request. When you add a case to the outline, add data that reaches it to `Generator`, and then break the Blood code on purpose to see that the comparison notices.
 
 ## What crosses the boundary
 
-Python reads the file and hands over compact JSON, so numbers are written once, by Python. The Blood code compares and measures slices of that text, and never parses a number. Keep it that way: Python writes `1e-07` where Blood writes `1e-7`.
+Python reads the file and hands over compact JSON, so numbers are written once, by Python. The Blood code compares and measures slices of that text, and never parses a number. Until Blood reads the file itself, keep it that way: Python writes `1e-07` where Blood writes `1e-7`.
 
 ## A new version of Blood
 
