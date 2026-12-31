@@ -36,9 +36,13 @@ An agent could use that line to hide a real mistake, so we [tried it](https://gi
 
 On 2026-12-31, the maintainer decided that the server does not try to recognize templates. The agent sets the exceptions, and the documentation says that Helm templates need a close look. An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
 
-The reason is mistakes that rule D did not report. We read the history of 14 Ansible projects, which we picked by hand. In it, 16 new files with `{{ }}` outside template folders did not parse, and 14 of them were mistakes. Rule D stays silent on all 16. Three of the 14 are one example file that was moved twice.
+The reason is mistakes that rule D did not report. We read the history of 14 Ansible projects, which we picked by hand. In it, [16 new files](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/7148617a8dd8b11cc4620bedec649fe26c1ddd5b/research-evidence/no-template-rules) with `{{ }}` outside template folders did not parse, and 14 of them were mistakes. Rule D stays silent on all 16. Three of the 14 are one example file that was moved twice.
 
 The cost is more reports. Over the 22,870 versions of the test below, the check without the exceptions sends 1,888 reports in place of 99. Of the 1,789 extra ones, 1,506 are on files in a folder named `templates`.
+
+An agent that believes such a report could damage a correct template, so we [tried it](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/7148617a8dd8b11cc4620bedec649fe26c1ddd5b/research-evidence/no-template-rules) with small-model runs on a real Helm chart. In all 17 runs, the check reported a correct template, and Helm showed afterwards that the chart still worked. A real rate of up to about 16% is still possible. None of these agents added the line to `.gitattributes`, so the reports go on until somebody does.
+
+The first report now names the line also for a file that parsed in the last commit. An edit can turn such a file into a template. In 8 runs on such a file with a real mistake, no agent added the line. One repaired the file, and 7 left it and told the user.
 
 ## The evidence
 
@@ -108,7 +112,7 @@ We chose a note in place of an error. It names the line of the first comment or 
 ## What stays open
 
 - **Test data.** All 14 wrong reports of rule D are in folders named `test`, `tests`, `testdata`, or `fixtures`. So are 7 of its real ones. A softer message there is an idea from after the test.
-- **Harm to templates.** Nobody has measured whether an agent "repairs" a correct template after a report. Without the exceptions, agents get many more such reports.
+- **Harm to templates.** The agents in the test could read this project's instructions and the maintainer's wish for a close look at Helm templates. Agents that know neither could do worse.
 
 ## What would change the choice
 
