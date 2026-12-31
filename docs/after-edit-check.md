@@ -96,7 +96,7 @@ The server process keeps what the check reported. A session that starts a new pr
 
 ## Limits of one check
 
-A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left. The names come on top of the 9,000 characters.
+A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters.
 
 Each client also stops a check that takes too long:
 

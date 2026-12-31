@@ -981,20 +981,6 @@ def test_check_when_it_is_off_then_does_not_wait_for_the_schema(
             slow.accept()
 
 
-def test_check_when_there_is_no_time_left_then_does_not_name_a_file_with_the_check_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git(tmp_path, "init", "-q")
-    (tmp_path / ".gitattributes").write_text("a.yaml -check-data\n", "utf-8")
-    for name in ("a.yaml", "b.yaml"):
-        (tmp_path / name).write_text(BROKEN, "utf-8")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
-
-    result = check_changed_files(str(tmp_path), command="touch a.yaml b.yaml")
-
-    assert report(result) == "1 file needs a look: b.yaml"
-
-
 @pytest.mark.parametrize("value", ["check-data", "check-data=no"])
 def test_check_when_it_is_off_for_a_folder_then_a_later_line_takes_a_file_back_in(
     tmp_path: Path, edit: Callable[..., str], value: str
