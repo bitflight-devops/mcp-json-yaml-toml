@@ -10,6 +10,7 @@ The standard library's ``tomllib`` says what is TOML, so it judges the text.
 
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 from collections.abc import Mapping
@@ -17,6 +18,10 @@ from functools import cache
 from typing import Any
 
 import tomlkit
+from tomlkit.exceptions import TOMLKitError
+from tomlkit.items import Date, DateTime, Item, Time
+
+from mcp_json_yaml_toml.uncertain_values import UnquotedDate
 
 MIN_INTEGER = -(2**63)
 MAX_INTEGER = 2**63 - 1
@@ -62,18 +67,56 @@ def judges_toml(error: tomllib.TOMLDecodeError, content: str) -> bool:
     )
 
 
+def with_unquoted_dates(value: Any) -> Any:
+    """Turn TOML data into plain data, but mark its dates and times."""
+    match value:
+        case dict():
+            return {key: with_unquoted_dates(item) for key, item in value.items()}
+        case list():
+            return [with_unquoted_dates(item) for item in value]
+        case Date() | DateTime() | Time():
+            return UnquotedDate(value.as_string(), value.unwrap())
+        case Item():
+            return value.unwrap()
+        case _:
+            return value
+
+
+def has_dates(value: Any) -> bool:
+    """Tell whether TOML data has a date or a time at any depth."""
+    match value:
+        case dict():
+            return any(map(has_dates, value.values()))
+        case list():
+            return any(map(has_dates, value))
+        case _:
+            return isinstance(value, datetime.date | datetime.time)
+
+
 def load_toml(content: str) -> dict[str, Any]:
     """Read TOML text, also TOML 1.1 that this Python's tomllib refuses.
 
+    tomllib cuts a fraction of a second to six digits. So a date is an ``UnquotedDate``
+    with its text, unless tomlkit refuses a file that tomllib reads.
+
     Raises:
-        ValueError: If the text is not TOML.
+        ValueError: If the text is not TOML, or only tomlkit could read it and fails.
     """
+    data = None
     try:
-        return tomllib.loads(content)
+        data = tomllib.loads(content)
     except tomllib.TOMLDecodeError as e:
         if judges_toml(e, content):
             raise
-        return tomlkit.parse(content).unwrap()
+    if data is not None and not has_dates(data):
+        return data
+    try:
+        # tomllib reads a line break in a string as a line feed, and tomlkit does not
+        return with_unquoted_dates(tomlkit.parse(content.replace("\r\n", "\n")))
+    except TOMLKitError as e:
+        if data is not None:
+            return data
+        raise ValueError(str(e)) from e
 
 
 def check_toml(content: str) -> None:

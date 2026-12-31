@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import run_yq
 from mcp_json_yaml_toml.json_text import decode_json_values
-from mcp_json_yaml_toml.uncertain_values import TaggedValue
+from mcp_json_yaml_toml.uncertain_values import TaggedValue, UnquotedDate
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOCAL_TIME_TAG = "!toml-local-time"
+HAS_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
 UNKNOWN_TAG = "!!unknown"
 
@@ -576,12 +577,25 @@ def write_float(value: float) -> str:
     return repr(float(value))
 
 
-def write_date(value: datetime.date) -> str:
+def date_text(value: datetime.date | datetime.time | UnquotedDate) -> str:
+    """Write a date or time as YAML text, with the digits and offset of a TOML file.
+
+    TOML 1.1 allows a time without seconds, which YAML does not take as a date.
+    """
+    if isinstance(value, UnquotedDate):
+        if value.format == "date" or HAS_SECONDS.search(value.text):
+            return value.text.upper().replace(" ", "T")
+        value = value.value
     return value.isoformat().replace("+00:00", "Z")
 
 
-def write_local_time(value: datetime.time, *, tag_times: bool) -> str:
-    text = value.isoformat()
+def write_date(
+    value: datetime.date | datetime.time | UnquotedDate, *, tag_times: bool
+) -> str:
+    text = date_text(value)
+    kind = value.value if isinstance(value, UnquotedDate) else value
+    if isinstance(kind, datetime.date):
+        return text
     return f"{LOCAL_TIME_TAG} {text}" if tag_times else quote_text(text)
 
 
@@ -595,10 +609,8 @@ def write_scalar(value: Any, *, tag_times: bool) -> str:
             return str(int(value))
         case float():
             return write_float(value)
-        case datetime.date():
-            return write_date(value)
-        case datetime.time():
-            return write_local_time(value, tag_times=tag_times)
+        case datetime.date() | datetime.time() | UnquotedDate():
+            return write_date(value, tag_times=tag_times)
         case _:
             raise TypeError(f"Cannot write {type(value).__name__} as YAML")
 

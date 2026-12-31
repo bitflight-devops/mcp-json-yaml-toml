@@ -49,8 +49,12 @@ def validate_execute_args(
         raise ValueError("null_input cannot be used with input_data or input_file")
 
 
-def read_input(input_data: str | None, input_file: Path | str | None) -> str:
+def read_input(
+    input_data: str | None, input_file: Path | str | None, input_format: FormatType
+) -> str:
     """Return the input text from whichever source was given.
+
+    TOML keeps its line breaks, because a lone carriage return is a fault there.
 
     Raises:
         YQExecutionError: If the file cannot be read or is not UTF-8 text.
@@ -58,7 +62,9 @@ def read_input(input_data: str | None, input_file: Path | str | None) -> str:
     if input_file is None:
         return input_data or ""
     try:
-        return Path(input_file).read_text(encoding="utf-8")
+        line_breaks = "" if input_format == FormatType.TOML else None
+        with Path(input_file).open(encoding="utf-8", newline=line_breaks) as file:
+            return file.read()
     except OSError as e:
         raise YQExecutionError(str(e), stderr=str(e), returncode=1) from e
     except UnicodeDecodeError as e:
@@ -82,10 +88,17 @@ def parse_whole_input(text: str, input_format: FormatType) -> list[Any]:
             return decode_json_values(text)
         except ValueError:
             return decode_json_values(without_comments(text))
+    except RecursionError as e:
+        raise nested_too_deeply(input_format) from e
     except ValueError as e:
         raise YQExecutionError(
             f"Invalid {input_format.upper()}: {e}", stderr=str(e), returncode=1
         ) from e
+
+
+def nested_too_deeply(input_format: FormatType) -> YQExecutionError:
+    message = f"The {input_format.upper()} is nested too deeply to read"
+    return YQExecutionError(message, stderr=message, returncode=1)
 
 
 def toml_as_yaml(text: str, *, tag_times: bool) -> str:
@@ -100,6 +113,8 @@ def toml_as_yaml(text: str, *, tag_times: bool) -> str:
     [data] = parse_whole_input(text, FormatType.TOML)
     try:
         return dump_yaml(to_toml_value(data), tag_times=tag_times)
+    except RecursionError as e:
+        raise nested_too_deeply(FormatType.TOML) from e
     except ValueError as e:
         raise YQExecutionError(str(e), stderr=str(e), returncode=1) from e
 
@@ -119,11 +134,11 @@ def evaluate_to_python(
         YQExecutionError: If yq fails or its output cannot be parsed.
     """
     if expression == "." and input_format in {FormatType.JSON, FormatType.YAML}:
-        text = read_input(input_data, input_file)
+        text = read_input(input_data, input_file, input_format)
         return parse_whole_input(text, input_format), None
 
     if input_format == FormatType.YAML:
-        text = read_input(input_data, input_file)
+        text = read_input(input_data, input_file, input_format)
         return load_yaml_documents(text, expression), None
     result = run_yq(
         expression,
@@ -170,7 +185,7 @@ def query_as_toml(
     """
     toml_text = None
     if input_format == FormatType.TOML:
-        toml_text = read_input(input_data, input_file)
+        toml_text = read_input(input_data, input_file, input_format)
         if expression == ".":
             parse_whole_input(toml_text, input_format)
             return YQResult(stdout=toml_text)
@@ -266,7 +281,7 @@ def execute_yq(
             input_format=input_format,
         )
     if input_format == FormatType.TOML and not null_input:
-        text = read_input(input_data, input_file)
+        text = read_input(input_data, input_file, input_format)
         input_data, input_file = toml_as_yaml(text, tag_times=False), None
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:

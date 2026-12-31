@@ -13,6 +13,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.server import data, data_diff, data_query
+from mcp_json_yaml_toml.toml_utils import load_toml, reads_toml_1_1
 from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 if TYPE_CHECKING:
@@ -216,7 +217,7 @@ def test_query_whole_toml_when_it_has_local_times_then_returns_it_unchanged(
     ("output_format", "expected"),
     [
         (FormatType.TOML, "started = 07:32:00\nended = 17:00:00.5\n"),
-        (FormatType.YAML, "started: 07:32:00\nended: 17:00:00.500000\n"),
+        (FormatType.YAML, "started: 07:32:00\nended: 17:00:00.5\n"),
     ],
 )
 def test_query_table_when_it_has_local_times_then_keeps_them(
@@ -406,3 +407,81 @@ def test_execute_yq_when_toml_file_is_gone_then_raises_execution_error(
         execute_yq(
             ".a", input_file=tmp_path / "gone.toml", input_format=FormatType.TOML
         )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "output_format", [FormatType.JSON, FormatType.YAML, FormatType.TOML]
+)
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        ("1979-05-27T00:32:00.123456789Z", "1979-05-27T00:32:00.123456789Z"),
+        ("1979-05-27 07:32:00.120+00:00", "1979-05-27T07:32:00.120+00:00"),
+        ("07:32:00.123456789", "07:32:00.123456789"),
+        ("1979-05-27T07:32Z", "1979-05-27T07:32:00Z"),
+    ],
+    ids=["nanoseconds", "offset", "time", "no-seconds"],
+)
+def test_query_when_toml_has_a_date_then_keeps_its_digits_and_offset(
+    tmp_path: Path, date: str, expected: str, output_format: FormatType
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f"when = {date}\n", encoding="utf-8")
+
+    result = data_query(str(source), ".when", output_format=output_format).result
+
+    assert str(result).strip() == expected
+
+
+@pytest.mark.integration
+def test_diff_when_toml_and_yaml_have_the_same_date_then_finds_no_difference(
+    tmp_path: Path,
+) -> None:
+    text = "2024-01-01T00:00:00.123+00:00"
+    as_toml, as_yaml = tmp_path / "a.toml", tmp_path / "a.yaml"
+    as_toml.write_text(f"when = {text}\n", encoding="utf-8")
+    as_yaml.write_text(f"when: {text}\n", encoding="utf-8")
+
+    assert not data_diff(str(as_toml), str(as_yaml)).has_differences
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"a=1\rb=2\n", "Invalid TOML"),
+        (b"a = " + b"[" * 2000 + b"]" * 2000 + b"\nb = 2\n", "nested too deeply"),
+    ],
+    ids=["lone-carriage-return", "deep"],
+)
+def test_query_when_toml_cannot_be_read_then_says_why(
+    tmp_path: Path, content: bytes, message: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_bytes(content)
+
+    with pytest.raises(ToolError, match=message):
+        data_query(str(source), ".b", output_format=FormatType.JSON)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(reads_toml_1_1(), reason="This Python reads TOML 1.1 itself")
+def test_query_when_no_library_reads_the_toml_then_says_why(tmp_path: Path) -> None:
+    """tomlkit alone knows TOML 1.1 here, and it refuses this order of tables."""
+    source = tmp_path / "source.toml"
+    source.write_text(
+        "z = {q = 1,}\n[[a.b]]\n[c]\n[[a.b.d]]\nn = 1\n", encoding="utf-8"
+    )
+
+    with pytest.raises(ToolError, match="Invalid TOML"):
+        data_query(str(source), ".z", output_format=FormatType.JSON)
+
+
+def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_date_then_reads_it() -> None:
+    content = "[[a.b]]\n[c]\nday = 2024-01-02\n[[a.b.d]]\nn = 1\n"
+
+    assert load_toml(content) == {
+        "a": {"b": [{"d": [{"n": 1}]}]},
+        "c": {"day": datetime.date(2024, 1, 2)},
+    }

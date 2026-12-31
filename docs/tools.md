@@ -157,6 +157,8 @@ Runs a [yq expression](https://mikefarah.gitbook.io/yq) on a file.
 
 The reply has the same fields as [that of `data`](#reply). `schema_info` is always `null`.
 
+In a TOML file, an expression sees only the data. `line_comment` and the other comment operators give an empty text, `line` does not give the line in the file, and `filename` gives `-`.
+
 yq writes `csv` and `tsv` only from a list. To return a whole file in another format, or to merge two files, see [Convert and merge files](convert-and-merge.md).
 
 ### Expressions
