@@ -33,7 +33,7 @@ from mcp_json_yaml_toml.services.file_versions import (
 )
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.git_reads import (
-    CHECK_ATTRIBUTE,
+    EDIT_CHECK_ATTRIBUTE,
     read_attribute,
     run_git,
 )
@@ -315,7 +315,7 @@ def check_file(
         found.append(check_schema(change, schemas, schema_manager))
         note = check_json_text(change, settled, schemas, schema_manager)
     if (note or any(found)) and (
-        read_attribute(path.resolve(), CHECK_ATTRIBUTE) == "unset"
+        read_attribute(path.resolve(), EDIT_CHECK_ATTRIBUTE) == "unset"
     ):
         return CheckedFile(edited, (), settled=settled)
     # Nobody was told about the comments of a version that was not parsed

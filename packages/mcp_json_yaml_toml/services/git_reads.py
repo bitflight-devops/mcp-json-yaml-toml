@@ -13,15 +13,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
-    "CHECK_ATTRIBUTE",
+    "EDIT_CHECK_ATTRIBUTE",
     "REPOSITORY_VARIABLES",
     "attribute_pattern",
     "read_attribute",
     "run_git",
 ]
 
-# With a minus before it in .gitattributes, the check after an edit skips the file
-CHECK_ATTRIBUTE = "check-data"
+EDIT_CHECK_ATTRIBUTE = "check-data"
 
 GIT_SECONDS = 5
 

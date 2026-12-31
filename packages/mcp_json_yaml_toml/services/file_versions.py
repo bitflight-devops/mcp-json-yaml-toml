@@ -20,7 +20,7 @@ from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.findings import Finding
 from mcp_json_yaml_toml.services.git_reads import (
-    CHECK_ATTRIBUTE,
+    EDIT_CHECK_ATTRIBUTE,
     attribute_pattern,
     read_attribute,
 )
@@ -189,16 +189,15 @@ def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
 
 
 def way_to_ignore(path: Path) -> str:
-    """Name the line that turns the check of a file off, or nothing if none does."""
     path = path.resolve()
     # A line at the top can lose against one that is there, such as in a subfolder
-    if read_attribute(path, CHECK_ATTRIBUTE) != "unspecified":
+    if read_attribute(path, EDIT_CHECK_ATTRIBUTE) != "unspecified":
         return ""
     pattern = attribute_pattern(path)
     if not pattern:
         return ""
     return (
-        f" The line `{pattern} -{CHECK_ATTRIBUTE}` in `.gitattributes` at the top of "
+        f" Adding `{pattern} -{EDIT_CHECK_ATTRIBUTE}` to `.gitattributes` at the top of "
         "the repository turns this check off for the file."
     )
 

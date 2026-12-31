@@ -982,7 +982,6 @@ def test_check_when_it_is_off_for_a_folder_then_a_later_line_takes_a_file_back_i
     attributes.write_text(f"{folder}chart/templates/sub/keep.yaml {value}\n", "utf-8")
     found = edit("chart/templates/sub/keep.yaml", BROKEN)
     assert "cannot be parsed" in found
-    # A line at the top could lose against the one that is there
     assert ".gitattributes" not in found
 
 
@@ -994,7 +993,7 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
 ) -> None:
     git(tmp_path, "init", "-q")
     [line] = re.findall(
-        r" The line `(.+)` in `\.gitattributes` at the top of the repository turns "
+        r" Adding `(.+)` to `\.gitattributes` at the top of the repository turns "
         r"this check off for the file\.$",
         edit(name, BROKEN),
     )
