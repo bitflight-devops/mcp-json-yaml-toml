@@ -33,7 +33,6 @@ from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
-    blamed,
     cut_middle,
     describe_error,
     find_problems_and_gap,
@@ -41,6 +40,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     read_validator,
     several_schemas_message,
 )
+from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
 if TYPE_CHECKING:
     from jsonschema.exceptions import ValidationError
@@ -398,9 +398,9 @@ def describe_new_errors(
     ):
         found = new_errors(found, version_errors(change.before, schema).by_part)
     problems = tuple(
-        f"{'' if index else name}{describe_error(error)}"
+        f"{'' if index else name}{describe_error(cause)}"
         for name, part in found.items()
-        for index, error in enumerate(blamed(part, schema[0].schema))
+        for index, cause in enumerate(UnionErrors(schema[0].schema).explain_all(part))
     )
     return problems, errors.gap
 
