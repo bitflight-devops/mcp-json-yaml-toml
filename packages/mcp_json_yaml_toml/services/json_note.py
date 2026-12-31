@@ -2,26 +2,22 @@
 
 from __future__ import annotations
 
-import json
-import re
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.git_reads import run_git
+from mcp_json_yaml_toml.services.language_attribute import (
+    JSONC_LANGUAGES,
+    language_attribute,
+    way_to_record,
+)
 from mcp_json_yaml_toml.services.schema_validation import read_schema
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = ["json_note", "may_hold_more"]
-
-# What GitHub's linguist takes for the JSON with Comments language. Git keeps the value
-# of an attribute as it stands, and whitespace ends it, so a name with spaces in it
-# cannot be written there at all.
-JSONC_LANGUAGES = frozenset({"json-with-comments", "jsonc"})
 
 # What VS Code reads at the top of a schema, and through allOf, to allow each of them.
 # It takes the first answer it finds, so a later allOf cannot overrule an earlier one.
@@ -66,58 +62,6 @@ def read_quietly(schema_file: Path | None) -> Any:
         return None
 
 
-def language_attribute(path: Path) -> str | None:
-    """Get what Git says about a file's language, or None without a repository."""
-    attribute = "linguist-language"
-    try:
-        printed = run_git(path.parent, "check-attr", "-z", attribute, "--", path.name)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return printed.decode(errors="replace").split("\0")[2]
-
-
-def attribute_pattern(path: Path) -> str | None:
-    """Write the ``.gitattributes`` pattern that names one file."""
-    try:
-        printed = run_git(path.parent, "rev-parse", "--show-toplevel")
-        top = printed.decode().strip()
-        relative = path.relative_to(top).as_posix()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
-    if "/" not in pattern or pattern.startswith(("#", "!", '"')):
-        # A pattern without a slash names the files of that name in every folder, and
-        # Git takes each of these marks at the start for something else than a name
-        pattern = f"/{pattern}"
-    return (
-        json.dumps(pattern, ensure_ascii=False)
-        if re.search(r"\s", pattern)
-        else pattern
-    )
-
-
-def way_to_record(path: Path, language: str | None) -> str | None:
-    """Say how to give a file the language, or None if that does not work.
-
-    Args:
-        path: The file.
-        language: What Git says about its language, or None without a repository.
-    """
-    if language is None:
-        return None
-    if language != "unspecified":
-        # A line at the top can lose against the one that is there, such as in a subfolder
-        return (
-            "change the `linguist-language` that `.gitattributes` gives the file to "
-            "`JSON-with-Comments`"
-        )
-    pattern = attribute_pattern(path)
-    return pattern and (
-        f"add `{pattern} linguist-language=JSON-with-Comments` to `.gitattributes` "
-        "at the top of the repository"
-    )
-
-
 def found_in(outside: OutsideJson) -> list[tuple[str, int]]:
     """Name what a file holds beyond JSON, with the line that each starts on."""
     lines = [
@@ -149,7 +93,7 @@ def json_note(path: Path, outside: OutsideJson, schema_file: Path | None) -> str
     has = " and ".join(f"{name} (first on line {line})" for name, line in found)
     named = " and ".join(name for name, _ in found)
     choices = ["rename the file to `.jsonc`", f"take the {named} out"]
-    if record := way_to_record(path, language):
+    if record := way_to_record(path, language, "JSON-with-Comments"):
         choices.insert(
             0,
             f"to record that the {named} are intended, {record}, "
