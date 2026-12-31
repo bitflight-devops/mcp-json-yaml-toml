@@ -73,16 +73,27 @@ def judges_toml(error: tomllib.TOMLDecodeError, content: str) -> bool:
     )
 
 
-def with_unquoted_dates(value: Any) -> Any:
-    """Turn TOML data into plain data, but mark its dates and times."""
+def with_unquoted_dates(value: Any, *, keep_digits: bool = False) -> Any:
+    """Turn TOML data into plain data, but mark its dates and times.
+
+    Args:
+        value: Data from tomlkit.
+        keep_digits: Return each float as a ``WrittenFloat``. The fast schema check
+            takes only plain floats.
+    """
     match value:
         case dict():
-            return {key: with_unquoted_dates(item) for key, item in value.items()}
+            return {
+                key: with_unquoted_dates(item, keep_digits=keep_digits)
+                for key, item in value.items()
+            }
         case list():
-            return [with_unquoted_dates(item) for item in value]
+            return [
+                with_unquoted_dates(item, keep_digits=keep_digits) for item in value
+            ]
         case Date() | DateTime() | Time():
             return UnquotedDate(value.as_string(), value.unwrap())
-        case Float():
+        case Float() if keep_digits:
             return WrittenFloat(value.as_string())
         case Item():
             return value.unwrap()
@@ -115,7 +126,8 @@ def load_toml(content: str) -> dict[str, Any]:
     if has_times(data) and UNUSUAL_TIME.search(content):
         with contextlib.suppress(TOMLKitError):
             # tomli reads a line break in a string as a line feed, and tomlkit does not
-            return with_unquoted_dates(tomlkit.parse(content.replace("\r\n", "\n")))
+            document = tomlkit.parse(content.replace("\r\n", "\n"))
+            return with_unquoted_dates(document, keep_digits=True)
     return data
 
 

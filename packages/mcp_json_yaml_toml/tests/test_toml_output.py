@@ -506,8 +506,9 @@ def test_query_when_toml_has_infinity_then_result_is_as_in_toml(
         (".", "a: .inf\nb:\n  - 1.0\n  - -.inf\n  - .nan\ns: inf\n"),
         ("[.b[] | select(. < 0)]", "- -.inf\n"),
         (".a * 2", ".inf\n"),
+        (".a, .a", ".inf\n.inf\n"),
     ],
-    ids=["convert", "compare", "calculate"],
+    ids=["convert", "compare", "calculate", "twice"],
 )
 def test_query_when_toml_has_infinity_then_yaml_has_it_too(
     tmp_path: Path, expression: str, expected: str
@@ -605,10 +606,10 @@ def test_query_when_brackets_do_not_match_then_says_so(
     tmp_path: Path, output_format: FormatType
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text("a = 1\nb = 2\n", encoding="utf-8")
+    source.write_text("a = 1\n[b]\nc = {d = 1}\n", encoding="utf-8")
 
     with pytest.raises(ToolError, match="bad expression"):
-        data_query(str(source), ".a) | (.b", output_format=output_format)
+        data_query(str(source), ".b) | (.c", output_format=output_format)
 
 
 @pytest.mark.integration
@@ -640,3 +641,13 @@ def test_query_when_a_toml_float_is_a_version_then_text_and_yaml_keep_its_digits
 
     assert text == "python3.10\n"
     assert as_yaml == "v: 3.10\n"
+
+
+@pytest.mark.integration
+def test_query_when_text_beside_a_number_has_a_line_separator_then_keeps_it(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('a = "x\u2028y"\nn = 0x5\n', encoding="utf-8")
+
+    assert data_query(str(source), ".a, .n").result == "x\u2028y\n0x5\n"

@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.yaml_utils import (
     TIDY_STYLE,
     Tags,
     check_aliases,
+    closes_a_bracket_too_early,
     dump_yaml,
     load_yaml_documents,
     rewrite_not_finite,
@@ -213,13 +214,15 @@ def with_toml_notation(
             input_file=None,
             input_format=FormatType.TOML,
             output_format=FormatType.TOML,
-        ).stdout.splitlines()
-        if len(lines) == len(values) == len(native):
+        ).stdout.split("\n")
+        if len(lines) == len(values) + 1 == len(native):
             return [
                 written
                 if isinstance(value, int | float) and is_toml_number(written, value)
                 else line
-                for line, value, written in zip(lines, values, native, strict=True)
+                for line, value, written in zip(
+                    lines, [*values, None], native, strict=True
+                )
             ]
     return lines
 
@@ -278,9 +281,9 @@ def query_as_toml(
         if toml_text is None or not any(isinstance(v, int | float) for v in values):
             return result
         lines = with_toml_notation(
-            result.stdout.splitlines(), values, expression, toml_text
+            result.stdout.split("\n"), values, expression, toml_text
         )
-        return YQResult(stdout="\n".join(lines) + "\n")
+        return YQResult(stdout="\n".join(lines))
     try:
         content = dump_toml(table)
     except (TypeError, ValueError) as e:
@@ -347,6 +350,16 @@ def execute_yq(
     validate_execute_args(input_data, input_file, null_input)
 
     options = ("-n",) if null_input else ()
+    if input_format == FormatType.TOML and closes_a_bracket_too_early(expression):
+        # yq reports it here. Below, it would stand between brackets that make it valid.
+        run_yq(
+            expression,
+            input_data=None,
+            input_file=None,
+            input_format=FormatType.YAML,
+            output_format=FormatType.YAML,
+            options=("-n",),
+        )
     if output_format == FormatType.TOML and not options:
         return query_as_toml(
             expression,

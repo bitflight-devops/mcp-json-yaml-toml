@@ -608,9 +608,6 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
     yq writes a result that it calculated as ``+Inf``, which is a string in YAML and an
     error in TOML. YAML output would also show the tag of ``!!float inf``.
     """
-    if closes_a_bracket_too_early(expression):
-        # yq has to report it, and the brackets below would make it valid
-        return expression
     if output_format == FormatType.YAML:
         prefix, form = "", ".${1}"
         untag = ' | (.. | select(tag == "!!float" and style == "tagged")) style=""'
@@ -622,7 +619,7 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
         f"(\n{expression or '.'}\n)"
         ' | (.. | select(tag == "!!float" and (to_string | test("(?i)^[+-]?(inf|nan)$"))))'
         ' |= (to_string | downcase | sub("^[+]", "")'
-        f' | sub("(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){untag}'
+        f' | sub("[.]?(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){untag}'
     )
 
 
@@ -716,6 +713,7 @@ __all__ = [
     "AnchorUse",
     "Tags",
     "check_aliases",
+    "closes_a_bracket_too_early",
     "count_yaml_documents",
     "describe_key_faults",
     "dump_yaml",
