@@ -111,7 +111,6 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
 
 @pytest.fixture
 def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Write a file that fits the published schema, and add an empty folder."""
     monkeypatch.setattr(schema_manager, "cache_dir", SchemaManager().cache_dir)
     (home / "added").mkdir()
     SchemaManager().add_custom_dir(home / "added")
@@ -119,7 +118,6 @@ def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def check(config: Path) -> tuple[str, str]:
-    """Check a file with the tool, and get the result and the message."""
     checked = data_schema("validate", str(config))
     return checked["schema_check"], checked.get("schema_message", "")
 
