@@ -198,7 +198,7 @@ def way_to_ignore(path: Path) -> str:
         return ""
     return (
         f" Adding `{pattern} -{EDIT_CHECK_ATTRIBUTE}` to `.gitattributes` at the top of "
-        "the repository turns this check off for the file."
+        "the repository, on a line of its own, turns this check off for the file."
     )
 
 

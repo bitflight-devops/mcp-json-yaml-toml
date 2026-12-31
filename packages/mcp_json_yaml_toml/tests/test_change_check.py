@@ -1022,8 +1022,8 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
 ) -> None:
     git(tmp_path, "init", "-q")
     [line] = re.findall(
-        r" Adding `(.+)` to `\.gitattributes` at the top of the repository turns "
-        r"this check off for the file\.$",
+        r" Adding `(.+)` to `\.gitattributes` at the top of the repository, on a "
+        r"line of its own, turns this check off for the file\.$",
         edit(name, BROKEN),
     )
 
