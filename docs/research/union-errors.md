@@ -23,7 +23,7 @@ The server chooses the closest form, reports its errors as jsonschema words them
 4. If forms are still equal, report the errors that they share. Then list the other errors by form, in about 240 characters. A list that is cut ends with "or 5 more".
 5. Start each of these messages with `closest match of 3 allowed forms:`. The number counts all forms, also those that step 1 left out. If the closest form has forms of its own, the number is about the inner ones.
 
-An error outside `anyOf` and `oneOf` is a fact and has no such start.
+An error outside `anyOf` and `oneOf` is a fact and has no such start, also if a form repeats it.
 
 Before that, the server leaves out keys that jsonschema calls unexpected only because another part of the schema failed. This happens with `unevaluatedProperties`.
 
@@ -55,7 +55,7 @@ We broke valid test files by script and checked which place each message names. 
 | Without this rule          | 35      | 0      | 0     | 304   | 0     |
 | yaml-language-server 2.0.0 | 320     | 0      | 7     | 4     | 8     |
 | With combined errors       | 319     | 15     | 0     | 4     | 1     |
-| **The closest form**       | **310** | **24** | **0** | **4** | **1** |
+| **The closest form**       | **312** | **22** | **0** | **4** | **1** |
 
 The rows for yaml-language-server are its saved answers, and a script read the places from its data instead of from a text.
 
@@ -65,20 +65,22 @@ Then we broke one more key beside the first mistake, which was possible in 2,441
 | -------------------- | --------- | ------- | ------ | ----- | ------ |
 | Without this rule    | 1,420     | 0       | 26     | 1,265 | 2      |
 | With combined errors | 2,556     | 97      | 36     | 4     | 20     |
-| **The closest form** | **2,496** | **149** | **44** | **5** | **19** |
+| **The closest form** | **2,499** | **146** | **44** | **5** | **19** |
 
 The combined errors have fewer choices because they left the other forms out. For a job with a misspelled `runs-on`, they named only the unknown key. Now the message also names the key that is missing.
 
 We chose the rules on 1,133 other files, and ran them on these files afterwards.
 
-Only the closest forms are explained, which keeps the check fast. A CloudFormation template with 400 resources indented under one resource took 1.7 seconds, the fastest of 3 runs. Without this rule it took 1.6 seconds, and with combined errors 18.2. For 100 broken Lambda functions, the times were 14.1, 12.3, and 25.2 seconds. Most of that is the search for errors in jsonschema.
+Only the closest forms are explained, which keeps the check fast. A CloudFormation template with 400 resources indented under one resource took 1.8 seconds, the fastest of 3 runs. Without this rule it took 1.6 seconds, and with combined errors 18.2. For 100 broken Lambda functions, the times were 14.3, 12.3, and 25.3 seconds. Most of that is the search for errors in jsonschema.
 
 ## The limits
 
 - **The closest form is a guess.** The server does not look into `if`, `then`, and `else` when it counts, so it can name the wrong key in schemas that use them.
+- **A correct `type` can be blamed.** A constant counts as much as any other value. If `type` fits one form, but more of the other values fit another form, the message says that `type` is wrong. We tried to count constants first. In the 1,133 and the 3,043 files, that named the right key in 10 files fewer and only a wrong one in 6 more, because the constant can be the mistake.
+- **Rules for single positions of a list do not count.** This is about `prefixItems`, and about `items` with a list. If another form has one rule for all items, the message can blame the item that only the first form allows. 21 of the 1,086 schema files of SchemaStore have such rules in one of several forms for a list, for example those for Babel and commitlint. Counting the positions named the right key in 1 file more from SchemaStore, but in 10 fewer of the others, all from CycloneDX.
 - **A long list of constants is cut.** For a wrong `retry` reason in a GitLab file, the message names 6 of the 22 allowed values and says that there are 16 more.
 - **Sure errors also get the mark of a guess.** If a value can be an object or null, an error in the object starts with `closest match of 2 allowed forms:`.
-- **Forms in another file are not compared.** If one form is a link to another file, all count as equal in step 2. A link inside a linked file is looked up in the main schema.
+- **Forms in another file are not compared.** If one form is a link to another file, all count as equal in step 2. A link inside a linked file, or inside a part with its own `$id`, is looked up in the main schema, so it can lead to another definition with the same name. No schema of SchemaStore has such a part with a link of the form `#/...`.
 - **A form that jsonschema skipped counts as one that fits.** If a value inside fits an `anyOf`, the server does not know which of its forms fit.
 - **An unknown key can stay hidden until another mistake is corrected.** With `unevaluatedProperties`, one error of jsonschema can name it together with correct keys. The server leaves that error out.
 - Scripts made all the mistakes with a known answer. The typos drop one letter, so real ones will do worse.
