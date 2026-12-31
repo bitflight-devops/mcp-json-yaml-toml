@@ -17,8 +17,9 @@ The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML f
    ```
 
 2. Replace `v0.0.0` with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest). Older releases have no hook, and both runners stop with an error if you name one.
-3. Run `prek install` or `pre-commit install`.
-4. To check the files that you already have, run `prek run check-data --all-files` or `pre-commit run check-data --all-files`.
+3. If pre-commit itself runs on Python 3.10 or older, add `language_version: python3.11` below `id: check-data`, or name a newer version that you have. The hook needs Python 3.11 or newer.
+4. Run `prek install` or `pre-commit install`.
+5. To check the files that you already have, run `prek run check-data --all-files` or `pre-commit run check-data --all-files`.
 
 To move to a newer release later, run the command of your runner:
 
