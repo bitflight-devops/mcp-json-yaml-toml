@@ -38,8 +38,8 @@ from mcp_json_yaml_toml.services.schema_validation import (
     blamed,
     cut_middle,
     describe_error,
-    find_errors_with,
     find_line_errors,
+    find_problems_and_gap,
     missed_schema,
     read_validator,
     several_schemas_message,
@@ -230,10 +230,10 @@ def version_errors(
     for name, document in parts.items():
         if document is None:
             continue
-        try:
-            found.by_part[name] = find_errors_with(validator, document, schema_path)
-        except UnusableSchemaError as e:
-            found.gap = str(e)
+        errors, _, gap = find_problems_and_gap(validator, document, schema_path)
+        found.by_part[name] = errors
+        if gap:
+            found.gap = str(gap)
     return found
 
 
@@ -358,6 +358,8 @@ def check_schema(
         before the change, and if every list was searched and names no schema for it.
     """
     path = change.path
+    if change.now.data is None:
+        return []
     if not schemas:
         return report_missing_lists(change, schema_manager.catalog_problems)
     if len(schemas) > 1:
@@ -399,7 +401,7 @@ def check_schema(
 def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
-    if not unavailable or now.data is None or now.text is None:
+    if not unavailable or now.text is None:
         return []
     if turns_schema_off(schema_url_in(now.text, change.path.name)):
         return []

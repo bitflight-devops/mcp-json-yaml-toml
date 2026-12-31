@@ -161,6 +161,18 @@ def test_check_when_a_link_in_the_schema_cannot_be_resolved_then_says_so(
     assert "2 is not of type 'string'" in edit("app.json", linked=2)
 
 
+def test_check_when_only_an_old_error_is_left_then_still_names_what_was_not_checked(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    (tmp_path / "app.json").write_text('{"mode": "turbo"}', "utf-8")
+    commit(tmp_path)
+
+    told = edit("app.json", mode="turbo", linked=2)
+
+    assert "app.json was not fully checked" in told
+    assert "turbo" not in told
+
+
 @pytest.mark.parametrize("wrong", [1, 90], ids=["short", "cut"])
 def test_check_when_only_one_document_needs_the_link_then_says_both(
     tmp_path: Path, wrong: int
@@ -198,6 +210,30 @@ def test_check_when_the_reason_holds_the_whole_schema_then_cuts_it(
 
     assert "app.json was not fully checked" in told
     assert len(told) < 1000
+
+
+def test_check_when_a_missing_catalog_was_replaced_elsewhere_then_forgets_it(
+    tmp_path: Path, web: Web, edit: Callable[..., str]
+) -> None:
+    settings = SchemaManager(cache_dir=web.cache)
+    settings.add_custom_catalog("team", str(tmp_path / "gone.json"))
+    assert "gone.json" in edit("other.json", a=1)
+
+    (tmp_path / "team.json").write_text('{"schemas": []}', "utf-8")
+    settings.add_custom_catalog("team", str(tmp_path / "team.json"))
+
+    assert not edit("other2.json", a=1)
+
+
+@pytest.mark.parametrize("text", ["", "a: 1\na: 2\n"], ids=["empty", "broken before"])
+def test_check_when_there_is_nothing_to_compare_then_does_not_blame_the_schema(
+    tmp_path: Path, web: Web, text: str
+) -> None:
+    web.change(GUESSED, None)
+    (tmp_path / "app.yaml").write_text(text, "utf-8")
+    commit(tmp_path)
+
+    assert "schema" not in hook.check_changed_files(str(tmp_path), "app.yaml")
 
 
 def test_check_when_the_search_worked_and_no_schema_fits_then_says_nothing(

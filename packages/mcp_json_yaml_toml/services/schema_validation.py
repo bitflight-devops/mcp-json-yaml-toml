@@ -660,10 +660,21 @@ def find_problems(
         UnusableSchemaError: If the schema cannot check all of the data, and the part
             that it did check has no errors.
     """
+    errors, undecided, gap = find_problems_and_gap(validator, data, schema_path)
+    if gap and not errors:
+        raise gap
+    return errors, undecided
+
+
+def find_problems_and_gap(
+    validator: SchemaValidator, data: Any, schema_path: Path
+) -> tuple[list[ValidationError], list[UndecidedError], UnusableSchemaError | None]:
+    """Find what ``find_problems`` does, and why the schema could not check all of it."""
     if validator.surely_fits(data):
-        return [], []
+        return [], [], None
     errors: list[ValidationError] = []
     undecided: dict[tuple[str | int, ...], UndecidedError] = {}
+    gap = None
     explainer = validator.explainer
     if any(uncertain_in(data)):
         explainer = UncertainCheck().adapt(explainer)
@@ -675,10 +686,10 @@ def find_problems(
                 else:
                     errors.append(error)
     except SCHEMA_ERRORS as e:
-        if not errors:
-            raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+        gap = UnusableSchemaError(schema_problem(e, schema_path))
+        gap.__cause__ = e
     errors.sort(key=lambda error: by_position(error.absolute_path))
-    return errors, [undecided[path] for path in sorted(undecided, key=by_position)]
+    return errors, [undecided[p] for p in sorted(undecided, key=by_position)], gap
 
 
 def find_errors_with(
@@ -701,6 +712,7 @@ __all__ = [
     "check_lines",
     "find_errors_with",
     "find_line_errors",
+    "find_problems_and_gap",
     "format_errors",
     "guess_note",
     "missed_schema",
