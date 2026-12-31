@@ -2,6 +2,6 @@
 Package {
     name: "jyt"
     entry: "jyt.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     caps: [.Env, .Stdio]
 }

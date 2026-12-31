@@ -1,16 +1,26 @@
 #!/bin/sh
-# Builds jyt-core for this system, where the package and its tests look for it.
+# Builds jyt-core where the package and its tests look for it.
+#
+# Builds for this system, or for the target that the first argument names. Blood has no compiler that
+# runs on an Intel Mac, so a Mac with Apple silicon builds for it: x86_64-apple-darwin.
 set -eu
 
+target=${1:-}
 cd "$(dirname "$0")/../blood"
 program=../packages/mcp_json_yaml_toml/binaries/jyt-core
 mkdir -p "$(dirname "${program}")"
 
+case "$(uname -s)" in
+    # Needs no C library from the system, so one file runs on every distribution
+    Linux) target=${target:-$(uname -m)-unknown-linux-musl} ;;
+    MINGW*) program=${program}.exe ;;
+    *) ;;
+esac
+
 # Without this, the program needs a processor as new as the one that builds it
 export BLOOD_CPU=generic
-if [ "$(uname -s)" = Linux ]; then
-    # Needs no C library from the system, so one file runs on every distribution
-    blood build --target "$(uname -m)-unknown-linux-musl" -o "${program}"
+if [ -n "${target}" ]; then
+    blood build --target "${target}" -o "${program}"
 else
     blood build -o "${program}"
 fi

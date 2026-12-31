@@ -8,17 +8,18 @@ case "$(uname -sm)" in
     "Linux x86_64") system=linux-x86_64 ;;
     "Linux aarch64") system=linux-arm64 ;;
     "Darwin arm64") system=macos-arm64 ;;
+    "MINGW"*" x86_64") system=windows-x86_64 ;;
     *)
         echo "blood/toolchain.sha256 has no compiler for $(uname -sm)" >&2
         exit 1
         ;;
 esac
 
-pin=$(grep -- "-${system}\.tar\.gz\$" "$(dirname "$0")/../blood/toolchain.sha256")
+pin=$(grep -- "-${system}\." "$(dirname "$0")/../blood/toolchain.sha256")
 digest=${pin%% *}
 archive=${pin##* }
 version=${archive#blood-}
-version=${version%-"${system}".tar.gz}
+version=${version%%-"${system}".*}
 
 mkdir -p "${HOME}/.blood/bin" "${HOME}/.blood/toolchains"
 cd "${HOME}/.blood"
@@ -29,12 +30,24 @@ if [ ! -d "toolchains/v${version}" ]; then
         --output "${new}/${archive}" "https://anoma.ly/release/blood/files/${digest}/${archive}"
     (cd "${new}" && echo "${pin}" | shasum --algorithm 256 --check)
     mkdir "${new}/toolchain"
-    tar -xzf "${new}/${archive}" -C "${new}/toolchain"
+    case "${archive}" in
+        *.zip) unzip -q "${new}/${archive}" -d "${new}/toolchain" ;;
+        *) tar -xzf "${new}/${archive}" -C "${new}/toolchain" ;;
+    esac
     mv "${new}/toolchain" "toolchains/v${version}"
 fi
 
-# An installed Blood finds the version that a package pins, so leave its default alone
-[ -e default ] || ln -s "toolchains/v${version}" default
-[ -e bin/blood ] || ln -s ../default/blood bin/blood
+if [ "${system}" = windows-x86_64 ]; then
+    # The compiler finds its library beside it, and Git Bash copies a file instead of linking it
+    bin=$(cygpath --windows "${HOME}/.blood/toolchains/v${version}/bin")
+else
+    # An installed Blood finds the version that a package pins, so leave its default alone
+    [ -e default ] || ln -s "toolchains/v${version}" default
+    [ -e bin/blood ] || ln -s ../default/blood bin/blood
+    bin="${HOME}/.blood/bin"
+fi
 
-echo "Blood ${version} is in ~/.blood. Add ~/.blood/bin to PATH to use it."
+if [ -n "${GITHUB_PATH:-}" ]; then
+    echo "${bin}" >>"${GITHUB_PATH}"
+fi
+echo "Blood ${version} is in ~/.blood. Add ${bin} to PATH to use it."

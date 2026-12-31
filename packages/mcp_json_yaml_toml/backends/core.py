@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,9 @@ __all__ = ["CORE_PATH", "run_core"]
 
 logger = logging.getLogger(__name__)
 
-CORE_PATH = Path(__file__).parent.parent / "binaries" / "jyt-core"
+CORE_NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
+
+CORE_PATH = Path(__file__).parent.parent / "binaries" / CORE_NAME
 
 CORE_SECONDS = 30
 

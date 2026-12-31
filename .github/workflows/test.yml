@@ -131,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -144,6 +144,53 @@ jobs:
       - name: Test jyt-core and build it into a wheel
         timeout-minutes: 10
         uses: ./.github/actions/build-wheel
+
+      - name: Compare jyt-core with the Python that takes its place
+        timeout-minutes: 5
+        run: uv run pytest -k "test_core or test_outline" --no-cov
+
+      # Blood has no compiler that runs on an Intel Mac
+      - name: Build jyt-core for Intel Macs
+        if: runner.os == 'macOS'
+        run: scripts/build_core.sh x86_64-apple-darwin
+
+      - name: Hand it to an Intel Mac
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: jyt-core-intel-mac
+          path: packages/mcp_json_yaml_toml/binaries/jyt-core
+          if-no-files-found: error
+
+  blood-intel-mac:
+    name: Blood (Intel Mac)
+    needs: blood
+    if: "!cancelled()"
+    runs-on: macos-15-intel
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Get jyt-core
+        uses: actions/download-artifact@v8
+        with:
+          name: jyt-core-intel-mac
+          path: packages/mcp_json_yaml_toml/binaries
+
+      - name: Build the wheel, and run jyt-core
+        run: |
+          chmod +x packages/mcp_json_yaml_toml/binaries/jyt-core
+          file packages/mcp_json_yaml_toml/binaries/jyt-core
+          echo '[[{"a":1}],[]]' | packages/mcp_json_yaml_toml/binaries/jyt-core outline
+          uv build --wheel
+          ls dist
 
       - name: Compare jyt-core with the Python that takes its place
         timeout-minutes: 5

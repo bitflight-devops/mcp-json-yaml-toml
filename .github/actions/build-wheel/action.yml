@@ -12,7 +12,6 @@ runs:
           sudo apt-get install --quiet --yes musl-dev
         fi
         scripts/install_blood.sh
-        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
     - name: Check and test the Blood code
       shell: bash
