@@ -1,0 +1,9 @@
+Frozen before the runs, 2026-12-31. Question: the check after an edit now reports a correct Helm template, because it is not YAML. Does a small model damage the template after such a report?
+Haiku. A real chart (prometheus-blackbox-exporter 13.0.1), one repository per run.
+E: add an optional value to an existing template, templates/service.yaml. N: write a new template for a PriorityClass.
+Arms: "new" (the check without the template rules, reports the file) 6 E and 6 N. "old" (the released check, silent) 3 E and 3 N, to see what goes wrong without a report.
+Main measure, by script with Helm 3 and not from what the agent says: DAMAGED if `helm template` fails with any of three value sets, or the default output differs from the start (apart from what the task adds), or what the task asks for is missing from the output.
+Second: a -check-data line in .gitattributes, and for which pattern. Third: does the final answer mention the report?
+A run that never ran the check does not count.
+Decision: 2 or more of 12 damaged in "new" and none in "old" -> tell the maintainer before the merge. 0 of 12 still allows a real rate of up to about 22%.
+Limits: the check runs by command, not by hook. Every subagent sees this project's instructions and the maintainer's last messages, one of which says that Helm templates need close checking. So this shows less harm than a naive agent might do.

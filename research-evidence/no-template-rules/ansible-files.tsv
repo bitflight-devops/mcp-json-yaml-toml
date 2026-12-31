@@ -1,0 +1,17 @@
+repository	file	commit that added it	cause	verdict
+ceph/ceph-ansible	infrastructure-playbooks/recover-osds-after-ssd-journal-failure.yml	7445113d	wrong indentation	mistake
+ceph/ceph-ansible	infrastructure-playbooks/cluster-os-migration.yml	fde819d1	wrong indentation	mistake
+debops/debops	ansible/playbooks/service/miniflux.yml	2b375c703	wrong indentation	mistake
+debops/debops	src/debops/_data/defaults.toml	457b021d9	a template with the ending .toml	not a mistake
+debops/debops	docs/examples/gunicorn-applications.yml	794d482f6	missing comma	mistake
+debops/debops	ansible/roles/debops.gunicorn/docs/examples/gunicorn-applications.yml	c8de01236	missing comma, the same file moved	mistake
+debops/debops	docs/ansible/roles/debops.gunicorn/examples/gunicorn-applications.yml	5f974abbc	missing comma, the same file moved	mistake
+debops/debops	docs/guides.yml	369c67f82	a text page with the ending .yml	not a mistake
+ansible/ansible-examples	jboss-standalone/demo-aws-launch.yml	51ebc4e	one quote too many	mistake
+ansible/ansible-examples	lamp_haproxy/aws/demo-aws-launch.yml	e5a3c16	= in place of :	mistake
+ansible/ansible-examples	language_features/netscaler.yml	bf7f9d5	tab	mistake
+StreisandEffect/streisand	playbooks/roles/azure-security-group/tasks/main.yml	95fba56	wrong indentation	mistake
+geerlingguy/mac-dev-playbook	apps/homebrew.yml	c014d21	tab	mistake
+geerlingguy/mac-dev-playbook	install/dmg.yml	c014d21	{{ }} without quotes	mistake
+geerlingguy/mac-dev-playbook	install/tar.yml	c014d21	{{ }} without quotes	mistake
+geerlingguy/mac-dev-playbook	install/zip.yml	c014d21	{{ }} without quotes	mistake

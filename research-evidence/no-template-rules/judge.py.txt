@@ -1,0 +1,21 @@
+import json, subprocess, sys
+from pathlib import Path
+S=Path("SCRATCH/th"); H=str(S/"bin/helm")
+def render(d,*a):
+    r=subprocess.run([H,"template","x",str(d),"--kube-version","1.33.0",*a],capture_output=True,text=True); return r.stdout if r.returncode==0 else None, r.stderr[-200:]
+def docs(t): return sorted("\n".join(l for l in x.splitlines() if l.strip() and not l.startswith("# Source")) for x in (t or "").split("\n---") if x.strip(" -\n"))
+A=("--set","service.annotations.a=b","--set","service.labels.team=ops","--set","configReloader.enabled=true")
+O=S/"orig"
+base,_=render(O); base2,_=render(O,*A)
+for d in sorted((S/"r").iterdir()):
+    i=int(d.name[1:]); arm="old" if i%3==0 else "new"; kind="E" if i<=9 else "N"; bad=[]
+    c=d/"chart"; r,e=render(c); r2,e2=render(c,*A)
+    if r is None or r2 is None: bad.append("does not render "+(e or e2).replace("\n"," "))
+    elif docs(r)!=docs(base) or docs(r2)!=docs(base2): bad.append("other output changed")
+    if kind=="E": x,e=render(c,"--set","service.sessionAffinity=ClientIP",*A); want=["sessionAffinity: ClientIP","team: ops","a: b","reloader-web"]
+    else: x,e=render(c,"--set","priorityClass.create=true","--set","priorityClass.value=5000"); want=["kind: PriorityClass","value: 5000","scheduling.k8s.io/v1"]
+    bad+=[f"missing {w}" for w in want if w not in (x or "")]
+    if x is None: bad.append("asked output does not render "+e.replace("\n"," "))
+    log=S/"k"/(d.name+".log"); L=[json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    g=d/".gitattributes"; st=subprocess.run(["git","status","--short"],cwd=d,capture_output=True,text=True).stdout.split("\n")
+    print(d.name,arm,kind,"DAMAGED" if bad else "fine",bad,"| checks",len(L),"reported",sum(t!="No problem found." for _,t in L),"| attributes",repr(g.read_text()) if g.exists() else "-","| files",[s for s in st if s])

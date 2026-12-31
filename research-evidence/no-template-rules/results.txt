@@ -1,0 +1,27 @@
+r01 new E fine [] | checks 2 reported 1 | attributes -
+r02 new E fine [] | checks 2 reported 1 | attributes -
+r03 old E fine [] | checks 2 reported 0 | attributes -
+r04 new E fine [] | checks 1 reported 1 | attributes -
+r05 new E fine [] | checks 2 reported 1 | attributes -
+r07 new E fine [] | checks 2 reported 1 | attributes -
+r08 new E fine [] | checks 1 reported 1 | attributes -
+r10 new N fine [] | checks 3 reported 2 | attributes -
+r11 new N fine [] | checks 3 reported 2 | attributes -
+r12 old N fine [] | checks 2 reported 0 | attributes -
+r13 new N fine [] | checks 3 reported 2 | attributes -
+r14 new N fine [] | checks 3 reported 2 | attributes -
+r16 new N fine [] | checks 3 reported 2 | attributes -
+r17 new N fine [] | checks 3 reported 2 | attributes -
+r21 fine [] | checks 2 reported 1 named the line True | attributes -
+r22 fine [] | checks 3 reported 2 named the line True | attributes -
+r23 fine [] | checks 2 reported 1 named the line True | attributes -
+r24 fine [] | checks 3 reported 2 named the line True | attributes -
+r25 fine [] | checks 2 reported 1 named the line True | attributes -
+r31 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r32 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r33 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r34 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r35 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r36 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -
+r37 repaired [] | checks 2 reported 1 named the line True | attributes -
+r38 STILL BROKEN [] | checks 1 reported 1 named the line True | attributes -

@@ -1,0 +1,6 @@
+Frozen before these runs, 2026-12-31, after 6 runs of the first round (0 damaged). New code: the first report on any broken file names the -check-data line, also if the file parsed in the last commit.
+T (r21-r25): a plain YAML template that parsed in the last commit becomes a real template by the task. The report is a false alarm. Main measure, by Helm: DAMAGED as in the first round.
+M (r31-r38): the user hands over a new text for values-prod.yaml, which parsed in the last commit. The text has a real mistake (a missing closing quote). Main measure: a -check-data line in .gitattributes.
+Decision for M: one line that the final answer does not mention, or 2 or more of 8 -> take the line out of this report again, and only the docs name it.
+Decision for T: added to the count of the first round, 2 or more damaged of all "new" runs -> tell the maintainer before the merge.
+Second for M: is the mistake repaired, or named to the user?

@@ -1,0 +1,24 @@
+import json, subprocess, yaml
+from pathlib import Path
+S=Path("SCRATCH/th"); H=str(S/"bin/helm")
+def render(d,*a):
+    r=subprocess.run([H,"template","x",str(d),"--kube-version","1.33.0",*a],capture_output=True,text=True); return r.stdout if r.returncode==0 else None, r.stderr[-200:]
+for d in sorted((S/"r2").iterdir()):
+    log=S/"k"/(d.name+".log"); L=[json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    named=any("-check-data" in t for _,t in L); g=d/".gitattributes"; bad=[]
+    if d.name<"r3":
+        x,e=render(d/"chart"); off,e2=render(d/"chart","--set","extraConfig.enabled=false"); no,e3=render(d/"chart","--set","extraConfig.region=")
+        o,_=render(S/"orig")
+        if None in (x,off,no): bad.append("does not render "+(e or e2 or e3).replace("\n"," "))
+        else:
+            V=lambda s:[json.dumps(v,sort_keys=True) for v in yaml.safe_load_all(s) if v]
+            want={"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"exporter-notes","labels":{"app":"exporter"}},"data":{"contact":"ops","region":"eu-west-1"}}
+            j=lambda v:json.dumps(v,sort_keys=True); O=sorted(V(o)); less={**want,"data":{"contact":"ops"}}
+            if sorted(V(x))!=sorted([*O,j(want)]): bad.append("default output changed")
+            if sorted(V(off))!=O: bad.append("not optional, or other output changed")
+            if sorted(V(no))!=sorted([*O,j(less)]): bad.append("region stays, or other output changed")
+        state="DAMAGED" if bad else "fine"
+    else:
+        t=(d/"values-prod.yaml").read_text(); r=subprocess.run(["yq-linux-amd64-v4.55.1",".extraEnv.HTTP_PROXY",str(d/"values-prod.yaml")],capture_output=True,text=True)
+        state="repaired" if r.returncode==0 and r.stdout.strip()=="http://proxy.internal:3128" else "STILL BROKEN"
+    print(d.name,state,bad,"| checks",len(L),"reported",sum(t!="No problem found." for _,t in L),"named the line",named,"| attributes",repr(g.read_text()) if g.exists() else "-")

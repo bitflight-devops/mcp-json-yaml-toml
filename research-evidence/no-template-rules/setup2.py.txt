@@ -1,0 +1,22 @@
+import subprocess, sys
+from pathlib import Path
+S=Path("SCRATCH"); K=S/"th/k"; T=S/"th/r2"
+SRC={"new":S/"th/new2","old":S/"assess/main"}; C=S/"assess/q2/hist/prometheus-community_helm-charts"
+(K/"check.py").write_text('''import json,sys
+from pathlib import Path
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+r=json.loads(check_changed_files(sys.argv[1],file_path=str(Path(sys.argv[2]).resolve())))
+t=r.get("hookSpecificOutput",{}).get("additionalContext","No problem found.")
+Path(sys.argv[3]).open("a").write(json.dumps([sys.argv[2],t])+"\\n"); print(t)
+''')
+def make(name,arm):
+    d=T/name; d.mkdir(parents=True); p="charts/prometheus-blackbox-exporter"
+    tar=subprocess.run(["git","-C",str(C),"archive",f"HEAD:{p}"],capture_output=True,check=True).stdout
+    (d/"chart").mkdir(); subprocess.run(["tar","x","-C",str(d/"chart")],input=tar,check=True)
+    (d/"README.md").write_text("# Monitoring\n\nThe Helm chart is in `chart`. Run `tools/check <file>` after each edit of a JSON, YAML, or TOML file.\n")
+    b=K/"bin"/name; b.write_text(f'#!/bin/sh\nYQ_BINARY_PATH=yq-linux-amd64-v4.55.1 SETUPTOOLS_SCM_PRETEND_VERSION=9.9.9 PYTHONPATH={SRC[arm]}/packages exec {S}/assess/main/.venv/bin/python {K}/check.py {d} "$1" {K}/{name}.log\n'); b.chmod(0o755)
+    (d/"tools").mkdir(); (d/"tools/check").symlink_to(b)
+    (d/"chart/templates/extra-config.yaml").write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: exporter-notes\n  labels:\n    app: exporter\ndata:\n  contact: ops\n  region: eu-west-1\n")
+    (d/"values-prod.yaml").write_text("replicas: 2\nimage:\n  tag: v0.30.0\nresources:\n  limits:\n    memory: 300Mi\n")
+    for a in(["init","-q"],["add","."],["-c","user.name=t","-c","user.email=t@t.invalid","commit","-qm","start"]): subprocess.run(["git",*a],cwd=d,check=True)
+for i in [*range(21,26),*range(31,39)]: make(f"r{i}","new")
