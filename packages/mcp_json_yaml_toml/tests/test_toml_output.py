@@ -765,3 +765,16 @@ def test_query_when_a_yaml_file_it_loads_has_a_tagged_float_then_yaml_keeps_the_
     ).result
 
     assert result == "x: !!float 1\n"
+
+
+@pytest.mark.integration
+def test_query_when_quoted_text_that_is_no_yaml_gets_a_tag_then_returns_it(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('a = "[x"\n', encoding="utf-8")
+    expression = '.a style = "single" | .a tag = "!foo"'
+
+    result = data_query(str(source), expression, output_format=FormatType.YAML).result
+
+    assert result == "a: !foo '[x'\n"

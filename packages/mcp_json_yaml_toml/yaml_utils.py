@@ -624,7 +624,8 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
             ' | (.. | select(tag == "!!float") | select(style == "tagged")'
             ' | select(to_string | test("^-?[.](inf|nan)$"))) style=""'
             # A text such as "2024-01-01T10:00:00" that the expression made a date
-            f' | (.. | {QUOTED} | select(tag != "!!str" and {IS_PLAIN_TEXT})) style=""'
+            f' | (.. | {QUOTED} | select(tag == "!!timestamp") | select({IS_PLAIN_TEXT}))'
+            ' style=""'
         )
     else:
         prefix, form = "!!float ", "${1}"
