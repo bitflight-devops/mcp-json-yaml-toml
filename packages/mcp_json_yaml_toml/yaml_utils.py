@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOCAL_TIME_TAG = "!toml-local-time"
+
+# Turns the one-line text of write_flow into YAML as a person writes it. A string that
+# needs its single quotes and a value that needs its tag keep them.
+TIDY_STYLE = '(... | select(style != "single" and style != "tagged")) style=""'
 HAS_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
 UNKNOWN_TAG = "!!unknown"
@@ -662,7 +666,7 @@ def dump_yaml(data: Any, tags: Tags = NO_TAGS) -> str:
     """
     text = write_flow(data, tags)
     return run_yq(
-        '(... | select(style != "single" and style != "tagged")) style=""',
+        TIDY_STYLE,
         input_data=text,
         input_file=None,
         input_format=FormatType.YAML,
@@ -671,6 +675,7 @@ def dump_yaml(data: Any, tags: Tags = NO_TAGS) -> str:
 
 
 __all__ = [
+    "TIDY_STYLE",
     "AnchorUse",
     "Tags",
     "check_aliases",

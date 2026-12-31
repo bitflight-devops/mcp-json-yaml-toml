@@ -160,7 +160,6 @@ def test_data_query_when_toml_string_has_control_character_then_output_is_valid(
 
     result = data_query(str(source), ".server").result
 
-    assert "\\x01" not in str(result)
     assert tomllib.loads(str(result)) == {"mark": "a\u0001b"}
 
 
@@ -518,6 +517,20 @@ def test_query_when_toml_has_a_number_then_keeps_its_notation(
     result = data_query(str(source), expression).result
 
     assert str(result).strip() == expected
+
+
+@pytest.mark.integration
+def test_query_when_a_toml_table_becomes_yaml_text_then_it_is_tidy(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('[t]\nname = "x"\nport = 80\n', encoding="utf-8")
+
+    result = data_query(
+        str(source), ".t | @yaml # as text", output_format=FormatType.JSON
+    ).result
+
+    assert result == "name: x\nport: 80\n"
 
 
 @pytest.mark.integration

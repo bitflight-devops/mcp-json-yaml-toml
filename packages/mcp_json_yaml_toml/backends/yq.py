@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -26,12 +26,16 @@ from mcp_json_yaml_toml.backends.yq_process import (
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml, load_toml, to_toml_value
 from mcp_json_yaml_toml.yaml_utils import (
+    TIDY_STYLE,
     Tags,
     check_aliases,
     dump_yaml,
     load_yaml_documents,
     write_flow,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The check is a second yq pass over the whole file, and its cost grows faster than that of a query.
 # Measured for a query of one key, without and with the check: 0.1 s and 1.8 s for
@@ -107,27 +111,18 @@ def nested_too_deeply(input_format: FormatType) -> YQExecutionError:
     return YQExecutionError(message, stderr=message, returncode=1)
 
 
-def toml_as_yaml(text: str, output_format: FormatType) -> str:
+def toml_as_yaml(text: str, write: Callable[[Any, Tags], str], tags: Tags) -> str:
     """Rewrite TOML as YAML, because yq loses values when it reads TOML.
 
     A key with ``*`` or ``?`` replaces the values of the keys that it matches, and of the
     keys ``a.b`` and ``a.c`` in an inline table only the last one stays.
-
-    YAML output shows the style and the tags of this text. For TOML output,
-    ``load_yaml_documents`` loses dates in one-line text (issue 275). So both get a
-    tidy text, which takes another run of yq.
 
     Raises:
         YQExecutionError: If the text is not TOML, or has an integer above 64 bits.
     """
     [data] = parse_whole_input(text, FormatType.TOML)
     try:
-        data = to_toml_value(data)
-        if output_format == FormatType.YAML:
-            return dump_yaml(data)
-        if output_format == FormatType.TOML:
-            return dump_yaml(data, Tags(times=True, not_finite=True))
-        return write_flow(data, Tags(not_finite=True))
+        return write(to_toml_value(data), tags)
     except RecursionError as e:
         raise nested_too_deeply(FormatType.TOML) from e
     except ValueError as e:
@@ -223,7 +218,9 @@ def query_as_toml(
         if expression == ".":
             parse_whole_input(toml_text, input_format)
             return YQResult(stdout=toml_text)
-        input_data = toml_as_yaml(toml_text, FormatType.TOML)
+        # load_yaml_documents loses dates in the one-line text of write_flow (issue 275)
+        tags = Tags(times=True, not_finite=True)
+        input_data = toml_as_yaml(toml_text, dump_yaml, tags)
         input_file, input_format = None, FormatType.YAML
 
     values, rounded = evaluate_to_python(
@@ -321,7 +318,11 @@ def execute_yq(
         )
     if input_format == FormatType.TOML and not null_input:
         text = read_input(input_data, input_file, input_format)
-        input_data, input_file = toml_as_yaml(text, output_format), None
+        # YAML output would show the tags
+        tags = Tags(not_finite=output_format != FormatType.YAML)
+        input_data, input_file = toml_as_yaml(text, write_flow, tags), None
+        # The line breaks end a comment in the expression
+        expression = f"{TIDY_STYLE} | (\n{expression or '.'}\n)"
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:
         check_small_input_aliases(input_data, input_file)

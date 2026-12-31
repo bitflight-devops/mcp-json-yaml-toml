@@ -45,6 +45,10 @@ FILLED_TWICE = (
 )
 
 
+# A time with a fraction, or with a zero offset that is not "Z"
+UNUSUAL_TIME = re.compile(r":\d\d(\.\d|[+-]00:00)")
+
+
 @cache
 def reads_toml_1_1() -> bool:
     """Tell whether this Python's tomllib reads TOML 1.1, as the one of 3.15 does."""
@@ -98,14 +102,15 @@ def has_times(value: Any) -> bool:
 def load_toml(content: str) -> dict[str, Any]:
     """Read TOML text.
 
-    tomli cuts a fraction of a second to six digits. So if the file has a time, each
-    date and time is an ``UnquotedDate`` with its text, unless tomlkit refuses the file.
+    tomli cuts a fraction of a second to six digits. So if the text of a time can differ
+    from its value, each date and time is an ``UnquotedDate`` with its text, unless
+    tomlkit refuses the file. tomlkit can take many times as long as tomli.
 
     Raises:
         ValueError: If the text is not TOML.
     """
     data = tomli.loads(content)
-    if has_times(data):
+    if has_times(data) and UNUSUAL_TIME.search(content):
         with contextlib.suppress(TOMLKitError):
             # tomli reads a line break in a string as a line feed, and tomlkit does not
             return with_unquoted_dates(tomlkit.parse(content.replace("\r\n", "\n")))
