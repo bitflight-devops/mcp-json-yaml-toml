@@ -20,6 +20,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from mcp_json_yaml_toml.services.exact_multiples import FORBIDDEN
 from mcp_json_yaml_toml.uncertain_values import can_be_equal
 
 if TYPE_CHECKING:
@@ -123,8 +124,8 @@ def errors_by_form(error: ValidationError) -> Forms:
     """Group the errors of a value by the form that they are from."""
     forms: defaultdict[int, list[ValidationError]] = defaultdict(list)
     for inner in error.context:
-        # The error of a form that is `false` has no path
-        if inner.schema_path:
+        # The error of a form that is `false` names no rule in it
+        if len(inner.schema_path) > 1:
             forms[int(inner.schema_path[0])].append(inner)
     return forms
 
@@ -283,12 +284,10 @@ class UnionErrors:
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
         for path, error in errors:
             inside[path[0] if path else None].append((path[1:], error))
-        # Only the schema `false` gives an error without the name of a rule
         refused = {
             key
             for key, found in inside.items()
-            if key is not None
-            and any(not path and error.validator is None for path, error in found)
+            if any(not path and e.validator == FORBIDDEN for path, e in found)
         }
         good, described = set(), set()
         for part in self.parts(rule):
@@ -407,8 +406,7 @@ def children(rule: dict[str, Any], value: Any) -> Iterator[tuple[Any, Any, Any]]
                 if re.search(pattern, key):
                     yield key, item, inner
     elif isinstance(value, list) and isinstance(rule.get("items"), dict):
-        first = len(rule.get("prefixItems", ()))
-        for index, item in enumerate(value[first:], first):
+        for index, item in enumerate(value):
             yield index, item, rule["items"]
 
 

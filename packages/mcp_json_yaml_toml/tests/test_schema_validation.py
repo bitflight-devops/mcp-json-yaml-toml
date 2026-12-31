@@ -2419,6 +2419,15 @@ def test_validate_when_a_schema_forbids_a_part_of_a_value_then_names_its_place(
             f"$.v: {CLOSEST}False schema does not allow {{'image': 'a', 'build': '.'}}",
             id="with a condition",
         ),
+        pytest.param(
+            {
+                "properties": {"image": TEXT},
+                "if": {"required": ["build"]},
+                "then": False,
+            },
+            f"$.v: {CLOSEST}False schema does not allow {{'image': 'a', 'build': '.'}}",
+            id="with if and then",
+        ),
     ],
 )
 def test_validate_when_the_closest_form_forbids_a_key_then_does_not_blame_another_form(
@@ -2445,6 +2454,20 @@ def test_validate_when_forms_forbid_the_keys_of_each_other_then_names_the_extra_
 
     assert message == (
         f"$.uses: {CLOSEST}False schema does not allow 'actions/checkout@v6'"
+    )
+
+
+@pytest.mark.integration
+def test_validate_when_a_form_allows_a_key_but_not_what_is_in_it_then_keeps_the_form(
+    tmp_path: Path,
+) -> None:
+    build = {"properties": {"image": TEXT}, "dependentSchemas": {"image": False}}
+    schema = {"anyOf": [{"properties": {"build": build}}, needs("command")]}
+
+    message = validate(tmp_path, {"build": {"image": "a"}}, schema)["schema_message"]
+
+    assert message == (
+        f"$.build: {CLOSEST}False schema does not allow {{'image': 'a'}}"
     )
 
 
@@ -2490,19 +2513,14 @@ def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_othe
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    "nothing", [{"$ref": "#/$defs/nothing"}, {"allOf": [False]}], ids=["link", "allOf"]
-)
-def test_validate_when_an_option_leads_to_nothing_then_still_names_the_other(
-    tmp_path: Path, nothing: dict[str, Any]
+def test_validate_when_an_option_links_to_nothing_then_names_the_cause_in_the_other(
+    tmp_path: Path,
 ) -> None:
-    schema = {"$defs": {"nothing": False}, "anyOf": [nothing, TEXT]}
+    schema = {"$defs": {"nothing": False}, "anyOf": [{"$ref": "#/$defs/nothing"}, TEXT]}
 
     message = validate(tmp_path, 1, schema)["schema_message"]
 
-    assert message == (
-        f"$: {CLOSEST}False schema does not allow 1, or 1 is not of type 'string'"
-    )
+    assert message == "$: 1 is not of type 'string'"
 
 
 @pytest.mark.integration

@@ -1,7 +1,7 @@
 """The dialects of jsonschema, with two corrections.
 
 jsonschema divides binary floats for multipleOf, and then 19.99 is not a multiple of 0.01.
-It also does not say where a value is that the schema `false` forbids.
+It also does not say where the schema `false` stands, and which value it forbids.
 """
 
 from __future__ import annotations
@@ -55,6 +55,10 @@ def multiple_of(
         yield ValidationError(f"{value!r} is not a multiple of {step}")
 
 
+# Stands for the rule in an error about a key or item that the schema `false` forbids
+FORBIDDEN = "false"
+
+
 def adapt(dialect: Any, keyword: str, version: str) -> Any:
     """Copy a dialect, with the exact rule and with the place of a forbidden value.
 
@@ -63,16 +67,25 @@ def adapt(dialect: Any, keyword: str, version: str) -> Any:
     adapted = extend(dialect, {keyword: multiple_of}, version=version)
 
     def descend(
-        validator: Any, instance: Any, schema: Any, path: Any = None, **others: Any
+        validator: Any,
+        instance: Any,
+        schema: Any,
+        path: Any = None,
+        schema_path: Any = None,
+        **others: Any,
     ) -> Iterator[ValidationError]:
         errors: Iterator[ValidationError] = dialect.descend(
-            validator, instance, schema, path, **others
+            validator, instance, schema, path, schema_path, **others
         )
-        if schema is not False or path is None:
+        if schema is not False:
             return errors
-        # jsonschema leaves out the key or position of what the schema `false` forbids
+        # jsonschema leaves out both paths here
         error = next(errors)
-        error.path.appendleft(path)
+        if path is not None:
+            error.validator = FORBIDDEN
+            error.path.appendleft(path)
+        if schema_path is not None:
+            error.schema_path.appendleft(schema_path)
         return iter([error])
 
     adapted.descend = descend
