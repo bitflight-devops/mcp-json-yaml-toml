@@ -81,11 +81,12 @@ We simulated a product with 20 components and 168 files, in which some component
 
 | Rule                                                         | Files checked against a private schema of another component | Files without a schema that get several | Repositories fetched to check one file |
 | ------------------------------------------------------------ | ----------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
-| All associations of a repository count for every file        | 7                                                           | 21                                      | 20 to 21                               |
+| All associations of a repository count for every file        | 7                                                           | 21                                      | 21                                     |
 | The owner keeps a second catalog for other projects          | 0                                                           | 0                                       | 21                                     |
 | The entry says for which files the other repository is asked | 0                                                           | 0                                       | 2                                      |
+| Each project names each schema that it needs                 | 0                                                           | 0                                       | 1                                      |
 
-We chose the third. It needs no second catalog, and a check after an edit fetches only the repositories on the way to the schema. The components were made up, so the numbers show which mistakes happen and not how often. If an entry uses `**` for every component, the first row applies.
+We chose the third. With the fourth, each project keeps the file patterns of others, and has to change them when the owner does. The third needs no second catalog, and a check after an edit fetches only the repositories on the way to the schema. The components were made up, so the numbers show which mistakes happen and not how often. If an entry uses `**` for every component, the first row applies. The script and its output are in [#264](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/264).
 
 ## What a value means
 

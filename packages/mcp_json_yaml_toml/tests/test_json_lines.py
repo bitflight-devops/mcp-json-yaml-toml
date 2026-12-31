@@ -285,7 +285,7 @@ def test_validate_when_a_line_has_a_schema_key_then_uses_the_schema_of_the_file(
 
     result = validate(log, line)
 
-    assert result["schema_info"].name == "Log"
+    assert result["schema_info"]["name"] == "Log"
     assert "'$schema' was unexpected" in result["schema_message"]
 
 

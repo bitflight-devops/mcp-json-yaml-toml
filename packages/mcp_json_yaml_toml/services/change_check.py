@@ -335,7 +335,7 @@ def check_schema(
     schemas = found_schemas.schemas
     note = old_copies_note(found_schemas.old_copies)
     if not schemas:
-        return report_missing_lists(change, schema_manager.catalog_problems)
+        return report_missing_lists(change, schema_manager.catalog_problems, note)
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(schemas)}"
         return [unchecked(path, why, note)]
@@ -371,7 +371,9 @@ def check_schema(
     return found
 
 
-def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
+def report_missing_lists(
+    change: Change, unavailable: dict[str, str], note: str
+) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
     if not unavailable:
@@ -381,7 +383,8 @@ def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Fi
     reasons = {
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
-    return [unchecked(change.path, f"was not checked, and {missed_schema(reasons)}")]
+    why = f"was not checked, and {missed_schema(reasons)}"
+    return [unchecked(change.path, why, note)]
 
 
 def unchecked(path: Path, state: str, note: str = "") -> Finding:

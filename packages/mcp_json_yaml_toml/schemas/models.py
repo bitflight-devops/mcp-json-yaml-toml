@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Annotated
 
 from pydantic import Field
-from pydantic.dataclasses import dataclass as pydantic_dataclass
 from strong_typing.auxiliary import Alias
 
 
@@ -14,7 +13,7 @@ class UnusableSchemaError(Exception):
     """A schema that cannot be fetched or cannot check data. The text says why."""
 
 
-@pydantic_dataclass
+@dataclass
 class SchemaInfo:
     """A schema that belongs to a file, and how it was found.
 
@@ -31,7 +30,7 @@ class SchemaInfo:
     url: str
     source: str
     guessed: bool
-    problem: str = Field(default="", exclude_if=lambda problem: not problem)
+    problem: Annotated[str, Field(exclude_if=lambda problem: not problem)] = ""
 
 
 @dataclass

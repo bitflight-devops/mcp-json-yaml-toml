@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastmcp.exceptions import ToolError
 from fastmcp.prompts import prompt
 from fastmcp.tools import tool
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -28,7 +28,7 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
     SchemaCheck,
@@ -45,10 +45,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
 CHECK_THE_CHOICE = (
     "A file can pass the check of a wrong schema, so choose one only if its "
@@ -184,7 +184,7 @@ def check_with_found_schema(
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
     """Check data against the schema that was found for its file."""
-    found: dict[str, Any] = {"schema_info": schema}
+    found: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:

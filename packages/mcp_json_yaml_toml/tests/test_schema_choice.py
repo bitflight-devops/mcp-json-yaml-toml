@@ -96,7 +96,7 @@ def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
 
     validated = data_schema("validate", path)
 
-    assert validated["schema_info"].guessed
+    assert validated["schema_info"]["guessed"]
     assert "only a guess" in validated["schema_message"]
     told = hook_report(path)
     assert "one.json breaks its guessed schema" in told
@@ -157,7 +157,7 @@ def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
 
     assert "'a' is not of type 'integer'" in validated["schema_message"]
     assert "only a guess" not in validated["schema_message"]
-    assert not validated["schema_info"].guessed
+    assert not validated["schema_info"]["guessed"]
 
 
 def test_schema_url_when_given_then_decides_for_that_call_only(

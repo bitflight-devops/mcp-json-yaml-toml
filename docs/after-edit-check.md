@@ -134,7 +134,7 @@ Each client also stops a check that takes too long:
 | Client      | Limit                                                                                                             |
 | ----------- | ----------------------------------------------------------------------------------------------------------------- |
 | Claude Code | 30 seconds for each check                                                                                         |
-| Codex       | 15 seconds for each check                                                                                         |
-| OMP and Pi  | 12 seconds for each check. After a slower one, the check is off until the session ends, and the agent is told so. |
+| Codex       | 25 seconds for each check                                                                                         |
+| OMP and Pi  | 25 seconds for each check. After a slower one, the check is off until the session ends, and the agent is told so. |
 
 OMP and Pi start a server process of their own for the check. An edit waits up to 8 seconds for that process. If the process takes longer to start, the check begins to work once it is up. If the process ends, for example because there is no network to download it, the agent works without the check.

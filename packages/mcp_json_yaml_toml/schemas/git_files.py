@@ -64,6 +64,10 @@ OTHER_SCHEME = (
     "git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 )
 OUTSIDE = "its path does not lead to a file inside the repository"
+ON_THIS_COMPUTER = (
+    "a catalog in another repository names a file on this computer. In its place, it can "
+    "name a file of its own repository, with a path"
+)
 COULD_NOT_KEEP = "this computer could not fetch or keep it"
 
 # A release arrives within this time. A refresh takes about a second
@@ -75,7 +79,7 @@ RETRY_SECONDS = 60
 # With less time than this, a fetch that takes too long can work in the next lookup
 FAIR_SECONDS = 4.0
 
-# How many repositories to fetch from at the same time
+# Each fetch mostly waits for its server, and a product can have 20 repositories
 MAX_FETCHES = 32
 
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -109,9 +113,11 @@ PLACE_VARIABLES = frozenset({
 # this variable can have a program that knows the answer
 NO_WINDOW = {"GIT_ASKPASS": ""}
 
-# Nobody is there to answer a question. Git's messages are read in English
+# Nobody is there to answer a question. Git's messages are read in English. The user can
+# have another form of ids for new repositories than the servers
 QUIET = {
     "GCM_INTERACTIVE": "never",
+    "GIT_DEFAULT_HASH": "sha1",
     "GIT_TERMINAL_PROMPT": "0",
     "LC_ALL": "C",
     "SSH_ASKPASS_REQUIRE": "never",
@@ -120,6 +126,10 @@ QUIET = {
 
 class OutOfTimeError(UnusableSchemaError):
     """The time was too short to tell whether a repository can be read."""
+
+
+class DamagedCopyError(UnusableSchemaError):
+    """A part of a commit in the cache is missing, so the copy was deleted."""
 
 
 @dataclass(frozen=True)
@@ -219,9 +229,10 @@ def without_login(url: str) -> str:
     scheme, mark, login = before.partition("://")
     if not mark:
         scheme, login = "", before
-    # Marks can be a part of a password. Without one, they come after the host
-    is_name = mark and not scheme.endswith("ssh") and not set(login) & set("/?#")
-    return f"{scheme}{mark}...@{place}" if ":" in login or is_name else url
+    host = url.partition("://")[2].partition("/")[0]
+    has_name = "@" in host and not scheme.endswith("ssh")
+    # A password can hold the marks that end a host, so all before the last "@" goes
+    return f"{scheme}{mark}...@{place}" if ":" in login or has_name else url
 
 
 @dataclass(frozen=True)
@@ -268,12 +279,18 @@ class GitFiles:
         """
         try:
             base = self.folder_for(address.repository)
-            commit, refresh_problem = self.find_commit(base, address, deadline)
-            found = replace(address, ref=commit)
-            file = self.read_file(base, found, deadline)
+            try:
+                return self.read_copy(base, address, deadline)
+            except DamagedCopyError:
+                return self.read_copy(base, address, deadline)
         except OSError as e:
             raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
-        return GitCopy(file, found, refresh_problem)
+
+    def read_copy(self, base: Path, address: GitAddress, deadline: float) -> GitCopy:
+        """Get a file, and fetch what is missing for it."""
+        commit, refresh_problem = self.find_commit(base, address, deadline)
+        found = replace(address, ref=commit)
+        return GitCopy(self.read_file(base, found, deadline), found, refresh_problem)
 
     def folder_for(self, repository: str) -> Path:
         """Get the folder for what comes from a repository.
@@ -313,38 +330,30 @@ class GitFiles:
         known, age = read_pointer(pointer)
         if known and age < MAX_AGE_SECONDS:
             return known, ""
+
+        def refresh() -> str:
+            commit = fetch(base, address, deadline)
+            if known:
+                keep_files_of(base, known, commit, deadline)
+            # Last, so that the old commit counts until all of its files are there
+            replace_file(pointer, commit.encode())
+            return commit
+
         try:
-            commit = self.unless_failed(
-                address.source, lambda: fetch(base, address, deadline)
-            )
+            return self.unless_failed(address.source, refresh), ""
         except UnusableSchemaError as e:
             if not known:
                 raise
             return known, str(e)
-        replace_file(pointer, commit.encode())
-        return commit, ""
 
     def read_file(self, base: Path, address: GitAddress, deadline: float) -> Path:
         """Get the copy of a file from a commit that is in the cache."""
-        # Its name keeps the ending, which says in which format a schema is written
-        ending = PurePosixPath(address.path).suffix
-        name = digest(address.path) + (ending if ending[1:].isalnum() else "")
-        file = base / address.ref / name
-        if file_exists(file):
-            return file
-        repository = git_folder(base, address.ref)
-        blob = find_blob(repository, address, deadline)
-        # Another commit can have the same content, and then no network is needed
-        kept = base / "contents" / blob
-        if not file_exists(kept):
-            args = ("cat-file", "blob", blob)
-            content = self.unless_failed(
-                str(address), lambda: git_output(repository, *args, deadline=deadline)
+        file = base / address.ref / copy_name(address.path)
+        if not file_exists(file):
+            blob = find_blob(git_folder(base, address.ref), address, deadline)
+            self.unless_failed(
+                str(address), lambda: keep_file(base, address.ref, blob, file, deadline)
             )
-            kept.parent.mkdir(exist_ok=True)
-            replace_file(kept, content)
-        file.parent.mkdir(exist_ok=True)
-        replace_file(file, retry_while_in_use(kept.read_bytes))
         return file
 
     def unless_failed(self, name: str, get: Callable[[], T]) -> T:
@@ -406,8 +415,56 @@ class GitLookup:
         except UnusableSchemaError as e:
             return replace(schema, url=str(address), problem=str(e))
         if copy.refresh_problem:
-            self.old_copies[address.source] = copy.refresh_problem
+            why = f"commit {copy.address.ref}, {copy.refresh_problem}"
+            self.old_copies[address.source] = why
         return replace(schema, url=str(copy.address))
+
+
+def copy_name(path: str) -> str:
+    """Get the name for the copy of a file.
+
+    It keeps the ending, which says in which format a schema is written.
+    """
+    ending = PurePosixPath(path).suffix
+    return digest(path) + (ending if ending[1:].isalnum() else "")
+
+
+def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -> None:
+    """Write the content of a file in a commit to its copy, and fetch it if needed."""
+    # Another commit can have the same content
+    content = base / "contents" / blob
+    if not file_exists(content):
+        args = ("cat-file", "blob", blob)
+        fetched = git_output(git_folder(base, commit), *args, deadline=deadline)
+        content.parent.mkdir(exist_ok=True)
+        replace_file(content, fetched)
+    file.parent.mkdir(exist_ok=True)
+    replace_file(file, retry_while_in_use(content.read_bytes))
+
+
+def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
+    """Fetch the files that were read from an old commit as they are in a new one."""
+    if old == new or not (base / old).is_dir():
+        return
+    read_before = {file.name for file in (base / old).iterdir()}
+    repository = git_folder(base, new)
+    args = ("ls-tree", "-r", "-z", "--full-tree", new)
+    blobs = {}
+    for line in git_output(repository, *args, deadline=deadline).split(b"\0")[:-1]:
+        place, _, path = line.partition(b"\t")
+        mode, _, blob = place.decode().split()
+        name = copy_name(path.decode(errors="replace"))
+        if name in read_before and mode not in NO_FILES:
+            blobs[name] = blob
+    missing = {
+        blob for blob in blobs.values() if not file_exists(base / "contents" / blob)
+    }
+    if missing:
+        run = functools.partial(git_output, repository, deadline=deadline)
+        options = ("--quiet", "--no-tags", "--filter=blob:none")
+        run("fetch", *options, "origin", *sorted(missing))
+    for name, blob in blobs.items():
+        keep_file(base, new, blob, base / new / name, deadline)
 
 
 def digest(text: str) -> str:
@@ -440,6 +497,17 @@ def fetch(base: Path, address: GitAddress, deadline: float) -> str:
     Returns:
         The full commit id.
     """
+    try:
+        return fetch_into_new(base, address, deadline)
+    except UnusableSchemaError as e:
+        if "mismatched algorithms" not in str(e):
+            raise
+        # Older versions of Git do not know this option, so it is only the second try
+        return fetch_into_new(base, address, deadline, "--object-format=sha256")
+
+
+def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str) -> str:
+    """Do what ``fetch`` does, with ids in this form, or SHA-1 without one."""
     base.mkdir(parents=True, exist_ok=True)
     # On Windows, a program that Git left behind can still use the folder
     with tempfile.TemporaryDirectory(
@@ -447,7 +515,7 @@ def fetch(base: Path, address: GitAddress, deadline: float) -> str:
     ) as folder:
         new = Path(folder) / "new.git"
         run = functools.partial(git_output, new, deadline=deadline)
-        run("init", "--quiet", "--bare", "--template=")
+        run("init", "--quiet", "--bare", "--template=", *form)
         run("remote", "add", "--", "origin", address.repository)
         options = ("--quiet", "--no-tags", "--no-recurse-submodules")
         smallest = ("--depth", "1", "--filter=blob:none")
@@ -466,10 +534,16 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     """Get the id of the content that a file has in a commit.
 
     Raises:
+        DamagedCopyError: If the repository cannot be read.
         UnusableSchemaError: If the commit has no file at the path.
     """
     args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
-    listed = git_output(repository, *args, deadline=deadline)
+    done = run_git(repository, *args, deadline=deadline)
+    if done.returncode:
+        # A crash of the computer can leave a part of it
+        shutil.rmtree(repository, ignore_errors=True)
+        raise DamagedCopyError(git_error(done.stderr))
+    listed = done.stdout
     if not listed:
         raise UnusableSchemaError(f"commit {address.ref} has no such file")
     mode, _, blob = listed.partition(b"\t")[0].decode().split()
@@ -578,6 +652,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 __all__ = [
     "CATALOG_PATH",
+    "ON_THIS_COMPUTER",
     "RETRY_SECONDS",
     "GitFiles",
     "GitLookup",

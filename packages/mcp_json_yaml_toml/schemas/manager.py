@@ -33,6 +33,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
 )
 from mcp_json_yaml_toml.schemas.git_files import (
     CATALOG_PATH,
+    ON_THIS_COMPUTER,
     RETRY_SECONDS,
     GitFiles,
     GitLookup,
@@ -87,7 +88,8 @@ MAX_CACHE_STEM_CHARS = 50
 DOWNLOAD_SECONDS = 10.0
 
 # The time to fetch from all Git repositories that lead to the schema of a file, or to
-# those of all files of an edit. The hook of Pi and OMP waits 12 seconds for its check
+# those of all files of an edit. A download can follow, and the hook of Pi and OMP waits 25
+# seconds for its check
 GIT_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
@@ -439,7 +441,9 @@ def match_catalogs(
                         if address
                         else resolve_reference(entry.url, project_catalog)
                     )
-                    schema = replace(catalog, name=entry.name, url=url)
+                    is_local = address and url.lower().startswith("file:")
+                    problem = ON_THIS_COMPUTER if is_local else ""
+                    schema = replace(catalog, name=entry.name, url=url, problem=problem)
                     schemas.append((schema, entry.fileMatch))
                 elif named := named_catalog(entry, catalog, name):
                     further.setdefault(named.url, named)

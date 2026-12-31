@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 from pydantic_core import to_jsonable_python
 
@@ -200,10 +201,10 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
     passed_on = data_schema(
         "validate",
         str(shop / "data/orders/a.json"),
-        schema_url=validated["schema_info"].url,
+        schema_url=validated["schema_info"]["url"],
     )
 
-    assert to_jsonable_python(validated["schema_info"]) == {
+    assert validated["schema_info"] == {
         "name": "Order",
         "url": url,
         "source": "catalog",
@@ -246,7 +247,7 @@ def test_schema_when_a_git_address_names_it_anywhere_then_the_url_has_the_commit
 
     result = choose(shop, f"git+{HOST}/orders.git#main:{path}")
 
-    assert result["schema_info"].url == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert result["schema_info"]["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
 
 
@@ -260,8 +261,8 @@ def test_schema_when_names_have_marks_of_an_address_then_escapes_lead_to_it(
 
     result = in_the_call(shop, f"git+{HOST}/orders.git#fix/%2312:{path}")
 
-    assert result["schema_info"].url == f"git+{HOST}/orders.git#{commit}:{path}"
-    assert in_the_call(shop, result["schema_info"].url)["schema_check"] == "invalid"
+    assert result["schema_info"]["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert in_the_call(shop, result["schema_info"]["url"])["schema_check"] == "invalid"
 
 
 def test_schema_when_the_catalog_beside_it_names_it_then_its_name_makes_no_catalog(
@@ -273,6 +274,30 @@ def test_schema_when_the_catalog_beside_it_names_it_then_its_name_makes_no_catal
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
 
     assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_schema_when_a_shared_catalog_names_a_web_address_then_it_is_downloaded(
+    host: GitHost, shop: Path, mocker: MockerFixture
+) -> None:
+    order = entry("Order", "https://schemas.example.com/order.json", "data/orders/*")
+    host.publish("orders", {".schemas/catalog.json": catalog(order)})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request",
+        side_effect=lambda _: httpx.Response(200, text=id_is("string")),
+    )
+
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_schema_when_it_is_written_in_yaml_then_it_is_read_as_yaml(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", {"order.yaml": "properties:\n  id:\n    type: string\n"})
+
+    result = in_the_call(shop, f"git+{HOST}/orders.git#main:order.yaml")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
 
 
 def test_file_when_the_project_has_a_schema_for_it_then_no_repository_is_asked(
@@ -549,6 +574,18 @@ def test_address_when_it_holds_a_login_then_no_message_repeats_it(
     assert not [text for text in texts if SECRET in text]
 
 
+def test_address_when_it_holds_a_token_and_its_tag_has_the_same_mark_then_it_is_hidden(
+    shop: Path,
+) -> None:
+    url = f"git+https://{SECRET}@git.example.com/orders.git#schemas@1.2.0"
+    associate(shop, entry("Orders", url, "**"))
+
+    validated = str(validate(shop))
+
+    assert "the address holds a login" in validated
+    assert SECRET not in validated
+
+
 def test_git_error_when_the_settings_add_a_login_to_the_address_then_it_is_left_out(
     host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -686,7 +723,7 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_each_check_says_s
 ) -> None:
     host.publish("orders", ORDERS, "v1")
     product = catalog(entry("Orders", f"git+{HOST}/orders.git#v1", "data/orders/**"))
-    host.publish("product", {".schemas/catalog.json": product}, "v4")
+    old = host.publish("product", {".schemas/catalog.json": product}, "v4")
     associate(shop, entry("Product", f"git+{HOST}/product.git#v4", "**"))
     files = [
         str(shop / "data/orders" / name) for name in ("a.json", "b.json", "c.json")
@@ -716,7 +753,7 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_each_check_says_s
         assert "does not appear to be a git repository" in used[source]
     for text in (told, printed):
         assert text.count("old copy was used") == 1
-        assert text.count(f"{source}: fatal: ") == 1
+        assert text.count(f"{source}: commit {old}, fatal: ") == 1
         assert "orders.git#v1" not in text
     assert "3 files: 1 invalid, 2 valid." in printed
     assert within_a_minute == invalid
@@ -744,7 +781,9 @@ def test_refresh_when_both_repositories_fail_then_both_are_named(
 def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
     host: GitHost,
     shop: Path,
+    manager: SchemaManager,
     wait: Callable[[float], None],
+    mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     host.publish("orders", ORDERS)
@@ -758,13 +797,19 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
     validated = validate(shop, "data/returns/a.json")
     asked = data(other, data_type="schema")
     check_files([other])
+    printed = capsys.readouterr().out
+    manager.catalog_path.unlink()
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("gone")
+    )
+    told = hook_report(shop, "data/returns/a.json")
 
     source = f"git+{HOST}/orders.git#HEAD"
     assert "No schema matches" in validated["schema_message"]
     assert list(validated["old_copies_used"]) == [source]
-    for text in (asked["message"], capsys.readouterr().out):
+    for text in (asked["message"], printed, told):
         assert "old copy was used" in text
-        assert f"{source}: fatal: " in text
+        assert f"{source}: commit " in text
 
 
 def test_refresh_when_it_fails_and_two_schemas_fit_then_it_is_told_once(
@@ -877,31 +922,110 @@ def test_refresh_when_this_computer_cannot_keep_it_then_the_old_copy_counts(
     assert "this computer could not fetch or keep it: [Errno 13]" in why
 
 
-def test_refresh_when_a_schema_did_not_change_then_it_needs_no_network(
-    host: GitHost, shop: Path, wait: Callable[[float], None]
+TWO_SCHEMAS = {
+    ".schemas/catalog.json": catalog(
+        entry("Order", "../order.json", "data/orders/a.json"),
+        entry("Return", "../return.json", "data/orders/b.json"),
+    ),
+    "order.json": id_is("string"),
+    "return.json": id_is("boolean"),
+}
+
+
+@pytest.mark.parametrize("wanted", ["boolean", "null"])
+def test_refresh_when_it_works_then_the_schemas_of_other_files_are_there_too(
+    host: GitHost, shop: Path, wait: Callable[[float], None], wanted: str
 ) -> None:
-    both = {
-        ".schemas/catalog.json": catalog(
-            entry("Order", "../order.json", "data/orders/a.json"),
-            entry("Return", "../return.json", "data/orders/b.json"),
-        ),
-        "order.json": id_is("string"),
-        "return.json": id_is("boolean"),
-    }
-    host.publish("orders", both)
+    host.publish("orders", TWO_SCHEMAS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     write(shop / "data/orders/b.json", '{"id": 7}')
     validate(shop)
     validate(shop, "data/orders/b.json")
-    new = host.publish("orders", {"order.json": id_is("null")})
+    changed = {"order.json": id_is("array"), "return.json": id_is(wanted)}
+    new = host.publish("orders", changed)
     wait(HOUR)
+    asked = host.was_asked_for("orders")
     validate(shop)
+    # For the commit, and for the files that are new in it
+    assert host.was_asked_for("orders") == asked + 2
     host.rename("orders", "gone")
 
     result = validate(shop, "data/orders/b.json")
 
+    assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+    assert new in result["schema_info"]["url"]
+
+
+def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_counts(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    old = host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    new = host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
+    sent = shop / "sent"
+    once = Path(
+        write(
+            shop / "once.sh",
+            f"#!/bin/sh\ntest ! -e '{sent}' && touch '{sent}' && exec \"$@\"\n",
+        )
+    )
+    once.chmod(0o755)
+    write(host.settings, f"{SETTINGS}packObjectsHook = {once}")
+    wait(HOUR)
+
+    result = validate(shop)
+    later = validate(shop)
+    write(host.settings, SETTINGS)
+    wait(61)
+
+    assert sent.exists()
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert later == result
+    assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    assert new in validate(shop)["schema_info"]["url"]
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
+    host: GitHost, shop: Path, manager: SchemaManager, pinned: bool
+) -> None:
+    commit = host.publish("orders", TWO_SCHEMAS)
+    ref = f"#{commit}" if pinned else ""
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git{ref}", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    damaged.unlink()
+
+    result = validate(shop, "data/orders/b.json")
+
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
-    assert new in result["schema_info"].url
+
+
+@pytest.mark.parametrize("own", ["sha1", "sha256"])
+@pytest.mark.parametrize("form", ["sha1", "sha256"])
+def test_repository_when_its_ids_have_another_form_than_new_ones_here_then_it_works(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch, form: str, own: str
+) -> None:
+    monkeypatch.setenv("GIT_DEFAULT_HASH", form)
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    monkeypatch.setenv("GIT_DEFAULT_HASH", own)
+
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_catalog_when_it_is_shared_then_it_cannot_lead_to_a_file_on_this_computer(
+    host: GitHost, shop: Path
+) -> None:
+    own = Path(write(shop / "own.schema.json", id_is("string"))).as_uri()
+    host.publish("orders", {".schemas/catalog.json": catalog(entry("O", own, "**"))})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    assert f"({own}): a catalog in another repository names a file on this" in message
 
 
 def test_lookup_when_each_repository_is_slow_then_all_share_the_time(

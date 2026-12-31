@@ -21,8 +21,6 @@ from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
-
 __all__ = ["check_files"]
 
 
@@ -118,16 +116,16 @@ def judge(path: Path, result: dict[str, Any]) -> Outcome:
 
 def judge_schema(result: dict[str, Any]) -> Outcome:
     """Judge only the check against a schema, not whether the file can be parsed."""
-    schema: SchemaInfo | None = result.get("schema_info")
+    schema: dict[str, Any] | None = result.get("schema_info")
     if not schema and not result.get("schemas_found"):
         return Outcome("without a schema")
     check: str = result["schema_check"]
     if not schema or check == "not checked":
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
-        return Outcome("valid for a guessed schema" if schema.guessed else check)
-    why = f"({schema.url}): {result['schema_message']}"
-    if schema.guessed:
+        return Outcome("valid for a guessed schema" if schema["guessed"] else check)
+    why = f"({schema['url']}): {result['schema_message']}"
+    if schema["guessed"]:
         return Outcome(
             "invalid for a guessed schema", (f"breaks its guessed schema {why}",)
         )

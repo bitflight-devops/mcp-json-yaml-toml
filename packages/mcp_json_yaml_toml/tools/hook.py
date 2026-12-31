@@ -28,7 +28,8 @@ MAX_REPORT_CHARS = 9000
 MAX_FILE_CHARS = 3000
 MAX_NAMES_CHARS = 500
 
-# The hook of Pi and OMP waits 12 seconds, and one large file can take half of them
+# The hook of Pi and OMP waits 25 seconds. Git and a download can take 18 of them, and one
+# large file the rest
 CHECK_SECONDS = 6
 
 

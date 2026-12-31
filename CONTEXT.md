@@ -19,7 +19,7 @@ project shares.
 _Avoid_: the project's map, schema map
 
 **Shared catalog**:
-The `.schemas/catalog.json` of another Git repository that an entry of the project's catalog leads to. It can lead to further ones.
+A schema catalog in another Git repository that an entry of the project's catalog leads to. It can lead to further ones.
 _Avoid_: schema repository, central catalog
 
 **User schema association**:

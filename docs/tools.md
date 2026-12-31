@@ -217,19 +217,19 @@ Without a schema in the call, the server [finds the schema of the file](schema-c
 
 The reply keeps two results apart:
 
-| Field              | Meaning                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `parses`           | `true` or `false`                                                                                                                                |
-| `parse_error`      | Why the file does not parse                                                                                                                      |
-| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                             |
-| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                  |
-| `schema_message`   | The errors, or why the file was not checked                                                                                                      |
-| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                                                            |
-| `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the reason. Only if there is one |
-| `schema_file`      | The file with the schema                                                                                                                         |
-| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                       |
-| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                           |
-| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                 |
+| Field              | Meaning                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parses`           | `true` or `false`                                                                                                                                                             |
+| `parse_error`      | Why the file does not parse                                                                                                                                                   |
+| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                          |
+| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                               |
+| `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
+| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                                                                                         |
+| `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
+| `schema_file`      | The file with the schema                                                                                                                                                      |
+| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                    |
+| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                                                        |
+| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                                              |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.
