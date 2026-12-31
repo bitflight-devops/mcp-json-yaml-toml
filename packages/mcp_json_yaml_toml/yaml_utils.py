@@ -12,7 +12,6 @@ import math
 import re
 import secrets
 from dataclasses import dataclass
-from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -229,6 +228,7 @@ def check_merge_keys(text: str) -> None:
 
 # How many faulty keys an advisory describes
 MAX_KEY_FAULTS = 5
+MAX_KEY_CHARS = 200
 LIST_KEY = "list-key"
 MERGE_KEY = "merge-key"
 REPEATED_KEY = "repeated-key"
@@ -242,7 +242,8 @@ KEY_FAULTS = (
     f' | ["{MERGE_KEY}", (path | map(to_string)), [""]]),'
     ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
     f' | ["{REPEATED_KEY}", (path | map(to_string)),'
-    ' (keys | map(select(tag != "!!merge")) | group_by(.)'
+    ' (keys | map(select(tag != "!!merge" and ([.] | explode(.) | .[0] | kind) == "scalar"))'
+    " | group_by(.)"
     " | map(select(length > 1) | .[0] | to_string))])]"
 )
 
@@ -257,9 +258,13 @@ def key_path_text(parts: list[str]) -> str:
     )
 
 
+def shorten(text: str) -> str:
+    return text if len(text) <= MAX_KEY_CHARS else f"{text[:MAX_KEY_CHARS]}..."
+
+
 def key_fault_message(kind: str, parts: list[str], key: str) -> str:
     """Say what the outline of a document shows for a key that JSON cannot keep."""
-    where = f"'{key_path_text(parts)}'" if parts else "the top level"
+    where = f"'{shorten(key_path_text(parts))}'" if parts else "the top level"
     if kind == LIST_KEY:
         return (
             f"A list or mapping is a key in {where}. "
@@ -267,7 +272,7 @@ def key_fault_message(kind: str, parts: list[str], key: str) -> str:
         )
     if kind == MERGE_KEY:
         return f"There are two merge keys in {where}, and yq merges both."
-    return f"The key '{key}' is twice in {where}. An outline shows only the last one."
+    return f"The key '{shorten(key)}' is twice in {where}. An outline shows only the last one."
 
 
 def describe_key_faults(path: Path, document_index: int | None) -> str | None:
@@ -287,15 +292,18 @@ def describe_key_faults(path: Path, document_index: int | None) -> str | None:
         YQExecutionError: If the file is not valid YAML.
     """
     faults = [
-        (kind, parts, key)
+        key_fault_message(kind, parts, key)
         for document in query_json(path, select_document(KEY_FAULTS, document_index))
         # yq writes an empty selection as one empty item
         for kind, parts, keys in filter(None, document)
         for key in keys
     ]
-    messages = list(starmap(key_fault_message, faults[:MAX_KEY_FAULTS]))
-    if len(faults) > MAX_KEY_FAULTS:
-        messages.append(f"More such keys: {len(faults) - MAX_KEY_FAULTS}.")
+    # Each alias to a list that is a key gives the same message
+    messages = list(dict.fromkeys(faults))
+    if len(messages) > MAX_KEY_FAULTS:
+        messages[MAX_KEY_FAULTS:] = [
+            f"More such keys: {len(messages) - MAX_KEY_FAULTS}."
+        ]
     return " ".join(messages) or None
 
 

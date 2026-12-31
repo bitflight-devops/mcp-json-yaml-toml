@@ -168,11 +168,7 @@ def get_structure(
             result=None,
             format=FormatType.JSON,
             file=str(path),
-            structure_summary=(
-                "Nothing is at this key_path, or only null"
-                if key.parts
-                else "The file is empty, or holds only null"
-            ),
+            structure_summary="There is no data here, or only null",
             advisory=" ".join(notes) or None,
             schema_info=schema_manager.get_schema_info_for_file(path),
         )

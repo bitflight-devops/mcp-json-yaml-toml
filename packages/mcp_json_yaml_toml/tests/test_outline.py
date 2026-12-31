@@ -458,15 +458,11 @@ def test_outline_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
 
 
 @pytest.mark.parametrize(
-    ("content", "key_path", "reason"),
-    [
-        ('{"a": 1}', "b", "Nothing is at this key_path"),
-        ('{"a": {"b": null}}', "a.b", "Nothing is at this key_path"),
-        ("null", None, "The file is empty"),
-    ],
+    ("content", "key_path"),
+    [('{"a": 1}', "b"), ('{"a": {"b": null}}', "a.b"), ("null", None)],
 )
-def test_outline_when_there_is_nothing_to_show_then_says_why(
-    tmp_path: Path, content: str, key_path: str | None, reason: str
+def test_outline_when_there_is_nothing_to_show_then_says_so(
+    tmp_path: Path, content: str, key_path: str | None
 ) -> None:
     source = tmp_path / "source.json"
     source.write_text(content, encoding="utf-8")
@@ -474,7 +470,7 @@ def test_outline_when_there_is_nothing_to_show_then_says_why(
     reply = data(str(source), key_path)
 
     assert reply["result"] is None
-    assert reply["structure_summary"].startswith(reason)
+    assert reply["structure_summary"] == "There is no data here, or only null"
 
 
 @pytest.mark.integration
@@ -508,8 +504,29 @@ def test_outline_when_numbers_are_long_then_leaves_them_out(tmp_path: Path) -> N
                 'An outline has "" for all such keys there, and shows only the last one.'
             ),
         ),
+        (
+            "? [1, 2]\n: x\n? [3]\n: y\na: 1\na: 2\n",
+            (
+                "A list or mapping is a key in the top level. "
+                'An outline has "" for all such keys there, and shows only the last one. '
+                "The key 'a' is twice in the top level. An outline shows only the last one."
+            ),
+        ),
+        (
+            "x: &x [1]\ny: &y [2]\nz:\n  *x : 1\n  *y : 2\n",
+            (
+                "A list or mapping is a key in '.z'. "
+                'An outline has "" for all such keys there, and shows only the last one.'
+            ),
+        ),
     ],
-    ids=["two-repeated-keys", "two-merge-keys", "two-list-keys"],
+    ids=[
+        "two-repeated-keys",
+        "two-merge-keys",
+        "two-list-keys",
+        "list-and-repeated",
+        "two-aliases-to-lists",
+    ],
 )
 def test_outline_when_one_mapping_has_faulty_keys_then_the_advisory_has_no_other_text(
     tmp_path: Path, content: str, advisory: str
@@ -518,3 +535,19 @@ def test_outline_when_one_mapping_has_faulty_keys_then_the_advisory_has_no_other
     source.write_text(content, encoding="utf-8")
 
     assert data(str(source))["advisory"] == advisory
+
+
+@pytest.mark.integration
+def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    key = "k" * 1000
+    source.write_text(f"{key}:\n  {key}: 1\n  {key}: 2\n", encoding="utf-8")
+
+    advisory = data(str(source))["advisory"]
+
+    assert advisory == (
+        f"The key '{'k' * 200}...' is twice in '.{'k' * 199}...'. "
+        "An outline shows only the last one."
+    )
