@@ -34,7 +34,7 @@ An agent could use that line to hide a real mistake, so we [tried it](https://gi
 
 ## Why the exceptions for templates are gone
 
-The maintainer decided it on 2026-12-31, in these words: "don't bother doing it programmatically. leave it to the agent using the mcp to set exceptions. and in our docs we just say helm templates need close checking." An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
+On 2026-12-31, the maintainer decided that the server does not try to recognize templates. The agent sets the exceptions, and the documentation says that Helm templates need a close look. An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
 
 The reason is mistakes that rule D did not report. We read the history of 14 Ansible projects, which we picked by hand. In it, 16 new files with `{{ }}` outside template folders did not parse, and 14 of them were mistakes. Rule D stays silent on all 16. Three of the 14 are one example file that was moved twice.
 
