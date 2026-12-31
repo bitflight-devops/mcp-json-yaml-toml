@@ -5,13 +5,14 @@ from __future__ import annotations
 import datetime
 import json
 import tomllib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.server import data, data_diff, data_query
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -252,3 +253,93 @@ def test_convert_when_text_is_not_valid_unicode_then_raises(tmp_path: Path) -> N
 
     with pytest.raises(ToolError, match="surrogates"):
         data_query(str(source), ".", output_format=FormatType.TOML)
+
+
+FILE_PATTERNS_TOML = """\
+[tool.ruff.lint.per-file-ignores]
+"tests/conftest.py" = ["F401"] # Fixtures
+"tests/*" = ["S101"]
+"tests/conftest.p?" = ["D100"]
+"""
+FILE_PATTERNS = {
+    "tests/conftest.py": ["F401"],
+    "tests/*": ["S101"],
+    "tests/conftest.p?": ["D100"],
+}
+
+
+@pytest.fixture
+def file_patterns(tmp_path: Path) -> Path:
+    """A TOML file with keys that match an earlier key when read as patterns."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(FILE_PATTERNS_TOML, encoding="utf-8")
+    return path
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_format", [FormatType.JSON, FormatType.YAML])
+def test_query_when_toml_keys_are_patterns_then_keeps_each_key(
+    file_patterns: Path, output_format: FormatType
+) -> None:
+    result = data_query(
+        str(file_patterns),
+        ".tool.ruff.lint.per-file-ignores",
+        output_format=output_format,
+    ).result
+
+    assert load_yaml_documents(str(result)) == [FILE_PATTERNS]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_format", ["json", "toml"])
+def test_get_when_later_toml_key_is_a_pattern_then_returns_own_value(
+    tmp_path: Path, output_format: Literal["json", "toml"]
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('port = 80\n"p*" = 443\n', encoding="utf-8")
+
+    result = data(str(path), key_path="port", output_format=output_format)
+
+    assert str(result["result"]).strip() == "80"
+
+
+@pytest.mark.integration
+def test_outline_when_toml_keys_are_patterns_then_lists_each_key(
+    file_patterns: Path,
+) -> None:
+    outline = data(str(file_patterns), return_type="keys")["result"]
+
+    for key, [rule] in FILE_PATTERNS.items():
+        assert f'["{key}"][]  string, 1x, 6 chars, values: "{rule}"' in outline
+
+
+@pytest.mark.integration
+def test_diff_when_toml_key_is_a_pattern_then_reports_only_that_key(
+    tmp_path: Path, file_patterns: Path
+) -> None:
+    before = tmp_path / "before.toml"
+    before.write_text(
+        FILE_PATTERNS_TOML.replace('"tests/*" = ["S101"]\n', ""), encoding="utf-8"
+    )
+
+    differences = data_diff(str(before), str(file_patterns)).differences
+
+    assert differences is not None
+    assert list(differences) == ["dictionary_item_added"]
+    assert "tests/*" in str(differences)
+
+
+@pytest.mark.integration
+def test_query_when_toml_table_name_matches_a_value_then_reads_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[servers]\ndefault = "a"\n\n[servers."*"]\nport = 80\n', encoding="utf-8"
+    )
+
+    result = data_query(
+        str(path), ".servers.default", output_format=FormatType.JSON
+    ).result
+
+    assert result == "a"
