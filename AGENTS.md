@@ -161,7 +161,7 @@ uv run ty check packages/           # Type checking (ty)
 
 ```bash
 npx prettier --check "**/*.{md,json,yaml,yml}" --ignore-path .gitignore  # YAML/JSON/MD formatting
-npx markdownlint-cli2 "**/*.md"     # Markdown style
+npx markdownlint-cli2 "**/*.md"     # Markdown style. This one also rewrites what it can fix
 ```
 
 **Tests**:
@@ -193,7 +193,7 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Checks only that 
 **Format Libraries**:
 
 - YAML → `yq`; do not add a YAML library
-- TOML → `tomlkit` to read and write, and the standard library's `tomllib` to find faults
+- TOML → `tomlkit` to read and write, and the standard library's `tomllib` to find faults and to read whole files for queries
 - JSON → Standard library
 
 **Pagination**: Cursor-based pagination with pages of 10,000 characters.
@@ -255,7 +255,7 @@ Issues and specs live in this repo's GitHub Issues. See `docs/agents/issue-track
 
 ### Triage labels
 
-The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skills also name `needs-info` and `ready-for-human`, which the tracker does not have. See `docs/agents/triage-labels.md`.
+The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skills also name `needs-info` and `ready-for-human`, which the tracker does not have: create the label before you first use it. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
