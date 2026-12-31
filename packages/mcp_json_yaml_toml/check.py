@@ -15,10 +15,11 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import is_format_enabled
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.change_check import open_schema
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
+from mcp_json_yaml_toml.services.schema_validation import read_validator
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 
 if TYPE_CHECKING:
@@ -119,8 +120,10 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
 
 def is_broken_here(schema: SchemaInfo) -> bool:
     """Tell whether a chosen schema is a file on this machine that is missing or broken."""
+    if schema.guessed or (is_url(schema.url) and not schema.url.startswith("file://")):
+        return False
     try:
-        open_schema(schema, schema_manager)
+        read_validator(schema_manager.get_schema_path(schema))
     except UnusableSchemaError:
         return True
     return False
