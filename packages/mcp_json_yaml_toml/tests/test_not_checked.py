@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
+from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tests.test_change_check import commit
 from mcp_json_yaml_toml.tools import hook
 
@@ -62,6 +63,7 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Web:
     manager = SchemaManager(cache_dir=web.cache)
     monkeypatch.setattr(manager.ide_provider, "schemas", list)
     monkeypatch.setattr(hook, "schema_manager", manager)
+    monkeypatch.setattr(schema_validation, "schema_manager", manager)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", web.answer)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.RETRY_SECONDS", -1)
     return web

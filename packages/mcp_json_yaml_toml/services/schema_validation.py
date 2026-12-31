@@ -138,10 +138,17 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
             'checked. Search the public schemas: data_schema with action="find" and the '
             f"tool or format as schema_name. {CHOOSE_SCHEMA}"
         )
+    return (
+        f"The file was not checked, and {missed_schema(unavailable)}. {CHOOSE_SCHEMA}"
+    )
+
+
+def missed_schema(unavailable: dict[str, str]) -> str:
+    """Say that a list of schemas is missing, as the end of a sentence about a file."""
     problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
     return (
-        "The file was not checked, and it can have a schema that was not found, because "
-        f"a list of schemas could not be loaded ({problems}). {CHOOSE_SCHEMA}"
+        "it can have a schema that was not found, because a list of schemas could not "
+        f"be loaded ({problems})"
     )
 
 
@@ -688,6 +695,7 @@ def find_errors_with(
 
 
 __all__ = [
+    "CHOOSE_SCHEMA",
     "SchemaCheck",
     "check_document",
     "check_documents",
@@ -696,6 +704,7 @@ __all__ = [
     "find_line_errors",
     "format_errors",
     "guess_note",
+    "missed_schema",
     "no_schema_message",
     "parse_content_for_validation",
     "read_schema",

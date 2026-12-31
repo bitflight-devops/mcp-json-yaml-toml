@@ -39,6 +39,16 @@ SCHEMA = {
 }
 
 
+@pytest.fixture(autouse=True)
+def empty_schema_store(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep a copy of a list without schemas, so that no test depends on the network."""
+    copy = tmp_path_factory.mktemp("store") / "catalog.json"
+    copy.write_text('{"schemas": []}', "utf-8")
+    monkeypatch.setattr(runtime.schema_manager, "catalog_path", copy)
+
+
 @pytest.fixture
 def schema_url(tmp_path: Path) -> str:
     schema = tmp_path / "app.schema.json"
@@ -506,33 +516,18 @@ def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
     assert "turbo" in report(check())
 
 
-@pytest.mark.parametrize("chosen_in", ["file", "project"])
-def test_check_when_the_chosen_schema_cannot_be_downloaded_then_says_nothing(
-    tmp_path: Path, chosen_in: str
-) -> None:
-    url = "https://schemas.invalid/app.json"
-    config = tmp_path / "app.json"
-    save(config, url, mode="turbo")
-    if chosen_in == "project":
-        config.write_text('{"mode": "turbo"}', "utf-8")
-        write_project_catalog(tmp_path, url)
-
-    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
-
-
-def test_check_when_a_guessed_schema_is_broken_then_says_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_check_when_an_editor_brings_a_broken_schema_then_says_so_for_one_file(
+    tmp_path: Path, edit: Callable[..., str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     schema = tmp_path / "s.json"
     schema.write_text("[]", "utf-8")
     guess = SchemaInfo("widget", schema.as_uri(), "catalog", guessed=True)
     monkeypatch.setattr(
-        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app*.json"])]
     )
-    config = tmp_path / "app.json"
-    config.write_text('{"mode": "turbo"}', "utf-8")
 
-    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
+    assert "app.json was not checked. Its guessed" in edit("app.json", '{"mode": 1}')
+    assert not edit("app2.json", '{"mode": 1}')
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(

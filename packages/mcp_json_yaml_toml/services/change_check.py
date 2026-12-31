@@ -9,10 +9,10 @@ import re
 import subprocess
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
@@ -22,7 +22,7 @@ from mcp_json_yaml_toml.json_text import (
     holds_comment,
     holds_trailing_comma,
 )
-from mcp_json_yaml_toml.schemas.loading import schema_url_in
+from mcp_json_yaml_toml.schemas.loading import schema_url_in, turns_schema_off
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import (
@@ -35,11 +35,13 @@ from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
+    CHOOSE_SCHEMA,
     LIST_INDEX,
     blamed,
     describe_error,
     find_errors_with,
     find_line_errors,
+    missed_schema,
     read_validator,
     several_schemas_message,
 )
@@ -69,6 +71,14 @@ REGULAR_FILE = b"100"
 
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
+
+# The source of a finding about the lists that name the schemas of files
+SCHEMA_LISTS = "lists of schemas"
+
+SAID_ONCE = (
+    " This is said once: other files with the same problem are not named while it "
+    f"lasts. {CHOOSE_SCHEMA}."
+)
 
 
 def data_paths(command: str) -> list[str]:
@@ -193,44 +203,44 @@ class Change:
         return read_version(self.path, self.committed)
 
 
-def document_errors(
-    document: Any, schema: tuple[SchemaValidator, Path]
-) -> list[ValidationError]:
-    """Find what breaks the schema in a document. Nothing if it cannot be checked."""
-    try:
-        validator, schema_path = schema
-        if document is None:
-            return []
-        return find_errors_with(validator, document, schema_path)
-    except UnusableSchemaError:
-        return []
+@dataclass
+class SchemaErrors:
+    """What breaks the schema in one version of a file.
 
+    Attributes:
+        by_part: The errors in each document or JSON line, by its name.
+        gap: Why the schema could not check all of it. Empty if it could.
+    """
 
-def line_errors(
-    lines: JsonLines, schema: tuple[SchemaValidator, Path]
-) -> dict[str, list[ValidationError]]:
-    """Find what breaks the schema in each line of a JSON Lines file."""
-    found = {}
-    with contextlib.suppress(UnusableSchemaError):
-        for line, errors in find_line_errors(lines.records, *schema):
-            found[f"line {line}: "] = errors
-    return found
+    by_part: dict[str, list[ValidationError]] = field(default_factory=dict)
+    gap: str = ""
 
 
 def version_errors(
     version: Version, schema: tuple[SchemaValidator, Path]
-) -> dict[str, list[ValidationError]]:
-    """Find what breaks the schema in each document or JSON line, by its name."""
-    match version.data:
-        case JsonLines() as lines:
-            return line_errors(lines, schema)
-        case MultiDocumentYaml() as documents:
-            return {
-                f"document {index}: ": document_errors(document, schema)
-                for index, document in enumerate(documents)
-            }
-        case document:
-            return {"": document_errors(document, schema)}
+) -> SchemaErrors:
+    """Find what breaks the schema in each document or JSON line."""
+    found = SchemaErrors()
+    if isinstance(version.data, JsonLines):
+        try:
+            for line, errors in find_line_errors(version.data.records, *schema):
+                found.by_part[f"line {line}: "] = errors
+        except UnusableSchemaError as e:
+            found.gap = str(e)
+        return found
+    if isinstance(version.data, MultiDocumentYaml):
+        parts = {f"document {i}: ": part for i, part in enumerate(version.data)}
+    else:
+        parts = {"": version.data}
+    validator, schema_path = schema
+    for name, document in parts.items():
+        if document is None:
+            continue
+        try:
+            found.by_part[name] = find_errors_with(validator, document, schema_path)
+        except UnusableSchemaError as e:
+            found.gap = str(e)
+    return found
 
 
 def identity(error: ValidationError) -> tuple[str, str]:
@@ -257,27 +267,10 @@ def new_errors(
     return found
 
 
-def open_schema(
-    schema: SchemaInfo, schema_manager: SchemaManager
-) -> tuple[SchemaValidator, Path] | None:
-    """Load a file's schema, or return None if it may only be unavailable now.
-
-    A download can fail because of the network, and a guess can be wrong. A schema
-    on this machine that somebody chose is certain.
-
-    Raises:
-        UnusableSchemaError: If the schema is certain, but missing or broken.
-    """
+def is_certain(schema: SchemaInfo) -> bool:
+    """Tell whether somebody chose this schema for a file, and it is on this machine."""
     local = schema.url.startswith("file://") or not is_url(schema.url)
-    try:
-        schema_path = schema_manager.get_schema_path(schema)
-        return read_validator(schema_path), schema_path
-    except (OSError, YQBinaryNotFoundError):
-        return None
-    except UnusableSchemaError:
-        if local and not schema.guessed:
-            raise
-        return None
+    return local and not schema.guessed
 
 
 def check_file(
@@ -304,16 +297,20 @@ def check_file(
     broken = find_break(path, now, change.before) if may_be_broken else None
     found = [broken]
     note = ""
+    usable: set[str] = set()
     if now.unread:
-        found.append(not_checked(path, now.unread))
+        found.append(unchecked(path, f"was not checked. {now.unread}"))
     elif not broken or isinstance(now.data, JsonLines):
         schemas = schemas_of(path, schema_manager)
-        found.append(check_schema(change, schemas, schema_manager))
+        problems, usable = check_schema(change, schemas, schema_manager)
+        found += problems
         note = check_json_text(change, settled, schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
     if not now.unread and not now.faults:
         settled = now.outside_json
-    return CheckedFile(edited, tuple(filter(None, found)), note, settled)
+    return CheckedFile(
+        edited, tuple(filter(None, found)), note, settled, frozenset(usable)
+    )
 
 
 def new_outside(change: Change, settled: OutsideJson) -> OutsideJson:
@@ -369,58 +366,97 @@ def schemas_of(path: Path, schema_manager: SchemaManager) -> list[SchemaInfo]:
 
 def check_schema(
     change: Change, schemas: list[SchemaInfo], schema_manager: SchemaManager
-) -> Finding | None:
+) -> tuple[list[Finding], set[str]]:
     """Find how a changed file breaks its schema, or why it was not checked.
 
     Returns:
-        None if the file is fine or already had the same errors in the last commit
-        before the change, and if nobody can help it that it was not checked.
+        What is wrong. Nothing if the file already had the same errors in the last
+        commit before the change. Then the sources that worked: the schema, and the
+        lists of schemas.
     """
     path = change.path
+    usable = set() if schema_manager.catalog_problems else {SCHEMA_LISTS}
     if not schemas:
-        return None
+        return find_missing_lists(change, schema_manager.catalog_problems), usable
     if len(schemas) > 1:
-        return not_checked(path, several_schemas_message(schemas))
+        why = f"was not checked. {several_schemas_message(schemas)}"
+        return [unchecked(path, why)], usable
     [schema] = schemas
+    kind = "guessed schema" if schema.guessed else "schema"
+    name = f"{schema.name} ({schema.url})"
     try:
-        opened = open_schema(schema, schema_manager)
-    except UnusableSchemaError as e:
-        why = f"Its schema could not be used: {schema.name} ({schema.url}): {e}"
-        return not_checked(path, why)
-    problems = describe_new_errors(change, opened) if opened else ()
-    if not problems:
-        return None
+        schema_path = schema_manager.get_schema_path(schema)
+        validator = read_validator(schema_path)
+    except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
+        why = f"was not checked. Its {kind} could not be used: {name}: {e}"
+        # Somebody has to correct the choice for this file
+        is_own = isinstance(e, UnusableSchemaError) and is_certain(schema)
+        return [unchecked(path, why, "" if is_own else schema.url)], usable
+    problems, gap = describe_new_errors(change, (validator, schema_path))
+    found = []
+    if problems:
+        found.append(
+            Finding(
+                path,
+                f"breaks its {kind}",
+                f" ({schema.url})",
+                problems,
+                is_repeated=not schema.guessed,
+            )
+        )
+    if gap:
+        why = f"was not fully checked. Its {kind} could not check all of it: {name}"
+        found.append(unchecked(path, f"{why}: {gap}", schema.url))
+    else:
+        usable.add(schema.url)
+    return found, usable
+
+
+def find_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
+    """Say that a file without a schema can have one in a list that is missing."""
+    now = change.now
+    if not unavailable or now.data is None or now.text is None:
+        return []
+    if turns_schema_off(schema_url_in(now.text, change.path.name)):
+        return []
+    state = f"was not checked, and {missed_schema(unavailable)}"
+    return [unchecked(change.path, state, SCHEMA_LISTS)]
+
+
+def unchecked(path: Path, state: str, source: str = "") -> Finding:
+    """Say why a file was not checked. With a source, that counts for other files too."""
     return Finding(
         path,
-        f"breaks its {'guessed ' if schema.guessed else ''}schema",
-        f" ({schema.url})",
-        problems,
-        is_repeated=not schema.guessed,
+        state.rstrip("."),
+        note=SAID_ONCE if source else "",
+        is_repeated=False,
+        source=source,
     )
-
-
-def not_checked(path: Path, why: str) -> Finding:
-    state = f"was not checked. {why.rstrip('.')}"
-    return Finding(path, state, is_repeated=False)
 
 
 def describe_new_errors(
     change: Change, schema: tuple[SchemaValidator, Path]
-) -> tuple[str, ...]:
-    """Describe the errors that a change brought into a file."""
-    found = version_errors(change.now, schema)
+) -> tuple[tuple[str, ...], str]:
+    """Describe the errors that a change brought into a file.
+
+    Returns:
+        The errors, and why the schema could not check all of the file, or empty text.
+    """
+    errors = version_errors(change.now, schema)
+    found = errors.by_part
     # Under another schema, the old content may have been right
     if (
         any(found.values())
         and change.before
         and same_schema_named(change.path, change.now, change.before)
     ):
-        found = new_errors(found, version_errors(change.before, schema))
-    return tuple(
+        found = new_errors(found, version_errors(change.before, schema).by_part)
+    problems = tuple(
         f"{'' if index else name}{describe_error(error)}"
-        for name, errors in found.items()
-        for index, error in enumerate(blamed(errors, schema[0].schema))
+        for name, part in found.items()
+        for index, error in enumerate(blamed(part, schema[0].schema))
     )
+    return problems, errors.gap
 
 
 def same_schema_named(path: Path, now: Version, before: Version) -> bool:
