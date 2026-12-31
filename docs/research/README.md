@@ -23,8 +23,9 @@ All measurements date from December 2026. Other tools change, so check a claim a
 
 ## What is still open
 
-This decision is not made:
+These decisions are not made:
 
+- **The language of `data_query`, and its use for agents with a shell.** In a test, agents gave the same right answers with `yq`, with `jq`, and with only a shell. The smaller model needed far more tries with `yq`, and the larger one a few more with `jq`. See [query language](query-language.md).
 - **AWS functions in their long form, without a tag.** `{"Ref": "Name"}` and `{"Fn::Sub": "..."}` are blamed by the public AWS schemas. A rule for them would serve one vendor. See [YAML tags](yaml-tags.md#what-stays-open).
 
 Comments and trailing commas in `.json` files are decided. We chose to accept them, to say so in a note, and to leave the choice to the agent. See [broken files](broken-files.md#comments-and-trailing-commas).
