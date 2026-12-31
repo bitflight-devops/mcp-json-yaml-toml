@@ -137,7 +137,7 @@ STAYS_AT_COMMIT = (
 
 
 def several_schemas_message(schemas: list[SchemaInfo]) -> str:
-    """List the schemas that fit a file equally, and say how to choose one."""
+    """Say how to choose one of the schemas that fit a file equally, and list them."""
     shown = [
         f"{schema.name} ({address_of(schema)})" for schema in schemas[:MAX_SCHEMAS]
     ]
@@ -145,9 +145,10 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
     stays = any(schema.url.startswith(PREFIX) for schema in schemas)
+    # The list is at the end, because the check after an edit cuts a long text there
     return (
-        f"{len(schemas)} schemas fit this file equally, so none was used: "
-        f"{listed}. {CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''}"
+        f"{len(schemas)} schemas fit this file equally, so none was used. "
+        f"{CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''} They are: {listed}."
     )
 
 
