@@ -6,9 +6,9 @@ AI agents working in this repository follow these instructions for consistency, 
 
 ## Project Context
 
-**Goals**: `GOALS.md` says what this project is for. Read it before you plan a change, review a pull request, or ask the maintainer a question.
+**Goals**: `GOALS.md` says what this project is for. In every review of a pull request, check the change against each goal. Before you ask the maintainer a question, try to answer it from the goals.
 
-**Product**: MCP server, command, and hooks that check, query, and convert JSON, JSON Lines, YAML, and TOML files using `yq`
+**Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
 
 **Stack**: Python 3.11-3.15, FastMCP, uv, hatchling
 
@@ -62,7 +62,6 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
 - Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
-- Before you ask the maintainer a question, try to answer it from `GOALS.md`, these rules, or a test. If one of them answers it, decide, and say what you decided and why. Otherwise give the context in the question: what it is about, who meets it, what happens to them, and your recommendation.
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Look for these problems:
@@ -85,7 +84,6 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
 - A message to an agent states the fact and names each option with its steps. The agent chooses. Give advice only on what the server controls.
 - Test an open point now, or open an issue and link it where you mention the point.
-- In every review of a pull request, do the check in `GOALS.md`, and report a result for each goal.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
 
@@ -103,8 +101,6 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 | No manual line wrapping in prose                     | Review                                                              |
 | One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
 | Evidence before a pull request                       | Review                                                              |
-| Every pull request is checked against `GOALS.md`     | Review                                                              |
-| Questions are answered from the goals first          | Review                                                              |
 | Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`        |
 | A regex reads only text of a known form              | Review                                                              |
 | Messages leave the choice to the agent               | Review                                                              |
