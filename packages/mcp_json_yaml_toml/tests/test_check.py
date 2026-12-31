@@ -1,0 +1,177 @@
+"""Tests for the command that checks files before a commit."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas import SchemaManager
+
+pytestmark = pytest.mark.integration
+
+PORT = json.dumps({"properties": {"port": {"type": "string"}}})
+CATALOG = {
+    "chosen": (["chosen/*"], "port.json"),
+    "one": (["several/*"], "port.json"),
+    "two": (["several/*"], "other.json"),
+    "gone": (["gone/*"], "gone.json"),
+    "empty": (["empty/*"], "empty.json"),
+    "far": (["far/*"], "https://127.0.0.1:9/far.json"),
+}
+FILES = {
+    ".gitattributes": "off.json -check-data\n",
+    ".schemas/port.json": PORT,
+    ".schemas/empty.json": "",
+    "nested/.schemas/catalog.json": "{",
+    "nested/a.json": "{}",
+    "broken.yaml": "a: [1\n",
+    "~broken.json": "{",
+    "lines.jsonl": '{"port": "1"}\n{\n',
+    "off.json": "{",
+    "notes.txt": "",
+    "plain.toml": "port = 1\n",
+    "comment.json": "{ // why\n}\n",
+    "guessed.json": '{"port": 1}',
+    "guessed.yaml": 'port: "1"\n',
+    "chosen/right.json": '{"port": "1"}',
+    "chosen/wrong.json": '{"port": 1}',
+    "chosen/broken_and_wrong.jsonl": '{"port": 1}\n{\n',
+    "chosen/part.toml": "port = 2024-01-02\n",
+    "several/a.json": "{}",
+    "gone/a.json": "{}",
+    "empty/a.json": "{}",
+    "far/a.json": "{}",
+}
+
+
+def catalog(schemas: dict[str, tuple[list[str], str]]) -> str:
+    return json.dumps({
+        "schemas": [
+            {"name": name, "fileMatch": patterns, "url": url}
+            for name, (patterns, url) in schemas.items()
+        ]
+    })
+
+
+@pytest.fixture(autouse=True)
+def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
+    """Work in a repository in which everything is committed, also what is wrong."""
+    project = tmp_path / "project"
+    for name, content in FILES.items():
+        file = project / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content, "utf-8")
+    port = project / ".schemas/port.json"
+    (project / ".schemas/catalog.json").write_text(catalog(CATALOG), "utf-8")
+    for args in (
+        ["init", "-q"],
+        ["add", "-A"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"],
+    ):
+        subprocess.run(["git", *args], cwd=project, check=True)
+    monkeypatch.chdir(project)
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    guesses = {"guess": (["guessed.*"], port.as_uri())}
+    (cache / "catalog.json").write_text(catalog(guesses), "utf-8")
+    manager = SchemaManager(cache_dir=cache)
+    monkeypatch.setattr("mcp_json_yaml_toml.check.schema_manager", manager)
+    return manager
+
+
+@pytest.mark.parametrize(
+    ("name", "exit_code", "shown", "counted_as"),
+    [
+        ("broken.yaml", 1, "/broken.yaml -check-data` to", "cannot be parsed"),
+        ("~broken.json", 1, "cannot be parsed: ", "cannot be parsed"),
+        ("lines.jsonl", 1, "Line 2", "cannot be parsed"),
+        ("chosen/wrong.json", 1, "breaks its schema (", "invalid"),
+        ("chosen/broken_and_wrong.jsonl", 1, "breaks its schema", "cannot be parsed"),
+        ("gone/a.json", 1, "there is no such file", "not checked"),
+        ("empty/a.json", 1, "could not be used", "not checked"),
+        ("nested/a.json", 1, "could not be used", "not checked"),
+        ("deleted.json", 1, "File not found", "could not be read"),
+        ("chosen", 1, "Not a file but a folder", "could not be read"),
+        ("notes.txt", 1, "Cannot detect format", "could not be read"),
+        ("guessed.json", 0, "guessed schema (", "invalid for a guessed schema"),
+        ("several/a.json", 0, "2 schemas fit this file", "not checked"),
+        ("comment.json", 0, "has comments", "without a schema"),
+        ("far/a.json", 0, "could not be used", "not checked"),
+        ("chosen/part.toml", 0, "was not checked", "not checked"),
+        ("plain.toml", 0, "", "without a schema"),
+        ("off.json", 0, "", "turned off in .gitattributes"),
+        ("chosen/right.json", 0, "", "valid"),
+        ("guessed.yaml", 0, "", "valid for a guessed schema"),
+    ],
+)
+def test_check_when_a_file_has_a_result_then_only_a_certain_error_fails(
+    name: str,
+    exit_code: int,
+    shown: str,
+    counted_as: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert check_files([name]) == exit_code
+
+    *problems, count = capsys.readouterr().out.splitlines()
+    assert count == f"1 file: 1 {counted_as}."
+    assert bool(problems) == bool(shown)
+    assert all(problem.startswith(f"{name}: ") for problem in problems)
+    assert shown in "\n".join(problems)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "exit_code", "counted_as"),
+    [
+        ("MCP_CONFIG_FORMATS", "json,toml", 0, "turned off by MCP_CONFIG_FORMATS"),
+        ("YQ_BINARY_PATH", "/no/yq", 1, "could not be read"),
+    ],
+)
+def test_check_when_the_environment_keeps_yaml_from_being_read_then_only_a_choice_passes(
+    variable: str,
+    value: str,
+    exit_code: int,
+    counted_as: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(variable, value)
+
+    assert check_files(["broken.yaml"]) == exit_code
+    assert capsys.readouterr().out.endswith(f"1 file: 1 {counted_as}.\n")
+
+
+def test_check_when_one_of_several_files_is_wrong_then_fails_and_counts_all(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert check_files(["chosen/wrong.json", "chosen/right.json", "off.json"]) == 1
+    assert capsys.readouterr().out.endswith(
+        "3 files: 1 invalid, 1 valid, 1 turned off in .gitattributes.\n"
+    )
+
+
+def test_check_when_a_list_of_schemas_is_gone_then_says_that_schemas_can_be_missing(
+    manager: SchemaManager, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    uri = manager.add_custom_catalog("team", (tmp_path / "gone.json").as_uri())
+
+    assert check_files(["plain.toml", "guessed.yaml"]) == 0
+    assert capsys.readouterr().out.count(uri) == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse the name")
+def test_check_when_a_name_is_not_utf8_then_the_next_file_is_still_checked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = os.fsdecode(b"\xff.json")
+    Path(name).write_text("{", "utf-8")
+
+    assert check_files([name, "broken.yaml"]) == 1
+    assert "2 files: 2 cannot be parsed." in capsys.readouterr().out

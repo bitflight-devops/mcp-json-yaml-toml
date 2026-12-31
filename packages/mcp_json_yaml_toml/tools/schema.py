@@ -106,6 +106,7 @@ def handle_schema_validate(
             else no_schema_message(path, schema_manager.catalog_problems)
         )
         checked = check_fields(SchemaCheck("not checked", message))
+        checked["schemas_found"] = len(schemas)
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 

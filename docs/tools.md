@@ -225,6 +225,7 @@ The reply keeps two results apart:
 | `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                           |
 | `schema_file`      | The file with the schema                                                                                        |
 | `document_results` | For a YAML file with several documents, the `schema_check` of each one                                          |
+| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.
