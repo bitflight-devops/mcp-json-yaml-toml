@@ -700,8 +700,8 @@ def run_git(
             f"Git is a batch file here ({git}), which could run a part of the address "
             "as a command. Put a folder with git.exe before it in PATH"
         )
-    # On Windows, this ends a request without an answer after its Git was stopped. It does
-    # not count while a connection starts
+    # This ends a request without an answer if this process is killed, and so cannot stop
+    # its Git. It does not count while a connection starts
     slow = ("-c", f"http.lowSpeedTime={int(seconds) + 1}")
     command = [git, *GIT_ARGS, *slow, f"--git-dir={repository}", *args]
     # Not pipes, because on Windows Python waits for each program that holds one
@@ -741,6 +741,14 @@ def stop(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is not None:
         return
     if os.name == "nt":
+        # First the whole tree, because kill() ends only Git, and SSH can wait forever
+        if taskkill := find_program("taskkill"):
+            subprocess.run(
+                [taskkill, "/T", "/F", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         process.kill()
     else:
         # The group can have ended in this moment
