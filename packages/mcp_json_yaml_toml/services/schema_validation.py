@@ -52,6 +52,7 @@ from mcp_json_yaml_toml.services.union_errors import (
     UnionErrors,
     cut_middle,
     short_message,
+    with_parents,
 )
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
@@ -66,7 +67,6 @@ if TYPE_CHECKING:
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
-UNEVALUATED = {"unevaluatedProperties", "unevaluatedItems"}
 MAX_SCHEMAS = 20
 
 # A few long lines of errors still leave room on a page of 10,000 characters
@@ -449,26 +449,6 @@ def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
     return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
 
 
-def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
-    """Leave out values that jsonschema calls unexpected because of another error.
-
-    A part of a schema that a value fails does not count as having checked its keys
-    or items, so the correct ones are reported too.
-    """
-    explained: set[tuple[Any, ...]] = set()
-    for error in errors:
-        path = tuple(error.absolute_path)
-        explained.update(path[:length] for length in range(len(path)))
-        if error.validator not in UNEVALUATED:
-            explained.add(path)
-    return [
-        error
-        for error in errors
-        if error.validator not in UNEVALUATED
-        or tuple(error.absolute_path) not in explained
-    ]
-
-
 def describe_error(error: ValidationError) -> str:
     """Say what is wrong with a value. Long values and lists of options are cut."""
     message = short_message(error, MAX_VALUE_CHARS)
@@ -478,23 +458,19 @@ def describe_error(error: ValidationError) -> str:
 def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
     """Find the errors that say what to correct, each one once."""
     causes = UnionErrors(schema).explain_all(errors)
-    facts = [cause.path for cause in causes if cause.guessed_for is None]
-    said = [
-        cause.as_error()
-        for cause in causes
-        if (guess := cause.guessed_for) is None
-        or not any(path[: len(guess)] == guess for path in facts)
-    ]
-    once = {(error.json_path, error.message): error for error in said}
-    return without_side_effects(list(once.values()))
+    facts = with_parents(cause.path for cause in causes if cause.guessed_for is None)
+    said = [cause.as_error() for cause in causes if cause.guessed_for not in facts]
+    return list({(error.json_path, error.message): error for error in said}.values())
 
 
 def kind_of(error: ValidationError) -> tuple[Any, ...]:
     """Describe an error without the value and the list positions that it is about."""
-    path = LIST_INDEX.sub("[]", error.json_path)
     if error.context:
+        path = LIST_INDEX.sub("[]", error.json_path)
         return path, *map(kind_of, error.context)
-    return path, error.message.replace(repr(error.instance), "")
+    message = error.message.replace(repr(error.instance), "")
+    # A message can also have the path of the constant that decided about the form
+    return (LIST_INDEX.sub("[]", f"{error.json_path}: {message}"),)
 
 
 def format_errors(errors: list[ValidationError], schema: Any) -> str:

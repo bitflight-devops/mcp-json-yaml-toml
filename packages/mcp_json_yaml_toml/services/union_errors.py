@@ -12,11 +12,17 @@ import re
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from functools import cache
 from itertools import chain
 from typing import TYPE_CHECKING, Any, NamedTuple
-from urllib.parse import unquote
 
 from jsonschema.exceptions import ValidationError
+from jsonschema.validators import Draft202012Validator, validator_for
+from referencing import Registry, Resource
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
+
+from mcp_json_yaml_toml.uncertain_values import can_be_equal
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -27,6 +33,9 @@ if TYPE_CHECKING:
 UNIONS = ("anyOf", "oneOf")
 FIXED = ("const", "enum")
 UNEXPECTED = ("additionalProperties", "unevaluatedProperties")
+UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
+# Rules that hold schemas for the same value
+PARTS = {*UNIONS, "$dynamicRef", "allOf", "dependentSchemas", "else", "then"}
 MAX_FORMS = 3
 MAX_CHOICE_CHARS = 240
 MAX_FORM_VALUE_CHARS = 20
@@ -58,10 +67,12 @@ class Cause:
         guessed_for: Where the value is whose closest form this is about, if no rule
             proves that this form is meant.
         needed: The missing keys that the error is about. One of them is enough.
+        unexpected: The unexpected key that the error is about, if it is about only one.
     """
 
     error: ValidationError
     needed: tuple[str, ...] = ()
+    unexpected: tuple[str, ...] = ()
     given: tuple[Path, Any] | None = None
     guessed_for: Path | None = None
 
@@ -89,15 +100,16 @@ def restated(
     path: Path | None = None,
     *,
     context: Sequence[ValidationError] = (),
+    value: Any = None,
 ) -> ValidationError:
-    """Copy an error with another message, and maybe for another place."""
+    """Copy an error with another message, and maybe for another place or value."""
     return ValidationError(
         message,
         validator=error.validator,
         path=error.absolute_path if path is None else path,
         context=context,
         validator_value=error.validator_value,
-        instance=error.instance,
+        instance=error.instance if value is None else value,
         schema=error.schema,
     )
 
@@ -119,13 +131,18 @@ def json_path(path: Path) -> str:
     return ValidationError("", path=path).json_path
 
 
-def allowed_values(rule: Any) -> list[Any] | None:
-    """Get the values that a schema lists, or None if it lists none."""
+def allowed_values(rule: Any) -> list[Any]:
+    """Get the values that a schema lists."""
     if not isinstance(rule, dict):
-        return None
+        return []
     if "const" in rule:
         return [rule["const"]]
-    return rule["enum"] if isinstance(rule.get("enum"), list) else None
+    return rule["enum"] if isinstance(rule.get("enum"), list) else []
+
+
+def is_listed_in(rule: Any, value: Any) -> bool:
+    """Tell whether a schema lists a value, where true is not 1."""
+    return any(can_be_equal(value, one) for one in allowed_values(rule))
 
 
 def kind(value: Any) -> str:
@@ -150,7 +167,7 @@ def refuses_type(error: ValidationError) -> bool:
     if error.path:
         return False
     if error.validator in FIXED:
-        kinds = {kind(value) for value in allowed_values(error.schema) or ()}
+        kinds = {kind(value) for value in allowed_values(error.schema)}
         return kind(error.instance) not in kinds
     if error.validator in UNIONS and error.context:
         return not taking_type(errors_by_form(error))
@@ -166,6 +183,35 @@ def taking_type(forms: Forms) -> Forms:
     }
 
 
+def with_parents(paths: Iterable[Path]) -> set[Path]:
+    """Get these paths and the paths of all that they are inside of."""
+    return {path[:length] for path in paths for length in range(len(path) + 1)}
+
+
+def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
+    """Leave out values that jsonschema calls unexpected because of another error.
+
+    A part of a schema that a value fails does not count as having checked its keys
+    or items, so the correct ones are reported too.
+    """
+    if not any(error.validator in UNEVALUATED for error in errors):
+        return errors
+    with_failed_part = {
+        (tuple(error.schema_path)[:length], place)
+        for error in errors
+        for length, rule in enumerate(error.schema_path)
+        if rule in PARTS
+        for place in with_parents([tuple(error.absolute_path)])
+    }
+    return [
+        error
+        for error in errors
+        if error.validator not in UNEVALUATED
+        or (tuple(error.schema_path)[:-1], tuple(error.absolute_path))
+        not in with_failed_part
+    ]
+
+
 def missing_keys(error: ValidationError) -> tuple[str, ...]:
     """Get the key that an error says is missing, if it says that."""
     if error.validator != "required" or not isinstance(error.validator_value, list):
@@ -174,23 +220,40 @@ def missing_keys(error: ValidationError) -> tuple[str, ...]:
     return tuple(keys[:1])
 
 
+def unexpected_keys(error: ValidationError) -> list[str]:
+    """Get the keys that an error calls unexpected, if it does that."""
+    rule, value = error.schema, error.instance
+    if error.validator not in UNEXPECTED or error.validator_value is not False:
+        return []
+    if not isinstance(rule, dict) or not isinstance(value, dict):
+        return []
+    described = {key for key, *_ in children(rule, value)}
+    return [
+        key
+        for key in value
+        if key not in described
+        # Only the message says which keys the other parts of the schema describe
+        and (error.validator not in UNEVALUATED or repr(key) in error.message)
+    ]
+
+
 def by_place(cause: Cause) -> dict[Path, Cause]:
     """Split a cause into one for each key or value that is wrong for sure."""
-    error = cause.error
+    error, value = cause.error, cause.error.instance
     if cause.guessed_for is not None or len(cause.needed) > 1:
         return {}
-    if cause.needed:
-        return {(*cause.path, *cause.needed): cause}
-    if error.validator in UNEXPECTED and isinstance(error.instance, dict):
-        message = "Additional properties are not allowed ({!r} was unexpected)"
-        keys = [key for key in error.instance if repr(key) in error.message]
-        return {
-            (*cause.path, key): replace(
-                cause, error=restated(error, message.format(key))
-            )
-            for key in keys
-        }
-    return {cause.path: cause}
+    keys = [] if cause.unexpected else unexpected_keys(error)
+    if not keys or not isinstance(value, dict):
+        return {(*cause.path, *cause.needed, *cause.unexpected): cause}
+    message = "Additional properties are not allowed ({!r} was unexpected)"
+    return {
+        (*cause.path, key): replace(
+            cause,
+            error=restated(error, message.format(key), value=value[key]),
+            unexpected=(key,),
+        )
+        for key in keys
+    }
 
 
 def distinct(values: Iterable[Any]) -> list[Any]:
@@ -209,7 +272,7 @@ def merged(causes: list[Cause], path: Path) -> Cause:
     if len(messages) == 1:
         message = first.message
     elif all(error.validator in FIXED for error in errors):
-        values = [allowed_values(error.schema) or () for error in errors]
+        values = [allowed_values(error.schema) for error in errors]
         allowed = distinct(value for listed in values for value in listed)
         message = f"{first.instance!r} is not one of {allowed!r}"
     elif all(error.validator == "type" for error in errors):
@@ -225,24 +288,26 @@ class UnionErrors:
     """Explains the errors of the values that fit none of their forms.
 
     Attributes:
-        root: The whole schema, which links lead into.
+        target: Finds the schema that a link leads to, or None if that is another file.
+        only_links: Whether rules beside a link do not count, as in Draft 7 and older.
         fits: What was found out about how a schema fits a value, by their identities.
     """
 
     def __init__(self, root: Any) -> None:
         """Start with a schema."""
-        self.root = root
-        self.fits: dict[tuple[int, int], Fit] = {}
+        resource = Resource.from_contents(root, default_specification=DRAFT202012)
+        look_up = Registry().resolver_with_root(resource).lookup
 
-    def target(self, link: Any) -> Any:
-        """Find the schema that a link leads to. None if it is not in this file."""
-        if not isinstance(link, str) or not (link == "#" or link.startswith("#/")):
+        @cache
+        def target(link: str) -> Any:
+            with suppress(Unresolvable):
+                return look_up(link).contents
             return None
-        found = self.root
-        for part in unquote(link).split("/")[1:]:
-            name = part.replace("~1", "/").replace("~0", "~")
-            found = found.get(name) if isinstance(found, dict) else None
-        return found
+
+        self.target = target
+        rules = validator_for(root, default=Draft202012Validator).VALIDATORS
+        self.only_links = "unevaluatedProperties" not in rules
+        self.fits: dict[tuple[int, int], Fit] = {}
 
     def parts(self, rule: Any) -> Iterator[dict[str, Any]]:
         """Find the schemas that all apply to the same value.
@@ -256,15 +321,12 @@ class UnionErrors:
             part = waiting.pop()
             if isinstance(part, dict) and id(part) not in seen:
                 seen.add(id(part))
+                if self.only_links and "$ref" in part:
+                    part = {"$ref": part["$ref"]}
                 yield part
                 waiting += part.get("allOf", ())
                 if "$ref" in part:
                     waiting.append(self.target(part["$ref"]))
-
-    def is_elsewhere(self, form: Any) -> bool:
-        """Tell whether a form has a part that is not in this file."""
-        links = [part["$ref"] for part in self.parts(form) if "$ref" in part]
-        return any(self.target(link) is None for link in links)
 
     def fit(self, rule: Any, value: Any, errors: list[tuple[Path, Any]]) -> Fit:
         """Count what a schema describes in a value.
@@ -284,27 +346,26 @@ class UnionErrors:
     def count(self, rule: Any, value: Any, errors: list[tuple[Path, Any]]) -> Fit:
         """Count for ``fit``."""
         is_listed, values, listed, keys = Fit()
+        here = [error for path, error in errors if not path]
+        inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
+        for path, error in errors:
+            if path:
+                inside[path[0]].append((path[1:], error))
         for part in self.parts(rule):
-            is_listed |= value in (allowed_values(part) or ())
+            is_listed |= is_listed_in(part, value)
             for options in (part[name] for name in UNIONS if name in part):
-                failed = next(
-                    (
-                        e
-                        for path, e in errors
-                        if not path and e.validator_value is options
-                    ),
-                    None,
-                )
+                failed = next((e for e in here if e.validator_value is options), None)
                 forms = errors_by_form(failed) if failed else {}
-                best = max(
+                fits = (
                     self.fit(option, value, with_paths(forms.get(index, ())))
                     for index, option in enumerate(options)
                 )
+                best = max(fits, default=Fit())
                 is_listed |= best.is_listed
                 values += best.values
                 keys += best.keys
             for key, item, inner in children(part, value):
-                below = [(path[1:], e) for path, e in errors if path and path[0] == key]
+                below = inside.get(key, [])
                 found = self.fit(inner, item, below)
                 keys += 1
                 listed += found.is_listed
@@ -323,9 +384,9 @@ class UnionErrors:
         if not isinstance(value, dict) or not isinstance(options, list):
             return forms, None
         refused = {
-            index: {
+            index: dict.fromkeys(
                 e.path[0] for e in errors if e.validator in FIXED and len(e.path) == 1
-            }
+            )
             for index, errors in forms.items()
         }
         left, given = forms, None
@@ -345,9 +406,7 @@ class UnionErrors:
             if isinstance(part.get("properties"), dict)
         ]
         return any(
-            value in (allowed_values(part) or ())
-            for rule in rules
-            for part in self.parts(rule)
+            is_listed_in(part, value) for rule in rules for part in self.parts(rule)
         )
 
     def explain(self, error: ValidationError) -> list[Cause]:
@@ -365,7 +424,11 @@ class UnionErrors:
 
     def explain_all(self, errors: list[ValidationError]) -> list[Cause]:
         """Find what to correct for each of several errors."""
-        return [cause for error in errors for cause in self.explain(error)]
+        return [
+            cause
+            for error in without_side_effects(errors)
+            for cause in self.explain(error)
+        ]
 
     def closest(
         self, error: ValidationError, forms: Forms, causes: dict[int, list[Cause]]
@@ -386,10 +449,14 @@ class UnionErrors:
         """Count what each form describes, or the same for all if that is not possible."""
         rules = error.validator_value
         if isinstance(rules, list) and not any(
-            self.is_elsewhere(rules[i]) for i in forms
+            "$ref" in part and self.target(part["$ref"]) is None
+            for index in forms
+            for part in self.parts(rules[index])
         ):
             # jsonschema skips the forms after one that fits, so they can be broken
-            with suppress(AttributeError, LookupError, TypeError, re.error):
+            with suppress(
+                AttributeError, LookupError, RecursionError, TypeError, re.error
+            ):
                 return {
                     index: self.fit(rules[index], error.instance, with_paths(errors))
                     for index, errors in forms.items()
