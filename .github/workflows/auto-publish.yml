@@ -109,7 +109,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    env:
+      UV_PYTHON: "3.15"
     strategy:
+      # GitHub is often short of macOS runners. A re-run then builds only the missing wheel.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     steps:

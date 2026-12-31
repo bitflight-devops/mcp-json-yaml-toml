@@ -95,7 +95,7 @@ The test jobs install and run the newest dependencies, so their token can only r
 
 In both jobs the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
 
-The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `test`, `platform` on macOS, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down. Re-run the failed jobs later.
+The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `test`, `platform` on macOS, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down, and GitHub cancels a macOS job that gets no runner in 15 minutes. If that stops `wheels`, nothing is on PyPI yet. Re-run the failed jobs of that run.
 
 A pull request skips `platform`, so a fault of `jyt-core` on macOS first shows on main. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
 
