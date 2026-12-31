@@ -1,0 +1,27 @@
+"""The files of the corpus that the comparison runs on: at most CAP of each kind."""
+
+import sys
+
+sys.path.insert(0, "WORK_ROOT/q/values/proto")
+from corpus import files, tagged as has_a_tag
+
+CAP = 100
+
+
+def chosen():
+    """Take an even spread of at most CAP tagged files of each kind, in a fixed order."""
+    out = []
+    by_kind = {}
+    for row in files():
+        if has_a_tag(row[1]):
+            by_kind.setdefault(row[0], []).append(row)
+    for kind, rows in sorted(by_kind.items()):
+        step = max(1, len(rows) // CAP)
+        out += rows[::step][:CAP]
+    return out
+
+
+if __name__ == "__main__":
+    import collections
+
+    print(collections.Counter(k for k, _, _ in chosen()), len(chosen()))

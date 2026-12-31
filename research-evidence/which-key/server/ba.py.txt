@@ -1,0 +1,16 @@
+import json
+from pathlib import Path
+from mcp_json_yaml_toml.services import schema_validation as sv
+S="WORK_ROOT/"; R=Path(S+"research-engine/schemas")
+def say(schema,doc):
+    v=sv.build_validator(schema); es,_=sv.find_problems(v,doc,"x")
+    try: print("*",sv.format_errors(es,v.schema)[:420])
+    except TypeError: print("*",sv.format_errors(es)[:420])
+say({"oneOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"integer"}},"required":["b"]}]},{"a":1})
+g=json.load(open(R/"ghw.json")); j=lambda job:{"name":"ci","on":"push","jobs":{"test":job}}
+say(g,j({"runs_on":"ubuntu-latest","steps":[{"run":"make"}]}))
+say(g,j({"runs-on":"ubuntu-latest","steps":[{"name":"x","wih":{"a":"b"},"uses":"actions/checkout@v6"}]}))
+say(g,{"name":"ci","on":{"push":{"branch":["main"]}},"jobs":{"t":{"runs-on":"x","steps":[{"run":"make"}]}}})
+c=json.load(open(R/"cfn.json"))
+say(c,{"Resources":{"B":{"Type":"AWS::S3::Bucket","Properties":{"BucketNme":"x"}}}})
+say(c,{"Resources":{"B":{"Type":"AWS::S3::Bucket","Properties":{"VersioningConfiguration":{"Status":"On"}}}}})

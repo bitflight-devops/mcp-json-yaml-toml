@@ -1,0 +1,39 @@
+import random,sys,time,collections
+from mcp_json_yaml_toml.services import schema_validation as sv
+R=random.Random(int(sys.argv[1])); K="abc"; V=[None,True,1,2,1.5,"x","y","a",[],{},[1,"x"]]
+def val(d):
+    c=R.random()
+    if d and c<.5: return {k:val(d-1) for k in K if R.random()<.6}
+    if d and c<.65: return [val(d-1) for _ in range(R.randint(0,3))]
+    return R.choice(V)
+def sch(d):
+    if R.random()<.04: return R.random()<.4
+    if R.random()<.12: return {"$ref":R.choice(["#","#/$defs/p","#/$defs/q","#/$defs/p/properties/a"])}
+    s={}
+    if R.random()<.5: s["type"]=R.choice(["object","string","integer",["string","null"],"array"])
+    if R.random()<.2: s["enum"]=R.sample(V,2)
+    if R.random()<.15: s["const"]=R.choice(V)
+    if R.random()<.3: s["required"]=R.sample(K,R.randint(1,2))
+    if R.random()<.15: s["additionalProperties"]=False
+    if d:
+        if R.random()<.6: s["properties"]={k:sch(d-1) for k in K if R.random()<.7}
+        if R.random()<.1: s["patternProperties"]={"^a":sch(d-1)}
+        if R.random()<.15: s["items"]=sch(d-1)
+        if R.random()<.1: s["prefixItems"]=[sch(d-1)]
+        if R.random()<.15: s["allOf"]=[sch(d-1)]
+        if R.random()<.45: s[R.choice(["anyOf","oneOf"])]=[sch(d-1) for _ in range(R.randint(1,4))]
+    return s
+n=collections.Counter(); worst=0
+for i in range(6000):
+    s={"properties":{"a":sch(3),"b":sch(3)},"$defs":{"p":{"properties":{"a":sch(1)}},"q":sch(1)}}
+    s["anyOf"]=[sch(3) for _ in range(3)]; d=val(4)
+    try: es,_=sv.find_problems(sv.build_validator(s),d,"x")
+    except Exception as e: n["find "+type(e).__name__]+=1; continue
+    if not es: n["valid"]+=1; continue
+    t=time.perf_counter(); m=sv.format_errors(es,s); worst=max(worst,time.perf_counter()-t)
+    sv.LineErrors(s).add(1,es)
+    n["closest" if "closest" in m else "fact"]+=1
+    assert m
+    # The order of the forms must not change what is said
+    n["too long"]+=any(len(x)>700 for x in m.split("; $"))
+print(n,"worst ms",round(1000*worst,1))

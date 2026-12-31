@@ -1,0 +1,43 @@
+"""Read the places out of a message, and compare them with the places that a script broke."""
+import re, ast, os
+STEP=re.compile(r"\.([\w]+)|\[(\d+)\]|\['((?:[^'\\]|\\.)*)'\]")
+def read_path(t):
+    """$.a[0]['b c'] at the start of a text -> parts, rest"""
+    assert t[0]=="$",t; i=1; out=[]
+    while m:=STEP.match(t,i): out.append(m[1] or m[2] or re.sub(r"\\(.)",r"\1",m[3])); i=m.end()
+    return out,t[i:].removeprefix(": ")
+LIT=r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
+def one(p,msg,doc=None):
+    """Places of one statement: (path, vague?)."""
+    msg=msg.strip()
+    if msg.startswith("$"):
+        q,rest=read_path(msg); return one(q,rest,doc)
+    if m:=re.match(r"((?:\w+|\[\d+\]|\['(?:[^'\\]|\\.)*'\])(?:\.\w+|\[\d+\]|\['(?:[^'\\]|\\.)*'\])*): ",msg):  # a path from the value
+        q,_=read_path("$"+("" if m[1][0]=="[" else ".")+m[1]); return one([*p,*q],msg[m.end():],doc)
+    if m:=re.match(rf"({LIT}) is a required property",msg): return [([*p,ast.literal_eval(m[1])],False)]
+    if m:=re.match(r"one of these keys is required: (.*)",msg): return [([*p,ast.literal_eval(k)],"choice") for k in re.findall(LIT,m[1])]
+    if m:=re.search(r"(?:Additional|Unevaluated) properties are not allowed \((.*) (?:was|were) unexpected\)",msg): return [([*p,ast.literal_eval(k)],False) for k in re.findall(LIT,m[1])] or [(p,False)]
+    if m:=re.match(rf"((?:{LIT})(?:, (?:{LIT}))*) do(?:es)? not match any of the regexes",msg): return [([*p,ast.literal_eval(k)],False) for k in re.findall(LIT,m[1])]
+    if not os.environ.get("NONAMES") and (m:=re.match(rf"({LIT}) does not match",msg)):
+        v=doc
+        for k in p: v=v[int(k)] if isinstance(v,list) else v.get(k) if isinstance(v,dict) else None
+        if isinstance(v,dict) and ast.literal_eval(m[1]) in v: return [([*p,ast.literal_eval(m[1])],False)]  # a rule about the names of keys
+    whole=re.search(r"is not of type|is not one of|was expected|does not match|is not a '|False schema|fits no allowed form",msg)
+    return [(p,not whole)]
+def places_of_text(text,doc):
+    p,msg=read_path(text); msg=re.sub(r" \(given \$.*\)$","",msg)
+    if "closest match of the allowed forms: " in msg:
+        msg=msg.split("closest match of the allowed forms: ",1)[1]
+        if re.search(r", or ",msg) and "fits no allowed form" not in msg.split(", or ")[0]:
+            return [(q,"choice") for form in msg.split(", or ") if not re.match(r"\d+ more",form) for a in form.split(" and ") for q,v in one(p,a,doc) if v is not True]or[(p,True)]
+    return one(p,msg,doc)
+pre=lambda a,b:b[:len(a)]==a
+def verdict(places,truth):
+    r=w=v=0; ch=[p for p,x in places if x=="choice"]
+    if ch and any(p in truth for p in ch): return "choice"
+    for p,vague in places:
+        if p in truth: r+=1
+        elif vague is True and any(pre(p,t) for t in truth): v+=1
+        elif any(pre(t,p) and len(p)>len(t) for t in truth): r+=1
+        else: w+=1
+    return ("mixed" if w else "right") if r else ("wrong" if w else "vague" if v else "silent")

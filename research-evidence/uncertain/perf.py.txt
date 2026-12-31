@@ -1,0 +1,17 @@
+"""Time the YAML load of a large file with one tag, for one arm."""
+import inspect, sys, time
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
+
+size = int(sys.argv[1])
+rows = []
+while sum(map(len, rows)) < size:
+    i = len(rows)
+    rows.append(f"key{i}:\n  name: value{i}\n  n: {i}\n  when: 2024-01-0{i % 9 + 1}\n")
+text = "root: !Ref Thing\n" + "".join(rows)
+takes_check = "for_check" in inspect.signature(load_yaml_documents).parameters
+start = time.time()
+try:
+    out = load_yaml_documents(text, **({"for_check": True} if takes_check else {}))
+    print(f"{len(text) / 1e6:.1f} MB loaded in {time.time() - start:.1f} s, {len(out)} documents")
+except Exception as e:
+    print(f"{len(text) / 1e6:.1f} MB FAILED after {time.time() - start:.1f} s: {str(e)[:90]}")

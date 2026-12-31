@@ -1,0 +1,22 @@
+import json, sys, time, glob, pathlib
+sys.path.insert(0, "WORK_ROOT/q/values/proto")
+from corpus import files, tagged as is_tagged
+import run
+from mcp_json_yaml_toml.formats.base import parse_content_for_validation, MultiDocumentYaml
+from mcp_json_yaml_toml.services.schema_validation import find_problems, format_errors
+from mcp_json_yaml_toml.services.uncertain_check import describe_undecided
+from mcp_json_yaml_toml.uncertain_values import uncertain_in
+part, parts = map(int, sys.argv[1:3])
+todo = [x for x in files() if is_tagged(x[1])]
+for kind, f, s in todo[part::parts]:
+    r = {"kind": kind, "file": str(f).split("/data/")[1]}; t = time.time()
+    try: data = parse_content_for_validation(f.read_text(), "yaml")
+    except Exception as e: r["unparsed"] = str(e)[:100]; print(json.dumps(r), flush=True); continue
+    r["load"] = round(time.time() - t, 2); docs = [d for d in (data if isinstance(data, MultiDocumentYaml) else [data]) if d is not None]
+    # three_for needs plain data to find the types; a tagged document has none
+    base = run.three_for(s, [d if isinstance(d, dict) else {} for d in docs])[0]; t = time.time(); bad, open_ = [], []
+    for d in docs:
+        e, u = find_problems(base, d, pathlib.Path("s")); bad += e; open_ += u
+        if e: r["text"] = format_errors(e, base.schema)[:300]
+    r |= {"result": "invalid" if bad else "not checked" if open_ else "valid", "paths": [e.json_path for e in bad], "note": describe_undecided(open_), "tags": sum(1 for d in docs for _ in uncertain_in(d)), "undecided": len(open_), "check": round(time.time() - t, 2)}
+    print(json.dumps(r), flush=True)

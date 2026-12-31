@@ -1,0 +1,211 @@
+{
+  "arm": "main",
+  "kind": "date",
+  "seed": 7,
+  "counts": {
+    "cases": 1179,
+    "said valid": 681,
+    "truth always valid": 629,
+    "said invalid": 498,
+    "truth never valid": 473,
+    "bad schema": 10,
+    "truth depends": 77,
+    "wrong valid": 52,
+    "unusable UnusableSchemaError": 11,
+    "false blame": 25
+  },
+  "examples": [
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "if": { "$ref": "https://x.test/other" },
+        "then": {
+          "dependentSchemas": {
+            "a": {
+              "oneOf": [true, { "type": "array" }],
+              "dependentSchemas": { "a": { "maxProperties": 0 } }
+            }
+          }
+        },
+        "else": {
+          "if": {
+            "allOf": [{ "maxProperties": 0 }],
+            "patternProperties": { "b|c": { "unevaluatedProperties": true } }
+          },
+          "then": false,
+          "else": { "oneOf": [{}, {}] },
+          "anyOf": [
+            { "uniqueItems": true },
+            {
+              "dependentSchemas": { "a": true },
+              "uniqueItems": true,
+              "required": ["c"]
+            }
+          ]
+        },
+        "x": { "one": { "minProperties": 1 } }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "^a"
+      },
+      "data": "Date(2024, 1, 2)"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "pattern": "b",
+        "anyOf": [
+          {
+            "oneOf": [
+              false,
+              {
+                "additionalProperties": {
+                  "propertyNames": { "enum": ["a", "b"] }
+                },
+                "unevaluatedProperties": false,
+                "propertyNames": { "enum": ["a", "b"] }
+              }
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "unevaluatedItems": true,
+                "properties": {
+                  "a": {
+                    "unevaluatedProperties": { "unevaluatedProperties": true }
+                  },
+                  "c": {
+                    "propertyNames": { "enum": ["a", "b"] },
+                    "minItems": 0
+                  }
+                },
+                "propertyNames": { "enum": ["a", "b"] }
+              },
+              {
+                "anyOf": [
+                  { "unevaluatedItems": false },
+                  {
+                    "uniqueItems": true,
+                    "propertyNames": { "enum": ["a", "b"] }
+                  }
+                ],
+                "dependentSchemas": {
+                  "a": { "unevaluatedProperties": { "type": "string" } }
+                },
+                "allOf": [false]
+              }
+            ]
+          },
+          {
+            "maxProperties": 0,
+            "anyOf": [{ "minimum": 2 }, { "const": {}, "maxProperties": 0 }]
+          }
+        ],
+        "x": { "one": { "$ref": "https://x.test/other" } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "minLength": 2,
+        "minItems": 1,
+        "required": ["c"]
+      },
+      "data": "Date(2024, 1, 2)"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "required": ["c"],
+        "minLength": 11,
+        "x": {
+          "one": {
+            "propertyNames": { "enum": ["a", "b"] },
+            "if": {},
+            "then": {},
+            "else": { "required": ["a"], "maxItems": 2 },
+            "minimum": 2
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "dependentSchemas": { "a": {} },
+        "unevaluatedProperties": false,
+        "minLength": 11
+      },
+      "data": "Date(2024, 1, 2)"
+    },
+    {
+      "fault": "false blame",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": ["string", "null"],
+        "x": { "one": { "dependentSchemas": { "a": { "pattern": "^2024" } } } }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "patternProperties": {
+          "b|c": { "enum": [[true], { "a": [2] }, ["a"]] }
+        },
+        "type": "array",
+        "enum": [
+          [
+            { "b": [], "a": true, "c": true },
+            [{ "a": 1 }, { "b": "a" }, 1],
+            {}
+          ],
+          { "b": [[], true, [1]], "c": "b", "a": {} },
+          { "a": [[], {}, 1] }
+        ]
+      },
+      "data": "Date(2024, 1, 2)"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-03/schema#",
+        "extends": { "pattern": "^a" },
+        "x": {
+          "one": {
+            "extends": { "enum": [{}, [], ["a"]], "minimum": 2 },
+            "maxItems": 2
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "type": "string",
+        "maxProperties": 2
+      },
+      "data": "Date(2024, 1, 2)"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "propertyNames": { "enum": ["a", "b"] },
+        "pattern": "b",
+        "x": {
+          "one": {
+            "dependentSchemas": {
+              "a": { "minLength": 11, "enum": [["a"], "a", {}] }
+            },
+            "const": {
+              "a": true,
+              "b": { "b": { "a": { "a": 1 } }, "a": "b", "c": 2 }
+            }
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "additionalProperties": false,
+        "minProperties": 0
+      },
+      "data": "Date(2024, 1, 2)"
+    }
+  ]
+}

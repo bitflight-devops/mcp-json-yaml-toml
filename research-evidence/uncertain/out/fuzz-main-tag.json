@@ -1,0 +1,153 @@
+{
+  "arm": "main",
+  "kind": "tag",
+  "seed": 7,
+  "counts": {
+    "cases": 1179,
+    "said valid": 646,
+    "truth depends": 541,
+    "wrong valid": 346,
+    "said invalid": 533,
+    "false blame": 195,
+    "truth never valid": 338,
+    "truth always valid": 300,
+    "bad schema": 10,
+    "unusable UnusableSchemaError": 11
+  },
+  "examples": [
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "minProperties": 2,
+        "x": { "one": { "items": { "maxItems": 0 } } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "properties": {
+          "b": { "uniqueItems": true },
+          "c": { "maxProperties": 2 }
+        }
+      },
+      "data": "'Name'"
+    },
+    {
+      "fault": "false blame",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-03/schema#",
+        "enum": [
+          [1],
+          [[["a"]], [{ "a": 1 }, null]],
+          [
+            { "b": 2, "c": { "a": 1 }, "a": true },
+            [{ "a": 1 }, ["a"], true],
+            [1]
+          ]
+        ],
+        "x": {
+          "one": {
+            "disallow": "string",
+            "enum": [
+              { "b": { "a": 1 }, "a": ["a"] },
+              { "b": [], "c": ["a"], "a": null },
+              "a"
+            ]
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "uniqueItems": true,
+        "$ref": "#/x/one",
+        "propertyNames": { "enum": ["a", "b"] }
+      },
+      "data": "'Name'"
+    },
+    {
+      "fault": "false blame",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": { "minItems": 1 },
+        "uniqueItems": true,
+        "oneOf": [
+          {
+            "not": {
+              "const": {
+                "b": [true, { "b": "a" }, "2024-01-02"],
+                "a": { "a": true, "c": 2 }
+              }
+            }
+          },
+          { "propertyNames": { "enum": ["a", "b"] } }
+        ],
+        "x": { "one": { "maxProperties": 2, "not": {} } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "minItems": 1
+      },
+      "data": "'Name'"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "unevaluatedItems": false,
+        "required": ["c"],
+        "x": { "one": { "maxProperties": 0 } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "const": [1],
+        "uniqueItems": false,
+        "maxItems": 0
+      },
+      "data": "'Name'"
+    },
+    {
+      "fault": "false blame",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-03/schema#",
+        "type": "integer",
+        "x": {
+          "one": {
+            "dependencies": {
+              "a": {
+                "pattern": "^a",
+                "type": [{ "maxItems": 1, "type": "array" }, "string"]
+              }
+            },
+            "minItems": 2
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": {
+          "maxProperties": 1,
+          "enum": [[{ "a": 1 }, [], [1, null]], [["a"], { "a": 1 }, []], []]
+        },
+        "maxProperties": 0
+      },
+      "data": "'Name'"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "propertyNames": { "enum": ["a", "b"] },
+        "minimum": 2,
+        "maxItems": 1,
+        "x": { "one": { "maxProperties": 1, "uniqueItems": false } }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "if": true,
+        "then": false,
+        "else": {},
+        "unevaluatedItems": false
+      },
+      "data": "'Name'"
+    }
+  ]
+}

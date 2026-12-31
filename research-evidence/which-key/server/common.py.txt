@@ -1,0 +1,30 @@
+"""Load the two sets, their schemas and the answers of the YAML language server."""
+import json, glob, sys, functools
+from pathlib import Path
+S="WORK_ROOT/"; K=S+"keycompare/"
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT7
+from jsonschema.validators import validator_for
+from mcp_json_yaml_toml.services import schema_validation as sv
+@functools.cache
+def schemas(which): return json.load(open(K+("s_fresh.json" if which=="fresh" else "s_test.json")))
+def linked(which):
+    T=schemas(which)
+    def get(uri):
+        b=uri.split("#")[0]; r=T.get("ref:"+b.split("/")[-1]); n=b.replace("https://json.schemastore.org/","").replace("http://json.schemastore.org/","").replace("https://www.schemastore.org/","").replace("http://www.schemastore.org/","").removesuffix(".json")
+        r=r if r is not None else T.get(n)
+        if r is None: raise LookupError(uri)
+        return Resource.from_contents(r, default_specification=DRAFT7)
+    return get
+@functools.cache
+def validator(which,name):
+    sv.retrieve_linked_schema=linked(which)
+    return sv.build_validator(schemas(which)[name])
+def cases(which):
+    if which=="dev": return [m for m in json.load(open(S+"q/wording/w/cases.json")) if m["set"]=="dev"]
+    fs=[S+"q/wording/w/fresh.json"] if which=="fresh" else sorted(glob.glob(K+"c_test_*.json"))
+    C=[m for f in fs for m in json.load(open(f))]; A=answers(which); return [m for m in C if m["id"] in A and A[m["id"]]["vscode"] is not None]
+@functools.cache
+def answers(which): return {r["id"]:r for f in glob.glob(K+f"o_{which}_*.json") for r in json.load(open(f))}
+@functools.cache
+def rows(which): return {r["id"]:r for r in json.load(open(S+f"q/wording/w/rows_{which}.json"))}

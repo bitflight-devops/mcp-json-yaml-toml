@@ -1,0 +1,20 @@
+import json,glob,sys
+from collections import Counter
+import re
+w=sys.argv[1]; tag=sys.argv[2]; show=int(sys.argv[3])
+import common as CC
+sys.argv=["s",CC.S+"q/wording/w/fresh.json","fresh","0"]; import os; os.chdir(CC.K)
+exec(open("score.py").read().split("T={n")[0])
+A=CC.answers(w); R=CC.rows(w); N=Counter(); L={}
+for f in glob.glob(CC.S+f"closest/out_{w}_*_{tag}.json"):
+    for o in json.load(open(f)):
+        t=[[str(x) for x in p] for p in o["truth"]]; i=o["id"]; tiers={f["tier"] for f in R[i]["findings"]}
+        fact=bool(tiers) and tiers=={"fact"}; old=R[i]["facts"] if fact else verdict(A[i]["yamlls"],t)
+        N["fact" if fact else "guess",old,o["got"]]+=1
+        if old!=o["got"]: L.setdefault((old,o["got"]),[]).append((o["schema"],o["id"],o["kind"],t,"NEW",o["texts"][:4],"LS",[(p,m[:90]) for p,m in A[i]["yamlls"]][:4],"RULE",[(x["tier"],x["places"],x["why"]) for x in R[i]["findings"]][:4]))
+for k,n in sorted(N.items()):
+    if k[1]!=k[2]: print(k,n)
+print(Counter({k[1]:0 for k in N})+Counter(x for k,n in N.items() for x in [k[1]]*n), Counter(x for k,n in N.items() for x in [k[2]]*n))
+for k,l in L.items():
+    print("=====",k,len(l))
+    for x in l[:show]: print("  ",*[str(y)[:420] for y in x],sep=" | ")

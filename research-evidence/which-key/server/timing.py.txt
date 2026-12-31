@@ -1,0 +1,19 @@
+import json,sys,time,statistics as st
+from pathlib import Path
+from collections import Counter
+from mcp_json_yaml_toml.services import schema_validation as sv
+S="WORK_ROOT/"; R=Path(S+"research-engine/schemas")
+cs=[m for n in("mutants","doubles") for m in json.load(open(S+f"q/wording/base/cases/{n}.json"))]
+want=sys.argv[1]; sel=[m for m in cs if m["schema"]==want]
+print(want,"cases",len(sel),Counter(m["schema"] for m in cs) if want=="?" else "")
+if want=="?": sys.exit()
+t=time.perf_counter(); v=sv.build_validator(json.load(open(R/f"{want}.json"))); print("build s",round(time.perf_counter()-t,2))
+find=[];say=[];length=[];ex=None
+for m in sel[:int(sys.argv[2])]:
+    t=time.perf_counter(); es,_=sv.find_problems(v,m["doc"],"x"); a=time.perf_counter()
+    try: text=sv.format_errors(es,v.schema)
+    except TypeError: text=sv.format_errors(es,v)
+    b=time.perf_counter(); find.append(1000*(a-t)); say.append(1000*(b-a)); length.append(len(text))
+    if len(sys.argv)>3 and len(find)<=int(sys.argv[3]): print("  ",m["kind"],m["truth"],"->",text[:600])
+f=lambda x:f"median {st.median(x):.2f} max {max(x):.2f}"
+print("find ms",f(find),"| explain ms",f(say),"| chars",f(length))

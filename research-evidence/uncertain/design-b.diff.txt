@@ -1,0 +1,1037 @@
+diff --git a/packages/mcp_json_yaml_toml/formats/base.py b/packages/mcp_json_yaml_toml/formats/base.py
+index 36afc88..8993eb3 100644
+--- a/packages/mcp_json_yaml_toml/formats/base.py
++++ b/packages/mcp_json_yaml_toml/formats/base.py
+@@ -21,7 +21,7 @@ from mcp_json_yaml_toml.backends.base import (
+ )
+ from mcp_json_yaml_toml.config import require_format_enabled
+ from mcp_json_yaml_toml.json_text import load_json_with_comments
+-from mcp_json_yaml_toml.uncertain_values import UnquotedDate
++from mcp_json_yaml_toml.uncertain_values import date_text
+ from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
+
+
+@@ -49,15 +49,15 @@ def detect_file_format(file_path: str | Path) -> FormatType:
+         ) from None
+
+
+-def with_unquoted_dates(value: Any) -> Any:
++def plain_toml_data(value: Any) -> Any:
+     """Turn TOML data into plain data, but mark its dates and times."""
+     match value:
+         case dict():
+-            return {key: with_unquoted_dates(item) for key, item in value.items()}
++            return {key: plain_toml_data(item) for key, item in value.items()}
+         case list():
+-            return [with_unquoted_dates(item) for item in value]
++            return [plain_toml_data(item) for item in value]
+         case Date() | DateTime() | Time():
+-            return UnquotedDate(value.as_string(), value.unwrap())
++            return date_text(value.as_string(), value.unwrap())
+         case Item():
+             return value.unwrap()
+         case _:
+@@ -82,7 +82,7 @@ def parse_content(content: str, fmt: FormatType) -> Any | None:
+                 return MultiDocumentYaml(documents)
+             return documents[0] if documents else None
+         case FormatType.TOML:
+-            return with_unquoted_dates(tomlkit.parse(content))
++            return plain_toml_data(tomlkit.parse(content))
+         case _:
+             return None
+
+diff --git a/packages/mcp_json_yaml_toml/services/exact_multiples.py b/packages/mcp_json_yaml_toml/services/exact_multiples.py
+index e606d38..6d6886f 100644
+--- a/packages/mcp_json_yaml_toml/services/exact_multiples.py
++++ b/packages/mcp_json_yaml_toml/services/exact_multiples.py
+@@ -1,6 +1,7 @@
+-"""The rule multipleOf for numbers as a person writes them.
++"""The rules this server adds to every JSON Schema dialect.
+
+-jsonschema divides binary floats, and then 19.99 is not a multiple of 0.01.
++multipleOf for numbers as a person writes them: jsonschema divides binary floats, and
++then 19.99 is not a multiple of 0.01. And type for a date without quotes in TOML.
+ """
+
+ from __future__ import annotations
+@@ -21,6 +22,8 @@ from jsonschema.validators import (
+     extend,
+ )
+
++from mcp_json_yaml_toml.services.uncertain_check import with_unquoted_dates
++
+ if TYPE_CHECKING:
+     from collections.abc import Iterator
+
+@@ -62,12 +65,26 @@ def multiple_of(
+         yield ValidationError(f"{value!r} is not a multiple of {step}")
+
+
+-# The version makes jsonschema use the rule also in a schema that another one links to
+-extend(Draft3Validator, {"divisibleBy": multiple_of}, version="draft3")
+-extend(Draft4Validator, {"multipleOf": multiple_of}, version="draft4")
+-extend(Draft6Validator, {"multipleOf": multiple_of}, version="draft6")
+-extend(Draft7Validator, {"multipleOf": multiple_of}, version="draft7")
+-extend(Draft201909Validator, {"multipleOf": multiple_of}, version="draft2019-09")
++def added_rules(dialect: Any, multiples: str) -> dict[str, Any]:
++    """The rules this server adds to a dialect, which names multipleOf its own way."""
++    return {
++        multiples: multiple_of,
++        "type": with_unquoted_dates(dialect.VALIDATORS["type"]),
++    }
++
++
++# The version makes jsonschema use the rules also in a schema that another one links to
++extend(Draft3Validator, added_rules(Draft3Validator, "divisibleBy"), version="draft3")
++extend(Draft4Validator, added_rules(Draft4Validator, "multipleOf"), version="draft4")
++extend(Draft6Validator, added_rules(Draft6Validator, "multipleOf"), version="draft6")
++extend(Draft7Validator, added_rules(Draft7Validator, "multipleOf"), version="draft7")
++extend(
++    Draft201909Validator,
++    added_rules(Draft201909Validator, "multipleOf"),
++    version="draft2019-09",
++)
+ LatestValidator = extend(
+-    Draft202012Validator, {"multipleOf": multiple_of}, version="draft2020-12"
++    Draft202012Validator,
++    added_rules(Draft202012Validator, "multipleOf"),
++    version="draft2020-12",
+ )
+diff --git a/packages/mcp_json_yaml_toml/services/schema_validation.py b/packages/mcp_json_yaml_toml/services/schema_validation.py
+index 2ffdf5f..e6433c0 100644
+--- a/packages/mcp_json_yaml_toml/services/schema_validation.py
++++ b/packages/mcp_json_yaml_toml/services/schema_validation.py
+@@ -8,7 +8,6 @@ from __future__ import annotations
+
+ import re
+ import time
+-from bisect import insort
+ from collections import Counter, defaultdict
+ from dataclasses import dataclass, field
+ from functools import cache
+@@ -38,12 +37,17 @@ from mcp_json_yaml_toml.schemas.loading import (
+ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+ from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
+ from mcp_json_yaml_toml.services.uncertain_check import (
+-    TEXT_WANTED,
+-    UncertainCheck,
+-    UndecidedError,
++    by_position,
++    depends_on_a_value,
+     describe_undecided,
++    values_behind,
++)
++from mcp_json_yaml_toml.uncertain_values import (
++    UncertainValue,
++    UnquotedDate,
++    as_text,
++    uncertain_in,
+ )
+-from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
+
+ if TYPE_CHECKING:
+     from collections.abc import Iterator
+@@ -182,8 +186,9 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
+         errors, undecided = find_problems(validator, data, schema_path)
+     except UnusableSchemaError as e:
+         return SchemaCheck("not checked", str(e))
+-    quotable = quoting_fits(validator, data, schema_path, undecided)
+-    note = describe_undecided(undecided, quotable)
++    note = describe_undecided(
++        undecided, quoting_fits=quoting_fits(validator, data, schema_path, undecided)
++    )
+     if errors:
+         message = format_errors(errors, validator.schema)
+         return SchemaCheck("invalid", f"{message}. {note}" if note else message)
+@@ -196,32 +201,22 @@ def check_document(data: Any, schema_path: Path) -> SchemaCheck:
+
+
+ def quoting_fits(
+-    validator: Validator, data: Any, schema_path: Path, undecided: list[UndecidedError]
+-) -> set[tuple[str | int, ...]]:
+-    """Find where putting quotes around a date or time would let the schema fit it.
++    validator: Validator, data: Any, schema_path: Path, undecided: list[ValidationError]
++) -> bool:
++    """Tell whether the schema fits the content once every date in it is written as text.
+
+-    Returns:
+-        The path of each date that the advice is about, and that the schema has
+-        nothing against once every date in the data is written as text. Empty if no
+-        result carries that advice.
++    Only then is putting quotes around a date or time the way to a checked file. A rule
++    such as "not" or "oneOf" can turn a date that fits into the reason the file does
++    not, so where the date is does not say it.
+     """
+-    advised = {
+-        tuple(result.absolute_path)
+-        for result in undecided
+-        if result.message == TEXT_WANTED
+-    }
+-    if not advised:
+-        return set()
++    found = values_behind(undecided).values()
++    if not any(isinstance(value, UnquotedDate) for value in found):
++        return False
+     try:
+         errors, _ = find_problems(validator, as_text(data), schema_path)
+     except UnusableSchemaError:
+-        return set()
+-    broken = [tuple(error.absolute_path) for error in errors]
+-    return {
+-        path
+-        for path in advised
+-        if not any(place[: len(path)] == path for place in broken)
+-    }
++        return False
++    return not errors
+
+
+ def check_documents(
+@@ -250,19 +245,27 @@ def check_documents(
+     only = (
+         "" if document_index is None else f"Only document {document_index} was checked"
+     )
+-    for result in ("invalid", "not checked"):
+-        found = [text for text, check in checks if check.whole_result == result]
+-        if not found:
+-            continue
+-        shown = "; ".join(found[:MAX_ERRORS])
+-        if len(found) > MAX_ERRORS:
+-            shown += f"; and {len(found) - MAX_ERRORS} more documents"
+-        if all(check.result == "valid" for _, check in checks):
+-            valid_part = f"{only}. {shown}." if only else f"{shown}."
+-            return SchemaCheck("valid", "", results, valid_part)
+-        return SchemaCheck(result, shown, results)
+-    valid_part = f"{only}, and it is valid." if only else ""
+-    return SchemaCheck("valid", document_results=results, valid_part=valid_part)
++    reported = [
++        text
++        for result in ("invalid", "not checked")
++        for text, check in checks
++        if check.whole_result == result
++    ]
++    if not reported:
++        valid_part = f"{only}, and it is valid." if only else ""
++        return SchemaCheck("valid", document_results=results, valid_part=valid_part)
++    shown = "; ".join(reported[:MAX_ERRORS])
++    if len(reported) > MAX_ERRORS:
++        shown += f"; and {len(reported) - MAX_ERRORS} more documents"
++    if all(check.result == "valid" for _, check in checks):
++        valid_part = f"{only}. {shown}." if only else f"{shown}."
++        return SchemaCheck("valid", "", results, valid_part)
++    worst = (
++        "invalid"
++        if any(check.result == "invalid" for _, check in checks)
++        else "not checked"
++    )
++    return SchemaCheck(worst, shown, results)
+
+
+ def find_line_errors(
+@@ -591,31 +594,31 @@ def read_validator(schema_path: Path) -> Validator:
+
+ def find_problems(
+     validator: Validator, data: Any, schema_path: Path
+-) -> tuple[list[ValidationError], list[UndecidedError]]:
+-    """Find what breaks a JSON schema in the data, and what it cannot decide.
++) -> tuple[list[ValidationError], list[ValidationError]]:
++    """Find what breaks a JSON schema in the data, and what depends on an uncertain value.
+
+     Returns:
+-        The errors, sorted by path, and one result for each uncertain value on which it
+-        depends whether the data fits.
++        The errors, sorted by where they are, and the errors that hold for some
++        meanings of the uncertain values only.
+
+     Raises:
+         UnusableSchemaError: If the schema cannot check all of the data, and the part
+             that it did check has no errors.
+     """
+     errors: list[ValidationError] = []
+-    undecided: dict[str, UndecidedError] = {}
+-    if any(uncertain_in(data)):
+-        validator = UncertainCheck().adapt(validator)
++    undecided: list[ValidationError] = []
++    uncertain = any(uncertain_in(data))
+     try:
+         for error in validator.iter_errors(data):
+-            if isinstance(error, UndecidedError):
+-                undecided.setdefault(error.json_path, error)
++            if uncertain and depends_on_a_value(error):
++                undecided.append(error)
+             else:
+-                insort(errors, error, key=lambda e: e.json_path)
++                errors.append(error)
+     except SCHEMA_ERRORS as e:
+         if not errors:
+             raise UnusableSchemaError(schema_problem(e, schema_path)) from e
+-    return errors, [undecided[path] for path in sorted(undecided)]
++    errors.sort(key=lambda error: by_position(error.absolute_path))
++    return errors, undecided
+
+
+ def find_errors_with(
+diff --git a/packages/mcp_json_yaml_toml/services/uncertain_check.py b/packages/mcp_json_yaml_toml/services/uncertain_check.py
+index f34066a..1594508 100644
+--- a/packages/mcp_json_yaml_toml/services/uncertain_check.py
++++ b/packages/mcp_json_yaml_toml/services/uncertain_check.py
+@@ -1,387 +1,134 @@
+-"""JSON Schema rules for data with values that only the reading program understands.
++"""Checking data that holds values which only the reading program understands.
+
+-A rule can find that data is wrong whatever such a value means, that it is right whatever
+-the value means, or that the result depends on it. jsonschema knows two of the three, so
+-``UndecidedError`` stands for the third one among its errors.
++The plain jsonschema validator does the checking. A YAML value with a tag that YAML
++does not define is an object of a class that is of no JSON type, so every rule that
++wants something of it fails. A date or time without quotes in TOML is the text in the
++file, for every rule but "type", which is the only one that can tell a date from text.
++
++Each error is then sorted into one that holds whatever the uncertain values mean and
++one that depends on them. Only the first kind makes a file invalid.
+ """
+
+ from __future__ import annotations
+
+-from functools import partial
+-from itertools import combinations, starmap
++from collections import Counter, defaultdict
+ from typing import TYPE_CHECKING, Any
+
+-from attrs import fields
+ from jsonschema.exceptions import ValidationError
+-from jsonschema.validators import extend, validator_for
+
+ from mcp_json_yaml_toml.uncertain_values import (
+     TaggedValue,
++    UncertainValue,
+     UnquotedDate,
+-    can_be_equal,
+     uncertain_in,
+ )
+
+ if TYPE_CHECKING:
+-    from collections.abc import Callable, Iterable
++    from collections.abc import Callable, Iterable, Iterator
+
+-    from jsonschema.protocols import Validator
++    from mcp_json_yaml_toml.uncertain_values import Path
+
+     # What jsonschema calls for a keyword: with the validator, the keyword's value, the
+     # data, and the schema that holds the keyword
+     Rule = Callable[[Any, Any, Any, Any], Iterable[ValidationError] | None]
+
+-# Rules that only pass the value on to other schemas, or that jsonschema does not check
+-OUTER_RULES = {
+-    "$dynamicRef",
+-    "$recursiveRef",
+-    "$ref",
+-    "allOf",
+-    "anyOf",
+-    "extends",
+-    "format",
+-    "if",
+-    "not",
+-    "oneOf",
+-}
+-BRANCHES = ("then", "else")
+-DATE_FORMATS = {"date", "date-time", "time"}
+ TEXT_WANTED = (
+     "The schema asks for text there, so put quotes around it, unless the program needs "
+     "a real date"
+ )
+-OTHER_FORMAT_WANTED = "The schema asks for another kind of date or time there"
++# Rules that a value inside can turn around, because what fits a part of the schema is
++# what makes the data wrong, or what leaves another part of it unchecked
++TURNING_RULES = frozenset({
++    "contains",
++    "maxContains",
++    "minContains",
++    "not",
++    "oneOf",
++    "unevaluatedItems",
++    "unevaluatedProperties",
++    "uniqueItems",
++})
++# Rules that compare whole values, where a tag can stand for the one that is wanted
++COMPARING_RULES = frozenset({"const", "enum"})
++# A branch of "if", which jsonschema chooses by the data
++BRANCHES = frozenset({"then", "else"})
+ MAX_NAMES = 10
+
+
+ class UndecidedError(ValidationError):
+-    """A result that depends on an uncertain value, which is not an error.
++    """An error that stands for one meaning of an uncertain value, not for every one."""
+
+-    ``instance`` is the value, ``path`` leads to it, and ``message`` is the advice, if
+-    there is any.
++
++def with_unquoted_dates(rule: Rule) -> Rule:
++    """Extend the "type" rule of a dialect for a date or time without quotes in TOML.
++
++    Text is what every other rule sees of such a date, so "type" is where the two
++    meanings part: with text wanted, a program that reads TOML dates gives a date
++    object instead, which fits no type. The schema settles it when it asks for the
++    kind of date that this is.
+     """
+
++    def type_(
++        validator: Any, types: Any, instance: Any, schema: Any
++    ) -> Iterator[ValidationError]:
++        wanted = [types] if isinstance(types, str) else types
++        if isinstance(instance, UnquotedDate) and "string" in wanted:
++            if schema.get("format") != instance.date_format:
++                yield UndecidedError(TEXT_WANTED, instance=instance)
++            return
++        yield from rule(validator, types, instance, schema) or ()
+
+-class UncertainCheck:
+-    """One check of data that holds uncertain values.
++    return type_
+
+-    Attributes:
+-        times_undecided: How often a rule was undecided until now.
+-        uncertain_fits: Whether a rule that an uncertain value reaches counts as one
+-            that the data fits.
+-        undecided_if: Whether an "if" was undecided while ``uncertain_fits`` was set.
+-    """
+
+-    def __init__(self) -> None:
+-        """Start a check with no results."""
+-        self.times_undecided = 0
+-        self.uncertain_fits = False
+-        self.undecided_if = False
+-        self.classes: dict[Any, Any] = {}
+-        self.rules = {
+-            "anyOf": self.any_of,
+-            "const": self.const,
+-            "contains": self.contains,
+-            "disallow": self.whole,
+-            "enum": self.enum,
+-            "if": self.if_,
+-            "not": self.not_,
+-            "oneOf": self.one_of,
+-            "type": self.type_,
+-            "unevaluatedItems": self.unevaluated,
+-            "unevaluatedProperties": self.unevaluated,
+-            "uniqueItems": self.unique_items,
+-        }
+-
+-    def adapt(self, validator: Validator) -> Validator:
+-        """Copy a validator, with rules that know uncertain values."""
+-        return self.build(type(validator), validator, {})
+-
+-    def build(self, dialect: Any, validator: Any, changes: dict[str, Any]) -> Validator:
+-        """Copy a validator with changes and with the rules of a dialect."""
+-        kept = {
+-            field.alias: getattr(validator, field.name)
+-            for field in fields(type(validator))
+-            if field.init
+-        }
+-        return self.adapted_class(dialect)(**kept | changes)
+-
+-    def adapted_class(self, dialect: Any) -> Any:
+-        """Get the validator class for a dialect, with rules that know uncertain values."""
+-        if dialect not in self.classes:
+-            rules = {
+-                keyword: partial(self.apply, keyword, rule)
+-                for keyword, rule in dialect.VALIDATORS.items()
+-            }
+-            adapted = extend(dialect, rules)
+-
+-            def evolve(validator: Any, **changes: Any) -> Validator:
+-                # At a schema with "$schema", jsonschema's own takes a standard class
+-                schema = changes.get("schema", validator.schema)
+-                inner = validator_for(schema, default=dialect)
+-                return self.build(inner, validator, changes)
+-
+-            decide = adapted.is_valid
+-
+-            def is_valid(validator: Any, data: Any) -> bool:
+-                if self.uncertain_fits and any(uncertain_in(data)):
+-                    return self.fits_for_now(validator, data)
+-                return decide(validator, data)
+-
+-            adapted.evolve = evolve
+-            adapted.is_valid = is_valid
+-            self.classes[dialect] = adapted
+-        return self.classes[dialect]
+-
+-    def apply(
+-        self,
+-        keyword: str,
+-        rule: Rule,
+-        validator: Any,
+-        value: Any,
+-        data: Any,
+-        schema: Any,
+-    ) -> Iterable[ValidationError]:
+-        """Apply a rule of a schema to data."""
+-        if self.uncertain_fits and any(uncertain_in(data)):
+-            return ()
+-        if isinstance(data, TaggedValue) and keyword not in OUTER_RULES:
+-            return self.undecided(data)
+-        if keyword in self.rules:
+-            return self.rules[keyword](rule, validator, value, data, schema)
+-        if isinstance(data, UnquotedDate) and keyword == "format":
+-            other = value in DATE_FORMATS and value != data.format
+-            return self.undecided(data, OTHER_FORMAT_WANTED) if other else ()
+-        if isinstance(data, UnquotedDate) and keyword in {
+-            "pattern",
+-            "minLength",
+-            "maxLength",
+-        }:
+-            fits_as_text = not list(rule(validator, value, data.text, schema) or ())
+-            # Quotes would not help, because the text is what the rule just refused
+-            return () if fits_as_text else self.undecided(data)
+-        return rule(validator, value, data, schema) or ()
+-
+-    def undecided(self, data: Any, advice: str = "") -> list[ValidationError]:
+-        """Say that a result depends on the uncertain values in data, if there are any."""
+-        found: list[ValidationError] = [
+-            UndecidedError(
+-                advice if isinstance(value, UnquotedDate) else "",
+-                path=path,
+-                instance=value,
+-            )
+-            for path, value in uncertain_in(data)
+-        ]
+-        self.times_undecided += len(found)
+-        return found
+-
+-    def check(
+-        self, validator: Any, data: Any, schema: Any, **paths: Any
+-    ) -> tuple[list[ValidationError], list[ValidationError]]:
+-        """Check data against a part of the schema.
+-
+-        Returns:
+-            The errors, and what was undecided if there are none. The data fits if both
+-            are empty.
+-        """
+-        errors: list[ValidationError] = []
+-        undecided: list[ValidationError] = []
+-        for error in validator.descend(data, schema, **paths):
+-            (undecided if isinstance(error, UndecidedError) else errors).append(error)
+-        return errors, [] if errors else undecided
++def depends_on_a_value(error: ValidationError) -> bool:
++    """Tell whether an error holds for some meanings of the uncertain values only.
+
+-    def type_(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "type", which holds the schemas of some types in Draft 3."""
+-        errors = list(rule(validator, value, data, schema) or ())
+-        types = [value] if isinstance(value, str) else value
+-        if errors and any(isinstance(option, dict) for option in types):
+-            return self.undecided(data) or errors
+-        if errors and isinstance(data, UnquotedDate) and "string" in types:
+-            if schema.get("format") in DATE_FORMATS:
+-                return ()
+-            return self.undecided(data, TEXT_WANTED)
+-        return errors
+-
+-    def enum(
+-        self, rule: Rule, validator: Any, values: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "enum". A value can be equal for one meaning and different for another."""
+-        errors = list(rule(validator, values, data, schema) or ())
+-        if errors and any(can_be_equal(data, value) for value in values):
+-            return self.undecided(data, text_advice(data, values))
+-        return errors
+-
+-    def const(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "const", in the way of "enum"."""
+-        errors = list(rule(validator, value, data, schema) or ())
+-        if errors and can_be_equal(data, value):
+-            return self.undecided(data, text_advice(data, [value]))
+-        return errors
+-
+-    def unique_items(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "uniqueItems". Items can be equal for one meaning only."""
+-        errors = list(rule(validator, value, data, schema) or ())
+-        if (
+-            not errors
+-            and value
+-            and isinstance(data, list)
+-            and any(uncertain_in(data))
+-            and any(starmap(can_be_equal, combinations(data, 2)))
+-        ):
+-            return self.undecided(data)
+-        return errors
+-
+-    def any_of(
+-        self, _rule: Rule, validator: Any, options: Any, data: Any, _schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "anyOf". An option with an error does not matter, whatever else it has."""
+-        context: list[ValidationError] = []
+-        undecided: list[ValidationError] = []
+-        for index, option in enumerate(options):
+-            errors, depends = self.check(validator, data, option, schema_path=index)
+-            if not errors and not depends:
+-                return ()
+-            context += errors
+-            undecided += depends
+-        return undecided or [no_option_fits(data, context)]
+-
+-    def one_of(
+-        self, rule: Rule, validator: Any, options: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "oneOf". Two options that fit are an error whatever the others do."""
+-        context: list[ValidationError] = []
+-        undecided: list[ValidationError] = []
+-        fitting = 0
+-        for index, option in enumerate(options):
+-            errors, depends = self.check(validator, data, option, schema_path=index)
+-            fitting += not errors and not depends
+-            context += errors
+-            undecided += depends
+-        if fitting > 1:
+-            return rule(validator, options, data, schema) or ()
+-        if undecided or fitting:
+-            return undecided
+-        return [no_option_fits(data, context)]
+-
+-    def not_(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "not"."""
+-        errors, undecided = self.check(validator, data, value)
+-        if errors:
+-            return ()
+-        return undecided or rule(validator, value, data, schema) or ()
+-
+-    def if_(
+-        self, _rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "if". When it is undecided, the result holds if both branches give it."""
+-        errors, undecided = self.check(validator, data, value)
+-        if not undecided:
+-            branch = "else" if errors else "then"
+-            if branch not in schema:
+-                return ()
+-            return validator.descend(data, schema[branch], schema_path=branch)
+-        checked = [
+-            self.check(validator, data, schema[branch], schema_path=branch)
+-            for branch in BRANCHES
+-            if branch in schema
+-        ]
+-        refused = [errors for errors, _ in checked if errors]
+-        if len(refused) == len(BRANCHES):
+-            return [no_option_fits(data, [*refused[0], *refused[1]])]
+-        return (
+-            undecided if any(errors or depends for errors, depends in checked) else ()
+-        )
++    An "anyOf" or "oneOf" error carries the errors of each option. The data can still
++    fit an option whose errors all depend on a value, and then so can the whole rule.
++    A branch of "if" is the branch that one meaning of the value chose.
+
+-    def contains(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "contains" for the fewest and for the most items that can match."""
+-        if not isinstance(data, list):
+-            return ()
+-        checked = [
+-            self.check(validator, item, value, path=index)
+-            for index, item in enumerate(data)
+-        ]
+-        undecided = [error for _, depends in checked for error in depends]
+-        if not undecided:
+-            return rule(validator, value, data, schema) or ()
+-        fewest = [not errors and not depends for errors, depends in checked]
+-        most = [not errors for errors, _ in checked]
+-        no_maximum = {k: v for k, v in schema.items() if k != "maxContains"}
+-
+-        def count(matches: list[bool], rules: Any) -> list[ValidationError]:
+-            return list(rule(validator, {"const": True}, matches, rules) or ())
+-
+-        if too_few := count(most, no_maximum):
+-            return too_few
+-        errors = count(fewest, schema)
+-        if errors and not count(fewest, no_maximum):
+-            return errors
+-        return undecided if errors or count(most, schema) else ()
+-
+-    def whole(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply a rule that asks jsonschema which parts of the schema fit the data.
+-
+-        jsonschema takes an undecided part for one that does not fit.
+-        """
+-        before = self.times_undecided
+-        errors = list(rule(validator, value, data, schema) or ())
+-        return self.undecided(data) if self.times_undecided > before else errors
+-
+-    def fits_for_now(self, validator: Any, data: Any) -> bool:
+-        """Tell jsonschema whether data fits a schema, while uncertain values count as fitting.
+-
+-        jsonschema asks this for an "if", and then looks at one branch only. So here a
+-        value counts for what it is, and an "if" that depends on it is remembered.
+-        """
+-        self.uncertain_fits = False
+-        try:
+-            errors = list(validator.iter_errors(data))
+-        finally:
+-            self.uncertain_fits = True
+-        fits = all(isinstance(error, UndecidedError) for error in errors)
+-        self.undecided_if |= bool(errors) and fits
+-        return fits
+-
+-    def unevaluated(
+-        self, rule: Rule, validator: Any, value: Any, data: Any, schema: Any
+-    ) -> Iterable[ValidationError]:
+-        """Apply "unevaluatedProperties" or "unevaluatedItems".
+-
+-        These rules blame the keys and items that the rest of the schema leaves
+-        unchecked, and jsonschema counts an undecided part of the schema as one that
+-        the data does not fit, so as checking nothing. Counting every uncertain value
+-        as fitting instead leaves the keys and items that stay unchecked whatever the
+-        values mean, unless a value decides which branch of an "if" checks them.
+-        """
+-        # A rule of the same kind can run inside this one, and must not end the count
+-        before = self.uncertain_fits, self.undecided_if
+-        self.uncertain_fits, self.undecided_if = True, False
+-        try:
+-            errors = list(rule(validator, value, data, schema) or ())
+-            certain = not self.undecided_if
+-        finally:
+-            self.uncertain_fits, self.undecided_if = before
+-        if errors and certain:
+-            return errors
+-        return self.whole(rule, validator, value, data, schema)
+-
+-
+-def no_option_fits(data: Any, errors: list[ValidationError]) -> ValidationError:
+-    """Make the error that jsonschema makes, but without undecided results in it."""
+-    return ValidationError(
+-        f"{data!r} is not valid under any of the given schemas", context=errors
+-    )
++    A date without quotes is the text in the file for every rule but "type", so an
++    error about that text is an error whatever a program reads there, unless a rule
++    turns it around. A tagged value is of no type, so every error about it depends.
++    """
++    if error.context:
++        options: defaultdict[Any, list[ValidationError]] = defaultdict(list)
++        for inner in error.context:
++            # The error of an option that is `false` has no path
++            options[tuple(inner.schema_path)[:1]].append(inner)
++        return any(all(map(depends_on_a_value, found)) for found in options.values())
++    if isinstance(error, UndecidedError):
++        return True
++    if error.validator in TURNING_RULES or not BRANCHES.isdisjoint(
++        error.absolute_schema_path
++    ):
++        return any(uncertain_in(error.instance))
++    if error.validator in COMPARING_RULES:
++        found = uncertain_in(error.instance)
++        return any(isinstance(value, TaggedValue) for _, value in found)
++    return isinstance(error.instance, TaggedValue)
++
++
++def values_behind(errors: Iterable[ValidationError]) -> dict[Path, UncertainValue]:
++    """Find the uncertain values that the errors depend on, by their path in the data."""
++    found: dict[Path, UncertainValue] = {}
++    for error in errors:
++        place = tuple(error.absolute_path)
++        for path, value in uncertain_in(error.instance):
++            found[place + path] = value
++    return found
++
++
++def json_path(path: Path) -> str:
++    """Write a path in the way jsonschema writes the path of an error."""
++    parts = (f"[{part}]" if isinstance(part, int) else f".{part}" for part in path)
++    return "$" + "".join(parts)
++
++
++def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
++    """Order a path by where it is in the data, so that item 2 comes before item 10."""
++    return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
+
+
+ def not_checked(one: str, several: str, times: int, names: list[str]) -> str:
+@@ -393,44 +140,47 @@ def not_checked(one: str, several: str, times: int, names: list[str]) -> str:
+     return f"{values} not checked ({shown})"
+
+
+-def text_advice(data: Any, values: Iterable[Any]) -> str:
+-    """Give the advice to put quotes around a date where one of the values is its text."""
+-    if isinstance(data, UnquotedDate) and any(data.text == value for value in values):
+-        return TEXT_WANTED
+-    return ""
+-
+-
+ def describe_undecided(
+-    undecided: list[UndecidedError], quotable: set[tuple[str | int, ...]]
++    undecided: Iterable[ValidationError], *, quoting_fits: bool
+ ) -> str:
+     """Say which values were not checked and what to do. Empty if there are none.
+
+     Args:
+-        undecided: What the rules could not decide.
+-        quotable: The path of each date that the schema fits as text. The advice to
+-            put quotes around a date holds only there.
++        undecided: The errors that depend on an uncertain value.
++        quoting_fits: Whether the schema fits the file once every date or time in it
++            is written as text. The advice to put quotes around one holds only then.
+     """
+-    tags: list[str] = []
+-    places: dict[str, list[str]] = {}
+-    for result in undecided:
+-        if isinstance(result.instance, TaggedValue):
+-            tags.append(result.instance.tag)
+-            continue
+-        advice = result.message
+-        if advice == TEXT_WANTED and tuple(result.absolute_path) not in quotable:
+-            advice = ""
+-        places.setdefault(advice, []).append(result.json_path)
+-    one, several = "date or time without quotes", "dates or times without quotes"
++    found = values_behind(undecided)
++    dates = sorted(
++        (path for path, value in found.items() if isinstance(value, UnquotedDate)),
++        key=by_position,
++    )
++    tags = Counter(
++        value.tag for value in found.values() if isinstance(value, TaggedValue)
++    )
+     notes = []
+-    for advice, paths in places.items():
+-        said = not_checked(one, several, len(paths), paths)
+-        notes.append(f"{said}. {advice}" if advice else said)
++    if dates:
++        said = not_checked(
++            "date or time without quotes",
++            "dates or times without quotes",
++            len(dates),
++            [json_path(path) for path in dates],
++        )
++        notes.append(f"{said}. {TEXT_WANTED}" if quoting_fits else said)
+     if tags:
+-        names = sorted(set(tags))
+         notes.append(
+-            not_checked("value with a tag", "values with tags", len(tags), names)
++            not_checked(
++                "value with a tag", "values with tags", tags.total(), sorted(tags)
++            )
+         )
+     return ". ".join(notes)
+
+
+-__all__ = ["TEXT_WANTED", "UncertainCheck", "UndecidedError", "describe_undecided"]
++__all__ = [
++    "TEXT_WANTED",
++    "UndecidedError",
++    "by_position",
++    "depends_on_a_value",
++    "describe_undecided",
++    "with_unquoted_dates",
++]
+diff --git a/packages/mcp_json_yaml_toml/uncertain_values.py b/packages/mcp_json_yaml_toml/uncertain_values.py
+index eaeb700..20814d4 100644
+--- a/packages/mcp_json_yaml_toml/uncertain_values.py
++++ b/packages/mcp_json_yaml_toml/uncertain_values.py
+@@ -3,7 +3,6 @@
+ from __future__ import annotations
+
+ import datetime
+-from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any
+
+ if TYPE_CHECKING:
+@@ -19,36 +18,62 @@ class UncertainValue:
+     """
+
+
+-@dataclass(frozen=True, repr=False)
+-class UnquotedDate(UncertainValue):
+-    """A date or time in TOML. A program can take it as one, as text, or refuse it."""
++class UnquotedDate(str, UncertainValue):
++    """A date without quotes in TOML.
+
+-    text: str
+-    value: datetime.date | datetime.time
++    A program can read it as a date, or as the text that is in the file, so it is that
++    text for every rule of a schema. The rule "type" is the exception, because it is
++    the only one that can tell a date from text: see ``services.uncertain_check``.
++
++    ``date_format`` is the JSON Schema format for this kind of date or time.
++    """
++
++    __slots__ = ()
++    date_format = "date"
+
+     def __repr__(self) -> str:
+-        """Show the date as it is in the file."""
+-        return self.text
++        """Show the date as it is in the file, without quotes."""
++        return str(self)
++
++
++class UnquotedDateTime(UnquotedDate):
++    """A date with a time, and perhaps a zone, without quotes in TOML."""
++
++    __slots__ = ()
++    date_format = "date-time"
++
++
++class UnquotedTime(UnquotedDate):
++    """A time of day without quotes in TOML."""
+
+-    @property
+-    def format(self) -> str:
+-        """The JSON Schema format for this kind of date or time."""
+-        if isinstance(self.value, datetime.datetime):
+-            return "date-time"
+-        return "date" if isinstance(self.value, datetime.date) else "time"
++    __slots__ = ()
++    date_format = "time"
+
+
+-@dataclass(frozen=True, eq=False, repr=False)
+ class TaggedValue(UncertainValue):
+-    """A YAML value with a tag such as ``!Ref``, which can stand for any data."""
++    """A YAML value with a tag such as ``!Ref``, which can stand for any data.
+
+-    tag: str
++    It is of no JSON type, so every rule that wants something of it fails.
++    """
++
++    def __init__(self, tag: str) -> None:
++        """Keep the tag. The content is not the value, so it is left out."""
++        self.tag = tag
+
+     def __repr__(self) -> str:
+         """Show the tag, because the content is not the value."""
+         return f"{self.tag} ..."
+
+
++def date_text(text: str, value: datetime.date | datetime.time) -> UnquotedDate:
++    """Mark the text of a date or time with the kind of date or time that TOML reads."""
++    if isinstance(value, datetime.datetime):
++        return UnquotedDateTime(text)
++    return (
++        UnquotedDate(text) if isinstance(value, datetime.date) else UnquotedTime(text)
++    )
++
++
+ def uncertain_in(data: Any) -> Iterator[tuple[Path, UncertainValue]]:
+     """Find the uncertain values in data, or the data itself if it is one.
+
+@@ -71,7 +96,7 @@ def as_text(data: Any) -> Any:
+     """Copy data with every date or time written as the text that is in the file."""
+     match data:
+         case UnquotedDate():
+-            return data.text
++            return str(data)
+         case dict():
+             return {key: as_text(value) for key, value in data.items()}
+         case list():
+@@ -80,31 +105,13 @@ def as_text(data: Any) -> Any:
+             return data
+
+
+-def can_be_equal(one: Any, two: Any) -> bool:
+-    """Tell whether two values are equal for at least one meaning of their parts."""
+-    match one, two:
+-        case (TaggedValue(), _) | (_, TaggedValue()):
+-            return True
+-        case UnquotedDate(), UnquotedDate():
+-            return one.value == two.value
+-        case (UnquotedDate(), str()) | (str(), UnquotedDate()):
+-            # Programs write a date as text in different ways
+-            return True
+-        case dict(), dict():
+-            return one.keys() == two.keys() and all(
+-                can_be_equal(value, two[key]) for key, value in one.items()
+-            )
+-        case list(), list():
+-            return len(one) == len(two) and all(map(can_be_equal, one, two))
+-        case _:
+-            return isinstance(one, bool) == isinstance(two, bool) and one == two
+-
+-
+ __all__ = [
+     "TaggedValue",
+     "UncertainValue",
+     "UnquotedDate",
++    "UnquotedDateTime",
++    "UnquotedTime",
+     "as_text",
+-    "can_be_equal",
++    "date_text",
+     "uncertain_in",
+ ]
+diff --git a/packages/mcp_json_yaml_toml/yaml_utils.py b/packages/mcp_json_yaml_toml/yaml_utils.py
+index b1563a1..0b6da5a 100644
+--- a/packages/mcp_json_yaml_toml/yaml_utils.py
++++ b/packages/mcp_json_yaml_toml/yaml_utils.py
+@@ -272,24 +272,6 @@ def can_hold_a_tag(text: str) -> bool:
+     return "!" in COMMENT_LINE_RE.sub("", text)
+
+
+-def tagged_values_marked(marker: str) -> list[str]:
+-    """Write the yq steps that mark each value with a tag that YAML does not define.
+-
+-    A mapping with such a tag on a key is marked too, because its keys are not known.
+-    """
+-    is_unknown = (
+-        'test("^(!|!!(str|int|float|bool|null|timestamp|map|seq|merge))$") | not'
+-    )
+-    unknown_keys = f"(to_entries | map(.key | tag | select({is_unknown})))"
+-    return [
+-        (
+-            f'(.. | select(kind == "map" and ({unknown_keys} | length) > 0))'
+-            f' |= {{"{marker}": "{UNKNOWN_TAG} " + ({unknown_keys} | .[0])}}'
+-        ),
+-        f'(.. | select(tag | {is_unknown})) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}',
+-    ]
+-
+-
+ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
+     typed = [
+         'tag == "!!float"',
+@@ -303,15 +285,18 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
+     if BASED_INTEGER_RE.search(text):
+         typed.append(yq_is_text_like(BASED_INTEGER))
+     steps = ["explode(.)"]
+-    tagged = can_hold_a_tag(text)
+-    if tagged and for_check:
+-        steps += tagged_values_marked(marker)
+-    if tagged:
++    if can_hold_a_tag(text):
+         custom = (
+             '.. | select(kind == "scalar" and (tag | '
+             'test("^!!(str|int|float|bool|null|timestamp)$") | not))'
+         )
+         tagged_plain = f'{custom} | select(style == "tagged" and tag != "!!binary")'
++        # A value of any kind whose tag YAML does not define, for a check against a
++        # schema. !!set, !!omap and !!binary stand for data that a schema can check.
++        unknown = (
++            '.. | select(tag | test("^(!|!!(str|int|float|bool|null|timestamp|map|seq'
++            f'|merge|set|omap|binary))$|^{LOCAL_TIME_TAG}$") | not)'
++        )
+         local_time = f'{custom} | select(tag == "{LOCAL_TIME_TAG}")'
+         # In a list, because "---" or "..." alone would mark a document. The parser
+         # for "!!timestamp" returns text that is not a date as it is.
+@@ -321,9 +306,14 @@ def marking_expression(text: str, marker: str, *, for_check: bool) -> str:
+         )
+         string_tag = '"!!str"'
+         explicit_float = '.. | select(tag == "!!float" and style != "")'
++        with_its_tag = (
++            f'({unknown}) |= {{"{marker}": "{UNKNOWN_TAG} " + tag}}'
++            if for_check
++            else f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}"
++        )
+         steps += [
+             f"({local_time}) |= {mark_with_tag(marker, 'tag')}",
+-            f"({tagged_plain}) |= {mark_with_tag(marker, tag_implied_by_text)}",
++            with_its_tag,
+             f"({custom}) |= {mark_with_tag(marker, string_tag)}",
+             f"({explicit_float}) |= "
+             + mark_with_tag(marker, f'"{EXPLICIT_FLOAT_TAG}"'),

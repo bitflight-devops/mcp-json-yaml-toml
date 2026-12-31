@@ -1,0 +1,233 @@
+"""Count the three faults of DEFINITIONS.md on random schema and data pairs.
+
+Usage: fuzz3.py <arm> <date|tag> <seed> <cases>. The arm is main, branch or new; the
+code of the arm comes from PYTHONPATH. The same seed gives every arm the same cases.
+The truth is the whole product of the meanings, read from the plain validator.
+"""
+
+import collections
+import copy
+import datetime
+import itertools
+import json
+import random
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from mcp_json_yaml_toml.services.schema_validation import build_validator
+import mcp_json_yaml_toml.services.schema_validation as sv
+
+arm, kind, seed, count = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+R = random.Random(seed)
+DAY = "2024-01-02"
+DRAFTS = [
+    "http://json-schema.org/draft-03/schema#",
+    "http://json-schema.org/draft-04/schema#",
+    "http://json-schema.org/draft-06/schema#",
+    "http://json-schema.org/draft-07/schema#",
+    "https://json-schema.org/draft/2019-09/schema",
+    "https://json-schema.org/draft/2020-12/schema",
+]
+
+
+@dataclass(frozen=True)
+class RealDate:
+    """A date as the program that reads TOML dates gives it: of no JSON type."""
+
+    text: str
+
+
+def marker():
+    """The value that this arm puts in the data for the uncertain one."""
+    if arm == "main":
+        import tomlkit
+
+        if kind == "date":
+            return lambda: tomlkit.parse(f"v = {DAY}")["v"]
+        return lambda: "Name"
+    from mcp_json_yaml_toml import uncertain_values as uv
+
+    if kind == "date":
+        if hasattr(uv, "date_text"):
+            return lambda: uv.date_text(DAY, datetime.date(2024, 1, 2))
+        return lambda: uv.UnquotedDate(DAY, datetime.date(2024, 1, 2))
+    return lambda: uv.TaggedValue("!t")
+
+
+def answer(validator, data):
+    """What validate says about the data: invalid, not checked, or valid."""
+    if arm == "main":
+        errors = sv.find_errors_with(validator, data, Path("s"))
+        return "invalid" if errors else "valid"
+    errors, undecided = sv.find_problems(validator, data, Path("s"))
+    return "invalid" if errors else "not checked" if undecided else "valid"
+
+
+mark = marker()
+vals = [None, True, 1, 2, "a", "b", DAY, [], [1], ["a"], {}, {"a": 1}, {"b": "a"}, {"a": {"a": 1}}]
+WORLDS = (
+    [RealDate(DAY), DAY]
+    if kind == "date"
+    else [*vals, 3, "", "x" * 12, [1, 1], {"a": "a", "c": []}, 1.5]
+)
+
+
+def data(d=0):
+    r = R.random()
+    if d > 2 or r < 0.4:
+        return copy.deepcopy(R.choice(vals))
+    return [data(d + 1) for _ in range(R.randint(0, 3))] if r < 0.65 else {k: data(d + 1) for k in R.sample("abc", R.randint(0, 3))}
+
+
+NEST = ("properties", "items", "oneOf", "anyOf", "allOf", "not", "if", "contains", "additionalProperties", "patternProperties", "dependentSchemas", "dependencies", "disallow", "extends", "additionalItems", "prefixItems", "$ref")
+
+
+def sch(dr, d=0):
+    new = dr >= 4
+    s = {}
+    keys = ["type", "enum", "properties", "additionalProperties", "items", "minItems", "maxItems", "uniqueItems", "pattern", "minLength", "minimum", "patternProperties", "$ref"]
+    if dr == 0:
+        keys += ["disallow", "extends", "dependencies"]
+    else:
+        keys += ["required", "oneOf", "anyOf", "allOf", "not", "minProperties", "maxProperties"] * 2
+    if dr >= 2:
+        keys += ["const", "contains", "propertyNames"]
+    keys += ["format"] * 3
+    if dr >= 3:
+        keys += ["if"] * 2
+    if new:
+        keys += ["unevaluatedProperties", "unevaluatedItems", "dependentSchemas"] * 2
+    else:
+        keys += ["dependencies"]
+    if dr == 5:
+        keys += ["prefixItems"]
+    for k in R.sample(keys, R.randint(1, 3)):
+        if d > 2 and k in NEST:
+            continue
+        sub = lambda: R.choice([sch(dr, d + 1)] * 9 + ([True, False] if dr >= 2 else []))
+        s[k] = {
+            "type": lambda: R.choice(["string", "integer", "array", "object", "boolean", ["string", "null"]] + ([[sub(), "string"], [sub()]] if dr == 0 else [])),
+            "enum": lambda: [data(1) for _ in range(3)],
+            "const": lambda: data(1),
+            "properties": lambda: {x: sub() for x in R.sample("abc", 2)},
+            "patternProperties": lambda: {R.choice(["^a", "b|c"]): sub()},
+            "required": lambda: R.sample("abc", 1),
+            "additionalProperties": lambda: R.choice([False, sub()]),
+            "items": lambda: sub(),
+            "additionalItems": lambda: False,
+            "minItems": lambda: R.randint(0, 2),
+            "maxItems": lambda: R.randint(0, 2),
+            "oneOf": lambda: [sub() for _ in range(2)],
+            "anyOf": lambda: [sub() for _ in range(2)],
+            "allOf": lambda: [sub()],
+            "not": lambda: sub(),
+            "if": lambda: sub(),
+            "contains": lambda: sub(),
+            "uniqueItems": lambda: R.random() < 0.9,
+            "unevaluatedProperties": lambda: R.choice([False, sub()]),
+            "unevaluatedItems": lambda: R.choice([False, sub()]),
+            "minProperties": lambda: R.randint(0, 2),
+            "maxProperties": lambda: R.randint(0, 2),
+            "pattern": lambda: R.choice(["^a", "^2024", "b"]),
+            "minLength": lambda: R.choice([1, 2, 11]),
+            "minimum": lambda: 2,
+            "propertyNames": lambda: {"enum": ["a", "b"]},
+            "dependentSchemas": lambda: {"a": sub()},
+            "dependencies": lambda: {"a": R.choice([["b"], sch(dr, d + 1)])},
+            "disallow": lambda: R.choice(["string", [sch(0, d + 1)], ["object", sch(0, d + 1)]]),
+            "extends": lambda: sch(0, d + 1),
+            "prefixItems": lambda: [sub()],
+            "$ref": lambda: R.choice(["#/x/one", "https://x.test/other"]),
+            "format": lambda: R.choice(["date", "date-time", "time"]),
+        }[k]()
+        if k == "format" and R.random() < 0.7:
+            s["type"] = "string"
+        if k == "if":
+            s["then"] = sub()
+            s["else"] = sub()
+        if k == "contains" and R.random() < 0.5:
+            s["maxContains"] = R.randint(1, 2)
+            s["minContains"] = R.randint(0, 2)
+    return s
+
+
+def spots(v, p=()):
+    yield p
+    for k, x in (v.items() if isinstance(v, dict) else enumerate(v) if isinstance(v, list) else ()):
+        yield from spots(x, p + (k,))
+
+
+def put(v, p, x):
+    if not p:
+        return x
+    v = copy.deepcopy(v)
+    a = v
+    for k in p[:-1]:
+        a = a[k]
+    a[p[-1]] = x
+    return v
+
+
+from referencing import Resource  # noqa: E402
+from referencing.jsonschema import DRAFT202012  # noqa: E402
+
+other = {}
+sv.retrieve_linked_schema = lambda uri: Resource.from_contents(other["s"], default_specification=DRAFT202012)
+c = collections.Counter()
+faults = []
+for _ in range(count):
+    dr = R.choice([0, 1, 2, 3, 3, 4, 5, 5])
+    s = {"$schema": DRAFTS[dr], **sch(dr)}
+    s["x"] = {"one": sch(dr, 2)}
+    dr2 = R.randint(1, 5)
+    other["s"] = {"$schema": DRAFTS[dr2], **sch(dr2, 2)}
+    if set(s) <= {"$schema", "x"}:
+        continue
+    d = data()
+    all_spots = list(spots(d))
+    ps = R.sample(all_spots, min(len(all_spots), R.choice([1, 1, 2])))
+    if len(ps) == 2 and (ps[0] == ps[1][: len(ps[0])] or ps[1] == ps[0][: len(ps[1])]):
+        ps = ps[:1]
+    u = d
+    for p in ps:
+        u = put(u, p, mark())
+    try:
+        v = build_validator(s)
+    except Exception:  # noqa: BLE001
+        c["bad schema"] += 1
+        continue
+    try:
+        said = answer(v, u)
+    except Exception as e:  # noqa: BLE001
+        c["unusable " + type(e).__name__] += 1
+        continue
+    # The same date twice is the same value; two tags are independent
+    combos = [(w,) * len(ps) for w in WORLDS] if kind == "date" else itertools.product(WORLDS, repeat=len(ps))
+    res = []
+    for ws in combos:
+        x = d
+        for p, w in zip(ps, ws, strict=True):
+            x = put(x, p, w)
+        try:
+            res.append(v.is_valid(x))
+        except Exception:  # noqa: BLE001
+            pass
+    if not res:
+        continue
+    c["cases"] += 1
+    c["said " + said] += 1
+    truth = "never valid" if not any(res) else "always valid" if all(res) else "depends"
+    c["truth " + truth] += 1
+    fault = ""
+    if said == "invalid" and any(res):
+        fault = "false blame"
+    elif not any(res) and said != "invalid":
+        fault = "missed real error"
+    elif said == "valid" and not all(res):
+        fault = "wrong valid"
+    if fault:
+        c[fault] += 1
+        if len(faults) < 6:
+            faults.append({"fault": fault, "schema": s, "linked": other["s"], "data": repr(u)})
+print(json.dumps({"arm": arm, "kind": kind, "seed": seed, "counts": dict(c), "examples": faults}))

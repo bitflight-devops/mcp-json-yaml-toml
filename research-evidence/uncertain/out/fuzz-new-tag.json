@@ -1,0 +1,181 @@
+{
+  "arm": "new",
+  "kind": "tag",
+  "seed": 7,
+  "counts": {
+    "cases": 1179,
+    "said valid": 681,
+    "truth depends": 541,
+    "wrong valid": 381,
+    "said not checked": 354,
+    "truth never valid": 338,
+    "missed real error": 194,
+    "truth always valid": 300,
+    "said invalid": 144,
+    "bad schema": 10,
+    "unusable UnusableSchemaError": 11
+  },
+  "examples": [
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "minProperties": 2,
+        "x": { "one": { "items": { "maxItems": 0 } } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "properties": {
+          "b": { "uniqueItems": true },
+          "c": { "maxProperties": 2 }
+        }
+      },
+      "data": "!t ..."
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "const": "2024-01-02",
+        "not": true,
+        "x": {
+          "one": {
+            "dependencies": { "a": { "const": [] } },
+            "items": { "minProperties": 1 }
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "if": { "minProperties": 0 },
+        "then": { "minimum": 2, "uniqueItems": true },
+        "else": { "type": "boolean" }
+      },
+      "data": "[[], !t ...]"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-03/schema#",
+        "minLength": 2,
+        "properties": {
+          "c": {
+            "patternProperties": {
+              "^a": { "dependencies": { "a": ["b"] }, "minimum": 2 }
+            }
+          },
+          "b": {
+            "maxItems": 1,
+            "patternProperties": {
+              "b|c": {
+                "properties": {
+                  "a": { "maxItems": 0, "minimum": 2 },
+                  "c": { "type": ["string", "null"] }
+                },
+                "uniqueItems": true
+              }
+            }
+          }
+        },
+        "patternProperties": {
+          "b|c": {
+            "properties": {
+              "a": { "extends": { "minimum": 2 } },
+              "c": { "items": { "type": "object" } }
+            },
+            "minItems": 2,
+            "dependencies": {
+              "a": {
+                "items": { "minimum": 2 },
+                "enum": [[[]], { "c": { "b": "a" } }, 1]
+              }
+            }
+          }
+        },
+        "x": {
+          "one": {
+            "enum": [[{}, {}, "a"], true, []],
+            "minimum": 2,
+            "dependencies": { "a": {} }
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "prefixItems": [{ "unevaluatedProperties": false }],
+        "unevaluatedProperties": {
+          "maxProperties": 2,
+          "uniqueItems": true,
+          "minLength": 2
+        },
+        "$ref": "#/x/one"
+      },
+      "data": "{'c': {'b': '2024-01-02', 'a': {'b': True, 'c': !t ..., 'a': []}, 'c': []}}"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "unevaluatedItems": false,
+        "required": ["c"],
+        "x": { "one": { "maxProperties": 0 } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "const": [1],
+        "uniqueItems": false,
+        "maxItems": 0
+      },
+      "data": "!t ..."
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "oneOf": [
+          { "required": ["b"], "not": { "items": {} } },
+          { "allOf": [false], "const": [1] }
+        ],
+        "properties": {
+          "b": {
+            "maxItems": 1,
+            "items": { "minItems": 1, "required": ["b"], "maxItems": 2 }
+          },
+          "a": { "pattern": "^2024" }
+        },
+        "x": {
+          "one": {
+            "anyOf": [{ "minProperties": 2 }, {}],
+            "dependentSchemas": { "a": {} },
+            "uniqueItems": true
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$ref": "https://x.test/other",
+        "required": ["b"],
+        "items": {}
+      },
+      "data": "{'b': !t ...}"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "propertyNames": { "enum": ["a", "b"] },
+        "minimum": 2,
+        "maxItems": 1,
+        "x": { "one": { "maxProperties": 1, "uniqueItems": false } }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "if": true,
+        "then": false,
+        "else": {},
+        "unevaluatedItems": false
+      },
+      "data": "!t ..."
+    }
+  ]
+}

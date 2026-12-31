@@ -1,0 +1,1 @@
+cd WORK_ROOT/closest; P=REPO_ROOT/.claude/worktrees/closest-match/.venv/bin/python; ulimit -v 6000000; for i in 0 1 2; do $P measure.py $1 $i 3 $2 & done; wait; $P diff.py $1 $2 $3

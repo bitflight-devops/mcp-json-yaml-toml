@@ -1,0 +1,184 @@
+{
+  "arm": "final",
+  "kind": "date",
+  "seed": 11,
+  "counts": {
+    "cases": 1185,
+    "said not checked": 173,
+    "truth depends": 140,
+    "said invalid": 465,
+    "truth never valid": 494,
+    "said valid": 547,
+    "truth always valid": 551,
+    "unusable UnusableSchemaError": 6,
+    "missed real error": 29,
+    "wrong valid": 27,
+    "bad schema": 9
+  },
+  "examples": [
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "enum": [["a"], { "a": { "a": 1 } }, "b"],
+        "format": "date",
+        "type": "string",
+        "x": {
+          "one": {
+            "required": ["a"],
+            "oneOf": [
+              {
+                "required": ["b"],
+                "enum": [
+                  { "c": 2, "b": ["b", "2024-01-02"] },
+                  1,
+                  { "b": { "a": 1 } }
+                ]
+              },
+              { "required": ["a"] }
+            ]
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "oneOf": [
+          false,
+          {
+            "enum": [
+              "b",
+              {
+                "c": { "a": 1, "c": "b", "b": { "b": "a" } },
+                "b": [1],
+                "a": 2
+              },
+              2
+            ],
+            "maxItems": 1,
+            "required": ["b"]
+          }
+        ]
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-03/schema#",
+        "format": "date",
+        "type": "string",
+        "minimum": 2,
+        "x": { "one": { "format": "date-time" } }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "allOf": [
+          {
+            "required": ["b"],
+            "unevaluatedProperties": { "unevaluatedProperties": false }
+          }
+        ],
+        "$ref": "https://x.test/other"
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "maxProperties": 0,
+        "format": "date",
+        "type": "string",
+        "x": {
+          "one": {
+            "minProperties": 1,
+            "patternProperties": { "^a": {} },
+            "required": ["c"]
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "unevaluatedProperties": false,
+        "propertyNames": { "enum": ["a", "b"] }
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "format": "date",
+        "type": "string",
+        "maxProperties": 0,
+        "x": { "one": { "maxProperties": 2 } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "allOf": [{}],
+        "$ref": "#/x/one"
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "enum": [["a", {}, 1], "a", { "a": "2024-01-02" }],
+        "properties": {
+          "a": { "propertyNames": { "enum": ["a", "b"] }, "uniqueItems": true },
+          "b": {
+            "minItems": 1,
+            "anyOf": [
+              { "allOf": [{ "minProperties": 0 }] },
+              { "uniqueItems": true, "propertyNames": { "enum": ["a", "b"] } }
+            ]
+          }
+        },
+        "required": ["b"],
+        "x": {
+          "one": { "anyOf": [{ "minimum": 2, "format": "date-time" }, false] }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "enum": [{ "b": "a" }, [], [[{ "b": "a" }], [["a"], "b"]]],
+        "oneOf": [{}, true]
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "wrong valid",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "oneOf": [
+          { "format": "date", "type": "string", "minProperties": 1 },
+          {
+            "contains": { "items": {} },
+            "maxContains": 1,
+            "minContains": 1,
+            "format": "date",
+            "type": "string",
+            "oneOf": [
+              {
+                "required": ["a"],
+                "properties": { "a": {}, "c": {} },
+                "maxItems": 0
+              },
+              { "uniqueItems": true }
+            ]
+          }
+        ],
+        "minProperties": 0,
+        "uniqueItems": true,
+        "x": { "one": { "maxProperties": 2 } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "anyOf": [{ "format": "date", "type": "string" }, {}],
+        "oneOf": [{ "required": ["a"], "minLength": 2 }, {}]
+      },
+      "data": "2024-01-02"
+    }
+  ]
+}

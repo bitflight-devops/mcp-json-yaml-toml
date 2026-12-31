@@ -1,0 +1,54 @@
+"""Run one arm of the comparison over the real-file corpus.
+
+Usage: run_arm.py <name> <part> <parts>. Prints one JSON line per file.
+The arm is chosen by PYTHONPATH, not here.
+"""
+
+import functools
+import json
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, "WORK_ROOT/build/uncertain")
+from pick import chosen  # noqa: E402
+
+from mcp_json_yaml_toml.formats.base import (  # noqa: E402
+    MultiDocumentYaml,
+    parse_content_for_validation,
+)
+from mcp_json_yaml_toml.services import schema_validation as sv  # noqa: E402
+
+sv.read_validator = functools.cache(sv.read_validator)
+
+name, part, parts = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+todo = chosen()
+for kind, data_file, schema in todo[part::parts]:
+    row = {"kind": kind, "file": str(data_file).split("/data/")[1], "arm": name}
+    start = time.time()
+    try:
+        data = parse_content_for_validation(data_file.read_text(), "yaml")
+    except Exception as e:  # noqa: BLE001
+        row["unparsed"] = str(e)[:120]
+        print(json.dumps(row), flush=True)
+        continue
+    row["load"] = round(time.time() - start, 2)
+    documents = list(data) if isinstance(data, MultiDocumentYaml) else [data]
+    start = time.time()
+    results, messages = [], []
+    for document in documents:
+        if document is None:
+            continue
+        check = sv.check_document(document, pathlib.Path(schema))
+        results.append("not checked" if check.valid_part else check.result)
+        messages.append((check.message or check.valid_part)[:200])
+    row["result"] = (
+        "invalid"
+        if "invalid" in results
+        else "not checked"
+        if "not checked" in results
+        else "valid"
+    )
+    row["message"] = " | ".join(m for m in messages if m)[:300]
+    row["check"] = round(time.time() - start, 2)
+    print(json.dumps(row), flush=True)

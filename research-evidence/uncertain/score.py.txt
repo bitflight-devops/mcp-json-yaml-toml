@@ -1,0 +1,46 @@
+"""Count the three faults of DEFINITIONS.md for each arm on the real-file corpus."""
+
+import collections
+import glob
+import json
+
+OUT = "WORK_ROOT/build/uncertain/out"
+truth = {}
+for path in glob.glob(f"{OUT}/truth*.jsonl"):
+    for row in map(json.loads, open(path)):
+        truth[row["file"]] = row
+
+arms = collections.defaultdict(dict)
+for path in glob.glob(f"{OUT}/*.jsonl"):
+    for row in map(json.loads, open(path)):
+        if "arm" in row:
+            arms[row["arm"]][row["file"]] = row
+
+print("truth rows", len(truth), {k: len(v) for k, v in arms.items()})
+for arm, rows in sorted(arms.items()):
+    counts: collections.Counter[str] = collections.Counter()
+    examples: dict[str, list[str]] = collections.defaultdict(list)
+    for file, row in rows.items():
+        fact = truth.get(file)
+        if not fact or "fits" not in fact or "result" not in row:
+            counts["no truth" if not fact or "fits" not in fact else "unparsed"] += 1
+            continue
+        counts["files"] += 1
+        said, fits, fails = row["result"], fact["fits"], fact["fails"]
+        counts["said " + said] += 1
+        counts["truth " + ("depends" if fits and fails else "always valid" if fits else "never valid")] += 1
+        fault = ""
+        if said == "invalid" and fits:
+            fault = "false blame"
+        elif not fits and said != "invalid":
+            fault = "missed real error"
+        elif said == "valid" and fails:
+            fault = "wrong valid"
+        if fault:
+            counts[fault] += 1
+            if len(examples[fault]) < 3:
+                examples[fault].append(f"{file} :: {row.get('message', '')[:140]}")
+    print(f"\n== {arm}: {dict(counts)}")
+    for fault, shown in examples.items():
+        for line in shown:
+            print(f"   {fault}: {line}")

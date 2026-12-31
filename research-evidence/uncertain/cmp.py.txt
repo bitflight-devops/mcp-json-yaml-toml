@@ -1,0 +1,20 @@
+import json, glob, collections
+new={(r["kind"],r["file"]):r for p in glob.glob("WORK_ROOT/build/uncertain/c?.jsonl") for r in map(json.loads,open(p))}
+old={(r["kind"],r["file"]):r for p in glob.glob("WORK_ROOT/q/values/out/run?.jsonl") for r in map(json.loads,open(p))}
+print("new",len(new),"old",len(old),"unparsed new",sum("unparsed" in r for r in new.values()),"old",sum("unparsed" in r for r in old.values()))
+c=collections.Counter(); k2=collections.defaultdict(collections.Counter); ex=collections.defaultdict(list)
+for k,r in new.items():
+    o=old.get(k)
+    if not o or "unparsed" in r or "unparsed" in o:
+        if o and ("unparsed" in r)!=("unparsed" in o): print("parse differs",k,r.get("unparsed"),o.get("unparsed"))
+        continue
+    t="invalid" if o["today"] else "accepted"; k2[k[0]]["today "+t]+=1; k2[k[0]]["new "+r["result"]]+=1; c["today "+t+" -> "+r["result"]]+=1
+    proto="invalid" if o["skip"] else "valid" if o["sure"] else "not checked"
+    if proto!=r["result"]: ex[proto+" -> "+r["result"]].append((k,r.get("text","")[:300] or r["note"], o["skip"][:1]))
+print(dict(c));
+for k,v in k2.items(): print(k,dict(v))
+for k,v in ex.items():
+    print("proto vs new",k,len(v)); [print("   ",x) for x in v[:4]]
+ok=[r for r in new.values() if "result" in r]
+print("max load",max(r["load"] for r in ok),"max check",max(r["check"] for r in ok),"undecided/tags",sum(r["undecided"] for r in ok),sum(r["tags"] for r in ok))
+nc=[r for r in ok if r["result"]=="not checked"]; print(nc[0]["note"],"|",max((r["note"] for r in ok),key=len))

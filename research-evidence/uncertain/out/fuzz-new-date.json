@@ -1,0 +1,303 @@
+{
+  "arm": "new",
+  "kind": "date",
+  "seed": 7,
+  "counts": {
+    "cases": 1179,
+    "said valid": 643,
+    "truth always valid": 629,
+    "said invalid": 390,
+    "truth never valid": 473,
+    "said not checked": 146,
+    "missed real error": 125,
+    "bad schema": 10,
+    "truth depends": 77,
+    "false blame": 42,
+    "unusable UnusableSchemaError": 11,
+    "wrong valid": 15
+  },
+  "examples": [
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "items": { "minItems": 1 },
+        "uniqueItems": true,
+        "oneOf": [
+          {
+            "not": {
+              "const": {
+                "b": [true, { "b": "a" }, "2024-01-02"],
+                "a": { "a": true, "c": 2 }
+              }
+            }
+          },
+          { "propertyNames": { "enum": ["a", "b"] } }
+        ],
+        "x": { "one": { "maxProperties": 2, "not": {} } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "minItems": 1
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "oneOf": [
+          { "required": ["b"], "not": { "items": {} } },
+          { "allOf": [false], "const": [1] }
+        ],
+        "properties": {
+          "b": {
+            "maxItems": 1,
+            "items": { "minItems": 1, "required": ["b"], "maxItems": 2 }
+          },
+          "a": { "pattern": "^2024" }
+        },
+        "x": {
+          "one": {
+            "anyOf": [{ "minProperties": 2 }, {}],
+            "dependentSchemas": { "a": {} },
+            "uniqueItems": true
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$ref": "https://x.test/other",
+        "required": ["b"],
+        "items": {}
+      },
+      "data": "{'b': 2024-01-02}"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "oneOf": [
+          {
+            "anyOf": [
+              {
+                "minProperties": 2,
+                "maxProperties": 1,
+                "patternProperties": { "b|c": { "maxItems": 0 } }
+              },
+              {
+                "allOf": [
+                  {
+                    "required": ["b"],
+                    "enum": [
+                      "2024-01-02",
+                      true,
+                      [[true, { "a": 1 }], ["2024-01-02"], [{ "b": "a" }]]
+                    ]
+                  }
+                ]
+              }
+            ],
+            "allOf": [{ "required": ["c"], "not": { "maxProperties": 0 } }],
+            "type": "object"
+          },
+          {
+            "required": ["b"],
+            "items": { "minProperties": 0, "dependencies": { "a": {} } },
+            "not": {
+              "minItems": 2,
+              "anyOf": [{ "uniqueItems": true }, { "required": ["c"] }],
+              "type": ["string", "null"]
+            }
+          }
+        ],
+        "not": {
+          "dependencies": {
+            "a": {
+              "properties": {
+                "c": {},
+                "b": { "minProperties": 0, "type": "integer" }
+              }
+            }
+          },
+          "$ref": "https://x.test/other"
+        },
+        "maxItems": 2,
+        "x": { "one": { "dependencies": { "a": { "minItems": 1 } } } }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "contains": true
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-06/schema#",
+        "anyOf": [
+          { "maxProperties": 0, "pattern": "^a" },
+          { "minProperties": 2 }
+        ],
+        "oneOf": [
+          { "dependencies": { "a": ["b"] } },
+          {
+            "oneOf": [
+              {
+                "$ref": "https://x.test/other",
+                "properties": {
+                  "b": {},
+                  "a": {
+                    "enum": [
+                      {
+                        "a": {
+                          "b": { "a": { "a": 1 } },
+                          "a": { "a": 1 },
+                          "c": "a"
+                        },
+                        "b": { "b": "a" },
+                        "c": [[], "b"]
+                      },
+                      [{ "b": ["a"] }, { "b": "a" }, {}],
+                      {}
+                    ]
+                  }
+                },
+                "enum": [
+                  [
+                    { "c": [1], "a": null, "b": 2 },
+                    { "c": "b", "a": "2024-01-02", "b": 2 },
+                    [2, 2, true]
+                  ],
+                  { "a": { "a": 1 } },
+                  true
+                ]
+              },
+              {
+                "oneOf": [{ "uniqueItems": true }, {}],
+                "pattern": "b",
+                "anyOf": [
+                  {
+                    "const": { "a": [2, { "b": "a" }, "b"], "c": {}, "b": [] },
+                    "required": ["b"]
+                  },
+                  true
+                ]
+              }
+            ]
+          }
+        ],
+        "x": {
+          "one": {
+            "additionalProperties": false,
+            "anyOf": [{ "propertyNames": { "enum": ["a", "b"] } }, {}]
+          }
+        }
+      },
+      "linked": {
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "additionalProperties": {},
+        "uniqueItems": true
+      },
+      "data": "2024-01-02"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "maxProperties": 2,
+        "unevaluatedItems": false,
+        "x": {
+          "one": {
+            "pattern": "^a",
+            "const": [["a"], {}],
+            "additionalProperties": false
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2019-09/schema",
+        "required": ["a"],
+        "not": { "enum": [[1], { "a": {}, "c": [] }, { "a": { "a": 1 } }] },
+        "anyOf": [
+          {},
+          {
+            "uniqueItems": true,
+            "propertyNames": { "enum": ["a", "b"] },
+            "minimum": 2
+          }
+        ]
+      },
+      "data": "[{'c': {'b': 2024-01-02}, 'a': {}, 'b': {'c': ['a'], 'a': {'a': 1}, 'b': 'a'}}]"
+    },
+    {
+      "fault": "missed real error",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "unevaluatedItems": false,
+        "oneOf": [
+          {
+            "not": {
+              "uniqueItems": true,
+              "contains": {
+                "unevaluatedItems": {
+                  "const": [["a"], [[1], { "a": { "a": 1 } }, { "a": 1 }]]
+                }
+              },
+              "anyOf": [{}, { "propertyNames": { "enum": ["a", "b"] } }]
+            },
+            "maxProperties": 1,
+            "unevaluatedProperties": { "required": ["c"] }
+          },
+          {
+            "oneOf": [
+              {
+                "if": { "required": ["b"] },
+                "then": { "unevaluatedProperties": false },
+                "else": {
+                  "propertyNames": { "enum": ["a", "b"] },
+                  "unevaluatedItems": false
+                },
+                "allOf": [{ "uniqueItems": true, "minProperties": 2 }],
+                "pattern": "b"
+              },
+              true
+            ],
+            "allOf": [
+              { "maxProperties": 0, "unevaluatedProperties": false, "not": {} }
+            ],
+            "not": {
+              "anyOf": [{ "uniqueItems": true }, { "minLength": 2 }],
+              "enum": [
+                "b",
+                "2024-01-02",
+                { "b": { "a": ["a"], "b": "a" }, "a": { "a": { "a": 1 } } }
+              ]
+            }
+          }
+        ],
+        "x": {
+          "one": {
+            "if": {
+              "unevaluatedProperties": {
+                "const": { "b": { "a": { "a": 1 }, "c": [], "b": 2 } },
+                "minProperties": 2
+              },
+              "minLength": 11
+            },
+            "then": true,
+            "else": { "maxItems": 2 },
+            "minLength": 1,
+            "$ref": "https://x.test/other"
+          }
+        }
+      },
+      "linked": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "unevaluatedItems": false,
+        "dependentSchemas": { "a": false }
+      },
+      "data": "{'a': 2024-01-02}"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+"""Score the messages of the server itself. The places come from the text of each message. Usage: measure.py <set> <part> <parts> [show]"""
+import common as C, sys, re, json, time
+from collections import Counter, defaultdict
+from measure_rule import places_of_text, verdict
+w,part,parts=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); T=Counter(); K=defaultdict(Counter); out=[]; slow=0
+for m in C.cases(w)[part::parts]:
+    v=C.validator(w,m["schema"]); es,_=C.sv.find_problems(v,m["doc"],"x")
+    t=time.perf_counter(); found=C.sv.blamed(es,v.schema); texts=[C.sv.describe_error(e) for e in found]; d=time.perf_counter()-t; slow=max(slow,d)
+    ps=[p for t in texts for p in places_of_text(t,m["doc"])]
+    r=verdict(ps,[[str(x) for x in t] for t in m["truth"]]); T[r]+=1; tier="guess" if any("closest match of" in t for t in texts) else "fact"; K[tier][r]+=1
+    out.append({"id":m["id"],"schema":m["schema"],"kind":m["kind"],"truth":m["truth"],"got":r,"tier":tier,"texts":texts,"ms":1000*d})
+json.dump(out,open(f"out_{w}_{part}_{sys.argv[4] if len(sys.argv)>4 else 'new'}.json","w")); print(w,part,dict(T),{k:dict(c) for k,c in K.items()},"slowest ms",round(1000*slow,1))

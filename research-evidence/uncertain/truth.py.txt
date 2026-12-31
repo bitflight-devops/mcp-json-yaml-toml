@@ -1,0 +1,102 @@
+"""The truth for each file of the real-file corpus, by DEFINITIONS.md.
+
+Usage: truth.py <part> <parts>, under the new arm. Prints one JSON line per file:
+fits (some assignment of meanings fits), fails (some assignment does not), tags.
+A witness is proof; finding none is not.
+"""
+
+import functools
+import json
+import pathlib
+import random
+import sys
+import time
+
+sys.path.insert(0, "WORK_ROOT/build/uncertain")
+from pick import chosen  # noqa: E402
+
+from mcp_json_yaml_toml.formats.base import (  # noqa: E402
+    MultiDocumentYaml,
+    parse_content_for_validation,
+)
+from mcp_json_yaml_toml.services import schema_validation as sv  # noqa: E402
+from mcp_json_yaml_toml.uncertain_values import TaggedValue, uncertain_in  # noqa: E402
+
+MEANINGS = [
+    None,
+    True,
+    False,
+    0,
+    1,
+    -1,
+    1.5,
+    "",
+    "x",
+    "xxxxxxxxxxxx",
+    [],
+    [1],
+    [1, 1],
+    {},
+    {"a": 1},
+    {"a": "a", "c": []},
+]
+RANDOM_TRIES = 40
+read = functools.cache(sv.read_validator)
+
+
+def replaced(data, choices, path=()):
+    """Copy data with one meaning in place of each uncertain value."""
+    if path in choices:
+        return choices[path]
+    if isinstance(data, dict):
+        return {key: replaced(value, choices, (*path, key)) for key, value in data.items()}
+    if isinstance(data, list):
+        return [replaced(value, choices, (*path, i)) for i, value in enumerate(data)]
+    return data
+
+
+part, parts = int(sys.argv[1]), int(sys.argv[2])
+todo = chosen()
+rolls = random.Random(20261230)
+for kind, data_file, schema in todo[part::parts]:
+    row = {"kind": kind, "file": str(data_file).split("/data/")[1]}
+    try:
+        data = parse_content_for_validation(data_file.read_text(), "yaml")
+    except Exception as e:  # noqa: BLE001
+        row["unparsed"] = str(e)[:120]
+        print(json.dumps(row), flush=True)
+        continue
+    documents = list(data) if isinstance(data, MultiDocumentYaml) else [data]
+    documents = [d for d in documents if d is not None]
+    try:
+        validator = read(pathlib.Path(schema))
+    except Exception as e:  # noqa: BLE001
+        row["no_schema"] = str(e)[:120]
+        print(json.dumps(row), flush=True)
+        continue
+    places = [
+        [path for path, value in uncertain_in(d) if isinstance(value, TaggedValue)]
+        for d in documents
+    ]
+    row["tags"] = sum(map(len, places))
+    start = time.time()
+    tries = [[meaning] * row["tags"] for meaning in MEANINGS]
+    tries += [
+        [rolls.choice(MEANINGS) for _ in range(row["tags"])]
+        for _ in range(RANDOM_TRIES)
+    ]
+    fits = fails = False
+    for whole in tries:
+        taken = iter(whole)
+        ok = True
+        for document, paths in zip(documents, places, strict=True):
+            choices = {path: next(taken) for path in paths}
+            ok = validator.is_valid(replaced(document, choices))
+            if not ok:
+                break
+        fits = fits or ok
+        fails = fails or not ok
+        if fits and fails:
+            break
+    row |= {"fits": fits, "fails": fails, "tried": round(time.time() - start, 2)}
+    print(json.dumps(row), flush=True)
