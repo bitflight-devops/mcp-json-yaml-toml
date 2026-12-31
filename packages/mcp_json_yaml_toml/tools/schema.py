@@ -27,6 +27,7 @@ from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.git_files import shown_url
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
@@ -356,7 +357,7 @@ def handle_schema_find(
             {
                 "name": entry.name,
                 "description": entry.description,
-                "url": entry.url,
+                "url": shown_url(entry.url),
                 "files": entry.fileMatch[:MAX_FOUND_PATTERNS],
             }
             for entry in found[:MAX_FOUND_SCHEMAS]

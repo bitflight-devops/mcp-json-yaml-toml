@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -24,7 +25,7 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.schemas.git_files import GitFiles
+from mcp_json_yaml_toml.schemas.git_files import GitFiles, put_in_place_of
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
@@ -987,41 +988,120 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert new in validate(shop)["schema_info"]["url"]
 
 
-def make_copies_old(manager: SchemaManager) -> None:
+def make_older(manager: SchemaManager, minutes: int) -> None:
+    """Let the times in the cache say that the server was asked earlier."""
     for file in manager.git_files.cache.glob("*/*"):
         if file.is_file():
-            os.utime(file, (0, 0))
+            asked = file.stat().st_mtime - minutes * 60
+            os.utime(file, (asked, asked))
 
 
-@pytest.mark.parametrize(
-    ("hours_later", "wanted"), [(False, "boolean"), (True, "null")]
-)
+@pytest.mark.parametrize(("minutes", "then"), [(50, "boolean"), (60, "string")])
 def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
     host: GitHost,
     shop: Path,
     manager: SchemaManager,
     monkeypatch: pytest.MonkeyPatch,
-    hours_later: bool,
-    wanted: str,
+    minutes: int,
+    then: str,
 ) -> None:
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
-    make_copies_old(manager)
+    make_older(manager, 60)
     # Time for one of the two answers that a new commit takes
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
 
     first = validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
-    if hours_later:
-        make_copies_old(manager)
-        write(host.settings, SETTINGS)
+    make_older(manager, minutes)
     second = validate(shop)
+    write(host.settings, SETTINGS)
+    make_older(manager, 11)
+    third = validate(shop)
 
-    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
-    assert second["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+    for result, wanted in ((first, "string"), (second, then), (third, "null")):
+        assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+
+
+def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", TWO_SCHEMAS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    validate(shop, "data/orders/b.json")
+    new = {path: f"{content} " for path, content in TWO_SCHEMAS.items()}
+    host.publish("orders", new | {"order.json": id_is("null")})
+    wait(HOUR)
+    slow = shop / "slow.sh"
+    lines = f"'{slow}'.$$"
+    write(
+        slow,
+        f"#!/bin/sh\ncat > {lines}\nfor id in $(grep -oE '^[0-9a-f]+' {lines})\n"
+        f'do sleep 0.6\ndone\nexec "$@" < {lines}\n',
+    )
+    slow.chmod(0o755)
+    write(host.settings, f"{SETTINGS}packObjectsHook = {slow}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 1.6)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.FILES_TOGETHER", 1)
+
+    messages = [validate(shop)["schema_message"] for _ in range(6)]
+
+    assert messages[0] == "$.id: 7 is not of type 'string'"
+    assert messages[-1] == "$.id: 7 is not of type 'null'"
+
+
+def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    new = host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
+    make_older(manager, 60)
+    write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
+    with monkeypatch.context() as patch:
+        patch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
+        assert "old_copies_used" in validate(shop)
+    write(host.settings, SETTINGS)
+    [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
+    damaged.unlink()
+
+    result = validate(shop)
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert "old_copies_used" not in result
+
+
+def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_the_disk = set()
+    fsync = os.fsync
+
+    def note_and_sync(file: Any) -> None:
+        on_the_disk.add(os.fstat(file.fileno()).st_ino)
+        fsync(file)
+
+    monkeypatch.setattr(os, "fsync", note_and_sync)
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    validate(shop)
+
+    [folder] = manager.git_files.cache.glob("*")
+    in_folders = [path for path in folder.glob("*/**/*") if path.is_file()]
+    # Git writes the files in objects/pack to the disk by itself
+    ours = {path for path in in_folders if path.parent.name != "pack"}
+    assert {"HEAD", "config"} < {path.name for path in ours}
+    assert {path for path in ours if path.stat().st_ino not in on_the_disk} == set()
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -1039,6 +1119,68 @@ def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
     result = validate(shop, "data/orders/b.json")
 
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+
+
+def test_git_error_when_nothing_answers_then_it_is_the_same_at_each_try(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+    host.answer_from(f"https://127.0.0.1:{port}/", monkeypatch)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    # curl says "after 21 ms" here, and the time differs
+    assert re.search(
+        rf"Failed to connect to 127.0.0.1 port {port}\b(?! after)", message
+    )
+
+
+def test_refresh_when_it_fails_and_there_are_many_errors_then_the_note_is_not_cut(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    items = json.dumps({"items": {"type": "string", "description": "x" * 400}})
+    host.publish("orders", {**ORDERS, "contracts/order.schema.json": items})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/a.json", json.dumps([{"id": "x" * 300}] * 30))
+    validate(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    told = hook_report(shop)
+
+    assert "(cut)" in told
+    assert "An old copy was used, because a refresh failed: " in told
+
+
+def test_find_when_an_added_catalog_names_an_address_with_a_login_then_it_is_hidden(
+    shop: Path,
+) -> None:
+    url = f"git+https://{SECRET}@git.example.com/orders.git#v1:order.json"
+    own = write(shop / "own.json", catalog(entry("Order of Acme", url)))
+    data_schema("add_catalog", name="own", uri=Path(own).as_uri())
+
+    [found] = data_schema("find", schema_name="order of acme")["schemas"]
+
+    assert found["url"] == "git+https://...@git.example.com/orders.git#v1:order.json"
+
+
+@pytest.mark.parametrize("already_there", [False, True])
+def test_replacement_when_another_process_does_it_too_then_a_whole_folder_is_there(
+    tmp_path: Path, already_there: bool
+) -> None:
+    place = tmp_path / "commit.git"
+    if already_there:
+        write(place / "HEAD", "of the other process")
+    write(tmp_path / "mine/new.git/HEAD", "mine")
+
+    put_in_place_of(place, tmp_path / "mine/new.git")
+
+    assert (place / "HEAD").read_text("utf-8") == "mine"
 
 
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
@@ -1244,6 +1386,13 @@ def start_check(
     )
 
 
+def lose_a_part_of_a_commit(home: Path) -> None:
+    """Break the only commit in the cache, and delete the files that were read from it."""
+    [lost] = home.rglob("schemas/git/*/*.git/HEAD")
+    lost.unlink()
+    shutil.rmtree(lost.parent.with_suffix(""))
+
+
 @pytest.mark.e2e
 def test_commit_when_check_is_the_hook_in_a_linked_worktree_then_it_stays_the_same(
     host: GitHost, home: Path, shop: Path
@@ -1271,11 +1420,15 @@ def test_commit_when_check_is_the_hook_in_a_linked_worktree_then_it_stays_the_sa
 
 
 @pytest.mark.e2e
-def test_check_when_many_start_with_an_empty_cache_then_all_get_the_same_answer(
-    host: GitHost, home: Path, shop: Path
+@pytest.mark.parametrize("damaged", [False, True])
+def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
+    host: GitHost, home: Path, shop: Path, damaged: bool
 ) -> None:
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    if damaged:
+        start_check(shop, home).communicate(timeout=120)
+        lose_a_part_of_a_commit(home)
     # Then all of them fetch before the first one has finished
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
 
@@ -1317,9 +1470,7 @@ def test_check_when_the_cache_lost_a_part_of_a_commit_then_it_is_fetched_again(
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     first, _ = start_check(shop, home).communicate(timeout=120)
-    [lost] = home.rglob("schemas/git/*/*.git/HEAD")
-    lost.unlink()
-    shutil.rmtree(lost.parent.with_suffix(""))
+    lose_a_part_of_a_commit(home)
 
     printed, _ = start_check(shop, home).communicate(timeout=120)
 

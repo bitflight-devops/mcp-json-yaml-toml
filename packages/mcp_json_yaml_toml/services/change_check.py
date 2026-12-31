@@ -333,12 +333,12 @@ def check_schema(
     if data is None or (isinstance(data, JsonLines) and not data.records):
         return []
     schemas = found_schemas.schemas
-    note = old_copies_note(found_schemas.old_copies)
+    old_copies = old_copies_note(found_schemas.old_copies)
     if not schemas:
-        return report_missing_lists(change, schema_manager.catalog_problems, note)
+        return report_missing_lists(change, schema_manager.catalog_problems, old_copies)
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(schemas)}"
-        return [unchecked(path, why, note)]
+        return [unchecked(path, why, old_copies)]
     [schema] = schemas
     kind = "guessed schema" if schema.guessed else "schema"
     name = f"{schema.name} ({schema.url})"
@@ -348,14 +348,14 @@ def check_schema(
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
         state = f"was not checked. Its {kind} could not be used: {name}"
-        return [unchecked(path, f"{state}: {why}", note)]
+        return [unchecked(path, f"{state}: {why}", old_copies)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
         state = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{state}: {why}", note))
+        found.append(unchecked(path, f"{state}: {why}", old_copies))
     if problems:
         found.append(
             Finding(
@@ -364,7 +364,7 @@ def check_schema(
                 f" ({schema.url})",
                 problems,
                 # The finding about the gap has it already
-                "" if gap else note,
+                old_copies="" if gap else old_copies,
                 is_repeated=not schema.guessed,
             )
         )
@@ -372,7 +372,7 @@ def check_schema(
 
 
 def report_missing_lists(
-    change: Change, unavailable: dict[str, str], note: str
+    change: Change, unavailable: dict[str, str], old_copies: str
 ) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
@@ -384,12 +384,12 @@ def report_missing_lists(
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
     why = f"was not checked, and {missed_schema(reasons)}"
-    return [unchecked(change.path, why, note)]
+    return [unchecked(change.path, why, old_copies)]
 
 
-def unchecked(path: Path, state: str, note: str = "") -> Finding:
+def unchecked(path: Path, state: str, old_copies: str = "") -> Finding:
     """Say why a file was not checked, or not all of it."""
-    return Finding(path, state.rstrip("."), note=note, is_repeated=False)
+    return Finding(path, state.rstrip("."), old_copies=old_copies, is_repeated=False)
 
 
 def describe_new_errors(

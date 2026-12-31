@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -35,7 +36,7 @@ from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
@@ -82,6 +83,9 @@ FAIR_SECONDS = 4.0
 # Each fetch mostly waits for its server, and a product can have 20 repositories
 MAX_FETCHES = 32
 
+# If the time ends during a fetch, Git keeps the files of the fetches before it
+FILES_TOGETHER = 50
+
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 # What a commit has at a path instead of a file, by the mode that Git gives it
@@ -103,6 +107,10 @@ GIT_ARGS = (
 
 # What Git says if a server has another form of ids, by the version of their protocol
 OTHER_IDS = ("mismatched algorithms", "not support this repository's object format")
+
+# curl says how long it tried. Without that, a second try gives the same message, and the
+# check after an edit does not repeat it
+TRIED_FOR = re.compile(r" after \d+ (?:ms|milliseconds)")
 
 # These place Git in another repository. It sets some of them for its hooks, and a hook
 # can start this check
@@ -232,6 +240,15 @@ def refusal(address: GitAddress) -> str:
     return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
 
 
+def shown_url(url: str) -> str:
+    """Get the URL of a schema or catalog as a message can show it."""
+    try:
+        parse_git_address(url)
+    except UnusableSchemaError:
+        return without_login(url)
+    return url
+
+
 def without_login(url: str) -> str:
     """Hide what can be a login in an address that must not be used."""
     before, _, place = url.rpartition("@")
@@ -264,8 +281,8 @@ class GitFiles:
 
     A folder for each repository holds a Git folder for each commit, the files that were
     read from it, their contents by the id that Git gives them, and a file for each tag
-    or branch with the commit that it led to. Each of them appears in one step, so
-    processes that share the cache need no lock.
+    or branch with the commit that it led to. Each of them appears in one step, with its
+    content on the disk, so processes that share the cache need no lock.
     """
 
     def __init__(self, cache: Path) -> None:
@@ -367,12 +384,15 @@ class GitFiles:
 
         def refresh() -> str:
             commit, age = read_pointer(unfinished)
-            if commit in {"", known} or age >= MAX_AGE_SECONDS:
+            can_go_on = commit not in {"", known} and age < MAX_AGE_SECONDS
+            if not (can_go_on and is_whole(base, commit, deadline)):
                 commit = fetch(base, address, deadline)
                 replace_file(unfinished, commit.encode())
             keep_files_of(base, known, commit, deadline)
-            # Last, so that the known commit counts until then
-            replace_file(pointer, commit.encode())
+            # Last, so that the known commit counts until then. The file keeps the time
+            # at which the server was asked. Another process can have been faster
+            with contextlib.suppress(FileNotFoundError):
+                retry_while_in_use(lambda: unfinished.replace(pointer))
             return commit
 
         return self.unless_failed(address.source, refresh)
@@ -467,17 +487,47 @@ def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -
     if not file_exists(content):
         args = ("cat-file", "blob", blob)
         fetched = git_output(git_folder(base, commit), *args, deadline=deadline)
-        content.parent.mkdir(exist_ok=True)
-        replace_file(content, fetched)
+        add_file(content, fetched)
+    add_file(file, retry_while_in_use(content.read_bytes))
+
+
+def add_file(file: Path, content: bytes) -> None:
+    """Write a file whose content never changes, unless another process was faster."""
     file.parent.mkdir(exist_ok=True)
-    replace_file(file, retry_while_in_use(content.read_bytes))
+    part = file.with_name(f"{file.name}.{uuid.uuid4().hex}.part")
+    try:
+        part.write_bytes(content)
+        write_to_disk([part])
+        # Windows refuses to replace a file, which a reader can have open
+        with contextlib.suppress(FileExistsError):
+            retry_while_in_use(lambda: part.rename(file))
+    finally:
+        with contextlib.suppress(OSError):
+            part.unlink()
+
+
+def write_to_disk(paths: Iterable[Path]) -> None:
+    """Make sure that files have their content after a power cut.
+
+    Without this, a file that got its name just before can be empty then.
+    """
+    for path in paths:
+        # Git does it for its pack files, and makes them read-only
+        if path.is_file() and os.access(path, os.W_OK):
+            with path.open("r+b") as file:
+                os.fsync(file)
 
 
 def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
     """Fetch the files that were read from an old commit as they are in a new one."""
     if not old or old == new or not (base / old).is_dir():
         return
-    read_before = {file.name for file in (base / old).iterdir()}
+    copies = base / new
+    wanted = {
+        file.name
+        for file in (base / old).iterdir()
+        if not file_exists(copies / file.name)
+    }
     repository = git_folder(base, new)
     args = ("ls-tree", "-r", "-z", "--full-tree", new)
     blobs = {}
@@ -485,17 +535,16 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
         place, _, path = line.partition(b"\t")
         mode, _, blob = place.decode().split()
         name = copy_name(path.decode(errors="replace"))
-        if name in read_before and mode not in NO_FILES:
+        if name in wanted and mode not in NO_FILES:
             blobs[name] = blob
-    missing = {
-        blob for blob in blobs.values() if not file_exists(base / "contents" / blob)
-    }
-    if missing:
-        run = functools.partial(git_output, repository, deadline=deadline)
-        options = ("--quiet", "--no-tags", "--filter=blob:none")
-        run("fetch", *options, "origin", *sorted(missing))
+    contents = base / "contents"
+    missing = sorted({b for b in blobs.values() if not file_exists(contents / b)})
+    fetch_more = ("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin")
+    for start in range(0, len(missing), FILES_TOGETHER):
+        together = missing[start : start + FILES_TOGETHER]
+        git_output(repository, *fetch_more, *together, deadline=deadline)
     for name, blob in blobs.items():
-        keep_file(base, new, blob, base / new / name, deadline)
+        keep_file(base, new, blob, copies / name, deadline)
 
 
 def digest(text: str) -> str:
@@ -506,6 +555,13 @@ def digest(text: str) -> str:
 def git_folder(base: Path, commit: str) -> Path:
     """Get the Git folder that holds a commit."""
     return base / f"{commit}.git"
+
+
+def is_whole(base: Path, commit: str, deadline: float) -> bool:
+    """Tell whether Git can read the names of all files in a commit of the cache."""
+    args = ("ls-tree", "-r", "--name-only", commit)
+    done = run_git(git_folder(base, commit), *args, deadline=deadline)
+    return done.returncode == 0
 
 
 def read_pointer(pointer: Path) -> tuple[str, float]:
@@ -552,16 +608,24 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
         smallest = ("--depth", "1", "--filter=blob:none")
         run("fetch", *options, *smallest, "--", "origin", address.ref)
         commit = run("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
-        place = git_folder(base, commit)
+        write_to_disk(new.rglob("*"))
         try:
-            retry_while_in_use(lambda: new.rename(place))
+            retry_while_in_use(lambda: new.rename(git_folder(base, commit)))
         except OSError:
-            # It is there if another process was faster, or if nothing changed. A crash
-            # of the computer can have left only a part of it
-            if run_git(place, "ls-tree", commit, deadline=deadline).returncode:
-                retry_while_in_use(lambda: place.rename(Path(folder) / "old.git"))
-                retry_while_in_use(lambda: new.rename(place))
+            # It is there if another process was faster, or if nothing changed
+            if not is_whole(base, commit, deadline):
+                put_in_place_of(git_folder(base, commit), new)
+                if not is_whole(base, commit, deadline):
+                    raise
     return commit
+
+
+def put_in_place_of(damaged: Path, new: Path) -> None:
+    """Replace a folder that lost a part, unless another process does it as well."""
+    with contextlib.suppress(OSError):
+        retry_while_in_use(lambda: damaged.rename(new.with_name("old.git")))
+    with contextlib.suppress(OSError):
+        retry_while_in_use(lambda: new.rename(damaged))
 
 
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
@@ -616,7 +680,7 @@ def git_error(printed: bytes) -> str:
     lines = [line for line in lines if line]
     fatal = [n for n, line in enumerate(lines) if line.startswith("fatal:")]
     last = fatal[0] if fatal else len(lines) - 1
-    return "; ".join(lines[max(0, last - 1) : last + 1])
+    return TRIED_FOR.sub("", "; ".join(lines[max(0, last - 1) : last + 1]))
 
 
 def run_git(
@@ -693,5 +757,6 @@ __all__ = [
     "digest",
     "leads_to_catalog",
     "parse_git_address",
+    "shown_url",
     "without_login",
 ]

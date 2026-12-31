@@ -71,7 +71,7 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     found = schema_manager.find_schemas(path)
     response = read_found_schema(path, found.schemas, schema_manager)
     if note := old_copies_note(found.old_copies):
-        response.message = f"{response.message.rstrip('.')}.{note}"
+        response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 
 
