@@ -24,7 +24,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Before you settle the design of a hard part, look at how other projects solve it, and compare.
-- Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle.
+- Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
 
