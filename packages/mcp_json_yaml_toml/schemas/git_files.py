@@ -561,6 +561,8 @@ def read_pointer(pointer: Path) -> tuple[str, float]:
 def fetch(base: Path, address: GitAddress, deadline: float) -> str:
     """Fetch a commit with the names of its files, but without their contents.
 
+    A server that does not allow filters sends the contents too.
+
     Returns:
         The full commit id.
     """
