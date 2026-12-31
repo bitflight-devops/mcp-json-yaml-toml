@@ -387,6 +387,33 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
     )
 
 
+@pytest.mark.parametrize(
+    ("rule", "problem"),
+    [
+        ({"minimum": 1000}, "1 is less than the minimum of 1000"),
+        (
+            {"anyOf": [{"minimum": 1000}, {"type": "null"}, {"type": "string"}]},
+            "closest match of 3 allowed forms: 1 is less than the minimum of 1000",
+        ),
+    ],
+)
+def test_validate_when_a_value_is_also_a_number_in_the_message_then_counts_its_line(
+    log: Path, rule: dict[str, object], problem: str
+) -> None:
+    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
+        json.dumps({"properties": {"ms": rule}}), "utf-8"
+    )
+
+    message = validate(log, *(f'{{"ms": {n}}}' for n in range(1, 501)))[
+        "schema_message"
+    ]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. "
+        f"Line 1 and 499 more like it: $.ms: {problem}"
+    )
+
+
 def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_counts_them(
     log: Path,
 ) -> None:

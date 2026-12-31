@@ -48,7 +48,12 @@ from mcp_json_yaml_toml.services.uncertain_check import (
     UndecidedError,
     describe_undecided,
 )
-from mcp_json_yaml_toml.services.union_errors import blamed, cut_middle, short_message
+from mcp_json_yaml_toml.services.union_errors import (
+    Cause,
+    UnionErrors,
+    cut_middle,
+    short_message,
+)
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
@@ -336,8 +341,8 @@ class LineErrors:
         self.checked += 1
         if not errors:
             return
-        found = blamed(errors, self.schema)
-        kind = tuple(kind_of(error) for error in found)
+        found = UnionErrors(self.schema).explain_all(errors)
+        kind = tuple(kind_of(cause.error) for cause in found)
         self.times[kind] += 1
         if kind not in self.examples and len(self.examples) < MAX_LINES:
             text = cut_middle(describe_errors(found), MAX_LINE_CHARS)
@@ -451,10 +456,12 @@ def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
     return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
 
 
-def describe_error(error: ValidationError) -> str:
+def describe_error(cause: Cause) -> str:
     """Say what is wrong with a value. Long values and lists of options are cut."""
-    message = short_message(error, MAX_VALUE_CHARS)
-    return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
+    message = cut_middle(short_message(cause.error, MAX_VALUE_CHARS), MAX_ERROR_CHARS)
+    if cause.guessed_from:
+        message = f"closest match of {cause.guessed_from} allowed forms: {message}"
+    return f"{cause.error.json_path}: {message}"
 
 
 def kind_of(error: ValidationError) -> tuple[Any, ...]:
@@ -462,17 +469,17 @@ def kind_of(error: ValidationError) -> tuple[Any, ...]:
     path = LIST_INDEX.sub("[]", error.json_path)
     if error.context:
         return path, *map(kind_of, error.context)
-    return path, error.message.replace(repr(error.instance), "")
+    return path, error.message.replace(repr(error.instance), "", 1)
 
 
 def format_errors(errors: list[ValidationError], schema: Any) -> str:
     """Describe validation errors with the path of each invalid value."""
-    return describe_errors(blamed(errors, schema))
+    return describe_errors(UnionErrors(schema).explain_all(errors))
 
 
-def describe_errors(found: list[ValidationError]) -> str:
+def describe_errors(found: list[Cause]) -> str:
     """Describe the first errors with the path of each invalid value."""
-    shown = [describe_error(error) for error in found[:MAX_ERRORS]]
+    shown = [describe_error(cause) for cause in found[:MAX_ERRORS]]
     if len(found) > MAX_ERRORS:
         shown.append(f"and {len(found) - MAX_ERRORS} more")
     return "; ".join(shown)

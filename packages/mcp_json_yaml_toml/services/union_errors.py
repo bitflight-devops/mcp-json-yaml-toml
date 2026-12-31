@@ -392,15 +392,3 @@ def children(rule: dict[str, Any], value: Any) -> Iterator[tuple[Any, Any, Any]]
 def with_paths(errors: Iterable[ValidationError]) -> Iterator[tuple[Path, Any]]:
     """Put its path in front of each error."""
     return ((tuple(error.path), error) for error in errors)
-
-
-def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
-    """Find the errors that say what to correct, each one once."""
-    said = []
-    for error, number, _ in UnionErrors(schema).explain_all(errors):
-        said.append(copy(error))
-        if number:
-            said[
-                -1
-            ].message = f"closest match of {number} allowed forms: {error.message}"
-    return said
