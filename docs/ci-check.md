@@ -61,6 +61,8 @@ Run the same command where Git, Python 3.11 or newer, and the package are there.
 
 The command downloads [yq](environment-variables.md) and the schemas that it needs. If a schema cannot be downloaded, the job says so and does not fail.
 
+A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.
+
 ### Schemas in private repositories
 
 If the project uses [schemas in other repositories](schema-choice.md#schemas-in-other-repositories), Git needs a login for them in the job. Without one, the job reports the files as `not checked`, and does not fail.
@@ -73,4 +75,4 @@ One way is a token that can read these repositories, saved as a secret of the CI
   run: git config --global url."https://x-access-token:${SCHEMAS_TOKEN}@github.com/".insteadOf "https://github.com/"
 ```
 
-A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.
+This setting was tried with a Git server that asks for a login, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).
