@@ -19,11 +19,6 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.findings import Finding
-from mcp_json_yaml_toml.services.language_attribute import (
-    is_other_language,
-    language_attribute,
-    way_to_record,
-)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -165,28 +160,27 @@ def utf8_text(content: bytes) -> str | None:
         return None
 
 
-def new_faults(now: Version, before: Version | None) -> list[Fault]:
-    """Leave out the faults that count as known from the last commit."""
-    old = before.faults if before else ()
-    known = Counter(fault.known_by for fault in old if fault.known_by)
+def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
+    """Leave out the faults that a template has on purpose, and those from before.
+
+    Args:
+        path: The file.
+        now: What it holds now.
+        before: What it held in the last commit, or None if it was not there.
+    """
+    if before is None or before.unread:
+        return [fault for fault in now.faults if not fault.has_marks]
+    if not before.faults:
+        is_template = in_template_folder(path)
+        return [f for f in now.faults if not (f.has_marks and is_template)]
+    known = Counter(fault.known_by for fault in before.faults if fault.known_by)
     found = []
     for fault in now.faults:
         if known[fault.known_by] > 0:
             known[fault.known_by] -= 1
-        elif not (old and fault.why.startswith(REPEATED_KEY)):
+        elif not fault.has_marks and not fault.why.startswith(REPEATED_KEY):
             found.append(fault)
     return found
-
-
-def template_note(path: Path, language: str | None) -> str:
-    """Say what ends the reports on a file if it is a template."""
-    choices = [f"give the file a name that does not end in `{path.suffix}`"]
-    if record := way_to_record(path.resolve(), language, "Jinja"):
-        choices.insert(
-            0, f"{record}, with the language of the template in place of `Jinja`"
-        )
-    ends = "one of these ends" if len(choices) > 1 else "this ends"
-    return f" If the file is a template, {ends} the reports: {'; or '.join(choices)}."
 
 
 def find_break(path: Path, now: Version, before: Version | None) -> Finding | None:
@@ -199,22 +193,15 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
     """
     if now.is_blank and before and not before.is_blank:
         return Finding(path, "is empty", ", and the last commit had content")
-    faults = new_faults(now, before)
-    note = ""
-    if any(fault.has_marks for fault in faults):
-        file = path.resolve()
-        language = language_attribute(file)
-        if in_template_folder(file) or is_other_language(language):
-            faults = [fault for fault in faults if not fault.has_marks]
-        else:
-            note = template_note(path, language)
+    faults = new_faults(path, now, before)
     if not faults:
         return None
     file_format = detect_file_format(path)
     name = "JSON Lines" if file_format == FormatType.JSONL else file_format.upper()
+    is_marked = any(fault.has_marks for fault in faults)
     return Finding(
         path,
         f"cannot be parsed as {name}",
         problems=tuple(fault.why for fault in faults),
-        note=note,
+        note=" It may be a template." if is_marked else "",
     )

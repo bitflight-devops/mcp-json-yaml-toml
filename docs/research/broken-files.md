@@ -19,12 +19,12 @@ We froze four rules before we fetched the test repositories. "Marks" are `{{`, `
 
 ## The choice
 
-We chose rule D, with one change and these additions. The change is that marks alone no longer keep the check silent. [Marks do not prove a template](#marks-do-not-prove-a-template) gives the new rule and the reason.
+We chose rule D, with these additions:
 
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
 - Apply the rule to files without a schema too.
-- When a reported file has marks, say how to record the file as a template.
+- When a reported file has marks, add in a few words that it may be a template.
 
 ## The evidence
 
@@ -46,28 +46,6 @@ The steps between the rules do not rest on equal evidence:
 - **B to C is not settled.** All 11 extra reports are one mistake, `\'` inside a double-quoted YAML string, in 3 AppVeyor files. `yq` and PyYAML refuse it. Nobody checked whether AppVeyor does.
 
 An earlier rule looked better on its own data and failed on other repositories. The [index](README.md#experiments-that-we-dropped) says why.
-
-## Marks do not prove a template
-
-Rule D is silent on a broken file with marks if the file is new or was already broken. That hid a real mistake. `tests/test_tasks.yaml` in `ansible-community/ara` is Ansible data with values such as `"{{ ara_api_settings }}"`. A lost space broke it on 2021-07-24. An edit on 2022-05-28 left it broken, and rule D says nothing about that edit. The file was repaired on 2022-08-17.
-
-The new rule leaves out a broken file with marks only in these cases:
-
-- The file is in a template path, as in rule B.
-- Git gives it a `linguist-language` that is no kind of JSON, YAML, or TOML. Somebody has recorded what the file is, so the check does not have to guess.
-
-We gave the parse results of the same 22,870 versions to the code before and after this change. The reports go from 99 to 322, and none goes away:
-
-| Broken versions with marks on which rule D is silent | Versions | Real mistakes found | The new rule |
-| ---------------------------------------------------- | -------- | ------------------- | ------------ |
-| Outside template paths, new or already broken        | 223      | 1                   | reports      |
-| New files in template paths                          | 360      | 0                   | is silent    |
-
-- **The price is 222 reports on templates.** 213 of them are versions of 6 conda recipes. The other 9 are versions of 3 helmfile files and 1 test fixture. For each file, one line in `.gitattributes` ends the reports.
-- **Template paths stay silent**, because we found no mistake among the 360 new files there.
-- **How we looked for mistakes.** We took each silent version of which another version parses and still holds marks. That gave 2 of the 223 and 3 of the 360, and a reader read these 5. One is the mistake in ara. In the other 4, only the marks do not parse. They are 1 helmfile file and 3 versions of Helm templates. This search misses a mistake that no commit repaired.
-- **The report does not quote the mark.** In a trial, Haiku agents changed one value in a conda recipe and one in the broken ara file, and then ran the check. A first version of the report said "Line 13 holds `{{`". With that text, 5 of 6 agents told the user that template syntax caused the error in the ara file, which is wrong. Without that sentence, none of 3 did. The trial had 15 runs, and one reader who knew the texts judged them. None of the agents damaged the recipe. The [template-marks folder](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/d55f94783e95dd26d69c68e9fa64e6c715ec60ab/research-evidence/template-marks) has the answers and the scripts.
-- **In a conda-forge feedstock, a line in the top `.gitattributes` can get lost.** By its source, [conda-smithy](https://github.com/conda-forge/conda-smithy/blob/main/conda_smithy/configure_feedstock.py) writes that file anew each time it renders the feedstock, unless `skip_render` names it. The check also accepts the line in `recipe/.gitattributes`, as `meta.yaml linguist-language=Jinja`.
 
 ## How often to repeat an error
 
