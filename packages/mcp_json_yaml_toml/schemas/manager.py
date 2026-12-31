@@ -301,17 +301,17 @@ def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
     return None
 
 
-def find_user_copy(schema_url: str) -> Schema | None:
-    """Find a schema in the folders that the user named."""
+def find_user_copy(schema_url: str) -> Path | None:
+    """Find the file that holds a schema in the folders that the user named."""
     for folder in get_user_schema_dirs():
         copy = find_copy(folder, schema_url)
         if copy is not None:
-            return copy[1]
+            return copy[0].absolute()
     return None
 
 
 def fetch_from_ide_cache(schema_url: str) -> Schema | None:
-    """Find a schema that an editor or the user already has on this machine."""
+    """Find a schema that an editor or a scan already has on this machine."""
     # An old version of an extension or a project can stay on the disk
     copies = [find_copy(folder, schema_url) for folder in get_ide_schema_locations()]
     found = max(
@@ -487,7 +487,8 @@ class SchemaManager:
                 raise UnusableSchemaError("the file does not exist")
             return path
 
-        return self.fetch_schema_to_cache(schema.url)
+        # Servers with other folders share the cache, so the user's copy stays out of it
+        return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
 
     def user_association(self, file_path: Path) -> tuple[str, str | None, str]:
         """Get the name, URL and source of the schema that is saved for a file.
@@ -688,11 +689,6 @@ class SchemaManager:
         if linked:
             # The other file can hold a local copy
             cache_path = cache_path.with_name(f"linked-{cache_path.name}")
-        # The user can change a file in a folder that they named at any time
-        user_copy = None if linked else find_user_copy(url)
-        if user_copy is not None:
-            self.write_cache(cache_path, user_copy)
-            return user_copy
         # What a path or a name finds on this machine can change at any time
         if is_url(url) and is_cache_valid(cache_path):
             try:

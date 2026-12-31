@@ -102,7 +102,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     for folder in folders:
         winners.append(schema_for(home, URL)["title"])
         (folder / "copy.json").unlink()
-        manager.get_cache_path_for_url(URL).unlink()
+        manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 
     assert winners == [str(folder) for folder in folders]
 
@@ -136,15 +136,31 @@ def test_validate_when_a_copy_is_edited_then_uses_the_new_text(
     assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
 
 
-def test_validate_when_a_copy_breaks_then_uses_its_last_good_text(
+def test_validate_when_a_copy_is_deleted_then_uses_the_download(
     home: Path, config: Path
 ) -> None:
     copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
     before = data_schema("validate", str(config))
-    save(copy, copy.read_text(encoding="utf-8")[:-1])
+    copy.unlink()
     after = data_schema("validate", str(config))
 
-    assert (before["schema_check"], after["schema_check"]) == ("invalid", "invalid")
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
+
+
+def test_validate_when_another_server_has_a_copy_then_it_does_not_count(
+    home: Path, config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = save(home / "other" / "copy.json", {"$id": URL, "type": "array"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(copy.parent))
+    other_server = data_schema("validate", str(config))
+    monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS")
+    this_server = data_schema("validate", str(config))
+
+    assert other_server["schema_file"] == str(copy)
+    assert (other_server["schema_check"], this_server["schema_check"]) == (
+        "invalid",
+        "valid",
+    )
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
