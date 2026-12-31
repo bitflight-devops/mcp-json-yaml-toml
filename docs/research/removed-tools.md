@@ -70,7 +70,22 @@ For TOML, use this in place of one of the two:
 python3 -c 'import json, sys, tomllib; print(json.dumps(tomllib.load(sys.stdin.buffer), default=str, allow_nan=False, ensure_ascii=False, indent=2, sort_keys=True))' < file
 ```
 
-The commands need Bash. They compare the text of a number, so `1.0` and `1` differ. They keep the order of lists, and to ignore it, sort the lists first. Python writes the TOML date `2024-01-01T10:00:00Z` as `2024-01-01 10:00:00+00:00`, so it differs from the same date in JSON or YAML.
+The commands need Bash.
+
+`diff` prints nothing for these differences, so look for them in the files themselves:
+
+- Tags in YAML, such as `!Ref` and `!GetAtt`.
+- Integers in YAML of more than 64 bits, which yq rounds.
+- Digits after the sixth in the seconds of a TOML time.
+- The first value of a key that is in the same JSON object twice.
+
+It also prints differences that may not matter to you:
+
+- The numbers `1.0` and `1` differ.
+- Lists with the same items in another order differ.
+- Python writes the TOML date `2024-01-01T10:00:00Z` as `2024-01-01 10:00:00+00:00`, so it differs from the same date in JSON or YAML.
+
+Ignore the result if a command prints an error, because `diff` then compares output that is empty or incomplete. yq gives one for infinity, NaN, and an integer from 2^63 to 2^64-1 in YAML.
 
 ## The limits
 
