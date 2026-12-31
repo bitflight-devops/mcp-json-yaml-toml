@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
-SET_UP_SKILL = Path(__file__).parents[1] / "skills/set-up-schemas/SKILL.md"
+SKILLS = Path(__file__).parents[1] / "skills"
 CHECK_THE_CHOICE = (
     "A file can pass the check of a wrong schema, so choose one only if its "
     "description or files show that it is for this kind of file"
@@ -106,6 +106,7 @@ def handle_schema_validate(
             else no_schema_message(path, schema_manager.catalog_problems)
         )
         checked = check_fields(SchemaCheck("not checked", message))
+        checked["schemas_found"] = len(schemas)
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
@@ -476,9 +477,20 @@ def data_schema(
     return handlers[action]()
 
 
+def skill_text(name: str) -> str:
+    """Read the steps of a skill, without its frontmatter."""
+    skill = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    return skill.split("---\n", 2)[2].strip()
+
+
 @prompt
-def set_up_schemas() -> str:
+def setup_jyt() -> str:
+    """Set up the checks of this project's data files, option by option."""
+    # Not every client lets the agent read the playbook as a resource
+    return f"{skill_text('setup-jyt')}\n\n{skill_text('setup-schemas')}"
+
+
+@prompt
+def setup_schemas() -> str:
     """Give each data file of this project its schema, once or as a refresh."""
-    skill = SET_UP_SKILL.read_text(encoding="utf-8")
-    without_frontmatter = skill.split("---\n", 2)[2]
-    return without_frontmatter.strip()
+    return skill_text("setup-schemas")

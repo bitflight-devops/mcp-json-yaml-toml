@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       sha: ${{ steps.version.outputs.sha }}
       tag: ${{ steps.version.outputs.tag }}
@@ -73,13 +72,8 @@ jobs:
       # GitHub refuses a release text of about 125,000 characters.
       - name: Write the notes
         if: steps.version.outputs.tag
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --locked --only-group release git-cliff --bump --unreleased --context |
-            uv run --locked --only-group release .github/scripts/release_note.py notes |
-            uv run --locked --only-group release git-cliff --from-context - --output "$RUNNER_TEMP/notes.md"
+          uv run --locked --only-group release git-cliff --bump --unreleased --output "$RUNNER_TEMP/notes.md"
           jq --raw-input --slurp --join-output '.[:120000]' "$RUNNER_TEMP/notes.md" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 

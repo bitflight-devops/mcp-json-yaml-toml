@@ -1,0 +1,10 @@
+- id: check-data
+  name: Check JSON, YAML and TOML files
+  description: Check that data files can be parsed and fit their schemas
+  entry: mcp-json-yaml-toml check --
+  language: python
+  files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
+  # Each process takes about a second to start
+  require_serial: true
+  # The runners hide the output of a hook that passes, such as an error against a guessed schema
+  verbose: true

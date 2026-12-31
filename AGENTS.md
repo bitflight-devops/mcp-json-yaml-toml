@@ -14,6 +14,7 @@ AI agents working in this repository follow these instructions for consistency, 
 
 - `server.py` - Composes the server from the components in `tools/`
 - `tools/` - Tools and prompts
+- `check.py` - The command `check`, for commit hooks
 - `services/` - Operations behind the tools
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery
@@ -73,7 +74,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
-- Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. For a commit without that section, the release prints the body of the commit.
+- Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. git-cliff reads it from the squash commit, so an edit after the merge does not reach the release. For a commit without that section, the release prints the body of the commit.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line. The body of a pull request becomes the commit message, and the release prints a part of it.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.

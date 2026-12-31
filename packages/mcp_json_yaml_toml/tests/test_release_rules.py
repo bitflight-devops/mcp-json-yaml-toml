@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -14,8 +12,7 @@ ROOT = Path(__file__).parents[3]
 CONFIG = ROOT / "cliff.toml"
 SCRIPT = ROOT / ".github/scripts/release_note.py"
 TEMPLATE = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
-OWNER = "bitflight-devops"
-REPOSITORY = f"{OWNER}/mcp-json-yaml-toml"
+REPOSITORY = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 PROGRAMS = Path(sys.executable).parent
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
 WHY = "A long file stopped the server with `RecursionError`.\n\nIt returns the first page now."
@@ -25,62 +22,27 @@ def fill(why: str) -> str:
     return TEMPLATE.replace("\n## What changed", f"\n{why}\n\n## What changed")
 
 
-def pull(number: int, body: str | None, **changes: Any) -> dict[str, Any]:
-    merged = {"merged_at": "2026-01-01", "base": {"label": f"{OWNER}:main"}}
-    return {"number": number, "body": body, **merged, **changes}
-
-
 class Repository:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.api = path / "api"
-        gh = path / "bin/gh"
-        gh.parent.mkdir()
-        gh.write_text(f'#!/bin/sh\nexec cat "{self.api}/$2"\n', encoding="utf-8")
-        gh.chmod(0o755)
-        self.env = {
-            **os.environ,
-            "PATH": os.pathsep.join([
-                str(gh.parent),
-                str(PROGRAMS),
-                os.environ["PATH"],
-            ]),
-            "GITHUB_REPOSITORY": REPOSITORY,
-        }
         self.run(*GIT, "init", "--initial-branch=main")
         self.commit("feat: start")
         self.run(*GIT, "tag", "v1.2.3")
 
-    def run(self, *command: str | Path, text: str | None = None) -> str:
+    def run(self, *command: str | Path) -> str:
         return subprocess.run(
-            command,
-            cwd=self.path,
-            env=self.env,
-            input=text,
-            check=True,
-            capture_output=True,
-            encoding="utf-8",
+            command, cwd=self.path, check=True, capture_output=True, encoding="utf-8"
         ).stdout.strip()
 
-    def commit(self, message: str, *pulls: dict[str, Any]) -> str:
+    def commit(self, message: str) -> str:
         self.run(*GIT, "commit", "--allow-empty", "-m", message)
-        sha = self.run(*GIT, "rev-parse", "HEAD")
-        answer = self.api / f"repos/{REPOSITORY}/commits/{sha}/pulls"
-        answer.parent.mkdir(parents=True)
-        answer.write_text(json.dumps(pulls), encoding="utf-8")
-        return sha
+        return self.run(*GIT, "rev-parse", "HEAD")
 
     def git_cliff(self, *args: str | Path) -> str:
         return self.run(PROGRAMS / "git-cliff", "--config", CONFIG, *args)
 
     def notes(self) -> str:
-        """Follow the "Write the notes" step of auto-publish.yml, without its length limit."""
-        commits = self.git_cliff("--bump", "--unreleased", "--context")
-        changes = self.path / "changes.json"
-        changes.write_text(
-            self.run(sys.executable, SCRIPT, "notes", text=commits), encoding="utf-8"
-        )
-        return self.git_cliff("--from-context", changes)
+        return self.git_cliff("--bump", "--unreleased")
 
 
 @pytest.fixture
@@ -95,7 +57,7 @@ def check(tmp_path: Path, title: str, body: str | None) -> str:
     )
     path = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
     result = subprocess.run(
-        [sys.executable, SCRIPT, "check"],
+        [sys.executable, SCRIPT],
         cwd=ROOT,
         env={**os.environ, "PATH": path, "GITHUB_EVENT_PATH": str(event)},
         check=False,
@@ -133,7 +95,7 @@ def test_release_rules_when_commits_follow_a_tag_then_their_types_pick_the_versi
     assert repository.git_cliff("--bumped-version") == version
 
 
-def test_release_rules_when_commits_have_no_pull_request_then_notes_give_their_bodies(
+def test_release_rules_when_commits_do_not_say_why_then_notes_give_their_bodies(
     repository: Repository,
 ) -> None:
     trailers = "Co-Authored-By: A <a@a>\nClaude-Session: https://x/y"
@@ -146,19 +108,22 @@ def test_release_rules_when_commits_have_no_pull_request_then_notes_give_their_b
 
     notes = repository.notes()
 
-    pulls = f"https://github.com/{REPOSITORY}/pull"
-    assert "compare/v1.2.3...v2.0.0" in notes
-    assert f"#### a: read `<b>` & c ([#7]({pulls}/7))" in notes
-    assert "\n\nIt broke.\n\n- One\n- Two\n\nNote: more" in notes
-    assert f"#### d: drop e ([#8]({pulls}/8))" in notes
-    assert "\n\nUnused.\n\nBREAKING CHANGE: e is gone." in notes
+    assert f"({REPOSITORY}/compare/v1.2.3...v2.0.0)" in notes
+    assert (
+        "#### Read `<b>` & c\n\nIt broke.\n\n- One\n- Two\n\nNote: more\n\n"
+        f"([#7]({REPOSITORY}/pull/7))"
+    ) in notes
+    assert (
+        "#### Drop e\n\nUnused.\n\nBREAKING CHANGE: e is gone.\n\n"
+        f"([#8]({REPOSITORY}/pull/8))"
+    ) in notes
     assert notes.count("e is gone") == 1
     assert notes.index("Breaking Changes") < notes.index("Bug Fixes")
     for left_out in ("Co-Authored-By", "Claude-Session", "hide this", "Hidden"):
         assert left_out not in notes
 
 
-CODE = "Run:\n\n```sh\n## All files\nyq a.yml\n```\n\n### Then\n\n- Look."
+CODE = "Run:\n\n```sh\n# All files\nyq a.yml\n```\n\n### Then\n\n- Look."
 
 
 @pytest.mark.parametrize(
@@ -169,7 +134,7 @@ CODE = "Run:\n\n```sh\n## All files\nyq a.yml\n```\n\n### Then\n\n- Look."
         pytest.param(fill(CODE), CODE, id="code and a smaller heading"),
         pytest.param(f"## Why\n{WHY}", WHY, id="only this section"),
         pytest.param(
-            f"## Scope\n\nAll.\n\n## Why\n\n{WHY}\n\n# Bot\n\nx", WHY, id="order"
+            f"## Scope\n\nAll.\n\n## Why\n\n{WHY}\n\n## Bot\n\nx", WHY, id="order"
         ),
         pytest.param(f"> ## Why\n>\n> Quoted\n\n{fill(WHY)}", WHY, id="quote"),
         pytest.param(f"## Why\n\n<!-- Hint. --> {WHY}", WHY, id="text after a hint"),
@@ -178,82 +143,50 @@ CODE = "Run:\n\n```sh\n## All files\nyq a.yml\n```\n\n### Then\n\n- Look."
             "{{ version }} {% raw %} {# x #} &amp;",
             id="template syntax",
         ),
-        pytest.param(TEMPLATE, "Body of the commit.", id="empty template"),
+        pytest.param(f"{fill(WHY)}\nCloses #1", WHY, id="issue at the end"),
         pytest.param(
-            "## Why\n\n<!-- a --> <!-- b -->\n", "Body of the commit.", id="only hints"
+            "## Why\n\nOne. <!-- a -->\n\n<!-- b\nc --> <!-- d -->\n\nTwo.",
+            "One. <!-- a -->\n\n\n\nTwo.",
+            id="hints between text",
         ),
-        pytest.param("Bumps a.", "Body of the commit.", id="no section"),
-        pytest.param(None, "Body of the commit.", id="no body"),
+        pytest.param("Bumps a.", "Bumps a.", id="no section"),
     ],
 )
-def test_release_when_a_pull_request_says_why_then_the_release_prints_exactly_it(
-    repository: Repository, body: str | None, printed: str
+def test_release_when_a_commit_says_why_then_the_release_prints_exactly_that(
+    repository: Repository, body: str, printed: str
 ) -> None:
-    sha = repository.commit("fix(a): b (#7)\n\nBody of the commit.", pull(7, body))
+    repository.commit(f"fix(a): b (#7)\n\n{body}")
 
-    assert repository.notes().partition(f"{sha}))\n\n")[2] == printed
+    assert f"#### B\n\n{printed}\n\n([#7]({REPOSITORY}/pull/7))" in repository.notes()
 
 
-def test_release_when_only_the_commit_says_what_breaks_then_the_release_prints_that_too(
+def test_release_when_a_line_outside_the_reason_says_what_breaks_then_it_prints_that_too(
     repository: Repository,
 ) -> None:
-    sha = repository.commit(
-        "fix(a): b (#7)\n\nBody.\n\nBREAKING CHANGE: option x is gone, use y.",
-        pull(7, fill(WHY)),
-    )
+    repository.commit(f"fix(a): b\n\n{fill(WHY)}\n\nBREAKING CHANGE: use y, not x.")
 
-    text = repository.notes().partition(f"{sha}))\n\n")[2]
-    assert text == f"{WHY}\n\noption x is gone, use y."
+    assert f"{WHY}\n\nuse y, not x.\n" in repository.notes()
 
 
-@pytest.mark.parametrize("way", ["merge", "rebase"])
-def test_release_when_a_pull_request_lands_as_several_commits_then_the_first_printed_has_it(
-    repository: Repository, way: str
+@pytest.mark.parametrize(
+    ("title", "heading", "link"),
+    [
+        ("fix(a): b (#7)", "B", f"[#7]({REPOSITORY}/pull/7)"),
+        (
+            "fix(a): b, as in (#6) (#7)",
+            f"B, as in ([#6]({REPOSITORY}/pull/6))",
+            f"[#7]({REPOSITORY}/pull/7)",
+        ),
+        ("fix(a): b", "B", "[{short}]({url}/commit/{sha})"),
+    ],
+)
+def test_release_when_it_prints_a_change_then_the_link_stands_below_the_text(
+    repository: Repository, title: str, heading: str, link: str
 ) -> None:
-    change = pull(8, fill(WHY))
-    if way == "merge":
-        repository.run(*GIT, "checkout", "-b", "topic")
-    repository.commit("ci(a): left out", change)
-    repository.commit("fix(a): one\n\nBody of one.", change)
-    breaking = repository.commit("feat(a)!: two\n\nBody of two.", change)
-    repository.commit("fix(a): three\n\nBody of three.", change)
-    if way == "merge":
-        repository.run(*GIT, "checkout", "main")
-        repository.run(*GIT, "merge", "--no-ff", "topic", "-m", "Merge pull request #8")
+    sha = repository.commit(f"{title}\n\n{WHY}")
 
-    notes = repository.notes()
-
-    assert notes.count(WHY) == 1
-    assert f"{breaking}))\n\n{WHY}\n" in notes
-    assert "Body of one." in notes
-    assert "Body of three." in notes
-    assert "Body of two." not in notes
-
-
-def test_release_when_other_pull_requests_hold_the_commit_then_they_are_not_read(
-    repository: Repository,
-) -> None:
-    repository.commit(
-        "fix(a): b (#7)",
-        pull(4, fill("Closed."), merged_at=None),
-        pull(5, fill("Stacked."), base={"label": f"{OWNER}:topic"}),
-        pull(6, fill("Fork."), base={"label": "someone:main"}),
-        pull(7, fill(WHY)),
-    )
-
-    assert repository.notes().endswith(WHY)
-
-
-def test_release_when_github_does_not_answer_then_the_release_stops(
-    repository: Repository,
-) -> None:
-    repository.commit("fix(a): b (#7)", pull(7, fill(WHY)))
-    shutil.rmtree(repository.api)
-
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        repository.notes()
-
-    assert "gh failed" in error.value.stderr
+    link = link.format(short=sha[:7], url=REPOSITORY, sha=sha)
+    assert f"#### {heading}\n\n{WHY}\n\n({link})" in repository.notes()
 
 
 @pytest.mark.parametrize(
@@ -263,6 +196,9 @@ def test_release_when_github_does_not_answer_then_the_release_stops(
         ("revert(a): b", fill(WHY)),
         ("docs(a)!: b", fill(WHY)),
         ("ci(a): b", fill(WHY)),
+        ("fix(a): b", fill(CODE)),
+        ("fix(a): b", fill(WHY).replace("\n", "\r\n")),
+        ("fix(a): b", fill(f"{WHY} See (#6). <!-- a -->\n\n<!-- b\nc -->\n\nEnd.")),
         ("ci(a): b", TEMPLATE),
         ("ci(a:b): c", None),
         ("chore(deps): bump a", "Bumps a. No BREAKING CHANGE: b"),
@@ -278,6 +214,7 @@ NO_WHY = "`## Why`"
 NO_TYPE = "does not start with a type"
 BREAKING = "`BREAKING CHANGE:`"
 UNREADABLE = "cannot read"
+CUT = "would not print"
 
 
 @pytest.mark.parametrize(
@@ -288,6 +225,7 @@ UNREADABLE = "cannot read"
         ("docs(a)!: b", TEMPLATE, [NO_WHY]),
         ("fix(a): b", TEMPLATE.replace("## Why", f"{WHY}\n\n## Reason"), [NO_WHY]),
         ("fix(a): b", f"## Why\n\n<!-- Hint.\n\n{WHY}", [NO_WHY]),
+        ("fix(a): b", fill("Run:\n\n```sh\n## All\nyq\n```"), [CUT]),
         ("Fix(a): b", fill(WHY), ["lower case"]),
         ("Fix(a): b", TEMPLATE, ["lower case", NO_WHY]),
         ("fixup! fix(a): b", fill(WHY), [NO_TYPE]),
