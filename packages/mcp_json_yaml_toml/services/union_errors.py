@@ -31,10 +31,11 @@ if TYPE_CHECKING:
 UNIONS = ("anyOf", "oneOf")
 FIXED = ("const", "enum")
 UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
+# Links by scope. jsonschema names them in the path of a rule, but not "$ref"
+LINKS = ("$dynamicRef", "$recursiveRef")
 # Rules whose keys or items jsonschema counts as checked only if the value fits them
 PARTS = {
     *UNIONS,
-    "$dynamicRef",
     "additionalProperties",
     "allOf",
     "contains",
@@ -149,6 +150,12 @@ def about_type(forms: Forms) -> Forms:
     }
 
 
+def rule_and_place(error: ValidationError) -> tuple[Path, Path]:
+    """Get the path of the rule that an error is about, without links, and its place."""
+    rules = (rule for rule in error.schema_path if rule not in LINKS)
+    return tuple(rules), tuple(error.absolute_path)
+
+
 def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
     """Leave out values that jsonschema calls unexpected because of another error.
 
@@ -157,20 +164,18 @@ def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]
     """
     if not any(error.validator in UNEVALUATED for error in errors):
         return errors
+    found = [(error, *rule_and_place(error)) for error in errors]
     failed_parts = {
-        (tuple(error.schema_path)[:length], place[:depth])
-        for error in errors
-        for place in [tuple(error.absolute_path)]
-        for length, rule in enumerate(error.schema_path)
+        (rules[:length], place[:depth])
+        for _, rules, place in found
+        for length, rule in enumerate(rules)
         if rule in PARTS
         for depth in range(len(place) + 1)
     }
     return [
         error
-        for error in errors
-        if error.validator not in UNEVALUATED
-        or (tuple(error.schema_path)[:-1], tuple(error.absolute_path))
-        not in failed_parts
+        for error, rules, place in found
+        if error.validator not in UNEVALUATED or (rules[:-1], place) not in failed_parts
     ]
 
 
