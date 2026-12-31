@@ -1,0 +1,1052 @@
+"""Tests for schemas that a project uses from other Git repositories."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shlex
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from pydantic_core import to_jsonable_python
+
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.test_change_check import commit, git
+from mcp_json_yaml_toml.tests.test_e2e_check import run
+from mcp_json_yaml_toml.tests.test_schema_choice import write
+from mcp_json_yaml_toml.tools.data import data
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pytest_mock import MockerFixture
+
+# Folders on this computer stand for the repositories of this host
+HOST = "https://git.example.com"
+HOUR = 60 * 60
+SECRET = "hunter2"
+
+SETTINGS = """
+[user]
+name = t
+email = t@example.org
+[commit]
+gpgsign = false
+[init]
+defaultBranch = main
+[uploadpack]
+allowFilter = true
+"""
+
+# For the end of SETTINGS. A repository needs two answers for its catalog
+NO_ANSWER = 'packObjectsHook = "sleep 5 #"'
+SLOW_ANSWER = 'packObjectsHook = "sleep 0.6;"'
+
+
+def entry(name: str, url: str, *patterns: str) -> dict[str, Any]:
+    return {"name": name, "url": url, "fileMatch": patterns}
+
+
+def catalog(*entries: dict[str, Any]) -> str:
+    return json.dumps({"schemas": entries})
+
+
+def id_is(value_type: str) -> str:
+    return json.dumps({"properties": {"id": {"type": value_type}}})
+
+
+ORDERS = {
+    ".schemas/catalog.json": catalog(
+        entry("Order", "../contracts/order.schema.json", "data/orders/*")
+    ),
+    "contracts/order.schema.json": id_is("string"),
+}
+
+
+class GitHost:
+    """The repositories of HOST."""
+
+    def __init__(self, folder: Path) -> None:
+        self.repositories = folder / "host"
+        self.work = folder / "work"
+        self.settings = folder / "gitconfig"
+        self.log = folder / "git.log"
+
+    def answer_from(self, address: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Let Git use another address for HOST, and keep it from other settings."""
+        named = {
+            f"url.{address}.insteadOf": f"{HOST}/",
+            # Some people set this, and then Git refuses a folder that it finds itself
+            "safe.bareRepository": "explicit",
+        }
+        monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(named)))
+        for n, (key, value) in enumerate(named.items()):
+            monkeypatch.setenv(f"GIT_CONFIG_KEY_{n}", key)
+            monkeypatch.setenv(f"GIT_CONFIG_VALUE_{n}", value)
+
+    def publish(self, name: str, files: dict[str, str], *tags: str) -> str:
+        """Commit files to a repository, move tags to the commit, and return its id."""
+        repository = self.repositories / f"{name}.git"
+        work = self.work / name
+        for path, content in files.items():
+            write(work / path, content)
+        if not repository.is_dir():
+            git(self.work, "init", "-q", "--bare", str(repository))
+        place = (f"--git-dir={repository}", f"--work-tree={work}")
+        git(work, *place, "add", "-A")
+        git(work, *place, "commit", "-qm", "x", "--allow-empty")
+        for tag in tags:
+            git(work, *place, "tag", "-f", tag)
+        return git(work, *place, "rev-parse", "HEAD")
+
+    def rename(self, name: str, new: str) -> None:
+        (self.repositories / f"{name}.git").rename(self.repositories / f"{new}.git")
+
+    def was_asked_for(self, name: str) -> int:
+        """Count the times that Git started to send something from a repository."""
+        log = self.log.read_text("utf-8") if self.log.exists() else ""
+        return sum(
+            "upload-pack" in line and f"{name}.git" in line and "run_command" in line
+            for line in log.splitlines()
+        )
+
+
+@pytest.fixture(autouse=True)
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    host = GitHost(tmp_path)
+    for folder in (host.repositories, host.work):
+        folder.mkdir()
+    write(host.settings, SETTINGS)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(host.settings))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    host.answer_from(f"{host.repositories.as_uri()}/", monkeypatch)
+    monkeypatch.setenv("GIT_TRACE", str(host.log))
+    return host
+
+
+@pytest.fixture(autouse=True)
+def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+    """Use an empty cache of Git files, and a list of public schemas without any."""
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    write(manager.catalog_path, catalog())
+    for user in ("check", "tools.data", "tools.schema", "tools.hook"):
+        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
+    return manager
+
+
+@pytest.fixture
+def wait(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Move the clocks forward."""
+    clocks = {name: getattr(time, name) for name in ("time", "monotonic")}
+    waited = 0.0
+
+    def move(seconds: float) -> None:
+        nonlocal waited
+        waited += seconds
+        for name, clock in clocks.items():
+            monkeypatch.setattr(time, name, lambda clock=clock: clock() + waited)
+
+    return move
+
+
+@pytest.fixture
+def shop(tmp_path: Path) -> Path:
+    """Make a project with a file that breaks the schema of ORDERS."""
+    shop = tmp_path / "shop"
+    write(shop / "data/orders/a.json", '{"id": 7}')
+    return shop
+
+
+def associate(project: Path, *entries: dict[str, Any]) -> None:
+    write(project / ".schemas/catalog.json", catalog(*entries))
+
+
+def validate(project: Path, name: str = "data/orders/a.json") -> dict[str, Any]:
+    return data_schema("validate", str(project / name))
+
+
+def hook_report(project: Path, name: str = "data/orders/a.json") -> str:
+    result: dict[str, Any] = json.loads(check_changed_files(str(project), name))
+    return result["hookSpecificOutput"]["additionalContext"] if result else ""
+
+
+def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the_commit(
+    host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit = host.publish("orders", ORDERS, "v1")
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git#v1", "data/orders/**"))
+    host.publish("product", {".schemas/catalog.json": product}, "v4")
+    associate(shop, entry("Product", f"git+{HOST}/product.git#v4", "**"))
+    url = f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
+
+    validated = validate(shop)
+    exit_code = check_files([str(shop / "data/orders/a.json")])
+    passed_on = data_schema(
+        "validate",
+        str(shop / "data/orders/a.json"),
+        schema_url=validated["schema_info"].url,
+    )
+
+    assert to_jsonable_python(validated["schema_info"]) == {
+        "name": "Order",
+        "url": url,
+        "source": "catalog",
+        "guessed": False,
+    }
+    assert exit_code == 1
+    for text in (hook_report(shop), capsys.readouterr().out):
+        assert f"breaks its schema ({url}): $.id: 7 is not of type 'string'" in text
+    assert passed_on["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def in_the_call(shop: Path, url: str) -> dict[str, Any]:
+    return data_schema("validate", str(shop / "data/orders/a.json"), schema_url=url)
+
+
+def in_the_file(shop: Path, url: str) -> dict[str, Any]:
+    write(shop / "data/orders/a.json", json.dumps({"$schema": url, "id": 7}))
+    return validate(shop)
+
+
+def by_the_user(shop: Path, url: str) -> dict[str, Any]:
+    data_schema("associate", str(shop / "data/orders/a.json"), schema_url=url)
+    return validate(shop)
+
+
+def in_an_added_catalog(shop: Path, url: str) -> dict[str, Any]:
+    added = write(shop / "mine.json", catalog(entry("Order", url, "a.json")))
+    data_schema("add_catalog", name="mine", uri=added)
+    return validate(shop)
+
+
+@pytest.mark.parametrize(
+    "choose", [in_the_call, in_the_file, by_the_user, in_an_added_catalog]
+)
+def test_schema_when_a_git_address_names_it_anywhere_then_the_url_has_the_commit(
+    host: GitHost, shop: Path, choose: Callable[[Path, str], dict[str, Any]]
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    path = "contracts/order.schema.json"
+
+    result = choose(shop, f"git+{HOST}/orders.git#main:{path}")
+
+    assert result["schema_info"].url == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_schema_when_names_have_marks_of_an_address_then_escapes_lead_to_it(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("orders", {"contracts/größe #1.json": id_is("string")})
+    host.publish("orders", {}, "fix/#12")
+    git(host.repositories / "orders.git", "--git-dir=.", "tag", "-f", "fix/#12", commit)
+    path = "contracts/gr%C3%B6%C3%9Fe%20%231.json"
+
+    result = in_the_call(shop, f"git+{HOST}/orders.git#fix/%2312:{path}")
+
+    assert result["schema_info"].url == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert in_the_call(shop, result["schema_info"].url)["schema_check"] == "invalid"
+
+
+def test_schema_when_the_catalog_beside_it_names_it_then_its_name_makes_no_catalog(
+    host: GitHost, shop: Path
+) -> None:
+    order = entry("Order", "../contracts/catalog.json", "data/orders/*")
+    files = {".schemas/catalog.json": catalog(order)}
+    host.publish("orders", {**files, "contracts/catalog.json": id_is("string")})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_file_when_the_project_has_a_schema_for_it_then_no_repository_is_asked(
+    host: GitHost, shop: Path
+) -> None:
+    write(shop / ".schemas/own.json", id_is("boolean"))
+    host.publish("orders", ORDERS)
+    associate(
+        shop,
+        entry("Orders", f"git+{HOST}/orders.git", "data/orders/a.json"),
+        entry("Own", "own.json", "**"),
+    )
+
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert not host.was_asked_for("orders")
+
+
+def test_file_when_an_outer_folder_has_a_schema_for_it_then_the_nearer_catalog_counts(
+    host: GitHost, shop: Path
+) -> None:
+    write(shop.parent / ".schemas/outer.json", id_is("boolean"))
+    associate(shop.parent, entry("Outer", "outer.json", "**"))
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    unreadable = validate(shop)
+    host.publish("invoices", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/invoices.git", "**"))
+    readable = validate(shop)
+
+    assert unreadable["schema_check"] == "not checked"
+    assert f"git+{HOST}/orders.git#HEAD:" in unreadable["schema_message"]
+    assert readable["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_file_when_repositories_name_each_other_then_the_search_ends(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    orders = entry("Orders", f"git+{HOST}/orders.git", "**")
+    product = entry("Product", f"git+{HOST}/product.git", "**")
+    host.publish("orders", {".schemas/catalog.json": catalog(product)})
+    host.publish("product", {".schemas/catalog.json": catalog(orders)})
+    associate(shop, product)
+
+    assert manager.find_schemas(shop / "data/orders/a.json").schemas == []
+
+
+def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named(
+    host: GitHost, shop: Path
+) -> None:
+    old = host.publish("orders", ORDERS, "v1")
+    new = host.publish("orders", {"contracts/order.schema.json": id_is("null")}, "v2")
+    first = entry("Orders 1", f"git+{HOST}/orders.git#v1", "**")
+    second = entry("Orders 2", f"git+{HOST}/orders.git#v2", "**")
+    host.publish("product", {".schemas/catalog.json": catalog(second)})
+    associate(shop, first, entry("Product", f"git+{HOST}/product.git", "**"))
+    nearer = validate(shop)
+    associate(shop, first, second)
+
+    both = validate(shop)
+
+    assert nearer["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert both["schema_check"] == "not checked"
+    for text in (both["schema_message"], hook_report(shop)):
+        assert "2 schemas fit this file equally" in text
+        for version in (old, new):
+            assert f"{HOST}/orders.git#{version}:contracts/order.schema.json" in text
+
+
+@pytest.mark.parametrize("path", ["", ":contracts/order.schema.json"])
+def test_file_when_two_refs_lead_to_the_same_commit_then_its_schema_counts_once(
+    host: GitHost, shop: Path, path: str
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    refs = [f"git+{HOST}/orders.git#{ref}{path}" for ref in ("v1", "main")]
+    associate(shop, *(entry("Orders", url, "**") for url in refs))
+
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+def test_file_when_repositories_are_for_other_files_then_only_its_own_are_asked(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    host.publish("billing", ORDERS)
+    product = catalog(
+        entry("Orders", f"git+{HOST}/orders.git", "data/orders/**"),
+        entry("Billing", f"git+{HOST}/billing.git", "data/invoices/**"),
+    )
+    host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+
+    validate(shop)
+
+    assert host.was_asked_for("product")
+    assert host.was_asked_for("orders")
+    assert not host.was_asked_for("billing")
+
+
+def test_file_when_a_tag_moves_then_the_new_commit_counts_after_an_hour(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#v1", "**"))
+    write(shop / "data/refunds/a.json", '{"id": 7}')
+    first = validate(shop)
+    asked = host.was_asked_for("orders")
+    entries = [
+        entry("Order", "../contracts/order.schema.json", "data/orders/*"),
+        entry("Refund", "../contracts/refund.schema.json", "data/refunds/*"),
+    ]
+    host.publish(
+        "orders",
+        {
+            ".schemas/catalog.json": catalog(*entries),
+            "contracts/order.schema.json": id_is("null"),
+            "contracts/refund.schema.json": id_is("array"),
+        },
+        "v1",
+    )
+
+    wait(HOUR - 60)
+    before = validate(shop)
+    asked_before = host.was_asked_for("orders")
+    wait(120)
+    after = validate(shop)
+
+    assert before == first
+    assert asked_before == asked
+    assert after["schema_message"] == "$.id: 7 is not of type 'null'"
+    refund = validate(shop, "data/refunds/a.json")
+    assert refund["schema_message"] == "$.id: 7 is not of type 'array'"
+
+
+def test_file_when_an_address_has_a_full_commit_id_then_it_is_never_refreshed(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#{commit}", "**"))
+    first = validate(shop)
+    host.rename("orders", "gone")
+    wait(100 * HOUR)
+
+    assert validate(shop) == first
+    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+UNUSABLE = {
+    "no-such-ref": ("orders.git#v9", "couldn't find remote ref v9"),
+    "no-such-repository": ("none.git", "does not appear to be a git repository"),
+    "no-catalog": ("bare.git", "has no such file"),
+    "a-folder": ("orders.git#v1:contracts", "it is a folder"),
+    "a-link": ("orders.git#v1:link.json", "it is a symbolic link"),
+    "a-broken-catalog": (
+        "broken.git",
+        "not a catalog in the format of SchemaStore.org",
+    ),
+    "a-part": ("orders.git#v1:a.json#/$defs/id", "it names a part of a schema"),
+    "a-path-outside": ("orders.git#v1:../a.json", "a file inside the repository"),
+    "an-absolute-path": ("orders.git#v1:/etc/a.json", "a file inside the repository"),
+    "an-escaped-path": ("orders.git#v1:%2E%2E/a.json", "a file inside the repository"),
+    "a-path-outside-of-its-catalog": ("outside.git", "a file inside the repository"),
+    "a-line-break": ("orders.git#v1:a%0Ab.json", "it is not an address in the form"),
+}
+
+
+@pytest.mark.parametrize(("place", "reason"), UNUSABLE.values(), ids=UNUSABLE)
+def test_file_when_an_address_does_not_lead_to_its_schema_then_each_check_says_why(
+    host: GitHost,
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    place: str,
+    reason: str,
+) -> None:
+    (host.work / "orders").mkdir()
+    (host.work / "orders/link.json").symlink_to("contracts/order.schema.json")
+    host.publish("orders", ORDERS, "v1")
+    host.publish("bare", {"README": ""})
+    host.publish("broken", {".schemas/catalog.json": '{"schemas": ['})
+    outside = entry("Order", "../../a.json", "**")
+    host.publish("outside", {".schemas/catalog.json": catalog(outside)})
+    associate(shop, entry("Shared", f"git+{HOST}/{place}", "**"))
+
+    validated = validate(shop)
+    exit_code = check_files([str(shop / "data/orders/a.json")])
+
+    assert validated["schema_check"] == "not checked"
+    assert exit_code == 0
+    name = place.partition("#")[0]
+    for text in (
+        validated["schema_message"],
+        hook_report(shop),
+        capsys.readouterr().out,
+    ):
+        assert f"git+{HOST}/{name}#" in text
+        assert reason in text
+
+
+@pytest.mark.parametrize("name", ["", "Orders"])
+def test_file_when_an_entry_leads_to_a_catalog_for_no_file_then_the_entry_is_named(
+    host: GitHost, shop: Path, name: str
+) -> None:
+    host.publish("orders", ORDERS)
+    write(shop.parent / ".schemas/outer.json", id_is("boolean"))
+    associate(shop.parent, entry("Outer", "outer.json", "**"))
+    associate(shop, entry(name, f"git+{HOST}/orders.git"))
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "not checked"
+    assert "shop/.schemas/catalog.json" in result["schema_message"]
+    named = name or f"git+{HOST}/orders.git"
+    assert f'entry "{named}" leads to another catalog' in result["schema_message"]
+    assert "has no fileMatch" in result["schema_message"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://git.example.com/orders.git",
+        "git@git.example.com:team/orders.git",
+        "git://git.example.com/orders.git",
+        "orders.git",
+    ],
+)
+def test_file_when_an_address_has_another_scheme_then_the_way_to_write_it_is_named(
+    shop: Path, address: str
+) -> None:
+    associate(shop, entry("Orders", f"git+{address}", "**"))
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "not checked"
+    assert f"(git+{address})" in result["schema_message"]
+    assert "ssh://git@host/team/repository.git" in result["schema_message"]
+
+
+@pytest.mark.parametrize(
+    "login",
+    [
+        f"dev:{SECRET}",
+        f":{SECRET}",
+        f"dev:{SECRET}/{SECRET}",
+        f"dev:{SECRET}#{SECRET}",
+        f"[:{SECRET}",
+    ],
+)
+@pytest.mark.parametrize("fits", [True, False])
+def test_address_when_it_holds_a_password_then_no_message_repeats_it(
+    shop: Path, capsys: pytest.CaptureFixture[str], login: str, fits: bool
+) -> None:
+    url = f"git+https://{login}@git.example.com/orders.git#v1"
+    associate(shop, entry("", url, *["**"] * fits))
+    path = str(shop / "data/orders/a.json")
+
+    validated = data_schema("validate", path)
+    check_files([path])
+    with pytest.raises(UnusableSchemaError) as refused:
+        data_schema("associate", path, schema_url=url)
+
+    assert validated["schema_check"] == "not checked"
+    assert "@git.example.com/orders.git" in validated["schema_message"]
+    texts = (
+        str(validated),
+        hook_report(shop),
+        capsys.readouterr().out,
+        str(refused.value),
+        str(data_schema("list")),
+    )
+    assert not [text for text in texts if SECRET in text]
+
+
+def test_git_error_when_the_settings_add_a_login_to_the_address_then_it_is_left_out(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Git refuses this one before it connects, and quotes it
+    host.answer_from(f"https://dev:%0a{SECRET}@git.example.com/", monkeypatch)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    assert "fatal: credential url cannot be parsed: https://git.example.com/" in message
+    assert SECRET not in message
+
+
+def test_git_when_nothing_else_is_set_then_only_https_and_ssh_are_allowed(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    monkeypatch.delenv("GIT_ALLOW_PROTOCOL")
+
+    assert "transport 'file' not allowed" in validate(shop)["schema_message"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"git+{HOST}/orders.git#--upload-pack=touch MARK;",
+        "git+--upload-pack=touch MARK;",
+        "git+ext::sh -c touch% MARK",
+    ],
+)
+def test_address_when_it_holds_a_command_then_the_command_does_not_run(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    host.publish("orders", ORDERS)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:ext")
+    mark = shop / "mark"
+    associate(shop, entry("Orders", address.replace("MARK", str(mark)), "**"))
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "not checked"
+    assert not mark.exists()
+
+
+def test_git_when_it_is_a_batch_file_then_it_is_not_started(
+    shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = Path(write(shop / "git.cmd", f"#!/bin/sh\ntouch {shop / 'mark'}\n"))
+    program.chmod(0o755)
+    monkeypatch.setattr(
+        "mcp_json_yaml_toml.schemas.git_files.find_program", lambda _: str(program)
+    )
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#v1&calc", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    assert f"Git is a batch file here ({program})" in message
+    assert not (shop / "mark").exists()
+
+
+SSH = """#!/bin/sh
+[ "$1" = -G ] && exit 0
+for command; do :; done
+{answer}
+"""
+
+
+def test_repository_when_it_is_reached_by_ssh_then_the_users_ssh_command_is_used(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    monkeypatch.delenv("GIT_ALLOW_PROTOCOL")
+    answer = f'cd "{host.repositories}"; exec git upload-pack orders.git'
+    ssh = Path(write(shop / "ssh.sh", SSH.format(answer=answer)))
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    url = "git+ssh://git@git.example.com/team/orders.git"
+    associate(shop, entry("Orders", url, "**"))
+    found = validate(shop)
+    write(ssh, SSH.format(answer="echo 'Permission denied (publickey).' >&2; exit 255"))
+    associate(shop, entry("Orders", f"{url}#v1", "**"))
+
+    refused = validate(shop)
+
+    assert found["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert (
+        "Permission denied (publickey).; fatal: Could not" in refused["schema_message"]
+    )
+
+
+def test_refresh_when_the_first_of_two_repositories_fails_then_each_check_says_so(
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git#v1", "data/orders/**"))
+    host.publish("product", {".schemas/catalog.json": product}, "v4")
+    associate(shop, entry("Product", f"git+{HOST}/product.git#v4", "**"))
+    files = [
+        str(shop / "data/orders" / name) for name in ("a.json", "b.json", "c.json")
+    ]
+    for file in files[1:]:
+        write(Path(file), '{"id": "7"}')
+    assert "old copy" not in str(validate(shop)) + hook_report(shop)
+    check_files(files)
+    assert "old copy" not in capsys.readouterr().out
+    host.rename("product", "gone")
+    wait(HOUR)
+
+    invalid = validate(shop)
+    valid = validate(shop, "data/orders/b.json")
+    check_files(files)
+    printed = capsys.readouterr().out
+    host.rename("gone", "product")
+    within_a_minute = validate(shop)
+    told = hook_report(shop)
+    wait(61)
+
+    source = f"git+{HOST}/product.git#v4"
+    assert invalid["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert valid["schema_check"] == "valid"
+    for used in (invalid["old_copies_used"], valid["old_copies_used"]):
+        assert list(used) == [source]
+        assert "does not appear to be a git repository" in used[source]
+    for text in (told, printed):
+        assert text.count("old copy was used") == 1
+        assert text.count(f"{source}: fatal: ") == 1
+        assert "orders.git#v1" not in text
+    assert "3 files: 1 invalid, 2 valid." in printed
+    assert within_a_minute == invalid
+    assert "old_copies_used" not in validate(shop)
+
+
+def test_refresh_when_both_repositories_fail_then_both_are_named(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git", "**"))
+    host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+    validate(shop)
+    host.repositories.rename(shop / "gone")
+    wait(HOUR)
+
+    used = validate(shop)["old_copies_used"]
+
+    assert list(used) == [
+        f"git+{HOST}/{name}.git#HEAD" for name in ("orders", "product")
+    ]
+
+
+def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    # The newest version of the catalog could name a schema for it
+    other = write(shop / "data/returns/a.json", '{"id": 7}')
+    validate(shop, "data/returns/a.json")
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    validated = validate(shop, "data/returns/a.json")
+    asked = data(other, data_type="schema")
+    check_files([other])
+
+    source = f"git+{HOST}/orders.git#HEAD"
+    assert "No schema matches" in validated["schema_message"]
+    assert list(validated["old_copies_used"]) == [source]
+    for text in (asked["message"], capsys.readouterr().out):
+        assert "old copy was used" in text
+        assert f"{source}: fatal: " in text
+
+
+def test_refresh_when_it_fails_and_two_schemas_fit_then_it_is_told_once(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    host.publish("billing", ORDERS)
+    associate(
+        shop,
+        entry("Orders", f"git+{HOST}/orders.git", "**"),
+        entry("Billing", f"git+{HOST}/billing.git", "**"),
+    )
+    validate(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    told = hook_report(shop)
+
+    assert list(validate(shop)["old_copies_used"]) == [f"git+{HOST}/orders.git#HEAD"]
+    assert "2 schemas fit this file equally" in told
+    assert f"old copy was used, because a refresh failed: git+{HOST}/orders" in told
+    assert told.count("old copy") == 1
+
+
+@pytest.mark.parametrize(
+    ("schema", "state"),
+    [
+        ("[", "was not checked"),
+        ('{"$ref": "other.json"}', "was not fully checked"),
+        (
+            '{"properties": {"id": {"type": "string"}, "by": {"$ref": "other.json"}}}',
+            "is not of type 'string'",
+        ),
+    ],
+)
+def test_refresh_when_it_fails_and_the_schema_cannot_be_used_then_both_are_told(
+    host: GitHost, shop: Path, wait: Callable[[float], None], schema: str, state: str
+) -> None:
+    host.publish("orders", {**ORDERS, "contracts/order.schema.json": schema})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/a.json", '{"id": 7, "by": "x"}')
+    validate(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    told = hook_report(shop)
+
+    assert state in told
+    assert f"old copy was used, because a refresh failed: git+{HOST}/orders" in told
+    assert told.count("old copy") == 1
+
+
+def test_fetch_when_it_failed_then_the_next_try_is_a_minute_later(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    first = validate(shop)
+    host.publish("orders", ORDERS)
+
+    within_a_minute = validate(shop)
+    wait(61)
+
+    assert "does not appear to be a git repository" in first["schema_message"]
+    assert within_a_minute == first
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "reason"), [(0, "no time left"), (1, "the Git server took too long")]
+)
+def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+    reason: str,
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    with monkeypatch.context() as patch:
+        patch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", seconds)
+        first = validate(shop)
+    write(host.settings, SETTINGS)
+
+    assert reason in first["schema_message"]
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+def test_refresh_when_the_server_does_not_answer_then_the_old_copy_waits_less(
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    wait(HOUR)
+    module = "mcp_json_yaml_toml.schemas.git_files"
+    monkeypatch.setattr(f"{module}.REFRESH_SECONDS", 1.0)
+    monkeypatch.setattr(f"{module}.FAIR_SECONDS", 0.5)
+
+    started = time.monotonic()
+    first = validate(shop)
+    first_seconds = time.monotonic() - started
+    within_a_minute = validate(shop)
+
+    assert first["schema_check"] == "invalid"
+    assert "took too long" in first["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    # The server is silent for 5 seconds
+    assert first_seconds < 4
+    assert within_a_minute == first
+    assert time.monotonic() - started - first_seconds < 0.5
+
+
+def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git", "**"))
+    host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 1.5)
+    started = time.monotonic()
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "not checked"
+    # Without a limit, it takes five answers
+    assert time.monotonic() - started < 5 * 0.6
+
+
+def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_together(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("orders", "billing", "stock")
+    other = catalog(entry("Other", "other.json", "other.json"))
+    for name in names:
+        host.publish(name, {".schemas/catalog.json": other})
+    associate(shop, *(entry(name, f"git+{HOST}/{name}.git", "**") for name in names))
+    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 3)
+
+    result = validate(shop)
+
+    assert "No schema" in result["schema_message"]
+
+
+def test_cache_when_it_cannot_be_written_then_the_copies_last_for_the_session(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    write(manager.cache_dir / "git", "a file, where a folder has to be")
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    first = validate(shop)
+    asked = host.was_asked_for("orders")
+
+    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop) == first
+    assert host.was_asked_for("orders") == asked
+
+
+def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_it(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    commit(shop)
+    own = shop / ".git"
+    before = {path: path.read_bytes() for path in own.rglob("*") if path.is_file()}
+    places = {
+        "GIT_DIR": own,
+        "GIT_COMMON_DIR": own,
+        "GIT_WORK_TREE": shop,
+        "GIT_INDEX_FILE": own / "index",
+        "GIT_OBJECT_DIRECTORY": own / "objects",
+        "GIT_SHALLOW_FILE": own / "shallow",
+    }
+    for name, place in places.items():
+        monkeypatch.setenv(name, str(place))
+
+    result = validate(shop)
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert before == {
+        path: path.read_bytes() for path in own.rglob("*") if path.is_file()
+    }
+
+
+def start_check(
+    project: Path, home: Path, *before: str, **env: str
+) -> subprocess.Popen[str]:
+    """Start the command ``check`` as a person or a commit hook does."""
+    folders = {"HOME": str(home), "USERPROFILE": str(home)}
+    return subprocess.Popen(
+        [*before, *server_command(), "check", "data/orders/a.json"],
+        cwd=project,
+        env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | folders | env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.e2e
+def test_commit_when_check_is_the_hook_in_a_linked_worktree_then_it_stays_the_same(
+    host: GitHost, home: Path, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    commit(shop)
+    linked = shop.parent / "linked"
+    git(shop, "worktree", "add", "-q", str(linked))
+    command = shlex.join([*server_command(), "check", "data/orders/a.json"])
+    hook = shop / ".git/hooks/pre-commit"
+    write(hook, f"#!/bin/sh\nexec {command}\n")
+    hook.chmod(0o755)
+    write(linked / "data/orders/a.json", '{"id": "8"}')
+    settings_before = git(linked, "config", "--local", "--list")
+
+    folders = {"HOME": str(home), "USERPROFILE": str(home)}
+    done = run(linked, "git", "commit", "-qam", "y", **folders)
+
+    assert "1 file: 1 valid." in done.stdout + done.stderr
+    changed = git(linked, "show", "--name-only", "--format=", "HEAD")
+    assert changed == "data/orders/a.json"
+    assert git(linked, "status", "--porcelain") == ""
+    assert git(linked, "config", "--local", "--list") == settings_before
+
+
+@pytest.mark.e2e
+def test_check_when_many_start_with_an_empty_cache_then_all_get_the_same_answer(
+    host: GitHost, home: Path, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    # Then all of them fetch before the first one has finished
+    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
+
+    started = [start_check(shop, home) for _ in range(6)]
+    printed = [process.communicate(timeout=120)[0] for process in started]
+
+    assert "7 is not of type 'string'" in printed[0]
+    assert set(printed) == {printed[0]}
+
+
+@pytest.mark.e2e
+def test_check_when_an_earlier_one_was_killed_while_it_fetched_then_it_works(
+    host: GitHost, home: Path, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Not through uv, because then only uv would be killed
+    programs = os.environ.get("MCP_SERVER_DIR", str(Path(sys.executable).parent))
+    monkeypatch.setenv("MCP_SERVER_DIR", programs)
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    killed = start_check(shop, home)
+    deadline = time.monotonic() + 60
+    while "sleep 5" not in (host.log.read_text("utf-8") if host.log.exists() else ""):
+        assert time.monotonic() < deadline, "the fetch did not start"
+        time.sleep(0.05)
+    killed.kill()
+    killed.communicate()
+    write(host.settings, SETTINGS)
+
+    printed, _ = start_check(shop, home).communicate(timeout=120)
+
+    assert "7 is not of type 'string'" in printed
+
+
+@pytest.mark.e2e
+def test_check_when_a_server_never_answers_then_it_ends_in_time(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 3)
+    if os.name != "nt":
+        # Then the download ends only if it is stopped
+        monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "60")
+    ended = threading.Event()
+
+    def keep_open(listener: socket.socket) -> None:
+        connection, _ = listener.accept()
+        # The connection can be reset when Git is stopped
+        with connection, contextlib.suppress(OSError):
+            while connection.recv(1000):
+                pass
+        ended.set()
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        host.answer_from(f"https://127.0.0.1:{port}/", monkeypatch)
+        associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+        threading.Thread(target=keep_open, args=(listener,), daemon=True).start()
+        started = time.monotonic()
+
+        message = validate(shop)["schema_message"]
+
+        assert time.monotonic() - started < 10
+        assert "the Git server took too long" in message
+        # Windows leaves the program that Git started, until that gives up by itself
+        assert os.name == "nt" or ended.wait(5), "the download goes on"
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no terminal of this kind")
+def test_check_when_ssh_would_ask_on_the_terminal_then_it_finds_none(
+    home: Path, shop: Path
+) -> None:
+    question = (
+        "if (exec </dev/tty) 2>/dev/null; then echo asked >&2; "
+        "else echo 'no terminal' >&2; fi; exit 255"
+    )
+    ssh = Path(write(shop / "ssh.sh", SSH.format(answer=question)))
+    ssh.chmod(0o755)
+    associate(shop, entry("Orders", "git+ssh://git@git.example.com/o.git", "**"))
+    in_terminal = (sys.executable, "-c", "import pty, sys; pty.spawn(sys.argv[1:])")
+    env = {"GIT_SSH_COMMAND": str(ssh), "GIT_ALLOW_PROTOCOL": "ssh"}
+
+    printed, _ = start_check(shop, home, *in_terminal, **env).communicate(timeout=120)
+
+    assert "no terminal; fatal: " in printed

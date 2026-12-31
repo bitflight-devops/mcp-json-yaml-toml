@@ -48,12 +48,96 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 }
 ```
 
-- `url` is a web address, or a path that starts in the `.schemas` folder.
+- `url` is a web address, a path that starts in the `.schemas` folder, or the address of [a file in another Git repository](#schemas-in-other-repositories).
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
+
+### Schemas in other repositories
+
+An entry can lead into another Git repository. That repository needs no setup of its own, only a `.schemas/catalog.json` like any other project. A schema and the patterns of its files are then written once, and a change reaches every project that refers to them.
+
+Here, a product has a component `shop`. Its catalog has a schema of its own, and leads to the repository `product` for everything else:
+
+```json
+{
+  "schemas": [
+    {
+      "name": "Shop settings",
+      "url": "settings.schema.json",
+      "fileMatch": ["settings/app.json"]
+    },
+    {
+      "name": "Product",
+      "url": "git+https://git.example.com/product.git#v4",
+      "fileMatch": ["**"]
+    }
+  ]
+}
+```
+
+The catalog of `product` says which component has the schemas for which files:
+
+```json
+{
+  "schemas": [
+    {
+      "name": "Orders",
+      "url": "git+https://git.example.com/orders.git#v2",
+      "fileMatch": ["data/orders/**"]
+    }
+  ]
+}
+```
+
+For `data/orders/a.json` in `shop`, the server reads the catalog of `product`, then the catalog of `orders`, and uses the schema that fits there. If another component joins the product, only the catalog of `product` changes.
+
+#### The address
+
+| Address                                                                 | Leads to                                           |
+| ----------------------------------------------------------------------- | -------------------------------------------------- |
+| `git+https://git.example.com/orders.git`                                | `.schemas/catalog.json` on the default branch      |
+| `git+https://git.example.com/orders.git#v2`                             | `.schemas/catalog.json` at the tag or branch `v2`  |
+| `git+https://git.example.com/orders.git#v2:contracts/catalog.json`      | Another catalog. Its name has to be `catalog.json` |
+| `git+https://git.example.com/orders.git#v2:contracts/order.schema.json` | One schema                                         |
+| `git+ssh://git@git.example.com/orders.git#v2`                           | The same with SSH                                  |
+
+- The server uses the Git program of the computer and the login that Git has there. It never asks for one, and it refuses an address that holds a password.
+- In a shared catalog, which is one that an entry leads to, `url` can be a path. It starts in the folder of that catalog, and leads to a schema in the same commit.
+- An address that leads to one schema also works in a file, as `schema_url`, and with `associate`.
+
+#### Which files an entry is for
+
+`fileMatch` says for which files the server looks into the other repository. An entry that leads to a catalog needs it. The patterns start in the folder that holds `.schemas` in the project whose file is checked, also for the patterns of a shared catalog.
+
+All entries of the shared catalog count for these files, also those that its owner wrote for the settings of that repository. With `**` for each of several components, the `settings/app.json` of one component can get the schema of another one. A pattern such as `data/orders/**` prevents that.
+
+#### Which schema counts
+
+1. The nearest folder above the file that has a `.schemas/catalog.json`.
+2. In that catalog, the entries that lead to a schema come first.
+3. If none of them fits, the catalogs that it leads to count, then the catalogs that those lead to. Repositories can lead to each other.
+4. If nothing fits there either, the next folder further up counts.
+
+If two schemas fit at the same step, the [rules for several schemas](#several-schemas-that-fit) apply. An example is a file for which two components name a schema.
+
+If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason. No catalog further away takes its place.
+
+#### Versions
+
+A project follows the tag or branch that it names. The server looks for a new commit if its copy is more than an hour old.
+
+- **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
+- **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
+- **To pin a whole product**, tag the repository that leads to the components. Its catalog at `v4` names the versions of the components that belong to release 4.
+
+If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so, and the check after each edit says so if it reports something. If the server has no commit of the repository, the file is `not checked`. The address in each message has the commit that was used, so two people with different results can compare it.
+
+All repositories on the way to a schema share 8 seconds, and one with an old copy gets 3 of them. After a failure, a running server waits a minute before it tries again.
+
+An older release of this server cannot read such an address. It says so, and does not check the files that the entry fits.
 
 ## Catalogs that you add
 

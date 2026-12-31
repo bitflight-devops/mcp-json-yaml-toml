@@ -61,4 +61,16 @@ Run the same command where Git, Python 3.11 or newer, and the package are there.
 
 The command downloads [yq](environment-variables.md) and the schemas that it needs. If a schema cannot be downloaded, the job says so and does not fail.
 
+### Schemas in private repositories
+
+If the project uses [schemas in other repositories](schema-choice.md#schemas-in-other-repositories), Git needs a login for them in the job. Without one, the job reports the files as `not checked`, and does not fail.
+
+One way is a token that can read these repositories, saved as a secret of the CI. This step for GitHub Actions gives it to Git, before the step that checks the files:
+
+```yaml
+- env:
+    SCHEMAS_TOKEN: ${{ secrets.SCHEMAS_TOKEN }}
+  run: git config --global url."https://x-access-token:${SCHEMAS_TOKEN}@github.com/".insteadOf "https://github.com/"
+```
+
 A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.

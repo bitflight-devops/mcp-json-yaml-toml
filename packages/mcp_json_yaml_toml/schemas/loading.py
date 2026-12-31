@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
 
 
+NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
+
+
 def extract_from_json(content: str) -> str | None:
     """Extract $schema from JSON/JSONC content."""
     try:

@@ -1,0 +1,571 @@
+"""Files in other Git repositories that schemas come from, kept on this machine.
+
+Git fetches a commit without the contents of its files, and then the files that are
+asked for. Nothing is checked out, so no link, filter, or hook of a repository runs.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import hashlib
+import math
+import os
+import posixpath
+import re
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, TypeVar
+from urllib.parse import quote, unquote, urlsplit
+
+from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES, find_program
+from mcp_json_yaml_toml.schemas.config_file import (
+    file_exists,
+    replace_file,
+    retry_while_in_use,
+)
+from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+
+T = TypeVar("T")
+
+PREFIX = "git+"
+
+# Where a project keeps the catalog that holds its schema associations
+CATALOG_PATH = ".schemas/catalog.json"
+
+SCHEMES = ("https", "ssh")
+
+# What a part of an address can hold without an escape
+PLAIN_MARKS = "/@+,="
+
+NOT_AN_ADDRESS = (
+    "it is not an address in the form git+https://host/team/repository.git#version:path "
+    "or git+ssh://git@host/team/repository.git#version:path"
+)
+LOGIN_IN_ADDRESS = (
+    "the address holds a password. Leave it out: Git uses the login that this computer "
+    "has for the host"
+)
+OTHER_SCHEME = (
+    "only https:// and ssh:// addresses can be used after git+. An address such as "
+    "git@host:team/repository.git is written as ssh://git@host/team/repository.git"
+)
+OUTSIDE = "its path does not lead to a file inside the repository"
+
+# A release arrives within this time. A refresh takes about a second
+MAX_AGE_SECONDS = 60 * 60
+
+# A server that does not answer costs seconds, so each lookup must not try again
+RETRY_SECONDS = 60
+
+# With an old copy at hand, nobody has to wait longer for a new one
+REFRESH_SECONDS = 3.0
+
+# With less time than this, a fetch that takes too long can work in the next lookup.
+# Less than REFRESH_SECONDS, so that a refresh is not tried again at once
+FAIR_SECONDS = 2.5
+
+# How many repositories to fetch from at the same time
+MAX_FETCHES = 32
+
+COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+# What a commit has at a path instead of a file, by the mode that Git gives it
+NO_FILES = {
+    "040000": "it is a folder",
+    "120000": "it is a symbolic link, and links are not followed",
+    "160000": "it is a submodule",
+}
+
+# A path can start with a mark that means something to Git. Its cleanup deletes what no
+# branch leads to, and the commits here have no branch
+GIT_ARGS = ("--literal-pathspecs", "-c", "gc.auto=0", "-c", "http.lowSpeedLimit=1")
+
+# These place Git in another repository. It sets some of them for its hooks, and a hook
+# can start this check
+PLACE_VARIABLES = frozenset({
+    *REPOSITORY_VARIABLES,
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+})
+
+# Nobody is there to answer a question. Git's messages are read in English
+QUIET = {
+    "GCM_INTERACTIVE": "never",
+    "GIT_TERMINAL_PROMPT": "0",
+    "LC_ALL": "C",
+    "SSH_ASKPASS_REQUIRE": "never",
+}
+
+
+class OutOfTimeError(UnusableSchemaError):
+    """The time was too short to tell whether a repository can be read."""
+
+
+@dataclass(frozen=True)
+class GitAddress:
+    """A file in a Git repository: ``git+<clone address>#<ref>:<path>``.
+
+    Attributes:
+        repository: What ``git clone`` takes.
+        ref: A tag, a branch, or a full commit id.
+        path: Path of the file from the top of the repository.
+    """
+
+    repository: str
+    ref: str
+    path: str
+
+    @property
+    def source(self) -> str:
+        """The address without the path."""
+        return f"{PREFIX}{self.repository}#{quote(self.ref, PLAIN_MARKS)}"
+
+    def __str__(self) -> str:
+        """Write the address as a catalog names it."""
+        return f"{self.source}:{quote(self.path, PLAIN_MARKS)}"
+
+    def beside(self, reference: str) -> str:
+        """Get the URL that this file means by a reference, which can be relative.
+
+        A relative one starts in the folder of this file, in the same commit.
+        """
+        # In a URL, a colon in the first part ends a scheme
+        if ":" in reference.partition("/")[0]:
+            return reference
+        name, mark, part = reference.partition("#")
+        path = posixpath.join(posixpath.dirname(self.path), unquote(name))
+        return f"{replace(self, path=path)}{mark}{part}"
+
+
+def split_address(url: str) -> GitAddress:
+    """Split the text of an address, whether or not it can be used."""
+    repository, _, place = url.removeprefix(PREFIX).partition("#")
+    # An empty part at the end means the whole file
+    ref, _, path = place.removesuffix("#").partition(":")
+    path = posixpath.normpath(unquote(path) or CATALOG_PATH)
+    return GitAddress(repository, unquote(ref) or "HEAD", path)
+
+
+def leads_to_catalog(url: str) -> bool:
+    """Tell whether an entry of a catalog names another catalog, and not a schema."""
+    return (
+        url.startswith(PREFIX)
+        and PurePosixPath(split_address(url).path).name == "catalog.json"
+    )
+
+
+def parse_git_address(url: str) -> GitAddress | None:
+    """Read the address of a file in a Git repository. None if it has another form.
+
+    Raises:
+        UnusableSchemaError: If the address must not be used. Show it only through
+            ``without_password`` then.
+    """
+    if not url.startswith(PREFIX):
+        return None
+    if "#" in url.partition("#")[2].removesuffix("#"):
+        raise UnusableSchemaError(NAMES_A_PART)
+    address = split_address(url)
+    # A line break in an address could change what Git asks its login helpers
+    problem = refusal(address) if unquote(url).isprintable() else NOT_AN_ADDRESS
+    if problem:
+        raise UnusableSchemaError(problem)
+    return address
+
+
+def refusal(address: GitAddress) -> str:
+    """Say why an address must not be used, or return empty text."""
+    try:
+        parts = urlsplit(address.repository)
+        # The port is a part of the password if a mark in the password ends the host
+        has_host = bool(parts.hostname) and parts.port != 0
+    except ValueError:
+        # Not the reason, because it can quote a part of a password
+        return NOT_AN_ADDRESS
+    if parts.password is not None:
+        return LOGIN_IN_ADDRESS
+    if parts.scheme not in SCHEMES:
+        return OTHER_SCHEME
+    if not has_host:
+        return NOT_AN_ADDRESS
+    return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
+
+
+def without_password(url: str) -> str:
+    """Hide what can be a password in an address that must not be used."""
+    before, _, place = url.rpartition("@")
+    scheme, mark, login = before.partition("://")
+    if not mark:
+        scheme, login = "", before
+    user, colon, _ = login.partition(":")
+    return f"{scheme}{mark}{user}:...@{place}" if colon else url
+
+
+@dataclass(frozen=True)
+class GitCopy:
+    """The copy of a file from a Git repository.
+
+    Attributes:
+        file: The copy.
+        address: Where it comes from, with the full commit id as its ref.
+        refresh_problem: Why an old commit was used. Empty if it is up to date.
+    """
+
+    file: Path
+    address: GitAddress
+    refresh_problem: str = ""
+
+
+class GitFiles:
+    """Reads files in Git repositories, and keeps what it fetched.
+
+    A folder for each repository holds a Git folder for each commit, the files that were
+    read from it, and a file for each tag or branch with the commit that it led to. Each
+    of them appears in one step, so processes that share the cache need no lock.
+    """
+
+    def __init__(self, cache: Path) -> None:
+        """Use a folder as the cache. Nothing is written before the first read."""
+        self.cache = cache
+        self.folder: Path | None = None
+        self.folder_lock = threading.Lock()
+        self.session_cache: tempfile.TemporaryDirectory[str] | None = None
+        self.failures: dict[str, tuple[float, str]] = {}
+
+    def read(self, address: GitAddress, deadline: float) -> GitCopy:
+        """Get a file, from the cache if it is there and not too old.
+
+        Args:
+            address: The file.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+
+        Raises:
+            UnusableSchemaError: If there is neither the file nor an old copy.
+        """
+        try:
+            base = self.usable_folder() / digest(address.repository)
+            commit, refresh_problem = self.find_commit(base, address, deadline)
+            found = replace(address, ref=commit)
+            file = self.read_file(base, found, deadline)
+        except OSError as e:
+            raise UnusableSchemaError(
+                f"this computer could not fetch or keep it: {e}"
+            ) from e
+        return GitCopy(file, found, refresh_problem)
+
+    def usable_folder(self) -> Path:
+        """Get the cache, or a folder for this session if the cache cannot be written."""
+        with self.folder_lock:
+            if self.folder is None:
+                try:
+                    self.cache.mkdir(parents=True, exist_ok=True)
+                    tempfile.TemporaryDirectory(dir=self.cache).cleanup()
+                    self.folder = self.cache
+                except OSError:
+                    self.session_cache = tempfile.TemporaryDirectory(prefix="mcp-git-")
+                    self.folder = Path(self.session_cache.name)
+            return self.folder
+
+    def find_commit(
+        self, base: Path, address: GitAddress, deadline: float
+    ) -> tuple[str, str]:
+        """Find the commit that a ref leads to, and make sure that it is in the cache.
+
+        Returns:
+            The commit, and why it is an old one or empty text.
+        """
+        if COMMIT_ID.fullmatch(address.ref) and git_folder(base, address.ref).is_dir():
+            return address.ref, ""
+        pointer = base / digest(address.ref)
+        known, age = read_pointer(pointer)
+        if known and age < MAX_AGE_SECONDS:
+            return known, ""
+        if known:
+            deadline = min(deadline, time.monotonic() + REFRESH_SECONDS)
+        try:
+            commit = self.unless_failed(
+                address.source, lambda: fetch(base, address, deadline)
+            )
+        except UnusableSchemaError as e:
+            if not known:
+                raise
+            return known, str(e)
+        replace_file(pointer, commit.encode())
+        return commit, ""
+
+    def read_file(self, base: Path, address: GitAddress, deadline: float) -> Path:
+        """Get the copy of a file from a commit that is in the cache."""
+        # Its name keeps the ending, which says in which format a schema is written
+        ending = PurePosixPath(address.path).suffix
+        name = digest(address.path) + (ending if ending[1:].isalnum() else "")
+        file = base / address.ref / name
+        if file_exists(file):
+            return file
+        repository = git_folder(base, address.ref)
+        blob = find_blob(repository, address, deadline)
+        # Git fetches the content now
+        content = self.unless_failed(
+            str(address),
+            lambda: git_output(repository, "cat-file", "blob", blob, deadline=deadline),
+        )
+        file.parent.mkdir(exist_ok=True)
+        replace_file(file, content)
+        return file
+
+    def unless_failed(self, name: str, get: Callable[[], T]) -> T:
+        """Fetch something, or raise the same problem again if that failed just now."""
+        failed_at, problem = self.failures.get(name, (-math.inf, ""))
+        if time.monotonic() - failed_at < RETRY_SECONDS:
+            raise UnusableSchemaError(problem)
+        try:
+            return get()
+        except OutOfTimeError:
+            raise
+        except UnusableSchemaError as e:
+            problem = f"{e} (a running server tries again a minute after a failure)"
+            self.failures[name] = (time.monotonic(), problem)
+            raise UnusableSchemaError(problem) from e
+
+
+class GitLookup:
+    """Reads what the search for the schema of one file needs from Git repositories.
+
+    Attributes:
+        deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
+        old_copies: Why an old commit was used, for each repository that could not be
+            refreshed.
+    """
+
+    def __init__(self, files: GitFiles, seconds: float) -> None:
+        """Start a search that has this much time for all repositories together."""
+        self.files = files
+        self.deadline = time.monotonic() + seconds
+        self.old_copies: dict[str, str] = {}
+
+    def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
+        """Do what ``at_commit`` does for several schemas or catalogs at the same time."""
+        # Most searches find one schema, and it is seldom in a repository
+        if len(schemas) <= 1:
+            return [self.at_commit(schema) for schema in schemas]
+        with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
+            return list(executor.map(self.at_commit, schemas))
+
+    def at_commit(self, schema: SchemaInfo) -> SchemaInfo:
+        """Fetch a schema or catalog, if it is in a Git repository.
+
+        Returns:
+            The same with the full commit in its URL. If it cannot be read, the same with
+            the problem.
+        """
+        if schema.problem:
+            return schema
+        try:
+            address = parse_git_address(schema.url)
+        except UnusableSchemaError as e:
+            return replace(schema, url=without_password(schema.url), problem=str(e))
+        if address is None:
+            return schema
+        try:
+            copy = self.files.read(address, self.deadline)
+        except UnusableSchemaError as e:
+            return replace(schema, url=str(address), problem=str(e))
+        if copy.refresh_problem:
+            self.old_copies[address.source] = copy.refresh_problem
+        return replace(schema, url=str(copy.address))
+
+
+def digest(text: str) -> str:
+    """Get a name for a file or folder that any text can have."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def git_folder(base: Path, commit: str) -> Path:
+    """Get the Git folder that holds a commit."""
+    return base / f"{commit}.git"
+
+
+def read_pointer(pointer: Path) -> tuple[str, float]:
+    """Read which commit a ref led to, and how many seconds ago that was.
+
+    Returns:
+        Empty text if the ref was never fetched, or if its commit is gone.
+    """
+    try:
+        age = time.time() - pointer.stat().st_mtime
+        commit = retry_while_in_use(pointer.read_bytes).decode()
+    except (OSError, ValueError):
+        return "", 0.0
+    return (commit if git_folder(pointer.parent, commit).is_dir() else ""), age
+
+
+def fetch(base: Path, address: GitAddress, deadline: float) -> str:
+    """Fetch a commit with the names of its files, but without their contents.
+
+    Returns:
+        The full commit id.
+    """
+    base.mkdir(parents=True, exist_ok=True)
+    # On Windows, a program that Git left behind can still use the folder
+    with tempfile.TemporaryDirectory(
+        prefix="new-", dir=base, ignore_cleanup_errors=True
+    ) as folder:
+        new = Path(folder) / "new.git"
+        run = functools.partial(git_output, new, deadline=deadline)
+        run("init", "--quiet", "--bare", "--template=")
+        run("remote", "add", "--", "origin", address.repository)
+        options = ("--quiet", "--no-tags", "--no-recurse-submodules")
+        smallest = ("--depth", "1", "--filter=blob:none")
+        run("fetch", *options, *smallest, "--", "origin", address.ref)
+        commit = run("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
+        try:
+            retry_while_in_use(lambda: new.rename(git_folder(base, commit)))
+        except OSError:
+            # It is there if another process was faster, or if nothing changed
+            if not git_folder(base, commit).is_dir():
+                raise
+    return commit
+
+
+def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
+    """Get the id of the content that a file has in a commit.
+
+    Raises:
+        UnusableSchemaError: If the commit has no file at the path.
+    """
+    args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
+    listed = git_output(repository, *args, deadline=deadline)
+    if not listed:
+        raise UnusableSchemaError(f"commit {address.ref} has no such file")
+    mode, _, blob = listed.partition(b"\t")[0].decode().split()
+    if mode in NO_FILES:
+        raise UnusableSchemaError(f"in commit {address.ref}, {NO_FILES[mode]}")
+    return blob
+
+
+def git_output(repository: Path, *args: str, deadline: float) -> bytes:
+    """Run a Git command in a repository of the cache, and return what it prints.
+
+    Raises:
+        OutOfTimeError: If there was too little time for it.
+        UnusableSchemaError: If Git is missing, fails, or takes too long.
+    """
+    done = run_git(repository, *args, deadline=deadline)
+    if done.returncode:
+        # The settings can replace an address by one with a login. It is a local
+        # question, which can also follow a command that took all of the time
+        named = ("remote", "get-url", "origin")
+        used = run_git(repository, *named, deadline=time.monotonic() + 1)
+        login = used.stdout.decode(errors="replace").partition("://")[2]
+        login = login.partition("/")[0].rpartition("@")[0]
+        reason = git_error(done.stderr) or f"Git ended with code {done.returncode}"
+        raise UnusableSchemaError(reason.replace(f"{login}@", "") if login else reason)
+    return done.stdout
+
+
+def git_error(printed: bytes) -> str:
+    """Get the reason from what a Git command that failed printed.
+
+    It is the first line that starts with "fatal:". The line before it can say what
+    went wrong in another program, such as SSH.
+    """
+    lines = [line.strip() for line in printed.decode(errors="replace").splitlines()]
+    lines = [line for line in lines if line]
+    fatal = [n for n, line in enumerate(lines) if line.startswith("fatal:")]
+    last = fatal[0] if fatal else len(lines) - 1
+    return "; ".join(lines[max(0, last - 1) : last + 1])
+
+
+def run_git(
+    repository: Path, *args: str, deadline: float
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a Git command until a deadline, without a way to ask anybody anything."""
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise OutOfTimeError(
+            "there was no time left to ask for it, because others took too long"
+        )
+    git = find_program("git")
+    if git is None:
+        raise UnusableSchemaError("it takes Git to read it, and there is no Git here")
+    if git.lower().endswith((".bat", ".cmd")):
+        raise UnusableSchemaError(
+            f"Git is a batch file here ({git}), which could run a part of the address "
+            "as a command. Put a folder with git.exe before it in PATH"
+        )
+    # On Windows, this ends a download that stands still after its Git was stopped
+    slow = ("-c", f"http.lowSpeedTime={int(seconds) + 1}")
+    command = [git, *GIT_ARGS, *slow, f"--git-dir={repository}", *args]
+    # Not pipes, because on Windows Python waits for each program that holds one
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            command,
+            cwd=repository.parent,
+            env=git_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=errors,
+            # SSH asks its questions on the terminal of its session
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(seconds)
+        except subprocess.TimeoutExpired:
+            kind = OutOfTimeError if seconds < FAIR_SECONDS else UnusableSchemaError
+            raise kind("the Git server took too long") from None
+        finally:
+            stop(process)
+        output.seek(0)
+        errors.seek(0)
+        return subprocess.CompletedProcess(args, code, output.read(), errors.read())
+
+
+def git_environment() -> dict[str, str]:
+    """Get the environment for Git: the user's, without another repository in it."""
+    kept = {
+        name: value for name, value in os.environ.items() if name not in PLACE_VARIABLES
+    }
+    return {"GIT_ALLOW_PROTOCOL": ":".join(SCHEMES)} | kept | QUIET
+
+
+def stop(process: subprocess.Popen[bytes]) -> None:
+    """End Git with the programs that it started, unless it has ended by itself."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        process.kill()
+    else:
+        # The group can have ended in this moment
+        with contextlib.suppress(OSError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
+__all__ = [
+    "CATALOG_PATH",
+    "RETRY_SECONDS",
+    "GitFiles",
+    "GitLookup",
+    "digest",
+    "leads_to_catalog",
+    "parse_git_address",
+    "without_password",
+]

@@ -95,18 +95,13 @@ def handle_schema_validate(
         file = resolve_file_path(schema_path)
         check = check_data(data, file, document_index)
         checked = check_fields(check) | {"schema_file": str(file)}
-    elif len(schemas := schema_manager.find_schemas(path, schema_url)) == 1:
-        checked = check_with_found_schema(
-            data, schemas[0], document_index, schema_manager
-        )
     else:
-        message = (
-            several_schemas_message(schemas)
-            if schemas
-            else no_schema_message(path, schema_manager.catalog_problems)
+        found = schema_manager.find_schemas(path, schema_url)
+        checked = check_with_found_schemas(
+            path, data, found.schemas, document_index, schema_manager
         )
-        checked = check_fields(SchemaCheck("not checked", message))
-        checked["schemas_found"] = len(schemas)
+        if found.old_copies:
+            checked["old_copies_used"] = found.old_copies
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
@@ -161,6 +156,25 @@ def check_with_schema_paths(
     files = [resolve_file_path(path) for path in schema_paths]
     check = check_documents(data, files, document_index)
     return check_fields(check) | {"schema_files": [str(file) for file in files]}
+
+
+def check_with_found_schemas(
+    path: Path,
+    data: Any,
+    schemas: list[SchemaInfo],
+    document_index: int | None,
+    schema_manager: SchemaManager,
+) -> dict[str, Any]:
+    """Check data against the schema that was found for its file, if it is only one."""
+    if len(schemas) == 1:
+        return check_with_found_schema(data, schemas[0], document_index, schema_manager)
+    message = (
+        several_schemas_message(schemas)
+        if schemas
+        else no_schema_message(path, schema_manager.catalog_problems)
+    )
+    fields = check_fields(SchemaCheck("not checked", message))
+    return fields | {"schemas_found": len(schemas)}
 
 
 def check_with_found_schema(
@@ -411,7 +425,7 @@ def data_schema(
     schema_url: Annotated[
         str | None,
         Field(
-            description="Schema URL (for associate action, and for validate to use it once)"
+            description="Schema URL (for associate action, and for validate to use it once). In a Git repository: git+https://host/team/repository.git#version:path"
         ),
     ] = None,
     schema_name: Annotated[

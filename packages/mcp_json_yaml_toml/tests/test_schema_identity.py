@@ -317,7 +317,7 @@ def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
     url = schema.as_uri() if place == "file" else place
     config = save(home / "a.json", {"$schema": f"{url}#/$defs/port"})
     manager = SchemaManager()
-    [found] = manager.find_schemas(config)
+    [found] = manager.find_schemas(config).schemas
 
     with pytest.raises(UnusableSchemaError, match="names a part of a schema"):
         manager.get_schema_path(found)
@@ -341,7 +341,7 @@ def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
     schema = save(home / "c#.json", LOCAL)
     config = save(home / "a.json", {"$schema": f"file://{schema}{end}"})
     manager = SchemaManager()
-    [found] = manager.find_schemas(config)
+    [found] = manager.find_schemas(config).schemas
 
     assert manager.get_schema_path(found) == schema
 
@@ -350,7 +350,7 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
     config = save(home / "a.json", {"$schema": "./tool.json"})
 
     manager = SchemaManager()
-    [schema] = manager.find_schemas(config)
+    [schema] = manager.find_schemas(config).schemas
 
     with pytest.raises(UnusableSchemaError, match="there is no such file"):
         manager.get_schema_path(schema)

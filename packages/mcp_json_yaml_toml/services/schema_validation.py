@@ -171,6 +171,19 @@ def guess_note(schema: SchemaInfo) -> str:
     )
 
 
+def old_copies_note(old_copies: dict[str, str]) -> str:
+    """Say that a search used old copies of repositories, after another sentence.
+
+    Args:
+        old_copies: Why each of them could not be refreshed. Without any, the note is
+            empty.
+    """
+    if not old_copies:
+        return ""
+    listed = "; ".join(f"{address}: {why}" for address, why in old_copies.items())
+    return f" An old copy was used, because a refresh failed: {listed}."
+
+
 SchemaResult = Literal["valid", "invalid", "not checked"]
 
 
@@ -636,6 +649,7 @@ __all__ = [
     "guess_note",
     "missed_schema",
     "no_schema_message",
+    "old_copies_note",
     "parse_content_for_validation",
     "read_schema",
     "read_validator",

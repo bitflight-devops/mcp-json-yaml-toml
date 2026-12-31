@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +33,7 @@ class Outcome:
     counted_as: str
     problems: tuple[str, ...] = ()
     fails: bool = False
+    old_copies: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -50,6 +51,7 @@ def check_files(names: Sequence[str]) -> int:
         print("No files to check.")
         return 0
     outcomes = []
+    old_copies: dict[str, str] = {}
     for name in names:
         try:
             outcome = check_file(name)
@@ -62,9 +64,14 @@ def check_files(names: Sequence[str]) -> int:
         for problem in outcome.problems:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
+        old_copies |= outcome.old_copies
     for uri, why in schema_manager.catalog_problems.items():
         print(
             f"A list of schemas could not be loaded, so some can be missing: {uri}: {why}"
+        )
+    for uri, why in old_copies.items():
+        print(
+            f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
         )
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
@@ -87,7 +94,7 @@ def check_file(name: str) -> Outcome:
         )
     except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    return judge(path, result)
+    return replace(judge(path, result), old_copies=result.get("old_copies_used", {}))
 
 
 def is_turned_off(file_format: FormatType) -> bool:

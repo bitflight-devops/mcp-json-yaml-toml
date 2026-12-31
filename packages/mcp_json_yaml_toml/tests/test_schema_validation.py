@@ -211,7 +211,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
-    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
+    schema_path = manager.get_schema_path(manager.find_schemas(config).schemas[0])
 
     assert get_schema(config, manager).schema_ == {"title": "ok"}
     assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
@@ -234,7 +234,7 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
 
     manager = SchemaManager(tmp_path / "cache")
 
-    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
+    schema_path = manager.get_schema_path(manager.find_schemas(config).schemas[0])
 
     assert schema_path.parent == tmp_path / "cache"
 
@@ -619,7 +619,7 @@ def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
     manager.add_custom_catalog("acme", catalog.as_uri())
 
     assert get_schema(config, manager).schema_ == {"required": ["port"]}
-    assert manager.get_schema_path(manager.find_schemas(config)[0]) == schema
+    assert manager.get_schema_path(manager.find_schemas(config).schemas[0]) == schema
 
 
 @pytest.mark.integration

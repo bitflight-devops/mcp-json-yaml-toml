@@ -33,6 +33,7 @@ from mcp_json_yaml_toml.services.query_operations import (
 )
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
+    old_copies_note,
     read_schema,
     several_schemas_message,
     unchecked_schema_message,
@@ -42,7 +43,7 @@ from mcp_json_yaml_toml.version import __version__
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["get_data", "get_schema", "get_server_info", "get_structure"]
 
@@ -67,7 +68,17 @@ def get_server_info() -> ServerInfoResponse:
 
 def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     """Handle GET operation with data_type='schema'."""
-    schemas = schema_manager.find_schemas(path)
+    found = schema_manager.find_schemas(path)
+    response = read_found_schema(path, found.schemas, schema_manager)
+    if note := old_copies_note(found.old_copies):
+        response.message = f"{response.message.rstrip('.')}.{note}"
+    return response
+
+
+def read_found_schema(
+    path: Path, schemas: list[SchemaInfo], schema_manager: SchemaManager
+) -> SchemaResponse:
+    """Read the schema that was found for a file, or say why there is not one."""
     if len(schemas) != 1:
         message = (
             several_schemas_message(schemas)
