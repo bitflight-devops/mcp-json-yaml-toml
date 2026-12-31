@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.git_files import PREFIX
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
@@ -122,15 +123,22 @@ CHOOSE_SCHEMA = (
 )
 
 
+STAYS_AT_COMMIT = (
+    " An address with a commit ID stays at that commit. To follow a tag or a branch, "
+    "write its name in place of the ID."
+)
+
+
 def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     """List the schemas that fit a file equally, and say how to choose one."""
     shown = [f"{schema.name} ({schema.url})" for schema in schemas[:MAX_SCHEMAS]]
     if len(schemas) > MAX_SCHEMAS:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
+    stays = any(schema.url.startswith(PREFIX) for schema in schemas)
     return (
         f"{len(schemas)} schemas fit this file equally, so none was used: "
-        f"{listed}. {CHOOSE_SCHEMA}."
+        f"{listed}. {CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''}"
     )
 
 

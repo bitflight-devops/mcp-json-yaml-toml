@@ -751,6 +751,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 __all__ = [
     "CATALOG_PATH",
     "ON_THIS_COMPUTER",
+    "PREFIX",
     "RETRY_SECONDS",
     "GitFiles",
     "GitLookup",

@@ -32,6 +32,8 @@ If several still fit equally, the server uses none. The message lists the name a
 - Pass its URL as `schema_url` to `validate`. It counts for that call only.
 - Save it as a user schema association, with `associate`.
 
+For a schema in [another repository](#schemas-in-other-repositories), the URL has a commit ID, and an address with that ID stays at that commit. To follow a tag or a branch, write its name in place of the ID.
+
 ## Project schema associations
 
 A project can give its files schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:

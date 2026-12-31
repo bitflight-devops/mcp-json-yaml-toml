@@ -367,6 +367,7 @@ def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named
     assert both["schema_check"] == "not checked"
     for text in (both["schema_message"], hook_report(shop)):
         assert "2 schemas fit this file equally" in text
+        assert "To follow a tag or a branch, write its name in place of the ID." in text
         for version in (old, new):
             assert f"{HOST}/orders.git#{version}:contracts/order.schema.json" in text
 
@@ -815,6 +816,27 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
     for text in (asked["message"], printed, told):
         assert "old copy was used" in text
         assert f"{source}: commit " in text
+
+
+@pytest.mark.parametrize(("names_tag", "wanted"), [(True, "null"), (False, "string")])
+def test_association_when_the_owner_moves_a_tag_then_only_one_with_its_name_follows(
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    names_tag: bool,
+    wanted: str,
+) -> None:
+    path = "contracts/order.schema.json"
+    commit = host.publish("orders", ORDERS, "v1")
+    url = f"git+{HOST}/orders.git#{'v1' if names_tag else commit}:{path}"
+    data_schema("associate", str(shop / "data/orders/a.json"), schema_url=url)
+    validate(shop)
+    host.publish("orders", {path: id_is("null")}, "v1")
+    wait(HOUR)
+
+    result = validate(shop)
+
+    assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
 
 
 def test_refresh_when_it_fails_and_two_schemas_fit_then_it_is_told_once(

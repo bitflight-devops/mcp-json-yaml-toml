@@ -257,6 +257,7 @@ def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them
     assert message.startswith("2 schemas fit")
     assert "new (" in message
     assert "old (" in message
+    assert "commit ID" not in message
 
 
 def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
