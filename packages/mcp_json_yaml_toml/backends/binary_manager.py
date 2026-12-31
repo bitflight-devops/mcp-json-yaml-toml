@@ -10,7 +10,6 @@ import logging
 import os
 import platform
 import re
-import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -20,6 +19,7 @@ import httpx
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.shared_download import download
 from mcp_json_yaml_toml.config import WRITABLE_HOME
+from mcp_json_yaml_toml.programs import find_program
 
 GITHUB_REPO = "mikefarah/yq"
 
@@ -258,9 +258,8 @@ def find_system_yq() -> Path | None:
     Returns:
         Path to system yq binary if found with compatible version, None otherwise
     """
-    yq_path = shutil.which("yq")
-    # Windows looks in the current folder first, where a project can have a "yq" of its own
-    if yq_path and Path(yq_path).is_absolute():
+    yq_path = find_program("yq")
+    if yq_path:
         path = Path(yq_path)
         system_version = get_yq_version_string(path)
         if system_version is None:

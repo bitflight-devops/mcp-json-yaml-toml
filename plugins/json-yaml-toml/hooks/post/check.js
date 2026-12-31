@@ -3,6 +3,7 @@
 // An event handler cannot call the MCP servers of the agent, so this starts its own.
 
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 
 const COMMAND = "uvx";
@@ -36,7 +37,11 @@ function waitFor(answer, limitMs, cancelled) {
 }
 
 function startServer() {
-  const child = spawn(COMMAND, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(COMMAND, ARGS, {
+    // Windows looks for uvx in this folder first, so it must not be the project
+    cwd: homedir(),
+    stdio: ["pipe", "pipe", "ignore"],
+  });
   const waiting = new Map();
   const server = {
     running: true,
