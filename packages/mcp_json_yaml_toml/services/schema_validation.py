@@ -107,10 +107,17 @@ SCHEMA_ERRORS = (
 )
 
 
+def address_of(schema: SchemaInfo) -> str:
+    """Get the address of a schema, and of the shared catalog to correct, if any."""
+    if not schema.named_by:
+        return schema.url
+    return f"{schema.url}, named by {schema.named_by}"
+
+
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
-        f"The schema for this file could not be used ({schema.url}): "
+        f"The schema for this file could not be used ({address_of(schema)}): "
         f"{problem.rstrip('.')}. "
         f"The file was not checked. {CHOOSE_SCHEMA}"
     )
@@ -131,7 +138,9 @@ STAYS_AT_COMMIT = (
 
 def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     """List the schemas that fit a file equally, and say how to choose one."""
-    shown = [f"{schema.name} ({schema.url})" for schema in schemas[:MAX_SCHEMAS]]
+    shown = [
+        f"{schema.name} ({address_of(schema)})" for schema in schemas[:MAX_SCHEMAS]
+    ]
     if len(schemas) > MAX_SCHEMAS:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
@@ -657,6 +666,7 @@ def find_errors_with(
 
 __all__ = [
     "SchemaCheck",
+    "address_of",
     "check_document",
     "check_documents",
     "check_lines",

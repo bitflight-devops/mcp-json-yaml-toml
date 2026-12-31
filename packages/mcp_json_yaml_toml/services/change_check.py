@@ -33,6 +33,7 @@ from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
+    address_of,
     cut_middle,
     describe_error,
     find_problems_and_gap,
@@ -341,7 +342,7 @@ def check_schema(
         return [unchecked(path, why, old_copies)]
     [schema] = schemas
     kind = "guessed schema" if schema.guessed else "schema"
-    name = f"{schema.name} ({schema.url})"
+    name = f"{schema.name} ({address_of(schema)})"
     try:
         schema_path = schema_manager.get_schema_path(schema)
         validator = read_validator(schema_path)

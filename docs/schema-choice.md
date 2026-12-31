@@ -127,6 +127,8 @@ If two schemas fit at the same step, the [rules for several schemas](#several-sc
 
 If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason. No catalog further away takes its place.
 
+If a shared catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names the shared catalog and its commit, so that somebody can correct the entry there.
+
 #### Versions
 
 A project follows the tag or branch that it names. The server looks for a new commit if its copy is more than an hour old.

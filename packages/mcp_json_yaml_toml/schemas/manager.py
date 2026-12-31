@@ -364,7 +364,7 @@ def catalog_schemas(
 
 
 def named_catalog(
-    entry: SchemaEntry, catalog: SchemaInfo, name: Path
+    entry: SchemaEntry, catalog: SchemaInfo, name: Path, named_by: str
 ) -> SchemaInfo | None:
     """Get the catalog that an entry of another one leads to for a file, if it does.
 
@@ -379,7 +379,7 @@ def named_catalog(
         )
         return replace(catalog, problem=problem)
     if any(match_from_top(name, pattern) for pattern in entry.fileMatch):
-        return replace(catalog, name=entry.name, url=entry.url)
+        return replace(catalog, name=entry.name, url=entry.url, named_by=named_by)
     return None
 
 
@@ -426,6 +426,7 @@ def match_catalogs(
                 continue
             known.add(catalog.url)
             address = parse_git_address(catalog.url)
+            named_by = catalog.url if address else ""
             try:
                 entries = read_project_catalog(
                     git_lookup.files.read(address, git_lookup.deadline).file
@@ -443,9 +444,15 @@ def match_catalogs(
                     )
                     is_local = address and url.lower().startswith("file:")
                     problem = ON_THIS_COMPUTER if is_local else ""
-                    schema = replace(catalog, name=entry.name, url=url, problem=problem)
+                    schema = replace(
+                        catalog,
+                        name=entry.name,
+                        url=url,
+                        problem=problem,
+                        named_by=named_by,
+                    )
                     schemas.append((schema, entry.fileMatch))
-                elif named := named_catalog(entry, catalog, name):
+                elif named := named_catalog(entry, catalog, name, named_by):
                     further.setdefault(named.url, named)
         if found := best_matches(name, schemas, match_from_top):
             return found

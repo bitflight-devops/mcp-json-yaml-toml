@@ -24,6 +24,10 @@ class SchemaInfo:
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
             name it. Empty if nothing is known against it, and then replies leave it
             out.
+        named_by: The address, with the full commit, of the catalog in another
+            repository whose entry names this schema or catalog. Empty for the
+            project's own catalog and for any other source, and then replies leave it
+            out.
     """
 
     name: str
@@ -31,6 +35,7 @@ class SchemaInfo:
     source: str
     guessed: bool
     problem: Annotated[str, Field(exclude_if=lambda problem: not problem)] = ""
+    named_by: Annotated[str, Field(exclude_if=lambda named_by: not named_by)] = ""
 
 
 @dataclass
