@@ -90,7 +90,7 @@ DOWNLOAD_SECONDS = 10.0
 # The time to fetch from all Git repositories that lead to the schema of a file, or to
 # those of all files of an edit. A download can follow, and the hook of Pi and OMP waits 25
 # seconds for its check
-GIT_SECONDS = 8.0
+FETCH_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
@@ -566,7 +566,7 @@ class SchemaManager:
         if schema.problem:
             raise UnusableSchemaError(schema.problem)
         if address := parse_git_address(schema.url):
-            deadline = time.monotonic() + GIT_SECONDS
+            deadline = time.monotonic() + FETCH_SECONDS
             return self.git_files.read(address, deadline).file
         if names_part(schema.url):
             raise UnusableSchemaError(NAMES_A_PART)
@@ -619,14 +619,14 @@ class SchemaManager:
             file_path: File to find schemas for.
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
-                asked any more. Without it, this search has GIT_SECONDS.
+                asked any more. Without it, this search has FETCH_SECONDS.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
             commit.
         """
         if git_deadline is None:
-            git_deadline = time.monotonic() + GIT_SECONDS
+            git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
         found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
         # Two refs can lead to the same commit

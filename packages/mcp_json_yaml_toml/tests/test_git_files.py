@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -676,6 +677,7 @@ def test_address_when_it_holds_a_command_then_the_command_does_not_run(
     assert not mark.exists()
 
 
+@pytest.mark.e2e
 def test_git_when_it_is_a_batch_file_then_it_is_not_started(
     shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -919,7 +921,7 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
     with monkeypatch.context() as patch:
-        patch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", seconds)
+        patch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", seconds)
         first = validate(shop)
     write(host.settings, SETTINGS)
 
@@ -1030,7 +1032,7 @@ def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
     wait(HOUR)
     # Time for one of the two answers that a new commit takes
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2)
 
     first = validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
@@ -1067,7 +1069,7 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
     )
     slow.chmod(0o755)
     write(host.settings, f"{SETTINGS}packObjectsHook = {slow}")
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 1.6)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1.6)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.FILES_TOGETHER", 1)
 
     messages = [validate(shop)["schema_message"] for _ in range(6)]
@@ -1090,7 +1092,7 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     wait(HOUR)
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     with monkeypatch.context() as patch:
-        patch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
+        patch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2)
         assert "old_copies_used" in validate(shop)
     write(host.settings, SETTINGS)
     [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
@@ -1220,6 +1222,33 @@ def test_copy_when_a_part_of_it_is_gone_on_a_drive_without_locks_then_it_is_repl
     result = validate(shop, "data/orders/b.json")
 
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+
+
+@pytest.mark.e2e
+def test_copy_when_another_process_replaces_it_then_this_one_waits_and_uses_it(
+    host: GitHost, shop: Path, manager: SchemaManager, tmp_path: Path
+) -> None:
+    host.publish("orders", TWO_SCHEMAS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    [head] = manager.git_files.cache.glob("*/*.git/HEAD")
+    place = head.parent
+    replacement = Path(shutil.copytree(place, tmp_path / "replacement.git"))
+    write(replacement / "mark", "")
+    head.unlink()
+
+    with ThreadPoolExecutor(1) as this_one:
+        with portalocker.Lock(place.with_suffix(".lock")):
+            waiting = this_one.submit(validate, shop, "data/orders/b.json")
+            with pytest.raises(TimeoutError):
+                waiting.result(timeout=2)
+            place.rename(tmp_path / "damaged.git")
+            replacement.rename(place)
+        result = waiting.result()
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert (place / "mark").exists()
 
 
 def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
@@ -1496,7 +1525,7 @@ def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
     host.publish("product", {".schemas/catalog.json": product})
     associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 1.5)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1.5)
     started = time.monotonic()
 
     result = validate(shop)
@@ -1515,7 +1544,7 @@ def test_edit_when_it_changes_several_files_then_their_repositories_share_the_ti
         write(shop / f"{name}.json", "{}")
     associate(shop, *(entry(n, f"git+{HOST}/{n}.git", f"{n}.json") for n in names))
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.GIT_SECONDS", 1.5)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.FETCH_SECONDS", 1.5)
     started = time.monotonic()
 
     told = check_changed_files(str(shop), command=patch(*(f"{n}.json" for n in names)))
@@ -1533,7 +1562,7 @@ def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_toge
         host.publish(name, {".schemas/catalog.json": other})
     associate(shop, *(entry(name, f"git+{HOST}/{name}.git", "**") for name in names))
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 3)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 3)
 
     result = validate(shop)
 
@@ -1716,15 +1745,32 @@ def test_check_when_the_cache_lost_a_part_of_a_commit_then_it_is_fetched_again(
 
 
 @pytest.mark.e2e
+def test_check_when_the_files_of_git_have_long_paths_then_it_works(
+    host: GitHost, shop: Path, tmp_path: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    # Windows starts no program in a folder with a path of more than 258 characters, and
+    # below that folder only Git makes longer ones
+    home = tmp_path / ("x" * (150 - len(str(tmp_path))))
+    home.mkdir()
+
+    printed, _ = start_check(shop, home).communicate(timeout=120)
+
+    assert "7 is not of type 'string'" in printed
+    assert max(len(str(path)) for path in home.rglob("*")) > 260
+
+
+@pytest.mark.e2e
 def test_check_when_a_server_never_answers_then_it_ends_in_time(
     host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "http")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 3)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 3)
     if os.name != "nt":
-        # Then the download ends only if it is stopped
+        # Then the request ends only if it is stopped
         monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "60")
     ended = threading.Event()
 
@@ -1738,7 +1784,7 @@ def test_check_when_a_server_never_answers_then_it_ends_in_time(
 
     with socket.create_server(("127.0.0.1", 0)) as listener:
         port = listener.getsockname()[1]
-        host.answer_from(f"https://127.0.0.1:{port}/", monkeypatch)
+        host.answer_from(f"http://127.0.0.1:{port}/", monkeypatch)
         associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
         threading.Thread(target=keep_open, args=(listener,), daemon=True).start()
         started = time.monotonic()
@@ -1747,8 +1793,8 @@ def test_check_when_a_server_never_answers_then_it_ends_in_time(
 
         assert time.monotonic() - started < 10
         assert "the Git server took too long" in message
-        # Windows leaves the program that Git started, until that gives up by itself
-        assert os.name == "nt" or ended.wait(5), "the download goes on"
+        # On Windows, the program that Git started has to give up by itself
+        assert ended.wait(10), "the request goes on"
 
 
 @pytest.mark.e2e
