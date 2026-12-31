@@ -1216,8 +1216,7 @@ def run_extension(config: Path, tmp_path: Path) -> Callable[..., dict[str, Any]]
         if uvx:
             server = " ".join(shlex.quote(part) for part in server_command())
             text = uvx.replace(WORKS, f'shift; echo $$ >> pids; exec {server} "$@"')
-            folder = shlex.quote(str(config.parent))
-            (programs / "uvx").write_text(f"#!/bin/sh\ncd {folder}\n{text}\n", "utf-8")
+            (programs / "uvx").write_text(f"#!/bin/sh\n{text}\n", "utf-8")
             (programs / "uvx").chmod(0o755)
         options |= {
             "file": str(root / package["pi"]["extensions"][0]),
