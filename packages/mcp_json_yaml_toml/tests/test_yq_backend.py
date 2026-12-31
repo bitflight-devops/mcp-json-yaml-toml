@@ -607,28 +607,15 @@ class TestEdgeCases:
             )
 
     @pytest.mark.unit
-    def test_execute_yq_when_input_data_provided_then_no_temp_files_remain(
-        self, mocker: MockerFixture
+    def test_execute_yq_when_expression_is_long_then_no_temp_files_remain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test no temporary files remain after execution with input_data.
+        """yq reads a long expression from a temporary file."""
+        # Other programs write to the shared folder at the same time
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
-        Tests: Temp file cleanup
-        How: Execute with input_data, check temp directory after
-        Why: Verify execution does not leave files behind
-        """
-        import tempfile
+        execute_yq(
+            "." + " " * 40_000, input_data="key: value", input_format=FormatType.YAML
+        )
 
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = b'{"key": "value"}'
-        mock_result.stderr = b""
-        mocker.patch("subprocess.run", return_value=mock_result)
-
-        temp_dir = Path(tempfile.gettempdir())
-        before = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
-
-        execute_yq(".", input_data='{"key": "value"}', input_format=FormatType.JSON)
-
-        after = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
-        new_files = after - before
-        assert len(new_files) == 0, f"Temp files remain after execution: {new_files}"
+        assert not list(tmp_path.iterdir())

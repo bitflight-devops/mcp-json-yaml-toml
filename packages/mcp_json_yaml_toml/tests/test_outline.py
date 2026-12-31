@@ -409,21 +409,20 @@ def test_outline_when_another_document_has_the_repeated_key_then_the_advisory_is
 
 
 @pytest.mark.integration
-def test_outline_when_the_keys_fail_in_two_ways_then_the_advisory_describes_one(
+def test_outline_when_several_keys_are_faulty_then_the_advisory_names_five(
     tmp_path: Path,
 ) -> None:
-    """A list key and two repeated keys are three faults, and no two are alike."""
     source = tmp_path / "source.yaml"
-    source.write_text(
-        "? [a, b]\n: v\nfirst:\n  k: 1\n  k: 2\nsecond:\n  j: 1\n  j: 2\n",
-        encoding="utf-8",
-    )
+    repeated = "".join(f"m{n}:\n  k: 1\n  k: 2\n" for n in range(6))
+    source.write_text(f"? [a, b]\n: v\n{repeated}", encoding="utf-8")
 
-    result = data(str(source))
+    advisory = data(str(source), "m0")["advisory"]
 
-    assert result["advisory"] == (
-        'A list or mapping is a key in the top level, and an outline has "" for it.'
-    )
+    assert advisory.startswith("A list or mapping is a key in the top level")
+    assert [f"twice in '.m{n}'" in advisory for n in range(6)] == [True] * 4 + [
+        False
+    ] * 2
+    assert advisory.endswith("2 more keys are like that.")
 
 
 @pytest.mark.integration
@@ -479,14 +478,9 @@ def test_outline_when_there_is_nothing_to_show_then_says_why(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("key_path", "named"),
-    [("b", "'c' is twice in '.b'"), ("b.c", "'c' is twice in '.b'"), (None, "'x'")],
-)
-def test_outline_when_two_parts_have_a_repeated_key_then_names_the_one_asked_for(
-    tmp_path: Path, key_path: str | None, named: str
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text("a:\n  x: 1\n  x: 2\nb:\n  c: 1\n  c: 2\n", encoding="utf-8")
+def test_outline_when_numbers_are_long_then_leaves_them_out(tmp_path: Path) -> None:
+    source = tmp_path / "source.jsonl"
+    numbers = [str(digit) * 2000 for digit in range(1, 7)] * 2
+    source.write_text("\n".join(numbers), encoding="utf-8")
 
-    assert named in data(str(source), key_path)["advisory"]
+    assert data(str(source))["result"] == ".  number, 12x, 24000 chars"

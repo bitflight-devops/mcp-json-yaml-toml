@@ -81,7 +81,7 @@ The `result` is text with one line for each path:
 
 `[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths are in the language of yq. But yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. In `jq`, a key with a hyphen needs quotes, as in `.["api-key"]`, and `kind`, which stands in some paths of a list with mixed items, does not exist.
 
-JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has one, the `advisory` names it.
+JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has such keys, the `advisory` names the first five and counts the rest. They can be outside the part at the `key_path`.
 
 An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
 

@@ -136,14 +136,14 @@ def read_documents(
 MAX_KEY_CHECK_BYTES = 100_000
 
 
-def yaml_key_faults(path: Path, document_index: int | None, key: KeyPath) -> str | None:
-    """Say which key of a YAML file the outline does not show as it is, if any."""
+def yaml_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say which keys of a YAML file the outline does not show as they are, if any."""
     if detect_file_format(path) != FormatType.YAML:
         return None
     try:
         if path.stat().st_size > MAX_KEY_CHECK_BYTES:
             return None
-        return describe_key_faults(path, document_index, key.parts)
+        return describe_key_faults(path, document_index)
     except (YQExecutionError, OSError) as e:
         return f"The keys of the file could not be checked: {e}"
 
@@ -161,9 +161,7 @@ def get_structure(
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)
-    notes = [
-        note for note in (yaml_key_faults(path, document_index, key), left_out) if note
-    ]
+    notes = [note for note in (yaml_key_faults(path, document_index), left_out) if note]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,

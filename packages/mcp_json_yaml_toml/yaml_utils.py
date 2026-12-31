@@ -12,6 +12,7 @@ import math
 import re
 import secrets
 from dataclasses import dataclass
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -226,6 +227,8 @@ def check_merge_keys(text: str) -> None:
         raise invalid_yaml("duplicate key '<<'")
 
 
+# How many faulty keys an advisory describes
+MAX_KEY_FAULTS = 5
 LIST_KEY = "list-key"
 MERGE_KEY = "merge-key"
 REPEATED_KEY = "repeated-key"
@@ -263,10 +266,8 @@ def key_fault_message(kind: str, parts: list[str], key: str) -> str:
     return f"The key '{key}' is twice in {where}. An outline shows only the last one."
 
 
-def describe_key_faults(
-    path: Path, document_index: int | None, part: tuple[str | int, ...] = ()
-) -> str | None:
-    """Say which key of a YAML file is missing or changed in its outline.
+def describe_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say which keys of a YAML file are missing or changed in its outline.
 
     yq reads a repeated key, or a list or mapping as a key, without an error, but
     JSON cannot hold both of a repeated key or a key that is not text.
@@ -274,11 +275,9 @@ def describe_key_faults(
     Args:
         path: The YAML file.
         document_index: The document to look at, or None for every document.
-        part: The keys that lead to the part that is outlined.
 
     Returns:
-        A description of one such key, in the part if there is one, or None if the keys
-        are sound.
+        A description of the first such keys, or None if the keys are sound.
 
     Raises:
         YQExecutionError: If the file is not valid YAML.
@@ -289,17 +288,10 @@ def describe_key_faults(
         # yq writes an empty selection as one empty item
         for fault in filter(None, document)
     ]
-    if not faults:
-        return None
-    outlined = [str(key) for key in part]
-
-    def is_elsewhere(fault: list[Any]) -> bool:
-        _, parts, key = fault
-        inside = parts[: len(outlined)] == outlined
-        above = outlined[: len(parts) + 1] == [*parts, key]
-        return not (inside or above)
-
-    return key_fault_message(*min(faults, key=is_elsewhere))
+    messages = list(starmap(key_fault_message, faults[:MAX_KEY_FAULTS]))
+    if len(faults) > MAX_KEY_FAULTS:
+        messages.append(f"{len(faults) - MAX_KEY_FAULTS} more keys are like that.")
+    return " ".join(messages) or None
 
 
 def with_ascii_anchor_names(text: str) -> str:
