@@ -463,7 +463,7 @@ def parse_float(text: str) -> float:
     return float(re.sub(r"\.(?=inf|nan)", "", text.replace("_", "").lower()))
 
 
-def parse_last_styleged_float(text: str) -> int | float:
+def parse_untagged_float(text: str) -> int | float:
     """Read what yq takes for a float: also ``08``, ``-0``, and large integers."""
     if re.fullmatch(r"[-+]?(0[0-9]*|[0-9]{19,})", text.replace("_", "")):
         return parse_integer(text)
@@ -472,7 +472,7 @@ def parse_last_styleged_float(text: str) -> int | float:
 
 PARSERS: dict[str, Callable[[str], Any]] = {
     "!!bool": lambda text: text.lower() == "true",
-    "!!float": parse_last_styleged_float,
+    "!!float": parse_untagged_float,
     "!!int": parse_integer,
     "!!null": lambda _text: None,
     "!!str": str,
