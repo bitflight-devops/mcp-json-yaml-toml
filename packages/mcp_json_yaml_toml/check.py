@@ -1,4 +1,4 @@
-"""The command that checks data files, for a commit hook, a pipeline, or a person."""
+"""The command ``mcp-json-yaml-toml check``."""
 
 from __future__ import annotations
 
@@ -31,13 +31,7 @@ __all__ = ["check_files"]
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """What the check of one file found.
-
-    Attributes:
-        counted_as: The words for the file in the line that counts all files.
-        problems: What to print about the file.
-        fails: Whether something is certainly wrong, and not only by a guess.
-    """
+    """What the check of one file found."""
 
     counted_as: str
     problems: tuple[str, ...] = ()
@@ -92,7 +86,7 @@ def check_file(name: str) -> Outcome:
 
 
 def judge(path: Path, result: dict[str, Any]) -> Outcome:
-    """Turn the reply of ``validate`` into what a commit has to know."""
+    """Judge the reply of ``validate``."""
     judged = judge_schema(result)
     problems = judged.problems
     if "note" in result:
@@ -105,7 +99,7 @@ def judge(path: Path, result: dict[str, Any]) -> Outcome:
 
 
 def judge_schema(result: dict[str, Any]) -> Outcome:
-    """Judge only the check against a schema. It does not say if the file was broken."""
+    """Judge only the check against a schema, not whether the file can be parsed."""
     schema: SchemaInfo | None = result.get("schema_info")
     if not schema and not result.get("schemas_found"):
         return Outcome("without a schema")

@@ -71,7 +71,6 @@ __all__ = [
 
 def main() -> None:  # pragma: no cover
     """Check files, or start the MCP server."""
-    # Without abbreviations, a mistyped --hook is an error and not a server
     parser = argparse.ArgumentParser(
         prog="mcp-json-yaml-toml",
         description="Without a command, start the MCP server on standard input and output.",

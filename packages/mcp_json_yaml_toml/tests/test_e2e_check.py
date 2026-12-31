@@ -56,8 +56,7 @@ def test_check_when_the_output_cannot_show_a_name_then_still_reports_the_file(
 def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
     home: Path, tmp_path: Path
 ) -> None:
-    # The hook of this checkout, but with the server that is installed for the tests,
-    # because the build of the package from Git downloads all its dependencies
+    # A build of the package from Git would download all its dependencies
     [[hook]] = load_yaml_documents(HOOKS.read_text(encoding="utf-8"))
     [program, *arguments] = hook["entry"].split()
     assert program == "mcp-json-yaml-toml"

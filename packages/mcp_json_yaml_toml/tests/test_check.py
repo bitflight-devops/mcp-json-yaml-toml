@@ -61,7 +61,6 @@ def catalog(schemas: dict[str, tuple[list[str], str]]) -> str:
 
 @pytest.fixture(autouse=True)
 def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
-    """Work in a repository in which everything is committed, also what is wrong."""
     project = tmp_path / "project"
     for name, content in FILES.items():
         file = project / name
