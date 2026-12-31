@@ -4,4 +4,6 @@ Package {
     entry: "jyt.main"
     toolchain: "0.0.29"
     caps: [.Env, .Stdio]
+    // Not every computer with Windows has the C runtime, so the program holds its own copy
+    ffi: Ffi { windows: Link { libs: ["libcmt", "libvcruntime", "libucrt"] } }
 }

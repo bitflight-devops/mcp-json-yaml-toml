@@ -12,9 +12,9 @@
 6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
 
-## What Blood 0.0.28 offers
+## What Blood offers
 
-We ran small programs on Linux, except where the table says otherwise.
+We ran small programs with Blood 0.0.28 on Linux, except where the table says otherwise.
 
 | Need                                  | State                                                                                                                                     |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,8 +26,8 @@ We ran small programs on Linux, except where the table says otherwise.
 | A JSON Schema validator               | Missing. We found none in its library, packages, and tools                                                                                |
 | Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel |
 | File locks, safe writes, starting Git | Work                                                                                                                                      |
-| Windows                               | Blood calls it experimental. Not tried yet                                                                                                |
-| Intel Macs                            | Blood can build for them and does not test it. Not tried yet                                                                              |
+| Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                               |
+| Intel Macs                            | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on macOS 15. Blood can build for them and does not test it                |
 
 ## The first part
 
@@ -44,6 +44,26 @@ These are times on one Linux machine with four cores, for records with the same 
 | 95 MB  | 25 s              | 1.3 s            | 31 s              | 6.8 s            |
 
 What is left of a call is Python that reads the file and looks for its schema. A library that Python loads was the other option. A fault in it ends the server, and Blood cannot build such a library for the C library that lets one file run on every Linux distribution.
+
+## What `uv` does to build its wheels, and what we take from it
+
+We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh/uv/tree/26bb5c7/.github/workflows), just after its version 0.14.0.
+
+| Step of `uv`                                                                                       | Here                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `maturin` puts the program into the wheel as the command itself                                    | `maturin` builds only Rust, so `hatch_build.py` does it. The program becomes the command when Python no longer starts it                  |
+| A wheel for each system, with the oldest system that it runs on in its name                        | The same. `hatch_build.py` reads the system from the program                                                                              |
+| On some kinds of Linux, one program with its own C library, named for both kinds of distribution   | The same on every Linux that we build for                                                                                                 |
+| The program for Windows holds its own C runtime, and a check refuses one that does not             | The same. The computers that build it have the runtime, so no other test notices when it is missing                                       |
+| A Mac with Apple silicon builds the program for Intel Macs and runs it with Apple's translation    | The same, and an Intel Mac also runs the end-to-end tests                                                                                 |
+| Another job installs each finished wheel and runs it, for Linux in old distributions               | The build installs the wheel in an empty folder and runs the program. The Linux program also ran with an empty folder as its whole system |
+| The release uses no caches, waits for all wheels, and publishes without a stored password          | The same                                                                                                                                  |
+| A check compares the files in a wheel with an exact list                                           | Not yet. It pays when the wheel holds only the program                                                                                    |
+| The source package builds the program, and a job tests that                                        | Not yet. Without Blood, our source package gives a wheel without the program, so it has to go before the Python code does                 |
+| Programs signed for macOS and Windows, a list of what each one contains, and a proof of its origin | Not planned. Signing needs accounts with Apple and Microsoft                                                                              |
+| 32-bit systems, ARM on Windows, and processors such as s390x and riscv64                           | Blood builds for none of them, or does not run what it builds                                                                             |
+
+`uv` runs on macOS 11 and newer. Ours needs macOS 15, because Blood builds for that by default. It can go down to 14.4, but a wheel cannot ask for 14.4: `packaging`, which names the wheels that fit, looks only at the 14.
 
 ## What we do not know
 
