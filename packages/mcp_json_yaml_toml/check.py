@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -42,9 +41,11 @@ def check_files(names: Sequence[str]) -> int:
     Returns:
         The exit code: 1 if something is certainly wrong with one of the files.
     """
-    if isinstance(sys.stdout, io.TextIOWrapper):
+    # Not a check of the class, because colorama wraps the output on Windows
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
         # A name or a value can have characters that the output cannot show
-        sys.stdout.reconfigure(errors="backslashreplace")
+        reconfigure(errors="backslashreplace")
     if not names:
         print("No files to check.")
         return 0
