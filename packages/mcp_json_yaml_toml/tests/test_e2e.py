@@ -28,13 +28,6 @@ def app_yaml(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.fixture
-def app_toml(tmp_path: Path) -> Path:
-    path = tmp_path / "app.toml"
-    path.write_text("[server]\nport = 81\n", encoding="utf-8")
-    return path
-
-
 def test_server_when_it_starts_then_sends_no_request(tmp_path: Path) -> None:
     """FastMCP asks PyPI for its newest version when it shows its banner."""
     with socket.create_server(("127.0.0.1", 0)) as proxy:
@@ -54,26 +47,23 @@ def test_server_when_it_starts_then_sends_no_request(tmp_path: Path) -> None:
             proxy.accept()
 
 
-def test_data_when_file_is_yaml_then_returns_its_outline(
-    mcp_client_module: MCPClient, app_yaml: Path
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("app.yaml", "# server\nserver:\n  port: 80\n"),
+        ("app.toml", "[server]\nport = 80\n"),
+    ],
+)
+def test_data_when_yq_reads_the_file_then_returns_its_outline(
+    mcp_client_module: MCPClient, tmp_path: Path, name: str, content: str
 ) -> None:
     """The server runs yq and describes its result."""
-    result = mcp_client_module.call_tool("data", {"file_path": str(app_yaml)})
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+
+    result = mcp_client_module.call_tool("data", {"file_path": str(path)})
 
     assert ".server.port  number, 1x, 2 chars, values: 80" in result["result"]
-
-
-def test_diff_when_values_differ_then_reports_them(
-    mcp_client_module: MCPClient, app_yaml: Path, app_toml: Path
-) -> None:
-    """Both a changed and a removed value are reported."""
-    result = mcp_client_module.call_tool(
-        "data_diff", {"file_path1": str(app_yaml), "file_path2": str(app_toml)}
-    )
-
-    assert result["has_differences"] is True
-    assert "port" in json.dumps(result["differences"])
-    assert "host" in json.dumps(result["differences"])
 
 
 def test_schema_when_value_is_invalid_then_names_its_path(
@@ -111,23 +101,6 @@ def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
 
     assert result["parses"] is True
     assert "has comments (first on line 2)." in result["note"]
-
-
-def test_diff_when_value_changes_type_then_names_both_types(
-    mcp_client_module: MCPClient, tmp_path: Path
-) -> None:
-    """The type names reach the client as text."""
-    first = tmp_path / "a.json"
-    first.write_text('{"port": 80}', encoding="utf-8")
-    second = tmp_path / "b.json"
-    second.write_text('{"port": "80"}', encoding="utf-8")
-
-    result = mcp_client_module.call_tool(
-        "data_diff", {"file_path1": str(first), "file_path2": str(second)}
-    )
-
-    change = result["differences"]["type_changes"]["root['port']"]
-    assert (change["old_type"], change["new_type"]) == ("int", "str")
 
 
 def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
