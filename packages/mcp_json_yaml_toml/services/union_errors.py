@@ -58,7 +58,7 @@ class Fit(NamedTuple):
     Attributes:
         is_listed: Whether the value is one that the schema lists.
         good: The keys or items whose value fits and says something.
-        described: The keys or items that the schema describes and accepts.
+        described: The keys or items that the schema describes, also those it forbids.
         refused: The keys or items that the schema forbids with `false`.
     """
 
@@ -68,9 +68,10 @@ class Fit(NamedTuple):
     refused: frozenset[Any] = frozenset()
 
     @property
-    def rank(self) -> tuple[bool, int, int, int]:
-        """How close the schema is. What it refuses only settles a tie."""
-        return self.is_listed, len(self.good), len(self.described), -len(self.refused)
+    def rank(self) -> tuple[bool, int, int]:
+        """How close the schema is. A key that it forbids does not count."""
+        good, described = self.good - self.refused, self.described - self.refused
+        return self.is_listed, len(good), len(described)
 
 
 class Cause(NamedTuple):
@@ -124,8 +125,8 @@ def errors_by_form(error: ValidationError) -> Forms:
     """Group the errors of a value by the form that they are from."""
     forms: defaultdict[int, list[ValidationError]] = defaultdict(list)
     for inner in error.context:
-        # The error of a form that is `false` names no rule in it
-        if len(inner.schema_path) > 1:
+        # A form that is `false` allows nothing, so there is nothing to correct for it
+        if inner.schema is not False or len(inner.schema_path) > 1:
             forms[int(inner.schema_path[0])].append(inner)
     return forms
 
@@ -289,7 +290,8 @@ class UnionErrors:
             for key, found in inside.items()
             if any(not path and e.validator == FORBIDDEN for path, e in found)
         }
-        good, described = set(), set()
+        good: set[Any] = set()
+        described: set[Any] = set()
         for part in self.parts(rule):
             is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
             for forms in (part[name] for name in UNIONS if name in part):
@@ -312,12 +314,8 @@ class UnionErrors:
                 described.add(key)
                 if found.is_listed or (found.described and not inside[key]):
                     good.add(key)
-        return Fit(
-            is_listed,
-            frozenset(good - refused),
-            frozenset(described - refused),
-            frozenset(refused),
-        )
+        # Most are empty, and all empty frozensets are one object
+        return Fit(is_listed, *map(frozenset, (good, described, refused)))
 
     def explain(self, error: ValidationError) -> list[Cause]:
         """Find what to correct in a value, by the form that it is closest to."""

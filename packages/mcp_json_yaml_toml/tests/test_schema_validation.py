@@ -2471,34 +2471,22 @@ def test_validate_when_a_form_allows_a_key_but_not_what_is_in_it_then_keeps_the_
     )
 
 
-KINDS = {"properties": {"kind": {"enum": ["a", "b"]}}}
-
-
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    "form",
-    [
-        pytest.param({}, id="only there"),
-        pytest.param({"allOf": [KINDS]}, id="but a part lists its value"),
-        pytest.param({"anyOf": [KINDS, needs("z")]}, id="but a form lists its value"),
-    ],
-)
-def test_validate_when_a_form_only_forbids_a_key_then_names_the_mistake_in_the_other(
-    tmp_path: Path, form: dict[str, Any]
+@pytest.mark.parametrize("turn", [1, -1], ids=["in order", "turned"])
+def test_validate_when_forms_share_a_part_then_their_order_changes_nothing(
+    tmp_path: Path, turn: int
 ) -> None:
+    shared = {"$ref": "#/$defs/shared"}
+    ref = {"properties": {"with": {"properties": {"ref": False}}}}
+    names = needs("name", name=TEXT, uses=TEXT)
     schema = {
-        "anyOf": [
-            {**form, "properties": {"kind": False}},
-            {"additionalProperties": {"enum": ["a", "b"]}},
-        ]
+        "$defs": {"shared": {"properties": {"with": {"properties": {"ref": TEXT}}}}},
+        "oneOf": [{"allOf": [shared], **ref}, {"allOf": [shared], **names}][::turn],
     }
 
-    message = validate(tmp_path, {"kind": "a", "size": 1, "port": 2}, schema)[
-        "schema_message"
-    ]
+    message = validate(tmp_path, {"with": {"ref": "a"}}, schema)["schema_message"]
 
-    assert "$.kind" not in message
-    assert f"$.size: {CLOSEST}1 is not one of ['a', 'b']" in message
+    assert message == f"$: {CLOSEST}'name' is a required property"
 
 
 @pytest.mark.integration

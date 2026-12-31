@@ -80,7 +80,7 @@ The links to VS Code and hyperjump point to a main branch, so the code there can
 
 We put one error into each of 314 copies of 29 real YAML files. yaml-language-server named the faulty key in each one. check-jsonschema did so in 312. This server's 2.1.2 release named it in 112. 274 of the copies use the workflow schema.
 
-The server now chooses the form with the scores of [yaml-language-server](https://github.com/redhat-developer/yaml-language-server) 2.0.0 (MIT License) and calls the result the closest match. On 3,043 broken files from SchemaStore it named the faulty key in 2,805. It listed the key among others in 167, and named only a wrong one in 37. On 339 other files, the counts were 312, 22, and 1. yaml-language-server named the right key alone in more of these files, 2,866 and 320, and only a wrong key in more of them, 114 and 8. [Errors under `anyOf` and `oneOf`](union-errors.md) has the rule and the test.
+The server now chooses the form with the scores of [yaml-language-server](https://github.com/redhat-developer/yaml-language-server) 2.0.0 (MIT License) and calls the result the closest match. On 3,043 broken files from SchemaStore it named the faulty key in 2,806. It listed the key among others in 167, and named only a wrong one in 37. On 339 other files, the counts were 312, 22, and 1. yaml-language-server named the right key alone in more of these files, 2,866 and 320, and only a wrong key in more of them, 114 and 8. [Errors under `anyOf` and `oneOf`](union-errors.md) has the rule and the test.
 
 ## Which engine checks the schema
 
