@@ -206,7 +206,53 @@ jobs:
 
       - name: Run end-to-end tests
         timeout-minutes: 10
-        run: uv run pytest -m e2e --no-cov
+        run: uv run pytest -m e2e --no-cov --durations=25
+
+      - name: Measure Git on this system
+        if: always()
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/timing.py" <<'E'
+          import os, statistics, subprocess, tempfile, time
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from mcp_json_yaml_toml.schemas import git_files
+          from mcp_json_yaml_toml.schemas.git_files import GitFiles, parse_git_address
+          root = Path(tempfile.mkdtemp())
+          named = {f"url.{root.as_uri()}/host/.insteadOf": "https://git.example.com/", "user.name": "t", "user.email": "t@example.org", "commit.gpgsign": "false", "uploadpack.allowFilter": "true", "uploadpack.allowAnySHA1InWant": "true", "init.defaultBranch": "main"}
+          os.environ |= {"GIT_CONFIG_COUNT": str(len(named)), "GIT_ALLOW_PROTOCOL": "file"}
+          for n, (k, v) in enumerate(named.items()):
+              os.environ |= {f"GIT_CONFIG_KEY_{n}": k, f"GIT_CONFIG_VALUE_{n}": v}
+          work = root / "work"; (root / "host").mkdir(); work.mkdir()
+          def git(*a): subprocess.run(["git", *a], cwd=work, check=True, capture_output=True)
+          git("init", "-q"); git("init", "-q", "--bare", str(root / "host/o.git"))
+          for name in "ab": (work / f"{name}.json").write_text(f'{{"{name}": 1}}')
+          git("add", "-A"); git("commit", "-qm", "x"); git("push", "-q", str(root / "host/o.git"), "HEAD:main")
+          a, b = (parse_git_address(f"git+https://git.example.com/o.git#main:{f}.json") for f in "ab")
+          used = {}
+          run_git, fsync = git_files.run_git, os.fsync
+          def timed(name, action):
+              def call(*args, **kw):
+                  started = time.perf_counter()
+                  try: return action(*args, **kw)
+                  finally: used.setdefault(name(*args), []).append(time.perf_counter() - started)
+              return call
+          git_files.run_git = timed(lambda repository, *args: args[0], run_git)
+          def look(cache):
+              started = time.perf_counter()
+              for x in (a, b): GitFiles(cache).read(x, time.monotonic() + 60)
+              return time.perf_counter() - started
+          for sync in (True, False):
+              os.fsync = timed(lambda *_: "fsync", fsync) if sync else (lambda _: None)
+              for users in (1, 6):
+                  used.clear(); times = []
+                  for r in range(5):
+                      cache = root / f"cache{sync}{users}{r}"
+                      with ThreadPoolExecutor(users) as pool: times += pool.map(look, [cache] * users)
+                  print(f"sync {sync}, {users} at once: median {statistics.median(times):.2f} s, longest {max(times):.2f} s")
+                  print("   ", ", ".join(f"{k} {len(v) / 5 / users:.1f} x {statistics.mean(v) * 1000:.0f} ms" for k, v in used.items()))
+          E
+          uv run python -W ignore "$RUNNER_TEMP/timing.py"
 
   coverage-summary:
     name: Coverage Summary
