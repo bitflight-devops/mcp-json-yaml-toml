@@ -1,0 +1,46 @@
+name: Pull Request
+
+# GitHub keeps a result per commit, so a new commit needs a check even when the title and body stay the same.
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize]
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-note:
+    name: Release Note
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      # The hook prints the title, and GitHub would run a workflow command in it. -qq hides what the hook prints.
+      - name: Check the title as a commit message
+        run: |
+          jq --raw-output .pull_request.title "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/title"
+          STATUS=0
+          uv run --locked prek run -qq conventional-pre-commit --hook-stage commit-msg --commit-msg-filename "$RUNNER_TEMP/title" || STATUS=$?
+          if [ "$STATUS" = 1 ]; then
+            echo "::error::The title must be a type, a scope, and what changes, such as: fix(yaml): keep comments. git-cliff reads the type to pick the next version and to choose what the release prints. The types are feat, fix, perf, revert, build, chore, ci, docs, refactor, style, and test."
+          fi
+          exit "$STATUS"
+
+      # GitHub checks out a merge of main and the pull request, so this range holds the commits of the pull request.
+      - name: Compare the release note with the title and the commits
+        run: uv run --locked --only-group release .github/scripts/release_note.py check HEAD^1..HEAD^2

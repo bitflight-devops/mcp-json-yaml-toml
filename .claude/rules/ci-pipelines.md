@@ -34,7 +34,9 @@ If the release job was skipped or cancelled, investigate which prerequisite job 
 push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: starts auto-publish.yml for the tested commit
-      → build: git-cliff picks the version and writes the notes, by the rules in cliff.toml
+      → build: git-cliff picks the version, by the rules in cliff.toml
+               release_note.py takes the note of each change from its pull request
+               git-cliff writes the notes
                uv build
       → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
@@ -47,10 +49,17 @@ See the version and the notes that the next release would get:
 
 ```bash
 git fetch --tags
-uv run git-cliff --bump --unreleased
+export GITHUB_REPOSITORY=bitflight-devops/mcp-json-yaml-toml
+uv run git-cliff --bump --unreleased --context |
+  uv run .github/scripts/release_note.py notes |
+  uv run git-cliff --from-context -
 ```
 
 `feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, starts a major release for any type. Other commits start no release and are not in the notes.
+
+The notes give each change the `release-note` and `upgrade-steps` blocks of its pull request, as they are when `build` runs. When a pull request landed as several commits, the first of them in the notes gets the blocks. A commit without a pull request, or with a pull request without a `release-note` block, gets the body of the commit.
+
+`build` stops before anything is published when GitHub does not answer, or when it is not certain where a block ends. The error names the pull request. Correct its body, and re-run the failed jobs of that run. Nothing checks an edit that is made after the merge.
 
 The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
 
@@ -59,6 +68,23 @@ The tag is created after PyPI has the package. So the newest tag is the last ver
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
 Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
+
+## Release Notes — `.github/workflows/pull-request.yml`
+
+Triggers: a pull request to main that is opened or reopened, gets a commit, or has its title or body edited.
+
+| Title                                              | `release-note` | `upgrade-steps` |
+| -------------------------------------------------- | -------------- | --------------- |
+| `feat`, `fix`, `perf`, or `revert`                 | Required       | Must be empty   |
+| Any type with `!`                                  | Required       | Required        |
+| No `!`, but a commit has a breaking change         | Refused        | Refused         |
+| Any other type                                     | Must be empty  | Must be empty   |
+| Does not pass the `conventional-pre-commit` hook   | Refused        | Refused         |
+| In the release only when its type is in lower case | Refused        | Refused         |
+
+`cliff.toml` decides which titles are in the release, and `release_note.py` asks git-cliff.
+
+A squash commit can take its title from the only commit of a pull request, and the check does not see that title. Give the squash commit the title of the pull request.
 
 ## Quality Gates — `.github/workflows/test.yml`
 
@@ -84,7 +110,7 @@ A pull request skips `platform`, and GitHub reports a skipped job as a success. 
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
+Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` and `bundle` read the code, `build` also reads pull requests, `publish` gets the PyPI identity, and `release` writes to the repository.
 
 ## Dependency Updates — `.github/workflows/yq-update.yml`
 

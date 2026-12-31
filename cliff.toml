@@ -7,9 +7,17 @@ body = """
 {% for commit in commits %}
 #### {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }} \
 ([{{ commit.id | truncate(length=7, end="") }}]({{ repo }}/commit/{{ commit.id }}))
-{% set text = commit.raw_message | split(pat="\\n") | slice(start=1) | join(sep="\\n") | trim -%}
+{% set body = commit.raw_message | split(pat="\\n") | slice(start=1) | join(sep="\\n") | trim -%}
+{% set text = commit.extra["release-note"] | default(value=body) -%}
 {% if text %}
 {{ text }}
+{% endif -%}
+{% if commit.extra["upgrade-steps"] %}
+##### How to upgrade
+
+{{ commit.extra["upgrade-steps"] }}
+{% elif commit.extra["release-note"] and commit.breaking and body %}
+{{ body }}
 {% endif -%}
 {% endfor -%}
 {% endfor %}

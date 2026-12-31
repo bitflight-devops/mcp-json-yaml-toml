@@ -1216,6 +1216,7 @@ dev = [
     { name = "git-cliff" },
     { name = "hatch-vcs" },
     { name = "hatchling" },
+    { name = "markdown-it-py" },
     { name = "opentelemetry-sdk" },
     { name = "prek" },
     { name = "pytest" },
@@ -1233,6 +1234,7 @@ dev = [
 ]
 release = [
     { name = "git-cliff" },
+    { name = "markdown-it-py" },
 ]
 
 [package.metadata]
@@ -1257,6 +1259,7 @@ dev = [
     { name = "git-cliff", specifier = ">=2.14.2" },
     { name = "hatch-vcs", specifier = ">=0.5.0" },
     { name = "hatchling", specifier = ">=1.14.0" },
+    { name = "markdown-it-py", specifier = ">=4.4.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.30.0" },
     { name = "prek", specifier = ">=0.2.19" },
     { name = "pytest", specifier = ">=9.0.2" },
@@ -1272,7 +1275,10 @@ dev = [
     { name = "types-jsonschema", specifier = ">=4.26.0.20251224" },
     { name = "uv-sort", specifier = ">=0.7.0" },
 ]
-release = [{ name = "git-cliff", specifier = ">=2.14.2" }]
+release = [
+    { name = "git-cliff", specifier = ">=2.14.2" },
+    { name = "markdown-it-py", specifier = ">=4.4.0" },
+]
 
 [[package]]
 name = "mcp-types"
