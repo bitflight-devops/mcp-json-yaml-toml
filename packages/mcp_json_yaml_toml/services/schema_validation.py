@@ -20,7 +20,12 @@ from fastmcp.exceptions import ToolError
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
-from referencing.exceptions import NoSuchResource, Unresolvable
+from referencing.exceptions import (
+    NoSuchAnchor,
+    NoSuchResource,
+    PointerToNowhere,
+    Unresolvable,
+)
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
@@ -592,10 +597,14 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
             problem = f"Invalid schema: unknown type {error.type!r}"
         case re.error():
             problem = f"Invalid schema: bad regex: {error}"
-        case Unresolvable(resource=Resource(contents=contents)):
-            # The error names the link and then shows all of the document it leads to
-            reason = str(error).replace(repr(contents), "the linked schema")
-            problem = f"Cannot resolve schema reference: {reason}"
+        # The texts of these two errors hold all of the document that the link leads to
+        case Unresolvable(
+            __cause__=PointerToNowhere(ref=missing) | NoSuchAnchor(anchor=missing)
+        ):
+            problem = (
+                f"Cannot resolve schema reference: {missing!r} does not exist "
+                "in the schema that the link leads to"
+            )
         case Unresolvable():
             problem = f"Cannot resolve schema reference: {error}"
         case RecursionError():

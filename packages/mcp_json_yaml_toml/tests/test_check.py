@@ -124,7 +124,7 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         (
             "dead_link.json",
             0,
-            "/$defs/x' does not exist within the linked",
+            "/$defs/x' does not exist in the schema that",
             "not checked",
         ),
         ("part.json", 0, "names a part of a schema", "not checked"),
