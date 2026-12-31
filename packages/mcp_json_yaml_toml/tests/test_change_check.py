@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -183,8 +184,9 @@ NEW = None
 FINE = "a:\n  b: 1\n"
 BROKEN = 'a:\n  b: "1\n'
 TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
+MARKED = "a: '{{ x }}'\nb: \"1\n"
 REPEATED = "a: 1\na: 2\n"
-MAYBE_TEMPLATE = "It may be a template."
+IF_TEMPLATE = "If the file is a template, "
 # The last table is the one that the first line already filled
 TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
 
@@ -198,21 +200,43 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
         pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
         pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
         pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
-        pytest.param("a.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="became-a-template"),
+        pytest.param(
+            "a.yaml", FINE, TEMPLATE, "Line 2 holds `{%`", id="became-a-template"
+        ),
         pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
         pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
         pytest.param("templates/a.yaml", FINE, BROKEN, "L2.C6", id="no-marks-there"),
-        pytest.param("templates.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="only-name"),
+        pytest.param("templates/a.yaml", NEW, TEMPLATE, "", id="new-in-that-folder"),
+        pytest.param(
+            "templates.yaml", FINE, TEMPLATE, "Line 2 holds `{%`", id="only-name"
+        ),
         pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
         pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
-        pytest.param("a.yaml", NEW, TEMPLATE, "", id="new-template"),
+        pytest.param("a.yaml", NEW, MARKED, "Line 1 holds `{{`", id="new-with-marks"),
         pytest.param(
             "a.yaml", NEW, f"c: ${{{{ x }}}}\n{BROKEN}", "L3", id="new-workflow"
         ),
         pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "L2.C6", id="still-broken"),
-        pytest.param("a.yaml", TEMPLATE, f"{TEMPLATE}c: 1\n", "", id="still-template"),
-        pytest.param("a.yaml", NEW, f"<% x %>\n{BROKEN}", "", id="new-erb"),
-        pytest.param("a.json", NEW, '{"a": <$ x $>}', "", id="new-dollar-template"),
+        pytest.param(
+            "a.yaml",
+            MARKED,
+            f"{MARKED}c: 1\n",
+            "L2.C4-L4.C1: found unexpected end of stream. Line 1 holds `{{`",
+            id="still-broken-with-marks",
+        ),
+        pytest.param(
+            "a.yaml",
+            NEW,
+            "c: ${{\n  x }}\n<% y %>\n",
+            "Line 3 holds `<%`",
+            id="new-erb-below-a-workflow-value",
+        ),
+        pytest.param(
+            "a.json", NEW, '{"a": <$ x $>}', "Line 1 holds `<$`", id="new-dollar-marks"
+        ),
+        pytest.param(
+            "a.jsonl", NEW, '1\n{"a": {{ x }}\n', "Line 2 holds `{{`", id="new-in-a-log"
+        ),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
         # Without a last line break, tomllib places the fault at the end of the file
         pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "overwrite", id="repeated-toml"),
@@ -245,18 +269,67 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
         return
     assert report(result).startswith(f"{path} ")
     assert expected in result
-    assert (MAYBE_TEMPLATE in result) is (expected == MAYBE_TEMPLATE)
+    assert (IF_TEMPLATE in result) is (" holds " in expected)
 
 
-@pytest.mark.parametrize(("content", "reported"), [(BROKEN, True), (TEMPLATE, False)])
+@pytest.mark.parametrize(
+    ("content", "end"),
+    [
+        (BROKEN, "found unexpected end of stream."),
+        (
+            TEMPLATE,
+            (
+                " Line 2 holds `{%`. If the file is a template, this ends the reports: "
+                "give the file a name that does not end in `.yaml`."
+            ),
+        ),
+    ],
+)
 def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
-    tmp_path: Path, content: str, reported: bool
+    tmp_path: Path, content: str, end: str
 ) -> None:
     (tmp_path / "a.yaml").write_text(content, "utf-8")
 
-    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+    result = report(check_changed_files(str(tmp_path), command="touch a.yaml"))
 
-    assert ("cannot be parsed" in result) is reported
+    assert "cannot be parsed" in result
+    assert result.endswith(end)
+
+
+def test_check_when_the_suggested_line_is_added_then_the_template_is_left_out(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+
+    first = edit("recipe/meta.yaml", TEMPLATE)
+    assert first.endswith(
+        " Line 2 holds `{%`. If the file is a template, one of these ends the reports: "
+        "add `recipe/meta.yaml linguist-language=Jinja` to `.gitattributes` at the top "
+        "of the repository, with the language of the template in place of `Jinja`; "
+        "or give the file a name that does not end in `.yaml`."
+    )
+    line = re.findall(r"add `(.+?)` to", first)[0]
+    (tmp_path / ".gitattributes").write_text(f"{line}\n", "utf-8")
+
+    assert not edit("recipe/meta.yaml", f"{TEMPLATE}c: 1\n")
+    assert "cannot be parsed" in edit("recipe/meta.yaml", BROKEN)
+    assert "cannot be parsed" in edit("other/meta.yaml", TEMPLATE)
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    ["linguist-language=YAML", "linguist-language=yml", "linguist-language"],
+)
+def test_check_when_gitattributes_names_no_template_language_then_says_what_to_change(
+    tmp_path: Path, edit: Callable[..., str], attribute: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".gitattributes").write_text(f"*.yaml {attribute}\n", "utf-8")
+
+    assert (
+        "change the `linguist-language` that `.gitattributes` gives the file to "
+        "`Jinja`, with the language of the template in place of `Jinja`; or"
+    ) in edit("a.yaml", MARKED)
 
 
 def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_count(
@@ -274,21 +347,17 @@ def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_c
     assert "cannot be parsed" in report(result)
 
 
-@pytest.mark.parametrize(
-    ("before", "after", "reported"),
-    [(TEMPLATE, f"{TEMPLATE}c: 1\n", False), (FINE, BROKEN, True)],
-)
 def test_check_when_a_renamed_file_changes_then_judges_it_as_a_new_one(
-    tmp_path: Path, before: str, after: str, reported: bool
+    tmp_path: Path,
 ) -> None:
-    (tmp_path / "a.yaml").write_text(before, "utf-8")
+    (tmp_path / "a.yaml").write_text(REPEATED, "utf-8")
     commit(tmp_path)
     git(tmp_path, "mv", "a.yaml", "b.yaml")
-    (tmp_path / "b.yaml").write_text(after, "utf-8")
+    (tmp_path / "b.yaml").write_text(f"{REPEATED}c: 1\n", "utf-8")
 
-    result = check_changed_files(str(tmp_path), file_path="b.yaml")
+    result = report(check_changed_files(str(tmp_path), file_path="b.yaml"))
 
-    assert ("cannot be parsed" in result) is reported
+    assert "duplicate key 'a'" in result
 
 
 def test_check_when_another_branch_is_checked_out_then_compares_with_its_version(
@@ -298,16 +367,16 @@ def test_check_when_another_branch_is_checked_out_then_compares_with_its_version
     path.write_text(FINE, "utf-8")
     commit(tmp_path)
     git(tmp_path, "branch", "plain")
-    path.write_text(TEMPLATE, "utf-8")
+    path.write_text(REPEATED, "utf-8")
     commit(tmp_path)
 
     def check(line: str) -> str:
-        path.write_text(f"{TEMPLATE}{line}\n", "utf-8")
+        path.write_text(f"{REPEATED}{line}\n", "utf-8")
         return check_changed_files(str(tmp_path), file_path=str(path))
 
     assert check("c: 1") == "{}"
     git(tmp_path, "checkout", "-qf", "plain")
-    assert MAYBE_TEMPLATE in report(check("c: 2"))
+    assert "duplicate key 'a'" in report(check("c: 2"))
 
 
 def test_check_when_a_broken_file_was_committed_then_still_reports_it(
@@ -433,18 +502,17 @@ def test_check_when_a_file_that_is_too_large_is_not_utf_8_then_says_only_the_siz
     )
 
 
-@pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
-def test_check_when_the_committed_file_was_too_large_then_still_spares_a_template(
-    tmp_path: Path, after: str, reported: bool
+def test_check_when_the_committed_file_was_too_large_then_reports_what_is_broken(
+    tmp_path: Path,
 ) -> None:
     path = tmp_path / "a.yaml"
     path.write_text(f'a: "{"x" * 1_000_000}"\n', "utf-8")
     commit(tmp_path)
-    path.write_text(after, "utf-8")
+    path.write_text(BROKEN, "utf-8")
 
     result = check_changed_files(str(tmp_path), file_path=str(path))
 
-    assert ("cannot be parsed" in result) is reported
+    assert "cannot be parsed" in report(result)
 
 
 def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
@@ -824,7 +892,11 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
             ["{\n[\n1\n", "{\n[\n2\n"],
             "a.jsonl still cannot be parsed as JSON Lines: line 1: ",
         ),
-        ("a.yaml", [TEMPLATE, f"{TEMPLATE}b: 1\n"], f". {MAYBE_TEMPLATE}"),
+        (
+            "a.yaml",
+            ["a: b: 1\nc: '{{ x }}'\n", "a: b: 1\n\nc: '{{ x }}'\n"],
+            "not allowed in this context. It may be a template.",
+        ),
     ],
 )
 def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
@@ -839,6 +911,7 @@ def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
 
     assert " still " not in first
     assert left in second
+    assert len(second) <= 300
 
 
 def test_check_when_edits_alternate_between_two_files_then_reminds_of_each(
