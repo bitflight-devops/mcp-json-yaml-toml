@@ -25,7 +25,8 @@ from mcp_json_yaml_toml.uncertain_values import can_be_equal
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    Path = tuple[str | int, ...]
+    from mcp_json_yaml_toml.uncertain_values import Path
+
     Forms = dict[int, list[ValidationError]]
 
 UNIONS = ("anyOf", "oneOf")
@@ -270,13 +271,13 @@ class UnionErrors:
             inside[path[0] if path else None].append((path[1:], error))
         for part in self.parts(rule):
             is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
-            for options in (part[name] for name in UNIONS if name in part):
-                failed = (e for _, e in inside[None] if e.validator_value is options)
-                forms = {i: es for e in failed for i, es in errors_by_form(e).items()}
+            for forms in (part[name] for name in UNIONS if name in part):
+                failed = (e for _, e in inside[None] if e.validator_value is forms)
+                by_form = {i: es for e in failed for i, es in errors_by_form(e).items()}
                 best = max(
                     (
-                        self.fit(option, value, with_paths(forms.get(index, ())))
-                        for index, option in enumerate(options)
+                        self.fit(form, value, with_paths(by_form.get(index, ())))
+                        for index, form in enumerate(forms)
                     ),
                     default=Fit(),
                 )
