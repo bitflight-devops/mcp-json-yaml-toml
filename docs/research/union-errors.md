@@ -23,9 +23,11 @@ The server states what is proved as a fact. For the rest it uses the scores of y
 3. If one option is left, report its errors as facts.
 4. If several are left, report the places that all of them complain about.
 5. If each lacks exactly one key, say `one of these keys is required: 'a', 'b'`.
-6. Otherwise take the option that describes most of the value, and start the message with `closest match of the allowed forms:`. These counts decide, in this order: whether the option lists the value itself, the keys whose value fits, the keys whose value it lists, and the keys that it knows.
+6. Otherwise take the option that describes most of the value, and start the message with, for example, `closest match of 3 allowed forms:`. The number tells the reader how many options could be meant. These counts decide, in this order: whether the option lists the value itself, the keys whose value fits, the keys whose value it lists, and the keys that it knows.
 7. If options are equal in step 6, take the one with the fewest errors. If they are still equal, list at most 3 of them in about 240 characters.
 8. Say nothing uncertain about a value that already has a fact. Say each error once.
+
+Before that, the server leaves out keys that jsonschema calls unexpected only because another part of the schema failed. This happens with `unevaluatedProperties`, which 26 of the 1,086 schemas use.
 
 yaml-language-server has the MIT License. Its rule is in `genericComparison` and `mergeValidationMatches`. Step 7 is ours. On a tie, yaml-language-server takes the first option in the schema, so the order of the options changes what it says.
 
@@ -72,7 +74,9 @@ On the 339 files the server names the right key in 5 files fewer than the row ab
 ## The limits
 
 - **The closest option is a guess.** The server does not look into `if`, `then`, and `else` when it counts, so it names the wrong key in some schemas that use them. yaml-language-server does look there.
-- **Options in another file are not compared.** If one option is a link to another file, the server lists what each option wants.
+- **Options in another file are not compared.** If one option is a link to another file, all count as equal in step 6, and the number of errors decides. 12 of 1,086 schemas from SchemaStore have such an option. A link inside a linked file is looked up in the main schema.
+- **An option that jsonschema skipped counts as one that fits.** If a value inside fits an `anyOf`, the server does not know which of its options fit. In 4,515 broken files, checking them changed no message.
+- **For a value that no option describes, the fewest errors decide.** An empty mapping is an example. We tried a list of all options there. 3 of the 3,043 files went from "right" to "choice", and no file got better. Our scripts break one thing at a time, which favors the option with the fewest errors, so real mistakes can differ.
 - **We saw the 339 files once before the rule was final.** Step 7 and the wording of lists came later. We chose them on the SchemaStore files.
 - **A swapped constant has no proof.** When a queue says `type: topic`, the schema cannot tell which half is wrong. Facts pointed elsewhere in 20 of 172 such files, so step 2 states the condition.
 - **The server does not say that text is allowed too.** That matters when an unquoted `a: b` turns text into a mapping. In 156 of 490 such cases the message of the prototype was about the keys of the mapping.
