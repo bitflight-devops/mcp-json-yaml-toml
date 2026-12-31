@@ -62,6 +62,20 @@ def judges_toml(error: tomllib.TOMLDecodeError, content: str) -> bool:
     )
 
 
+def load_toml(content: str) -> dict[str, Any]:
+    """Read TOML text, also TOML 1.1 that this Python's tomllib refuses.
+
+    Raises:
+        ValueError: If the text is not TOML.
+    """
+    try:
+        return tomllib.loads(content)
+    except tomllib.TOMLDecodeError as e:
+        if judges_toml(e, content):
+            raise
+        return tomlkit.parse(content).unwrap()
+
+
 def check_toml(content: str) -> None:
     """Raise if TOML text has a fault, and say where the first one is.
 

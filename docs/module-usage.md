@@ -10,7 +10,7 @@ Each dependency of the server does something that yq and the Python standard lib
 | `attrs`              | Reads the fields of a `jsonschema` validator, so that the server can copy it with rules that can also answer "it depends on the value". The check of [dates in TOML and tags in YAML](research/uncertain-values.md) needs these rules. |
 | `jsonschema-rs`      | Checks data against a JSON schema first, because it is much faster than `jsonschema`.                                                                                                                                                  |
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
-| `tomlkit`            | Reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`.                                     |
+| `tomlkit`            | Reads TOML for the schema check and for queries, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`.                     |
 | `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                                                    |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
@@ -40,7 +40,17 @@ The expression `.` returns a TOML file unchanged. For any other result that is a
 
 TOML has no null. If the result of `data_query` is a table that holds one, a call with `output_format: "toml"` ends in an error. A call without an `output_format` returns JSON.
 
-yq reads TOML, except for a file that has a date or a time without a time zone. The server turns such a file into YAML first, in `toml_as_yaml` in `backends/yq.py`.
+## Why yq does not read the values of TOML
+
+yq v4.55.1 can lose values when it reads TOML, without an error:
+
+- It reads a key with `*` or `?` as a pattern. In a table with `"tests/a.py" = 1` and then `"tests/*" = 2`, `tests/a.py` becomes 2 and `tests/*` is gone.
+- Of the keys `a.b` and `a.c` in an inline table, such as `{ a.b = 1, a.c = 2 }`, only the last one stays.
+- It drops a key that is `<<`.
+
+It also refuses some valid files, such as one that has `0b11` or a date or time without a time zone.
+
+So Python reads the file, and yq gets its data as YAML from `toml_as_yaml` in `backends/yq.py`. That YAML has no comments. For a result in TOML, yq reads the file too, and the server uses that output only if it holds the same data, as described above.
 
 `tomlkit` accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`. `tomllib` stops at the first TOML 1.1 syntax, so the server misses a table that is filled twice after it.
 

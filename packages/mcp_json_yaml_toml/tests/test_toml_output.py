@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.server import data, data_diff, data_query
 from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
@@ -343,3 +344,65 @@ def test_query_when_toml_table_name_matches_a_value_then_reads_file(
     ).result
 
     assert result == "a"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_format", [FormatType.JSON, FormatType.YAML])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("a = {b.c = 1, b.d = 2}\n", {"a": {"b": {"c": 1, "d": 2}}}),
+        ('"<<" = 1\n', {"<<": 1}),
+        ("a = 0b1011\n", {"a": 11}),
+        ("# only a comment\n", {}),
+        ('a = {\n  b = "\\e",\n}\n', {"a": {"b": "\x1b"}}),
+    ],
+    ids=["dotted-inline", "merge-key", "binary", "no-keys", "toml-1.1"],
+)
+def test_query_when_toml_is_valid_then_returns_every_value(
+    tmp_path: Path, content: str, expected: dict[str, Any], output_format: FormatType
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(content, encoding="utf-8")
+
+    result = data_query(str(source), ".", output_format=output_format).result
+
+    values = load_yaml_documents(result) if isinstance(result, str) else [result]
+    assert values == [expected]
+
+
+@pytest.mark.integration
+def test_query_when_toml_integer_is_above_64_bits_then_names_it(tmp_path: Path) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("[a]\nb = 18446744073709551616\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match=r"64 bits \(at 'a\.b'\)"):
+        data_query(str(source), ".", output_format=FormatType.JSON)
+
+
+@pytest.mark.integration
+def test_query_when_toml_is_not_utf8_then_says_where(tmp_path: Path) -> None:
+    source = tmp_path / "source.toml"
+    source.write_bytes(b'a = "\xff"\n')
+
+    with pytest.raises(ToolError, match=r"not UTF-8 text \(byte 5\)"):
+        data_query(str(source), ".a", output_format=FormatType.TOML)
+
+
+@pytest.mark.integration
+def test_diff_when_a_toml_file_is_broken_then_names_that_file(tmp_path: Path) -> None:
+    good, broken = tmp_path / "good.toml", tmp_path / "broken.toml"
+    good.write_text("a = 1\n", encoding="utf-8")
+    broken.write_text("a = \n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match=r"broken\.toml"):
+        data_diff(str(good), str(broken))
+
+
+def test_execute_yq_when_toml_file_is_gone_then_raises_execution_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(YQExecutionError, match=r"gone\.toml"):
+        execute_yq(
+            ".a", input_file=tmp_path / "gone.toml", input_format=FormatType.TOML
+        )
