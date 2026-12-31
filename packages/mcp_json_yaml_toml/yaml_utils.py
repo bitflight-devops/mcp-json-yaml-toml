@@ -632,6 +632,7 @@ def write_scalar(value: Any, tags: Tags) -> str:
 
 
 def write_flow(value: Any, tags: Tags) -> str:
+    """Write data as YAML on one line, with quotes around all text."""
     if isinstance(value, dict):
         items = [
             f"{quote_text(key)}: {write_flow(item, tags)}"
@@ -680,4 +681,5 @@ __all__ = [
     "load_yaml_documents",
     "query_first_document",
     "select_document",
+    "write_flow",
 ]

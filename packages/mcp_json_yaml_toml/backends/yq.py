@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.yaml_utils import (
     check_aliases,
     dump_yaml,
     load_yaml_documents,
+    write_flow,
 )
 
 # The check is a second yq pass over the whole file, and its cost grows faster than that of a query.
@@ -106,18 +107,27 @@ def nested_too_deeply(input_format: FormatType) -> YQExecutionError:
     return YQExecutionError(message, stderr=message, returncode=1)
 
 
-def toml_as_yaml(text: str, tags: Tags) -> str:
+def toml_as_yaml(text: str, output_format: FormatType) -> str:
     """Rewrite TOML as YAML, because yq loses values when it reads TOML.
 
     A key with ``*`` or ``?`` replaces the values of the keys that it matches, and of the
     keys ``a.b`` and ``a.c`` in an inline table only the last one stays.
+
+    YAML output shows the style and the tags of this text. For TOML output,
+    ``load_yaml_documents`` loses dates in one-line text (issue 275). So both get a
+    tidy text, which takes another run of yq.
 
     Raises:
         YQExecutionError: If the text is not TOML, or has an integer above 64 bits.
     """
     [data] = parse_whole_input(text, FormatType.TOML)
     try:
-        return dump_yaml(to_toml_value(data), tags)
+        data = to_toml_value(data)
+        if output_format == FormatType.YAML:
+            return dump_yaml(data)
+        if output_format == FormatType.TOML:
+            return dump_yaml(data, Tags(times=True, not_finite=True))
+        return write_flow(data, Tags(not_finite=True))
     except RecursionError as e:
         raise nested_too_deeply(FormatType.TOML) from e
     except ValueError as e:
@@ -172,6 +182,25 @@ def single_table(values: list[Any]) -> dict[Any, Any] | None:
     return values[0]
 
 
+def number_in_toml(expression: str, toml_text: str, number: float) -> YQResult | None:
+    """Return a number as the TOML file writes it, such as ``0o755``.
+
+    The result is None if yq reads another value from the file.
+    """
+    with contextlib.suppress(YQExecutionError, tomllib.TOMLDecodeError):
+        native = run_yq(
+            expression,
+            input_data=toml_text,
+            input_file=None,
+            input_format=FormatType.TOML,
+            output_format=FormatType.TOML,
+        )
+        found = tomllib.loads(f"number = {native.stdout}")["number"]
+        if type(found) is type(number) and found == number:
+            return native
+    return None
+
+
 def query_as_toml(
     expression: str,
     *,
@@ -194,7 +223,7 @@ def query_as_toml(
         if expression == ".":
             parse_whole_input(toml_text, input_format)
             return YQResult(stdout=toml_text)
-        input_data = toml_as_yaml(toml_text, Tags(times=True, not_finite=True))
+        input_data = toml_as_yaml(toml_text, FormatType.TOML)
         input_file, input_format = None, FormatType.YAML
 
     values, rounded = evaluate_to_python(
@@ -205,6 +234,11 @@ def query_as_toml(
     )
     table = single_table(values)
     if table is None:
+        match values:
+            case [int() | float() as number] if toml_text is not None:
+                notation = number_in_toml(expression, toml_text, number)
+                if notation is not None:
+                    return notation
         return run_yq(
             expression,
             input_data=input_data,
@@ -287,9 +321,7 @@ def execute_yq(
         )
     if input_format == FormatType.TOML and not null_input:
         text = read_input(input_data, input_file, input_format)
-        # YAML output would show the tag
-        tags = Tags(not_finite=output_format != FormatType.YAML)
-        input_data, input_file = toml_as_yaml(text, tags), None
+        input_data, input_file = toml_as_yaml(text, output_format), None
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:
         check_small_input_aliases(input_data, input_file)

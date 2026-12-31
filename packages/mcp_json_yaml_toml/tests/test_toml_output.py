@@ -502,3 +502,42 @@ def test_convert_when_toml_has_infinity_then_yaml_has_it_too(tmp_path: Path) -> 
     result = data_query(str(source), ".", output_format=FormatType.YAML).result
 
     assert result == "a: .inf\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [(".mode", "0o755"), (".size", "1_000"), (".mode + 1", "0o756")],
+)
+def test_query_when_toml_has_a_number_then_keeps_its_notation(
+    tmp_path: Path, expression: str, expected: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("mode = 0o755\nsize = 1_000\n", encoding="utf-8")
+
+    result = data_query(str(source), expression).result
+
+    assert str(result).strip() == expected
+
+
+@pytest.mark.integration
+def test_query_when_a_pattern_key_hides_a_number_then_returns_the_right_one(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('port = 0x50\n"p*" = 443\n', encoding="utf-8")
+
+    assert data_query(str(source), ".port").result == "80\n"
+
+
+@pytest.mark.integration
+def test_query_table_when_a_list_has_dates_beside_a_pattern_key_then_keeps_them(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    table = 'd = [2024-01-02T03:04:05Z, 2024-01-02, "x"]\n"d*" = 1\n'
+    source.write_text(f"[t]\n{table}", encoding="utf-8")
+
+    result = data_query(str(source), ".t").result
+
+    assert tomllib.loads(str(result)) == tomllib.loads(table)
