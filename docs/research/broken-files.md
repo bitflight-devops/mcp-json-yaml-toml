@@ -24,7 +24,7 @@ We chose rule D, with one change and these additions. The change is that marks a
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
 - Apply the rule to files without a schema too.
-- When a reported file has marks, name the line of the first one, and say how to record the file as a template.
+- When a reported file has marks, say how to record the file as a template.
 
 ## The evidence
 
@@ -66,6 +66,7 @@ We gave the parse results of the same 22,870 versions to the code before and aft
 - **The price is 222 reports on templates.** 213 of them are versions of 6 conda recipes. The other 9 are versions of 3 helmfile files and 1 test fixture. For each file, one line in `.gitattributes` ends the reports.
 - **Template paths stay silent**, because we found no mistake among the 360 new files there.
 - **How we looked for mistakes.** We took each silent version of which another version parses and still holds marks. That gave 2 of the 223 and 3 of the 360, and a reader read these 5. One is the mistake in ara. In the other 4, only the marks do not parse. They are 1 helmfile file and 3 versions of Helm templates. This search misses a mistake that no commit repaired.
+- **The report does not quote the mark.** In a trial, Haiku agents changed one value in a conda recipe and one in the broken ara file, and then ran the check. A first version of the report said "Line 13 holds `{{`". With that text, 5 of 6 agents told the user that template syntax caused the error in the ara file, which is wrong. Without that sentence, none of 3 did. The trial had 15 runs, and one reader who knew the texts judged them. None of the agents damaged the recipe. The [template-marks folder](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/d55f94783e95dd26d69c68e9fa64e6c715ec60ab/research-evidence/template-marks) has the answers and the scripts.
 - **In a conda-forge feedstock, a line in the top `.gitattributes` can get lost.** By its source, [conda-smithy](https://github.com/conda-forge/conda-smithy/blob/main/conda_smithy/configure_feedstock.py) writes that file anew each time it renders the feedstock, unless `skip_render` names it. The check also accepts the line in `recipe/.gitattributes`, as `meta.yaml linguist-language=Jinja`.
 
 ## How often to repeat an error

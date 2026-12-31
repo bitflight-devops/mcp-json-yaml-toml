@@ -28,9 +28,7 @@ class Finding:
         state: What is wrong, as words that follow the path.
         detail: More about it, for the full report only.
         problems: What is wrong in each place. Empty if it is the file as a whole.
-        note: A sentence at the end of a reminder.
-        full_note: What stands at the end of the full report. It says nothing about what
-            is wrong, so a change of it alone is not news.
+        note: A sentence at the end of the full report.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
 
@@ -39,7 +37,6 @@ class Finding:
     detail: str = ""
     problems: tuple[str, ...] = ()
     note: str = ""
-    full_note: str = field(default="", compare=False)
     is_repeated: bool = True
 
 
@@ -70,7 +67,7 @@ def full_report(findings: Sequence[Finding]) -> str:
             problems.append(f"and {len(finding.problems) - MAX_ERRORS:,} more")
         listed = f": {'; '.join(problems)}" if problems else ""
         lines.append(
-            f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.full_note}"
+            f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
         )
     return "\n".join(lines)
 
@@ -87,7 +84,7 @@ def reminder(findings: Sequence[Finding]) -> str:
     start = (
         f"{cut_middle(str(first.path), MAX_REMINDER_PATH_CHARS)} still {first.state}"
     )
-    end = f"{more}.{first.note}"
+    end = f"{more}."
     if not first.problems:
         return start + end
     room = MAX_REMINDER_CHARS - len(start) - len(": ") - len(end) - CUT_CHARS

@@ -452,7 +452,7 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templ
     assert "is empty," in check(config, b"")
     marked = b"web:\r\n{{ if .Values.x }}\r\n  port: 80\r\n{{ end }}\r\n"
     assert not check(template, marked)
-    assert "Line 2 holds `{{`." in check(config, marked)
+    assert "If the file is a template, " in check(config, marked)
 
 
 def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(

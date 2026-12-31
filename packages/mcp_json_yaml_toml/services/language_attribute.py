@@ -1,7 +1,4 @@
-"""Read the language that ``.gitattributes`` gives a file, and say how to record one.
-
-GitHub's linguist reads the same attribute, so the names are the ones that it knows.
-"""
+"""Read the language that ``.gitattributes`` gives a file, and say how to record one."""
 
 from __future__ import annotations
 
@@ -22,12 +19,9 @@ __all__ = [
     "way_to_record",
 ]
 
-# What GitHub's linguist takes for the JSON with Comments language. Git keeps the value
-# of an attribute as it stands, and whitespace ends it, so a name with spaces in it
-# cannot be written there at all.
+# Git ends the value at whitespace, so GitHub's linguist takes a hyphen for each space
 JSONC_LANGUAGES = frozenset({"json-with-comments", "jsonc"})
 
-# The languages of the formats that this server reads
 DATA_LANGUAGES = JSONC_LANGUAGES | {"json", "jsonl", "toml", "yaml", "yml"}
 
 # What Git prints for an attribute without a value
@@ -72,10 +66,7 @@ def attribute_pattern(path: Path) -> str | None:
 def way_to_record(path: Path, language: str | None, new_language: str) -> str | None:
     """Say how to give a file another language, or None if that does not work.
 
-    Args:
-        path: The file, not a link to it, because Git goes by the name of the file.
-        language: What Git says about its language, or None without a repository.
-        new_language: The language to give it, as ``.gitattributes`` writes it.
+    Git goes by the name of the file, so ``path`` must not be a link to it.
     """
     if language is None:
         return None

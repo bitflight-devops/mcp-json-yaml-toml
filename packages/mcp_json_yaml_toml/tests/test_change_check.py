@@ -200,19 +200,15 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
         pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
         pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
         pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
-        pytest.param(
-            "a.yaml", FINE, TEMPLATE, "Line 2 holds `{%`", id="became-a-template"
-        ),
+        pytest.param("a.yaml", FINE, TEMPLATE, IF_TEMPLATE, id="became-a-template"),
         pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
         pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
         pytest.param("templates/a.yaml", FINE, BROKEN, "L2.C6", id="no-marks-there"),
         pytest.param("templates/a.yaml", NEW, TEMPLATE, "", id="new-in-that-folder"),
-        pytest.param(
-            "templates.yaml", FINE, TEMPLATE, "Line 2 holds `{%`", id="only-name"
-        ),
+        pytest.param("templates.yaml", FINE, TEMPLATE, IF_TEMPLATE, id="only-name"),
         pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
         pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
-        pytest.param("a.yaml", NEW, MARKED, "Line 1 holds `{{`", id="new-with-marks"),
+        pytest.param("a.yaml", NEW, MARKED, IF_TEMPLATE, id="new-with-marks"),
         pytest.param(
             "a.yaml", NEW, f"c: ${{{{ x }}}}\n{BROKEN}", "L3", id="new-workflow"
         ),
@@ -221,21 +217,21 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
             "a.yaml",
             MARKED,
             f"{MARKED}c: 1\n",
-            "L2.C4-L4.C1: found unexpected end of stream. Line 1 holds `{{`",
+            "L2.C4-L4.C1: found unexpected end of stream. If the file is a template, ",
             id="still-broken-with-marks",
         ),
         pytest.param(
             "a.yaml",
             NEW,
             "c: ${{\n  x }}\n<% y %>\n",
-            "Line 3 holds `<%`",
+            IF_TEMPLATE,
             id="new-erb-below-a-workflow-value",
         ),
         pytest.param(
-            "a.json", NEW, '{"a": <$ x $>}', "Line 1 holds `<$`", id="new-dollar-marks"
+            "a.json", NEW, '{"a": <$ x $>}', IF_TEMPLATE, id="new-dollar-marks"
         ),
         pytest.param(
-            "a.jsonl", NEW, '1\n{"a": {{ x }}\n', "Line 2 holds `{{`", id="new-in-a-log"
+            "a.jsonl", NEW, '1\n{"a": {{ x }}\n', IF_TEMPLATE, id="new-in-a-log"
         ),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
         # Without a last line break, tomllib places the fault at the end of the file
@@ -269,7 +265,7 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
         return
     assert report(result).startswith(f"{path} ")
     assert expected in result
-    assert (IF_TEMPLATE in result) is (" holds " in expected)
+    assert (IF_TEMPLATE in result) is (IF_TEMPLATE in expected)
 
 
 @pytest.mark.parametrize(
@@ -279,7 +275,7 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
         (
             TEMPLATE,
             (
-                " Line 2 holds `{%`. If the file is a template, this ends the reports: "
+                " If the file is a template, this ends the reports: "
                 "give the file a name that does not end in `.yaml`."
             ),
         ),
@@ -303,7 +299,7 @@ def test_check_when_the_suggested_line_is_added_then_the_template_is_left_out(
 
     first = edit("recipe/meta.yaml", TEMPLATE)
     assert first.endswith(
-        " Line 2 holds `{%`. If the file is a template, one of these ends the reports: "
+        " If the file is a template, one of these ends the reports: "
         "add `recipe/meta.yaml linguist-language=Jinja` to `.gitattributes` at the top "
         "of the repository, with the language of the template in place of `Jinja`; "
         "or give the file a name that does not end in `.yaml`."
@@ -895,7 +891,7 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.yaml",
             ["a: b: 1\nc: '{{ x }}'\n", "a: b: 1\n\nc: '{{ x }}'\n"],
-            "not allowed in this context. It may be a template.",
+            "not allowed in this context.",
         ),
     ],
 )
@@ -911,6 +907,7 @@ def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
 
     assert " still " not in first
     assert left in second
+    assert IF_TEMPLATE not in second
     assert len(second) <= 300
 
 
