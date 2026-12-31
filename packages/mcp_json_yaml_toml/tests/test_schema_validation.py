@@ -2434,6 +2434,21 @@ def test_validate_when_the_closest_form_forbids_a_key_then_does_not_blame_anothe
 
 
 @pytest.mark.integration
+def test_validate_when_forms_forbid_the_keys_of_each_other_then_names_the_extra_key(
+    tmp_path: Path,
+) -> None:
+    run = needs("run", run=TEXT, shell=TEXT, uses=False)
+    uses = needs("uses", uses=TEXT, run=False, shell=False, env=False)
+    step = {"run": "make", "shell": "bash", "env": {}, "uses": "actions/checkout@v6"}
+
+    message = validate(tmp_path, step, {"oneOf": [uses, run]})["schema_message"]
+
+    assert message == (
+        f"$.uses: {CLOSEST}False schema does not allow 'actions/checkout@v6'"
+    )
+
+
+@pytest.mark.integration
 def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
     tmp_path: Path,
 ) -> None:
