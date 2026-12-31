@@ -279,13 +279,11 @@ class UnionErrors:
         """Count for ``fit``."""
         is_listed = False
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
+        refused: set[Any] = set()
         for path, error in errors:
             inside[path[0] if path else None].append((path[1:], error))
-        refused = {
-            key
-            for key, found in inside.items()
-            if any(not path and e.validator == FORBIDDEN for path, e in found)
-        }
+            if len(path) == 1 and error.validator == FORBIDDEN:
+                refused.add(path[0])
         good: set[Any] = set()
         described: set[Any] = set()
         for part in self.parts(rule):
