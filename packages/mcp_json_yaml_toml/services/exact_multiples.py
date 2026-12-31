@@ -1,6 +1,7 @@
-"""The rule multipleOf for numbers as a person writes them.
+"""The dialects of jsonschema, with two corrections.
 
-jsonschema divides binary floats, and then 19.99 is not a multiple of 0.01.
+jsonschema divides binary floats for multipleOf, and then 19.99 is not a multiple of 0.01.
+It also does not say where a value is that the schema `false` forbids.
 """
 
 from __future__ import annotations
@@ -54,12 +55,33 @@ def multiple_of(
         yield ValidationError(f"{value!r} is not a multiple of {step}")
 
 
-# The version makes jsonschema use the rule also in a schema that another one links to
-extend(Draft3Validator, {"divisibleBy": multiple_of}, version="draft3")
-extend(Draft4Validator, {"multipleOf": multiple_of}, version="draft4")
-extend(Draft6Validator, {"multipleOf": multiple_of}, version="draft6")
-extend(Draft7Validator, {"multipleOf": multiple_of}, version="draft7")
-extend(Draft201909Validator, {"multipleOf": multiple_of}, version="draft2019-09")
-LatestValidator = extend(
-    Draft202012Validator, {"multipleOf": multiple_of}, version="draft2020-12"
-)
+def adapt(dialect: Any, keyword: str, version: str) -> Any:
+    """Copy a dialect, with the exact rule and with the place of a forbidden value.
+
+    The version makes jsonschema use the copy also for a schema that another one links to.
+    """
+    adapted = extend(dialect, {keyword: multiple_of}, version=version)
+
+    def descend(
+        validator: Any, instance: Any, schema: Any, path: Any = None, **others: Any
+    ) -> Iterator[ValidationError]:
+        errors: Iterator[ValidationError] = dialect.descend(
+            validator, instance, schema, path, **others
+        )
+        if schema is not False or path is None:
+            return errors
+        # jsonschema leaves out the key or position of what the schema `false` forbids
+        error = next(errors)
+        error.path.appendleft(path)
+        return iter([error])
+
+    adapted.descend = descend
+    return adapted
+
+
+adapt(Draft3Validator, "divisibleBy", "draft3")
+adapt(Draft4Validator, "multipleOf", "draft4")
+adapt(Draft6Validator, "multipleOf", "draft6")
+adapt(Draft7Validator, "multipleOf", "draft7")
+adapt(Draft201909Validator, "multipleOf", "draft2019-09")
+LatestValidator = adapt(Draft202012Validator, "multipleOf", "draft2020-12")

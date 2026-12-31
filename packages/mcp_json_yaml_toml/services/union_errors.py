@@ -130,7 +130,7 @@ def refuses_type(error: ValidationError) -> bool:
         return kind(error.instance) not in kinds
     if error.validator in UNIONS and error.context:
         return not taking_type(errors_by_form(error))
-    return error.validator in {"type", None}
+    return error.validator == "type"
 
 
 def taking_type(forms: Forms) -> Forms:
