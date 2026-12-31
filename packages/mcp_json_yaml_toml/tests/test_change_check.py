@@ -1256,7 +1256,7 @@ needs_node = pytest.mark.skipif(
 def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
-    for name in ("b", "c", "d", "e", "unchanged"):
+    for name in ("b", "c", "d", "e", "f", "unchanged"):
         save(config.with_name(f"{name}.json"), schema_url, mode="turbo")
     os.utime(config.with_name("unchanged.json"), (0, 0))
 
@@ -1275,6 +1275,12 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
             "input": {"input": "# d.json\n# e.json", "paths": ["d.json", "e.json"]},
             "run": "touch d.json e.json",
         },
+        # OMP before 19.9.1 takes the tables of a TOML file for names of files
+        {
+            "toolName": "edit",
+            "input": {"input": "@@:open f.json\n[a]\n[b]", "paths": ["a", "b"]},
+            "run": "touch f.json",
+        },
         {"toolName": "edit", "input": {"path": "unchanged.json"}},
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
@@ -1286,7 +1292,7 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     *checked, broken = played["texts"]
     assert "app.json cannot be parsed as JSON" in broken
     reported = [re.findall(r"(\w+)\.json breaks its schema", text) for text in checked]
-    assert reported == [[], ["app"], ["b"], ["c"], ["d", "e"], [], [], ["app"]]
+    assert reported == [[], ["app"], ["b"], ["c"], ["d", "e"], ["f"], [], [], ["app"]]
     assert all(text.startswith("old ") for text in checked if text)
 
 

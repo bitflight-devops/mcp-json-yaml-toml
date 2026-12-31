@@ -149,10 +149,10 @@ export default function (agent) {
     if (!["edit", "write"].includes(event.toolName)) return undefined;
     const { path, paths = [], input = "" } = event.input;
     const names = path ? [path] : paths;
-    // An older OMP names the files only in the script of the edit.
     // In the form of a patch, the server leaves out a file that did not change.
-    const command =
-      names.map((name) => `*** Update File: ${name}`).join("\n") || input;
+    // Only the script of the edit surely names the files in an OMP before 19.9.1.
+    const headers = names.map((name) => `*** Update File: ${name}`);
+    const command = [...headers, input].join("\n");
     if (!DATA_FILE.test(command)) return undefined;
 
     const server = getServer();
