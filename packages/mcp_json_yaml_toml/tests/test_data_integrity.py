@@ -16,7 +16,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.json_utils import dump_json
-from mcp_json_yaml_toml.server import data, data_diff, data_schema
+from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -71,22 +71,6 @@ def test_data_when_path_is_a_folder_then_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ToolError, match=r"folder\.yaml"):
         data(str(folder))
-
-
-@pytest.mark.integration
-def test_data_diff_when_later_yaml_document_differs_then_reports_change(
-    tmp_path: Path,
-) -> None:
-    """Every document of a multi-document file is compared."""
-    first = tmp_path / "first.yaml"
-    first.write_text("a: 1\n---\nb: {c: 2}\n", encoding="utf-8")
-    second = tmp_path / "second.yaml"
-    second.write_text("a: 1\n---\nb: {c: 3}\n", encoding="utf-8")
-
-    result = data_diff(str(first), str(second))
-
-    assert result.has_differences is True
-    assert result.statistics == {"values_changed": 1}
 
 
 KEY_PATH_FORMATS = ["json", "yaml", "toml"]

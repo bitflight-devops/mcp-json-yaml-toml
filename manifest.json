@@ -40,10 +40,6 @@
     {
       "name": "data_schema",
       "description": "Validate files against schemas, and find and choose schemas"
-    },
-    {
-      "name": "data_diff",
-      "description": "Compare the data of two files, also across formats"
     }
   ],
   "prompts_generated": true,
