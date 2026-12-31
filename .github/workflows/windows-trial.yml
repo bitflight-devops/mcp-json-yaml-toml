@@ -13,7 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: |
+      - shell: bash
+        run: |
           git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' |
             xargs -0 uvx mcp-json-yaml-toml@latest check --
   github-broken-file:
@@ -21,9 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          mkdir trial && printf '{"port": 1,}' > trial/bad.json && git add -f trial/bad.json
+          mkdir trial && printf '{"port": ' > trial/bad.json && git add -f trial/bad.json
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: |
+      - shell: bash
+        run: |
           git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' |
             xargs -0 uvx mcp-json-yaml-toml@latest check --
   gitlab-script:
@@ -32,7 +34,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: |
+      - shell: bash
+        run: |
+          set -o pipefail
           pip install mcp-json-yaml-toml
           git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 mcp-json-yaml-toml check --
   gitlab-script-broken-file:
@@ -42,7 +46,19 @@ jobs:
       - uses: actions/checkout@v7
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: |
-          mkdir trial && printf '{"port": 1,}' > trial/bad.json && git add -f trial/bad.json
-      - run: |
+          mkdir trial && printf '{"port": ' > trial/bad.json && git add -f trial/bad.json
+      - shell: bash
+        run: |
+          set -o pipefail
+          pip install mcp-json-yaml-toml
+          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 mcp-json-yaml-toml check --
+  gitlab-script-git-fails:
+    runs-on: ubuntu-latest
+    container: python:3.13
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          set -o pipefail
           pip install mcp-json-yaml-toml
           git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 mcp-json-yaml-toml check --
