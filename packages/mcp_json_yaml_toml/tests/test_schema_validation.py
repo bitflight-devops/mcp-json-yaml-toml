@@ -730,6 +730,50 @@ def test_validate_when_a_linked_schema_cannot_be_used_then_says_so(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("link", "named"),
+    [
+        ("#/$defs/missing", "'/$defs/missing' does not exist"),
+        ("#missing", "'missing' does not exist"),
+        ("#$defs/missing", "'#$defs/missing' is not a valid anchor"),
+        ("missing.json#/$defs/a", "missing.json#/$defs/a"),
+        ("https://example.com/far.json#/$defs/missing", "'/$defs/missing' does not"),
+        ("https://example.com/far.json#missing", "'missing' does not exist"),
+    ],
+    ids=["pointer", "anchor", "bad-anchor", "file", "far-pointer", "far-anchor"],
+)
+@pytest.mark.parametrize("before", [{}, {"unevaluatedProperties": False}])
+def test_validate_when_a_link_leads_nowhere_then_names_it_without_the_document(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    link: str,
+    named: str,
+    before: dict[str, bool],
+) -> None:
+    definitions = {"$defs": {"a": {"description": "text of the document"}}}
+    answer_http(mocker, lambda _url: httpx.Response(200, json=definitions))
+
+    result = validate(tmp_path, {"a": 1}, {**before, "$ref": link, **definitions})
+
+    assert result["schema_check"] == "not checked"
+    assert named in result["schema_message"]
+    assert "text of the document" not in result["schema_message"]
+
+
+@pytest.mark.integration
+def test_validate_when_a_large_part_of_a_schema_is_wrong_then_the_reason_is_short(
+    tmp_path: Path,
+) -> None:
+    rules = {f"rule{number}": {"type": "string"} for number in range(1000)}
+
+    result = validate(tmp_path, {"a": 1}, {"properties": [rules]})
+
+    assert result["schema_check"] == "not checked"
+    assert "is not of type 'object'" in result["schema_message"]
+    assert len(result["schema_message"]) < 2000
+
+
+@pytest.mark.integration
 def test_validate_when_one_document_breaks_the_schema_then_a_dead_link_does_not_hide_it(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
