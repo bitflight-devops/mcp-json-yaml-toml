@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -10,7 +12,16 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["REPOSITORY_VARIABLES", "run_git"]
+__all__ = [
+    "CHECK_ATTRIBUTE",
+    "REPOSITORY_VARIABLES",
+    "attribute_pattern",
+    "read_attribute",
+    "run_git",
+]
+
+# With a minus before it in .gitattributes, the check after an edit skips the file
+CHECK_ATTRIBUTE = "check-data"
 
 GIT_SECONDS = 5
 
@@ -58,3 +69,32 @@ def run_git(folder: Path, *args: str) -> bytes:
         except subprocess.CalledProcessError:
             env = named
     return run(*args)
+
+
+def read_attribute(path: Path, name: str) -> str | None:
+    """Get what Git says about an attribute of a file, or None without a repository."""
+    try:
+        printed = run_git(path.parent, "check-attr", "-z", name, "--", path.name)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return printed.decode(errors="replace").split("\0")[2]
+
+
+def attribute_pattern(path: Path) -> str | None:
+    """Write the ``.gitattributes`` pattern that names one file."""
+    try:
+        printed = run_git(path.parent, "rev-parse", "--show-toplevel")
+        top = printed.decode().strip()
+        relative = path.relative_to(top).as_posix()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
+    if "/" not in pattern or pattern.startswith(("#", "!", '"')):
+        # A pattern without a slash names the files of that name in every folder, and
+        # Git takes each of these marks at the start for something else than a name
+        pattern = f"/{pattern}"
+    return (
+        json.dumps(pattern, ensure_ascii=False)
+        if re.search(r"\s", pattern)
+        else pattern
+    )

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import json
-import re
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.git_reads import run_git
+from mcp_json_yaml_toml.services.git_reads import attribute_pattern, read_attribute
 from mcp_json_yaml_toml.services.schema_validation import read_schema
 
 if TYPE_CHECKING:
@@ -66,36 +63,6 @@ def read_quietly(schema_file: Path | None) -> Any:
         return None
 
 
-def language_attribute(path: Path) -> str | None:
-    """Get what Git says about a file's language, or None without a repository."""
-    attribute = "linguist-language"
-    try:
-        printed = run_git(path.parent, "check-attr", "-z", attribute, "--", path.name)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return printed.decode(errors="replace").split("\0")[2]
-
-
-def attribute_pattern(path: Path) -> str | None:
-    """Write the ``.gitattributes`` pattern that names one file."""
-    try:
-        printed = run_git(path.parent, "rev-parse", "--show-toplevel")
-        top = printed.decode().strip()
-        relative = path.relative_to(top).as_posix()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
-    if "/" not in pattern or pattern.startswith(("#", "!", '"')):
-        # A pattern without a slash names the files of that name in every folder, and
-        # Git takes each of these marks at the start for something else than a name
-        pattern = f"/{pattern}"
-    return (
-        json.dumps(pattern, ensure_ascii=False)
-        if re.search(r"\s", pattern)
-        else pattern
-    )
-
-
 def way_to_record(path: Path, language: str | None) -> str | None:
     """Say how to give a file the language, or None if that does not work.
 
@@ -140,7 +107,7 @@ def json_note(path: Path, outside: OutsideJson, schema_file: Path | None) -> str
     """
     if not may_hold_more(path, outside):
         return ""
-    language = language_attribute(path)
+    language = read_attribute(path, "linguist-language")
     if language is not None and language.lower() in JSONC_LANGUAGES:
         return ""
     found = found_in(not_allowed(outside, read_quietly(schema_file)))

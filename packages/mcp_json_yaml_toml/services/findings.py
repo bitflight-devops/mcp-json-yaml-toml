@@ -28,7 +28,7 @@ class Finding:
         state: What is wrong, as words that follow the path.
         detail: More about it, for the full report only.
         problems: What is wrong in each place. Empty if it is the file as a whole.
-        note: A sentence at the end.
+        note: A sentence at the end, for the full report only.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
 
@@ -84,7 +84,7 @@ def reminder(findings: Sequence[Finding]) -> str:
     start = (
         f"{cut_middle(str(first.path), MAX_REMINDER_PATH_CHARS)} still {first.state}"
     )
-    end = f"{more}.{first.note}"
+    end = f"{more}."
     if not first.problems:
         return start + end
     room = MAX_REMINDER_CHARS - len(start) - len(": ") - len(end) - CUT_CHARS
