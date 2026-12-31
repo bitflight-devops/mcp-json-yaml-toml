@@ -28,15 +28,16 @@ if [ ! -d "toolchains/v${version}" ]; then
     trap 'rm -rf "${new}"' EXIT
     curl --fail --silent --show-error --location --proto '=https' --retry 3 \
         --output "${new}/${archive}" "https://anoma.ly/release/blood/files/${digest}/${archive}"
-    # Git Bash has no shasum, and an older macOS has no sha256sum
-    if command -v sha256sum >/dev/null; then
-        (cd "${new}" && echo "${pin}" | sha256sum --check)
-    else
+    # Git Bash has no shasum, and the sha256sum of macOS takes other options
+    if command -v shasum >/dev/null; then
         (cd "${new}" && echo "${pin}" | shasum --algorithm 256 --check)
+    else
+        (cd "${new}" && echo "${pin}" | sha256sum --check)
     fi
     mkdir "${new}/toolchain"
     case "${archive}" in
-        *.zip) unzip -q "${new}/${archive}" -d "${new}/toolchain" ;;
+        # Git Bash has no unzip, but the tar of Windows reads a zip file
+        *.zip) (cd "${new}/toolchain" && "$(cygpath --sysdir)/tar.exe" -xf "../${archive}") ;;
         *) tar -xzf "${new}/${archive}" -C "${new}/toolchain" ;;
     esac
     mv "${new}/toolchain" "toolchains/v${version}"
