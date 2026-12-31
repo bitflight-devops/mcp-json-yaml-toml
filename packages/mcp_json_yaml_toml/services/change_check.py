@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 __all__ = ["changed_files", "check_file", "start_time"]
 
 PATCHED = re.compile(
-    r"""^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )[ \t]*"?(.+?)"?\s*$""",
+    r"""^[ \t]*(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )[ \t]*"?(.+?)"?\s*$""",
     re.MULTILINE,
 )
 DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)")
@@ -80,22 +80,28 @@ def start_time(duration_ms: float | None) -> float:
     return time.time() - duration_ms / 1000 - MARGIN_SECONDS
 
 
-def changed_files(cwd: Path, file_path: str, patch: str) -> list[Path]:
+def changed_files(cwd: Path, file_path: str, patch: str, started: float) -> list[Path]:
     """Find the data files that an edit tool changed.
 
     Args:
         cwd: Folder that the tool ran in.
-        file_path: File that the tool names, or empty.
-        patch: Text of a patch, or empty. An older plugin sends a shell command here,
-            which names no file in this form.
+        file_path: File that the tool changed, or empty.
+        patch: Text of a patch, or empty. It can name files that it did not change, for
+            example because it failed. An older plugin sends a shell command here, which
+            names no file in this form.
+        started: When the tool began.
     """
-    names = [file_path] if file_path else PATCHED.findall(patch)
+    if file_path:
+        if not DATA_PATH.fullmatch(file_path):
+            return []
+        return [cwd / Path(file_path).expanduser()]
     changed = []
-    for name in names:
-        if DATA_PATH.fullmatch(name):
-            with contextlib.suppress(RuntimeError):  # Such as ~old.json
-                changed.append(cwd / Path(name).expanduser())
-    return changed
+    for name in filter(DATA_PATH.fullmatch, PATCHED.findall(patch)):
+        with contextlib.suppress(OSError, RuntimeError):  # Such as ~old.json
+            path = cwd / Path(name).expanduser()
+            if path.is_file() and path.stat().st_mtime >= started:
+                changed.append(path)
+    return list(dict.fromkeys(changed))
 
 
 def read_git(folder: Path, *args: str) -> bytes | None:

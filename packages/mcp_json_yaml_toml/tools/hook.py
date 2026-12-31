@@ -53,7 +53,7 @@ def check_changed_files(
     started = start_time(float(duration_ms) if duration_ms else None)
     found: list[str] = []
     unread = []
-    for path in changed_files(Path(cwd), file_path, command):
+    for path in changed_files(Path(cwd), file_path, command, started):
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
