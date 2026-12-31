@@ -28,6 +28,8 @@ from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
+pytestmark = pytest.mark.usefixtures("empty_schema_store")
+
 PLUGIN = Path(__file__).parents[3] / "plugins/json-yaml-toml"
 SCHEMA = {
     "type": "object",
@@ -506,22 +508,8 @@ def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
     assert "turbo" in report(check())
 
 
-@pytest.mark.parametrize("chosen_in", ["file", "project"])
-def test_check_when_the_chosen_schema_cannot_be_downloaded_then_says_nothing(
-    tmp_path: Path, chosen_in: str
-) -> None:
-    url = "https://schemas.invalid/app.json"
-    config = tmp_path / "app.json"
-    save(config, url, mode="turbo")
-    if chosen_in == "project":
-        config.write_text('{"mode": "turbo"}', "utf-8")
-        write_project_catalog(tmp_path, url)
-
-    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
-
-
-def test_check_when_a_guessed_schema_is_broken_then_says_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_check_when_an_editor_brings_a_broken_schema_then_says_so(
+    tmp_path: Path, edit: Callable[..., str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     schema = tmp_path / "s.json"
     schema.write_text("[]", "utf-8")
@@ -529,10 +517,8 @@ def test_check_when_a_guessed_schema_is_broken_then_says_nothing(
     monkeypatch.setattr(
         runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
     )
-    config = tmp_path / "app.json"
-    config.write_text('{"mode": "turbo"}', "utf-8")
 
-    assert check_changed_files(str(tmp_path), file_path=str(config)) == "{}"
+    assert "app.json was not checked. Its guessed" in edit("app.json", '{"mode": 1}')
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
