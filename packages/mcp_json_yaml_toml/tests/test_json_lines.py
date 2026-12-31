@@ -324,15 +324,10 @@ def test_query_when_formats_are_limited_then_json_lines_follow_json(
             data_query(path, ".type")
 
 
-@pytest.mark.parametrize("command", ["", "echo x >> logs/app.jsonl"])
-def test_hook_when_a_line_breaks_the_schema_then_names_the_line(
-    log: Path, command: str
-) -> None:
+def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> None:
     write(log, USER, "", "{", '{"type": "tool", "ms": "x"}')
 
-    result = check_changed_files(
-        str(log.parents[1]), "" if command else str(log), command
-    )
+    result = check_changed_files(str(log.parents[1]), str(log))
 
     assert "line 4: $.ms: 'x' is not of type 'integer'" in result
 

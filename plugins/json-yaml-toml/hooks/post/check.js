@@ -151,15 +151,19 @@ export default function (agent) {
   agent.on("tool_result", async (event, context) => {
     const start = began.get(event.toolCallId) ?? Date.now();
     began.delete(event.toolCallId);
-    if (!["bash", "edit", "write"].includes(event.toolName)) return undefined;
-    // The edit tool of OMP takes a script that names the files
-    const { path = "", input = "", command = input } = event.input;
-    if (!DATA_FILE.test(`${path}\n${command}`)) return undefined;
+    if (!["edit", "write"].includes(event.toolName)) return undefined;
+    const { path, paths = [], input = "" } = event.input;
+    const names = path ? [path] : paths;
+    // In the form of a patch, the server leaves out a file that did not change.
+    // Only the script of the edit surely names the files in an OMP before 19.9.1.
+    const headers = names.map((name) => `*** Update File: ${name}`);
+    const command = [...headers, input].join("\n");
+    if (!DATA_FILE.test(command)) return undefined;
 
     const server = getServer();
     if (!server) return undefined;
     const report = await server.check(
-      { cwd: context.cwd, file_path: path, command },
+      { cwd: context.cwd, command },
       start,
       context.signal,
     );
