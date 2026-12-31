@@ -17,7 +17,6 @@ from itertools import takewhile
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from jsonschema.exceptions import ValidationError
-from jsonschema.validators import Draft202012Validator, validator_for
 from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
@@ -215,7 +214,6 @@ class UnionErrors:
 
     Attributes:
         target: Finds the schema that a link leads to, or None if that is another file.
-        only_links: Whether rules beside a link do not count, as in Draft 7 and older.
         fits: What was found out about how a schema fits a value, by their identities.
     """
 
@@ -231,8 +229,6 @@ class UnionErrors:
             return None
 
         self.target = target
-        rules = validator_for(root, default=Draft202012Validator).VALIDATORS
-        self.only_links = "unevaluatedProperties" not in rules
         self.fits: dict[tuple[int, int], Fit] = {}
 
     def parts(self, rule: Any) -> Iterator[dict[str, Any]]:
@@ -247,8 +243,6 @@ class UnionErrors:
             part = waiting.pop()
             if isinstance(part, dict) and id(part) not in seen:
                 seen.add(id(part))
-                if self.only_links and "$ref" in part:
-                    part = {"$ref": part["$ref"]}
                 yield part
                 waiting += part.get("allOf", ())
                 if "$ref" in part:
@@ -264,8 +258,6 @@ class UnionErrors:
         """
         known = id(rule), id(value)
         if known not in self.fits:
-            # A schema that leads back to itself for the same value adds nothing
-            self.fits[known] = Fit()
             self.fits[known] = self.count(rule, value, errors)
         return self.fits[known]
 
@@ -365,28 +357,23 @@ class UnionErrors:
 def children(rule: dict[str, Any], value: Any) -> Iterator[tuple[Any, Any, Any]]:
     """Find the keys or items of a value that a schema describes.
 
+    A key that fits only "additionalProperties" does not count, because any key does.
+
     Yields:
         The key or position, what is there, and the schema for it.
     """
     if isinstance(value, dict):
         named = rule.get("properties", {})
         patterns = rule.get("patternProperties", {})
-        others = rule.get("additionalProperties")
         for key, item in value.items():
-            found = [named[key]] if key in named else []
-            found += [inner for p, inner in patterns.items() if re.search(p, key)]
-            if not found and isinstance(others, dict):
-                found = [others]
-            for inner in found:
-                yield key, item, inner
-    elif isinstance(value, list):
-        items = rule.get("items")
-        first = rule.get("prefixItems", items if isinstance(items, list) else [])
-        others = rule.get("additionalItems") if isinstance(items, list) else items
+            if key in named:
+                yield key, item, named[key]
+            for pattern, inner in patterns.items():
+                if re.search(pattern, key):
+                    yield key, item, inner
+    elif isinstance(value, list) and isinstance(rule.get("items"), dict):
         for index, item in enumerate(value):
-            inner = first[index] if index < len(first) else others
-            if isinstance(inner, dict):
-                yield index, item, inner
+            yield index, item, rule["items"]
 
 
 def with_paths(errors: Iterable[ValidationError]) -> Iterator[tuple[Path, Any]]:

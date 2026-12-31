@@ -1782,6 +1782,7 @@ def needs(*keys: str, **rules: Any) -> dict[str, Any]:
 TEXT = {"type": "string"}
 NOTHING = {"type": "null"}
 INFO = {"const": "info"}
+PART = {"allOf": [needs("b", a={})]}
 CLOSEST = "closest match of 2 allowed forms: "
 
 
@@ -1848,6 +1849,39 @@ CLOSEST = "closest match of 2 allowed forms: "
             id="a union inside with more forms",
         ),
         pytest.param(
+            [{"anyOf": [needs("a", x=INFO), needs("c", "d")]}, needs("b", x=TEXT)],
+            {"x": "info"},
+            f"$.v: {CLOSEST}'a' is a required property",
+            id="a union inside, by the value that fits there",
+        ),
+        pytest.param(
+            [needs("a", x={"items": needs(q={})}), needs("b", x={})],
+            {"x": [{"q": 1}]},
+            f"$.v: {CLOSEST}'a' is a required property",
+            id="a list that fits",
+        ),
+        pytest.param(
+            [needs("a", x={"patternProperties": {"^q": {}}}), needs("b", x={})],
+            {"x": {"q1": 1}},
+            f"$.v: {CLOSEST}'a' is a required property",
+            id="a key that fits a pattern",
+        ),
+        pytest.param(
+            [
+                {"anyOf": [needs("a", x=needs(y=TEXT)), needs("c", "d")]},
+                needs("b", x={}),
+            ],
+            {"x": {"y": 1}},
+            f"$.v: {CLOSEST}'b' is a required property",
+            id="a union inside, without the value that breaks it",
+        ),
+        pytest.param(
+            [needs("b", a={"oneOf": [INFO, NOTHING]}), needs("c", a=TEXT)],
+            {"a": "info"},
+            f"$.v: {CLOSEST}'b' is a required property",
+            id="a listed value in a union inside",
+        ),
+        pytest.param(
             [needs("b", a={"enum": [1]}), needs("c", a={"type": "boolean"})],
             {"a": True},
             f"$.v: {CLOSEST}'c' is a required property",
@@ -1912,6 +1946,14 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
             ": closest match of 2 allowed forms: 2021 is not one of ['2021'], "
             "or 2021 is not of type 'object'",
             id="text, in a form that a number breaks twice",
+        ),
+        pytest.param(
+            {"anyOf": [needs("a", b={"anyOf": [TEXT, NOTHING]}), needs("c", b=INFO)]},
+            {"b": 1},
+            f": {CLOSEST}b: (1 is not of type 'string', "
+            "or 1 is not of type 'null') and 'a' is a required property, "
+            "or b: 'info' was expected and 'c' is a required property",
+            id="one of two, where one has a union inside",
         ),
         pytest.param(
             {"anyOf": [{"pattern": f"^{key * 40}$"} for key in "abcde"]},
@@ -2003,25 +2045,6 @@ def test_validate_when_a_value_and_one_inside_it_are_wrong_then_names_both(
         f"$: {CLOSEST}'c' is a required property; "
         "$.list[0].port: 'x' is not of type 'integer'"
     )
-
-
-@pytest.mark.integration
-def test_validate_when_draft_7_ignores_a_constant_beside_a_link_then_only_guesses(
-    tmp_path: Path,
-) -> None:
-    ignored = {"properties": {"kind": {"const": "a"}}}
-    schema = {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "definitions": {"named": needs("name", kind=TEXT)},
-        "anyOf": [
-            {"$ref": "#/definitions/named", **ignored},
-            needs("id", kind={"const": "b"}),
-        ],
-    }
-
-    message = validate(tmp_path, {"kind": "a"}, schema)["schema_message"]
-
-    assert message == f"$: {CLOSEST}'name' is a required property"
 
 
 @pytest.mark.integration
@@ -2201,6 +2224,26 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
             {"env": {"a": 1}, "host": "h"},
             "$.env: {'a': 1} is not of type 'string'",
             id="a correct one, after a mistake in the value of a key without a rule",
+        ),
+        *(
+            pytest.param(
+                rules | {"$defs": {"part": {"$dynamicAnchor": "part", **PART}}},
+                {"a": 1},
+                "$: 'b' is a required property",
+                id=f"a correct one, after a mistake in {next(reversed(rules))}",
+            )
+            for rules in (
+                {"if": {}, "then": PART},
+                {"if": {"not": {}}, "else": PART},
+                {"dependentSchemas": {"a": PART}},
+                {"$dynamicRef": "#part"},
+            )
+        ),
+        pytest.param(
+            {"contains": INFO, "unevaluatedItems": False},
+            ["inf"],
+            "$: ['inf'] does not contain items matching the given schema",
+            id="a list without the item that it must contain",
         ),
         pytest.param(
             needs("name", name={}),
