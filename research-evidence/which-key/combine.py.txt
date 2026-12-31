@@ -1,0 +1,26 @@
+"""Scores of combinations, on the files that every rule answered."""
+import json,glob,sys
+from collections import Counter,defaultdict
+sys.argv=["s",S0:="EVIDENCE_ROOT/q/wording/w/fresh.json","fresh","0"]
+exec(open("score.py").read().split("T={n")[0])
+W="EVIDENCE_ROOT/q/wording/w/"
+for which,cf in (("test",sorted(glob.glob("c_test_*.json"))),("fresh",[W+"fresh.json"])):
+    C={m["id"]:m for f in cf for m in json.load(open(f))}; R={r["id"]:r for f in glob.glob(f"o_{which}_*.json") for r in json.load(open(f))}
+    rows={r["id"]:r for r in json.load(open(W+f"rows_{which}.json"))}
+    T=defaultdict(Counter); diff=Counter(); agree=defaultdict(Counter); ex=defaultdict(list)
+    for i in C:
+        if i not in R or i not in rows or R[i]["vscode"] is None: continue
+        t=[S(x) for x in C[i]["truth"]]; y=verdict(R[i]["yamlls"],t); v=verdict(R[i]["vscode"],t); o=rows[i]["facts"]; tiers={f["tier"] for f in rows[i]["findings"]}
+        fact=bool(tiers) and tiers=={"fact"}
+        T["ours"][o]+=1; T["yaml-ls"][y]+=1
+        T["our proved facts, else yaml-ls"][o if fact else y]+=1
+        T["  part: proved facts"][o if fact else "-"]+=1; T["  part: yaml-ls for the rest"][y if not fact else "-"]+=1
+        if v!=y: diff[v,y]+=1; ex[v,y].append((C[i]["schema"],C[i]["kind"],t,[m[:70] for _,m in R[i]["vscode"]][:3],[m[:70] for _,m in R[i]["yamlls"]][:3]))
+        pl=lambda n:sorted({tuple(S(p)) for p,m in R[i][n] if "deprecated" not in m})
+        op=sorted({tuple(S(p)) for f in rows[i]["findings"] for p in f["places"]})
+        agree["both name the same place" if set(op)&set(pl("yamlls")) else "different places"][y]+=1
+    H=("right","choice","mixed","vague","wrong","silent","-"); print(f"\n{which}"); print(" "*34+"".join(f"{h:>7}" for h in H))
+    for n,c in T.items(): print(f"{n:34}"+"".join(f"{c[h]:7}" for h in H))
+    for n,c in agree.items(): print(f"  yaml-ls when {n:26}",dict(c))
+    print("VS Code -> yaml-ls differ:",diff.most_common())
+    for k,e in ex.items(): print("  ",k,e[0])

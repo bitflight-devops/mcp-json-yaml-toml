@@ -1,0 +1,19 @@
+
+test
+                                    right choice  mixed  vague  wrong silent      -
+ours                                 2680    159     22    140     42      0      0
+yaml-ls                              2866      0     58      5    114      0      0
+our proved facts, else yaml-ls       2798    159     24     11     51      0      0
+  part: proved facts                 2491    159     22      6     19      0    346
+  part: yaml-ls for the rest          307      0      2      5     32      0   2697
+  yaml-ls when both name the same place   {'right': 2740, 'wrong': 61, 'vague': 5, 'mixed': 57}
+  yaml-ls when different places           {'wrong': 53, 'right': 126, 'mixed': 1}
+fresh
+                                    right choice  mixed  vague  wrong silent      -
+ours                                  290      3      0     46      0      0      0
+yaml-ls                               320      0      7      4      8      0      0
+our proved facts, else yaml-ls        324      2      2      4      7      0      0
+  part: proved facts                  208      2      0      4      0      0    125
+  part: yaml-ls for the rest          116      0      2      0      7      0    214
+  yaml-ls when both name the same place   {'right': 284, 'mixed': 7, 'wrong': 1, 'vague': 4}
+  yaml-ls when different places           {'right': 36, 'wrong': 7}
