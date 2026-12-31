@@ -12,6 +12,11 @@ body = """
 {% if text %}
 {{ text }}
 {% endif -%}
+{% if commit.extra.why -%}
+{% for footer in commit.footers | filter(attribute="breaking", value=true) %}
+{{ footer.value }}
+{% endfor -%}
+{% endif -%}
 {% endfor -%}
 {% endfor %}
 """

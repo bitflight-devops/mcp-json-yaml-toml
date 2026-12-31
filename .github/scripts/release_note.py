@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 from itertools import zip_longest
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,10 @@ def read_why(body: str) -> str:
             if following and following.content == "Why":
                 start = after
         elif token.type == "html_block" and token.content.startswith("<!--"):
-            rest = token.content.partition("-->")[2]
-            lines[first:after] = [rest.strip(), *[""] * (after - first - 1)]
+            rest = token.content
+            while rest.startswith("<!--"):
+                rest = rest.partition("-->")[2].strip()
+            lines[first:after] = [rest, *[""] * (after - first - 1)]
     return "" if start is None else "\n".join(lines[start:end]).strip()
 
 
@@ -78,7 +81,7 @@ def find_problems(title: str, body: str) -> list[str]:
         problems.append(
             "The type in the title has a capital letter, so git-cliff would leave this change out of the release. Write the type in lower case."
         )
-    # git-cliff keeps every type with `!`, so it leaves this out only when it finds no type
+    # cliff.toml keeps every type with `!`, so it leaves this out only when it finds no type
     if commit is None and not classify(title.replace(": ", "!: ", 1)):
         problems.append(
             "The title does not start with a type, so git-cliff would leave this change out of the release. Start with the type, such as `fix(yaml): `."
@@ -106,11 +109,6 @@ def pull_of(commit: str) -> dict[str, Any] | None:
     )
 
 
-def section_order(commit: dict[str, Any]) -> str:
-    """Return the group of a commit, which starts with the number of its section."""
-    return commit["group"]
-
-
 def add_notes(releases: list[dict[str, Any]]) -> None:
     """Give the reason of each pull request to the first of its commits that the release prints."""
     reasons: dict[int, str] = {}
@@ -121,11 +119,11 @@ def add_notes(releases: list[dict[str, Any]]) -> None:
             commits.setdefault(pull["number"], []).append(commit)
     for number, why in reasons.items():
         if why:
-            min(commits[number], key=section_order)["extra"] = {"why": why}
+            min(commits[number], key=itemgetter("group"))["extra"] = {"why": why}
 
 
 def main() -> int:
-    """Return 1 if the check finds a problem, and 0 otherwise."""
+    """Run the mode that the first argument names."""
     if sys.argv[1] == "notes":
         releases = json.load(sys.stdin.buffer)
         add_notes(releases)

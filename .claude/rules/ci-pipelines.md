@@ -57,7 +57,7 @@ uv run git-cliff --bump --unreleased --context |
 
 `feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, starts a major release for any type. Other commits start no release and are not in the notes.
 
-The notes give each change the `## Why` section of its pull request, as it is when `build` runs. When a pull request landed as several commits, the first of them in the notes gets it. A commit without a pull request, or with a pull request without that section, gets the body of the commit.
+The notes give each change the `## Why` section of its pull request, as it is when `build` runs. When a pull request landed as several commits, the first of them in the notes gets it. A commit without a pull request, or with a pull request without that section, gets the body of the commit. The notes always print the `BREAKING CHANGE:` line of a commit.
 
 `build` stops before anything is published when GitHub does not answer. Re-run the failed jobs of that run. Nothing checks an edit of the section that is made after the merge.
 

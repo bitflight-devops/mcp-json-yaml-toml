@@ -31,8 +31,6 @@ def pull(number: int, body: str | None, **changes: Any) -> dict[str, Any]:
 
 
 class Repository:
-    """A repository after v1.2.3, with a GitHub that knows the pull requests of each commit."""
-
     def __init__(self, path: Path) -> None:
         self.path = path
         self.api = path / "api"
@@ -76,7 +74,7 @@ class Repository:
         return self.run(PROGRAMS / "git-cliff", "--config", CONFIG, *args)
 
     def notes(self) -> str:
-        """Write the notes with the commands of auto-publish.yml."""
+        """Follow the "Write the notes" step of auto-publish.yml, without its length limit."""
         commits = self.git_cliff("--bump", "--unreleased", "--context")
         changes = self.path / "changes.json"
         changes.write_text(
@@ -181,6 +179,9 @@ CODE = "Run:\n\n```sh\n## All files\nyq a.yml\n```\n\n### Then\n\n- Look."
             id="template syntax",
         ),
         pytest.param(TEMPLATE, "Body of the commit.", id="empty template"),
+        pytest.param(
+            "## Why\n\n<!-- a --> <!-- b -->\n", "Body of the commit.", id="only hints"
+        ),
         pytest.param("Bumps a.", "Body of the commit.", id="no section"),
         pytest.param(None, "Body of the commit.", id="no body"),
     ],
@@ -191,6 +192,18 @@ def test_release_when_a_pull_request_says_why_then_the_release_prints_exactly_it
     sha = repository.commit("fix(a): b (#7)\n\nBody of the commit.", pull(7, body))
 
     assert repository.notes().partition(f"{sha}))\n\n")[2] == printed
+
+
+def test_release_when_only_the_commit_says_what_breaks_then_the_release_prints_that_too(
+    repository: Repository,
+) -> None:
+    sha = repository.commit(
+        "fix(a): b (#7)\n\nBody.\n\nBREAKING CHANGE: option x is gone, use y.",
+        pull(7, fill(WHY)),
+    )
+
+    text = repository.notes().partition(f"{sha}))\n\n")[2]
+    assert text == f"{WHY}\n\noption x is gone, use y."
 
 
 @pytest.mark.parametrize("way", ["merge", "rebase"])
