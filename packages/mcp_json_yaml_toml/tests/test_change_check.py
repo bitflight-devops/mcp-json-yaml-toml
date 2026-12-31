@@ -187,7 +187,6 @@ def test_check_when_the_file_is_fine_then_says_nothing(
 NEW = None
 FINE = "a:\n  b: 1\n"
 BROKEN = 'a:\n  b: "1\n'
-TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
 REPEATED = "a: 1\na: 2\n"
 # The last table is the one that the first line already filled
 TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
@@ -202,21 +201,10 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
         pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
         pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
         pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
-        pytest.param("a.yaml", FINE, TEMPLATE, "L2.C2", id="became-a-template"),
-        pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
-        pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
-        pytest.param("templates/a.yaml", FINE, BROKEN, "L2.C6", id="no-marks-there"),
-        pytest.param("templates.yaml", FINE, TEMPLATE, "L2.C2", id="only-name"),
         pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
         pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
-        pytest.param("a.yaml", NEW, TEMPLATE, "", id="new-template"),
-        pytest.param(
-            "a.yaml", NEW, f"c: ${{{{ x }}}}\n{BROKEN}", "L3", id="new-workflow"
-        ),
+        pytest.param("a.yaml", NEW, "a: {{ x }}/b\n", "L1.C1", id="new-with-braces"),
         pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "L2.C6", id="still-broken"),
-        pytest.param("a.yaml", TEMPLATE, f"{TEMPLATE}c: 1\n", "", id="still-template"),
-        pytest.param("a.yaml", NEW, f"<% x %>\n{BROKEN}", "", id="new-erb"),
-        pytest.param("a.json", NEW, '{"a": <$ x $>}', "", id="new-dollar-template"),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
         # Without a last line break, tomllib places the fault at the end of the file
         pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "overwrite", id="repeated-toml"),
@@ -251,48 +239,28 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
     assert expected in result
 
 
-@pytest.mark.parametrize(("content", "reported"), [(BROKEN, True), (TEMPLATE, False)])
 def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
-    tmp_path: Path, content: str, reported: bool
+    tmp_path: Path,
 ) -> None:
-    (tmp_path / "a.yaml").write_text(content, "utf-8")
+    (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
 
     result = check_changed_files(str(tmp_path), command="touch a.yaml")
 
-    assert ("cannot be parsed" in result) is reported
+    assert "cannot be parsed" in result
     assert ".gitattributes" not in result
 
 
-def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_count(
+def test_check_when_a_renamed_file_changes_then_judges_it_as_a_new_one(
     tmp_path: Path,
 ) -> None:
-    folder = tmp_path / "templates" / "app"
-    folder.mkdir(parents=True)
-    path = folder / "a.yaml"
-    path.write_text(FINE, "utf-8")
-    commit(folder)
-    path.write_text(TEMPLATE, "utf-8")
-
-    result = check_changed_files(str(folder), file_path=str(path))
-
-    assert "cannot be parsed" in report(result)
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "reported"),
-    [(TEMPLATE, f"{TEMPLATE}c: 1\n", False), (FINE, BROKEN, True)],
-)
-def test_check_when_a_renamed_file_changes_then_judges_it_as_a_new_one(
-    tmp_path: Path, before: str, after: str, reported: bool
-) -> None:
-    (tmp_path / "a.yaml").write_text(before, "utf-8")
+    (tmp_path / "a.yaml").write_text(REPEATED, "utf-8")
     commit(tmp_path)
     git(tmp_path, "mv", "a.yaml", "b.yaml")
-    (tmp_path / "b.yaml").write_text(after, "utf-8")
+    (tmp_path / "b.yaml").write_text(f"{REPEATED}b: 1\n", "utf-8")
 
     result = check_changed_files(str(tmp_path), file_path="b.yaml")
 
-    assert ("cannot be parsed" in result) is reported
+    assert "duplicate key 'a'" in report(result)
 
 
 def test_check_when_another_branch_is_checked_out_then_compares_with_its_version(
@@ -302,11 +270,11 @@ def test_check_when_another_branch_is_checked_out_then_compares_with_its_version
     path.write_text(FINE, "utf-8")
     commit(tmp_path)
     git(tmp_path, "branch", "plain")
-    path.write_text(TEMPLATE, "utf-8")
+    path.write_text(REPEATED, "utf-8")
     commit(tmp_path)
 
     def check(line: str) -> str:
-        path.write_text(f"{TEMPLATE}{line}\n", "utf-8")
+        path.write_text(f"{REPEATED}{line}\n", "utf-8")
         return check_changed_files(str(tmp_path), file_path=str(path))
 
     assert check("c: 1") == "{}"
@@ -342,7 +310,7 @@ def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
             file.write(f"{line}\n")
         return check_changed_files(str(tmp_path), file_path=str(log))
 
-    assert check('{"a": "{{ x }}"}') == "{}"
+    assert check('{"a": 2}') == "{}"
     result = report(check('{"b": '))
     assert "cannot be parsed as JSON Lines: line 4: " in result
     assert "line 2" not in result
@@ -435,20 +403,6 @@ def test_check_when_a_file_that_is_too_large_is_not_utf_8_then_says_only_the_siz
         f"{path} was not checked. It is over 1 MB. "
         'Check it with data_schema action="validate".'
     )
-
-
-@pytest.mark.parametrize(("after", "reported"), [(BROKEN, True), (TEMPLATE, False)])
-def test_check_when_the_committed_file_was_too_large_then_still_spares_a_template(
-    tmp_path: Path, after: str, reported: bool
-) -> None:
-    path = tmp_path / "a.yaml"
-    path.write_text(f'a: "{"x" * 1_000_000}"\n', "utf-8")
-    commit(tmp_path)
-    path.write_text(after, "utf-8")
-
-    result = check_changed_files(str(tmp_path), file_path=str(path))
-
-    assert ("cannot be parsed" in result) is reported
 
 
 def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
@@ -1079,6 +1033,21 @@ def test_check_when_a_file_is_broken_then_only_a_first_report_can_name_the_line(
     assert ("`/a.yaml -check-data`" in first) is named
     assert "still cannot be parsed" in again
     assert ".gitattributes" not in again
+
+
+def test_check_when_a_helm_template_was_broken_before_then_names_the_line_for_it(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    template = tmp_path / "chart" / "templates" / "web.yaml"
+    template.parent.mkdir(parents=True)
+    text = "web:\n{{ if .Values.x }}\n  port: 80\n{{ end }}\n"
+    template.write_text(text, "utf-8")
+    commit(tmp_path)
+
+    found = edit("chart/templates/web.yaml", f"{text}db: 1\n")
+
+    assert found.startswith(f"{template} cannot be parsed as YAML: ")
+    assert "`chart/templates/web.yaml -check-data`" in found
 
 
 def test_validate_when_the_check_after_edits_is_off_then_still_checks_the_file(
