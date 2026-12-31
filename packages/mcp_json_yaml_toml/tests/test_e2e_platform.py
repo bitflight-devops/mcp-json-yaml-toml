@@ -492,7 +492,7 @@ def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
     recipe.parent.mkdir()
     link = home / "meta.json"
     link.symlink_to(recipe)
-    [line] = re.findall(r"Adding `(.+)` to `\.gitattributes`", check(link, "{"))
+    [line] = re.findall(r"Adding `(.+)` to `", check(link, "{"))
     (folder / ".gitattributes").write_text(f"{line}\n", encoding="utf-8")
     assert not check(link, "[")
     assert not check(recipe, "{")

@@ -91,9 +91,11 @@ def attribute_line(path: Path, attribute: str) -> str | None:
         pattern = f"/{pattern}"
     if re.search(r"\s", pattern):
         pattern = json.dumps(pattern, ensure_ascii=False)
-    place = "`.gitattributes` at the top of the repository"
+    attributes = top / ".gitattributes"
+    # In full, because a submodule or a worktree has a file of its own
+    place = f"`{attributes}`"
     try:
-        content = (top / ".gitattributes").read_bytes()
+        content = attributes.read_bytes()
     except OSError:
         content = b""
     if content and not content.endswith(b"\n"):

@@ -1007,13 +1007,12 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
     tmp_path: Path, edit: Callable[..., str], name: str
 ) -> None:
     git(tmp_path, "init", "-q")
-    [line] = re.findall(
-        r" Adding `(.+)` to `\.gitattributes` at the top of the repository turns "
-        r"this check off for the file\.$",
+    [(line, attributes)] = re.findall(
+        r" Adding `(.+)` to `(.+)` turns this check off for the file\.$",
         edit(name, BROKEN),
     )
 
-    (tmp_path / ".gitattributes").write_text(f"{line}\n", "utf-8")
+    Path(attributes).write_text(f"{line}\n", "utf-8")
 
     assert not edit(name, REPEATED)
     assert "cannot be parsed" in edit(f"other/{Path(name).name}", BROKEN)
@@ -1026,7 +1025,7 @@ def test_check_when_gitattributes_has_no_last_line_break_then_says_to_start_with
     git(tmp_path, "init", "-q")
     attributes = tmp_path / ".gitattributes"
     text = BROKEN if name == "a.yaml" else '{"a": 1} // why'
-    hint = "at the top of the repository (start with a line break, because that file"
+    hint = f"`{attributes}` (start with a line break, because that file does not"
 
     attributes.write_text("* text=auto", "utf-8")
     assert hint in edit(name, text)
