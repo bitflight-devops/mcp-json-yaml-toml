@@ -191,7 +191,7 @@ Checks a file against its schema, and manages which schema a file has.
 | [`scan`](#scan)                 | Searches directories for schemas, and saves those with some | `search_paths`                                 |
 | [`list`](#list)                 | Shows the saved settings                                    | Nothing                                        |
 
-Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `add_dir` or `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas). The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
+Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas). The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
 
 ### `validate`
 
@@ -315,7 +315,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory.
+[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy that you add, edit, or delete there counts at the next check.
 
 ### `scan`
 

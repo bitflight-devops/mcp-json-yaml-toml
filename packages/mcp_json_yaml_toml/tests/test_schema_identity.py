@@ -9,15 +9,17 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 URL = "https://acme.example/config.schema.json"
-DOWNLOADED = {"title": "downloaded"}
+DOWNLOADED = {"title": "downloaded", "type": "object"}
 LOCAL = {"title": "local"}
 EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 
@@ -100,9 +102,65 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     for folder in folders:
         winners.append(schema_for(home, URL)["title"])
         (folder / "copy.json").unlink()
-        manager.get_cache_path_for_url(URL).unlink()
+        manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 
     assert winners == [str(folder) for folder in folders]
+
+
+@pytest.fixture
+def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(schema_manager, "cache_dir", SchemaManager().cache_dir)
+    (home / "added").mkdir()
+    SchemaManager().add_custom_dir(home / "added")
+    return save(home / "project" / "settings.json", {"$schema": URL})
+
+
+def test_validate_when_a_copy_is_added_after_a_download_then_uses_the_copy(
+    home: Path, config: Path
+) -> None:
+    before = data_schema("validate", str(config))
+    save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("valid", "invalid")
+
+
+def test_validate_when_a_copy_is_edited_then_uses_the_new_text(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
+    save(copy, {"$id": URL, "type": "object"})
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
+
+
+def test_validate_when_a_copy_is_deleted_then_uses_the_download(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
+    copy.unlink()
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
+
+
+def test_validate_when_another_server_has_a_copy_then_it_does_not_count(
+    home: Path, config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = save(home / "other" / "copy.json", {"$id": URL, "type": "array"})
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(copy.parent))
+    other_server = data_schema("validate", str(config))
+    monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS")
+    this_server = data_schema("validate", str(config))
+
+    assert other_server["schema_file"] == str(copy)
+    assert (other_server["schema_check"], this_server["schema_check"]) == (
+        "invalid",
+        "valid",
+    )
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
