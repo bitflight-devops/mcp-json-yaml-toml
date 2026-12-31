@@ -4,7 +4,7 @@
 
 **Goals**: `GOALS.md` says what this project is for. In every review of a pull request, check the change against each goal. Before you ask the maintainer a question, try to answer it from the goals.
 
-**Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
+**Purpose**: MCP server that shows the structure of JSON/YAML/TOML files and checks them against their schemas. Agents read and convert values with their own tools
 
 **Design Principles**:
 

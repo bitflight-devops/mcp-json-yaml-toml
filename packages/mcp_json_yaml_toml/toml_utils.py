@@ -1,8 +1,4 @@
-"""TOML serialization with tomlkit, and the judgement of TOML text.
-
-yq reads TOML, but its writer drops nulls, turns ``1.0`` into ``1`` when the
-source is JSON, and emits invalid escapes for control characters. tomlkit writes
-TOML correctly.
+"""Reading TOML text, and the judgement of it.
 
 tomlkit keeps a file's layout, and for that it reads text that other programs refuse.
 The standard library's ``tomllib`` says what is TOML, so it judges the text.
@@ -13,12 +9,10 @@ from __future__ import annotations
 import datetime
 import re
 import tomllib
-from collections.abc import Mapping
 from functools import cache
 from typing import Any
 
 import tomli
-import tomlkit
 from tomlkit.items import Date, DateTime, Item, Time
 
 from mcp_json_yaml_toml.uncertain_values import UnquotedDate, WrittenFloat
@@ -181,49 +175,21 @@ def check_toml(content: str) -> None:
             raise
 
 
-def to_toml_value(value: Any, path: str = "") -> Any:
-    """Convert parsed data to values that TOML can represent.
+def check_integers(value: Any, path: str = "") -> None:
+    """Refuse an integer that TOML does not allow, which tomli reads.
 
     Args:
-        value: Parsed JSON or YAML data.
+        value: Data of a TOML file.
         path: Location of the value, used in error messages.
 
     Raises:
-        TypeError: If a mapping key is a list.
-        ValueError: If the data contains a value TOML cannot store.
+        ValueError: If an integer does not fit in 64 bits.
     """
-    if value is None:
-        raise ValueError(f"TOML cannot store null (at '{path or '.'}')")
-    if isinstance(value, Mapping):
-        if any(isinstance(key, tuple) for key in value):
-            raise TypeError(f"TOML cannot use a list as a key (at '{path or '.'}')")
-        return {
-            key: to_toml_value(item, f"{path}.{key}" if path else key)
-            for key, item in value.items()
-        }
-    if isinstance(value, list | tuple):
-        return [to_toml_value(item, f"{path}[{i}]") for i, item in enumerate(value)]
-    if isinstance(value, int) and not MIN_INTEGER <= value <= MAX_INTEGER:
-        raise ValueError(f"TOML integers are limited to 64 bits (at '{path or '.'}')")
-    return value
-
-
-def dump_toml(data: Mapping[Any, Any]) -> str:
-    """Serialize a mapping to TOML.
-
-    Raises:
-        TypeError: If a mapping key is a list.
-        ValueError: If the data contains a value TOML cannot store.
-    """
-    return serialize(to_toml_value(data))
-
-
-def serialize(data: Mapping[str, Any]) -> str:
-    """Write TOML text, and check that UTF-8 can hold it.
-
-    Raises:
-        ValueError: If a string has half of a surrogate pair.
-    """
-    content = tomlkit.dumps(data)
-    content.encode("utf-8")
-    return content
+    if isinstance(value, dict):
+        for key, item in value.items():
+            check_integers(item, f"{path}.{key}" if path else key)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            check_integers(item, f"{path}[{i}]")
+    elif isinstance(value, int) and not MIN_INTEGER <= value <= MAX_INTEGER:
+        raise ValueError(f"TOML integers are limited to 64 bits (at '{path}')")

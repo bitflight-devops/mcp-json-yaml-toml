@@ -1,6 +1,6 @@
 [project]
 name = "mcp-json-yaml-toml"
-description = "MCP server for checking, querying, and converting JSON, YAML, and TOML files using yq"
+description = "MCP server that shows the structure of JSON, YAML, and TOML files and checks them against their schemas"
 readme = "README.md"
 dynamic = ["version"]
 authors = [{name = "Jamie Nelson", email = "jamie@bitflight.io"}]
@@ -75,7 +75,6 @@ dev = [
     "pytest-xdist>=3.8.0",
     "pytest>=9.0.2",
     "ruff==0.17.8",
-    "tiktoken>=0.12.0",
     "toml-sort>=0.24.3",
     "ty>=0.0.75",
     "types-jsonschema>=4.26.0.20251224",

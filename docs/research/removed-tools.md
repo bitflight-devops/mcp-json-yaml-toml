@@ -12,14 +12,14 @@ Keep a tool as it is, repair it, or remove it. We wrote the jobs and the rules f
 
 ## The choice
 
-| Tool                                                              | Choice                                                                    | How sure                     |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------- |
-| `constraint_validate`, `constraint_list`, the `lmql://` resources | Remove                                                                    | High                         |
-| `data_merge`                                                      | Remove                                                                    | High for agents with a shell |
-| `data_convert`                                                    | Remove. `data_query` with the expression `.` and `output_format` converts | Medium                       |
-| `data_diff`                                                       | Keep and repair                                                           | Low to medium                |
+| Tool                                                              | Choice                                     | How sure                     |
+| ----------------------------------------------------------------- | ------------------------------------------ | ---------------------------- |
+| `constraint_validate`, `constraint_list`, the `lmql://` resources | Remove                                     | High                         |
+| `data_merge`                                                      | Remove                                     | High for agents with a shell |
+| `data_convert`                                                    | Remove. `data_query` did the same job then | Medium                       |
+| `data_diff`                                                       | Keep and repair                            | Low to medium                |
 
-The removal was a breaking change.
+The removal was a breaking change. Later, `data_query` went too. [Another test](query-language.md) has the reasons.
 
 ## The evidence
 
@@ -45,19 +45,21 @@ The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong 
 
 ## What to use instead
 
-| Job                | Command                                                                        |
-| ------------------ | ------------------------------------------------------------------------------ |
-| Merge YAML or TOML | `data_query`, as in [Merge two files](../convert-and-merge.md#merge-two-files) |
-| Merge JSON         | `jq -s '.[0] * .[1]' a b`                                                      |
-| Convert            | `data_query` with `.` and `output_format`, or `yq -o=json . file`              |
+| Job        | Command                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------- |
+| Merge YAML | `yq 'explode(.) *c (load("b.yaml") \| explode(.) \| (.. \| select(kind != "scalar")) style="")' a.yaml` |
+| Merge JSON | `jq -s '.[0] * .[1]' a b`                                                                               |
+| Convert    | `yq -o=json . file`                                                                                     |
 
-The plain `yq eval-all '. as $i ireduce ({}; . * $i)' a b` is not in the table. It can [lose data in YAML](../convert-and-merge.md#merge-two-files), and it can write a [new TOML key into the wrong table](../module-usage.md#why-the-server-checks-the-toml-that-yq-writes).
+In the command for YAML, values of `b.yaml` win, and its lists replace those of `a.yaml`. Compare tags such as `!Ref` and the comments with the first file afterward, because some can change or move.
+
+The shorter `yq '. * load("b.yaml")' a.yaml` is not in the table. It can lose data, or write YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. Do not write TOML with yq 4.55.1. It drops a null, and it can put a new key into the wrong table.
 
 ## The limits
 
 - The test used one model and small jobs. Nearly every job ended right, so small differences do not show.
 - Agents called the server through a command-line wrapper and saw one line about it. That probably lowers how often they choose it. In two sessions with the real server that were stopped early, agents chose `data_convert` in 4 of 4 jobs and `data_diff` in 3 of 3.
-- By the rule that we wrote down first, `data_convert` barely reached "keep and repair". That rests on the one git hash. We remove it because `data_query` does the same job.
+- By the rule that we wrote down first, `data_convert` barely reached "keep and repair". That rests on the one git hash. We removed it because `data_query` did the same job.
 - `data_diff` did not make the answers better. All 16 comparisons were right without it. We keep it because agents choose it, it cannot damage a file, and the repair is small.
 - No second reader reran these numbers.
 

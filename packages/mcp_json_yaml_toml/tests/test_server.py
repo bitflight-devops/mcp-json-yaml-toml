@@ -1,6 +1,6 @@
 """Tests for MCP server tools.
 
-Comprehensive tests for data_query, data, and data_schema.
+Tests of data and data_schema.
 """
 
 from __future__ import annotations
@@ -16,170 +16,63 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml import __version__, server
-from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.models.responses import ServerInfoResponse
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-data_query_fn = server.data_query
 data_fn = server.data
 data_schema_fn = server.data_schema
 
 
-class TestDataQuery:
-    """Test data_query tool."""
+class TestOutline:
+    """Test the outline of the data tool."""
 
     @pytest.mark.integration
-    def test_data_query_when_valid_json_then_returns_result(
-        self, sample_json_config: Path
+    def test_data_when_document_index_set_then_queries_specific_document(
+        self, sample_multi_document_yaml_config: Path
     ) -> None:
-        """Test data_query successfully queries JSON file.
-
-        Tests: JSON querying functionality
-        How: Query .name from sample JSON config
-        Why: Verify basic query operation works
-        """
-        result = data_query_fn(str(sample_json_config), ".name")
-
-        assert result["success"] is True
-        assert result["result"] == "test-app"
-        assert result["format"] == "json"
-        assert result["file"] == str(sample_json_config)
-
-    @pytest.mark.integration
-    def test_data_query_when_nested_field_then_returns_value(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data_query queries nested field.
-
-        Tests: Nested field access
-        How: Query .database.host from config
-        Why: Verify nested object traversal works
-        """
-        result = data_query_fn(str(sample_json_config), ".database.host")
-
-        assert result["success"] is True
-        assert result["result"] == "localhost"
-
-    @pytest.mark.integration
-    def test_data_query_when_array_index_then_returns_element(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data_query queries array element.
-
-        Tests: Array indexing
-        How: Query .servers[0] from config
-        Why: Verify array access works
-        """
-        result = data_query_fn(str(sample_json_config), ".servers[0]")
-
-        assert result["success"] is True
-        assert result["result"] == "server1.example.com"
-
-    @pytest.mark.integration
-    def test_data_query_when_yaml_with_json_output_then_converts(
-        self, sample_yaml_config: Path
-    ) -> None:
-        """Test data_query converts YAML to JSON output.
-
-        Tests: Format conversion in query
-        How: Query YAML file with JSON output format
-        Why: Verify output format conversion
-        """
-        result = data_query_fn(
-            str(sample_yaml_config), ".name", output_format=FormatType.JSON
+        """Test data targets a specific YAML document by index."""
+        result = data_fn(
+            str(sample_multi_document_yaml_config), "name", document_index=1
         )
 
         assert result["success"] is True
-        assert result["result"] == "test-app"
-        assert result["format"] == "json"
+        assert result["result"].endswith('values: "app-two"')
 
     @pytest.mark.integration
-    def test_data_query_when_multi_document_yaml_then_returns_all_documents(
+    def test_data_when_document_index_out_of_range_then_raises_tool_error(
         self, sample_multi_document_yaml_config: Path
     ) -> None:
-        """Test data_query returns values across all YAML documents."""
-        result = data_query_fn(
-            str(sample_multi_document_yaml_config),
-            ".name",
-            output_format=FormatType.JSON,
-        )
-
-        assert result["success"] is True
-        assert result["result"] == ["app-one", "app-two"]
-
-    @pytest.mark.integration
-    def test_data_query_when_document_index_set_then_queries_specific_document(
-        self, sample_multi_document_yaml_config: Path
-    ) -> None:
-        """Test data_query targets a specific YAML document by index."""
-        result = data_query_fn(
-            str(sample_multi_document_yaml_config),
-            ".name",
-            output_format=FormatType.JSON,
-            document_index=1,
-        )
-
-        assert result["success"] is True
-        assert result["result"] == "app-two"
-
-    @pytest.mark.integration
-    def test_data_query_when_document_index_out_of_range_then_raises_tool_error(
-        self, sample_multi_document_yaml_config: Path
-    ) -> None:
-        """Test data_query rejects out-of-range YAML document indexes."""
+        """Test data rejects out-of-range YAML document indexes."""
         with pytest.raises(ToolError, match=r"Document index 2 out of range"):
-            data_query_fn(
-                str(sample_multi_document_yaml_config),
-                ".name",
-                output_format=FormatType.JSON,
-                document_index=2,
-            )
+            data_fn(str(sample_multi_document_yaml_config), "name", document_index=2)
 
     @pytest.mark.integration
-    def test_data_query_when_json_document_index_set_then_raises_tool_error(
+    def test_data_when_json_document_index_set_then_raises_tool_error(
         self, sample_json_config: Path
     ) -> None:
-        """Test data_query rejects document_index for non-YAML inputs."""
+        """Test data rejects document_index for non-YAML inputs."""
         with pytest.raises(
             ToolError, match="document_index is only supported for YAML input files"
         ):
-            data_query_fn(
-                str(sample_json_config),
-                ".name",
-                output_format=FormatType.JSON,
-                document_index=0,
-            )
+            data_fn(str(sample_json_config), "name", document_index=0)
 
     @pytest.mark.integration
-    def test_data_query_when_file_missing_then_raises_tool_error(self) -> None:
-        """Test data_query raises error for missing file.
+    def test_data_when_file_missing_then_raises_tool_error(self) -> None:
+        """Test data raises error for missing file.
 
         Tests: Missing file handling
-        How: Query non-existent file
+        How: Outline a file that does not exist
         Why: Verify error handling for missing files
         """
         with pytest.raises(ToolError, match="File not found"):
-            data_query_fn("/nonexistent/file.json", ".name")
+            data_fn("/nonexistent/file.json")
 
-    @pytest.mark.integration
-    def test_data_query_when_invalid_expression_then_raises_tool_error(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data_query raises error for invalid yq expression.
-
-        Tests: Invalid expression handling
-        How: Use malformed yq expression
-        Why: Verify error handling for bad queries
-        """
-        with pytest.raises(ToolError, match="Query failed"):
-            data_query_fn(str(sample_json_config), ".bad[")
-
-    def test_data_query_when_format_disabled_then_raises_tool_error(
+    def test_data_when_format_disabled_then_raises_tool_error(
         self, sample_json_config: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test data_query raises error for disabled format.
+        """Test data raises error for disabled format.
 
         Tests: Format filtering enforcement
         How: Disable JSON format and try to query JSON file
@@ -188,56 +81,11 @@ class TestDataQuery:
         monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml,toml")
 
         with pytest.raises(ToolError, match="Format 'json' is not enabled"):
-            data_query_fn(str(sample_json_config), ".name")
+            data_fn(str(sample_json_config))
 
 
 class TestData:
     """Test unified data tool ."""
-
-    @pytest.mark.integration
-    def test_data_get_when_simple_key_then_returns_value(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data get retrieves simple key.
-
-        Tests: Simple key retrieval
-        How: Get 'name' key from config
-        Why: Verify basic get operation
-        """
-        result = data_fn(str(sample_json_config), key_path="name")
-
-        assert result["success"] is True
-        assert result["result"] == "test-app"
-
-    @pytest.mark.integration
-    def test_data_get_when_nested_key_then_returns_value(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data get retrieves nested key.
-
-        Tests: Nested key access
-        How: Get 'database.port' from config
-        Why: Verify dot-notation path traversal
-        """
-        result = data_fn(str(sample_json_config), key_path="database.port")
-
-        assert result["success"] is True
-        assert result["result"] == 5432
-
-    @pytest.mark.integration
-    def test_data_get_when_array_index_then_returns_element(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data get retrieves array element.
-
-        Tests: Array indexing via get
-        How: Get 'servers[1]' from config
-        Why: Verify array access in get
-        """
-        result = data_fn(str(sample_json_config), key_path="servers[1]")
-
-        assert result["success"] is True
-        assert result["result"] == "server2.example.com"
 
     @pytest.mark.integration
     def test_data_get_when_data_type_schema_then_returns_schema(
@@ -286,100 +134,6 @@ class TestData:
             ToolError, match="document_index is only supported for YAML input files"
         ):
             data_fn(str(sample_json_config), key_path="name", document_index=0)
-
-    # yq v4.52.2+ supports nested TOML output (earlier versions had scalar-only limitation)
-
-    @pytest.mark.integration
-    def test_data_get_when_toml_nested_then_succeeds(
-        self, sample_toml_config: Path
-    ) -> None:
-        """Test data get succeeds with nested TOML structures.
-
-        Tests: yq v4.52.2+ can output nested TOML structures
-        How: Get nested object from TOML without specifying output_format
-        Why: Verify yq's improved TOML output support works correctly
-        """
-        result = data_fn(str(sample_toml_config), key_path="database")
-
-        assert result["success"] is True
-        assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)
-        assert "host" in result["result"]
-        assert "localhost" in result["result"]
-
-    @pytest.mark.integration
-    def test_data_get_when_toml_explicit_format_then_succeeds(
-        self, sample_toml_config: Path
-    ) -> None:
-        """Test data get succeeds when TOML output explicitly requested for nested data.
-
-        Tests: yq v4.52.2+ can output nested TOML structures
-        How: Get nested object from TOML with explicit output_format='toml'
-        Why: Verify explicit TOML requests work for nested data
-        """
-        result = data_fn(
-            str(sample_toml_config), key_path="database", output_format="toml"
-        )
-
-        assert result["success"] is True
-        assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)
-        assert "host" in result["result"]
-        assert "localhost" in result["result"]
-
-    @pytest.mark.integration
-    def test_data_query_when_toml_nested_then_succeeds(
-        self, sample_toml_config: Path
-    ) -> None:
-        """Test data_query succeeds with nested TOML structures.
-
-        Tests: yq v4.52.2+ can output nested TOML structures
-        How: Query nested object from TOML without specifying output_format
-        Why: Verify data_query benefits from yq's improved TOML output support
-        """
-        result = data_query_fn(str(sample_toml_config), ".database")
-
-        assert result["success"] is True
-        assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)
-        assert "host" in result["result"]
-        assert "localhost" in result["result"]
-
-    @pytest.mark.integration
-    def test_data_query_when_toml_explicit_format_then_succeeds(
-        self, sample_toml_config: Path
-    ) -> None:
-        """Test data_query succeeds when TOML output explicitly requested.
-
-        Tests: yq v4.52.2+ can output nested TOML structures
-        How: Query nested object with explicit output_format='toml'
-        Why: Verify data_query can handle explicit TOML requests for nested data
-        """
-        result = data_query_fn(
-            str(sample_toml_config), ".database", output_format=FormatType.TOML
-        )
-
-        assert result["success"] is True
-        assert result["format"] == FormatType.TOML
-        assert isinstance(result["result"], str)
-        assert "host" in result["result"]
-        assert "localhost" in result["result"]
-
-    @pytest.mark.integration
-    def test_data_get_when_toml_scalar_then_no_fallback(
-        self, sample_toml_config: Path
-    ) -> None:
-        """Test data get returns TOML for scalar values (no fallback needed).
-
-        Tests: TOML output works for scalar values without fallback
-        How: Get scalar value from TOML without specifying output_format
-        Why: Verify the JSON fallback for lists does not apply to scalars
-        """
-        result = data_fn(str(sample_toml_config), key_path="name")
-
-        assert result["success"] is True
-        # For scalar strings, TOML output includes newline, strip for comparison
-        assert result["result"].strip() == "test-app"
 
 
 class TestDataSchema:
@@ -608,10 +362,10 @@ class TestEdgeCases:
     @pytest.mark.skipif(
         hasattr(os, "getuid") and os.getuid() == 0, reason="root bypasses permissions"
     )
-    def test_data_query_when_file_not_readable_then_raises_error(
+    def test_data_when_file_not_readable_then_raises_error(
         self, tmp_path: Path
     ) -> None:
-        """Test data_query raises error for unreadable files.
+        """Test data raises error for unreadable files.
 
         Tests: Permission error handling
         How: Create JSON file with 0o000 permissions, attempt query
@@ -623,15 +377,13 @@ class TestEdgeCases:
 
         try:
             with pytest.raises(ToolError):
-                data_query_fn(str(test_file), ".")
+                data_fn(str(test_file))
         finally:
             # Restore permissions so tmp_path can be cleaned
             test_file.chmod(0o644)
 
-    def test_data_query_when_binary_file_then_raises_tool_error(
-        self, tmp_path: Path
-    ) -> None:
-        """Test data_query handles binary content without crashing.
+    def test_data_when_binary_file_then_raises_tool_error(self, tmp_path: Path) -> None:
+        """Test data handles binary content without crashing.
 
         Tests: Binary/malformed input handling
         How: Create file with every byte value, give .json extension
@@ -641,16 +393,16 @@ class TestEdgeCases:
         binary_file.write_bytes(bytes(range(256)))
 
         with pytest.raises(ToolError, match="Query failed"):
-            data_query_fn(str(binary_file), ".")
+            data_fn(str(binary_file))
 
-    def test_data_query_when_json_with_bom_then_reads_it(self, tmp_path: Path) -> None:
+    def test_data_when_json_with_bom_then_reads_it(self, tmp_path: Path) -> None:
         bom_file = tmp_path / "bom.json"
         bom_file.write_bytes(b"\xef\xbb\xbf" + b'{"key": "value"}')
 
-        assert data_query_fn(str(bom_file), ".key")["result"] == "value"
+        assert data_fn(str(bom_file), "key")["result"].endswith('"value"')
 
-    def test_data_query_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
-        """Test data_query handles empty files without crashing.
+    def test_data_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
+        """Test data handles empty files without crashing.
 
         Tests: Empty file handling
         How: Create 0-byte .json file, attempt query
@@ -660,7 +412,7 @@ class TestEdgeCases:
         empty_file.write_text("")
 
         # yq treats an empty file as null
-        result = data_query_fn(str(empty_file), ".")
+        result = data_fn(str(empty_file))
 
         assert result["success"] is True
         assert result["result"] is None

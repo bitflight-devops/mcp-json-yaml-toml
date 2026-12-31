@@ -1,4 +1,4 @@
-"""Tests for the outline of a file, which data returns for return_type "keys"."""
+"""Tests for the outline of a file, which data returns."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.tools.data import data
-from mcp_json_yaml_toml.tools.query import data_query
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 def outline(path: Path, content: Any, key_path: str | None = None) -> list[str]:
     text = content if isinstance(content, str) else json.dumps(content)
     path.write_text(text, encoding="utf-8")
-    response = data(str(path), key_path=key_path, return_type="keys")
+    response = data(str(path), key_path=key_path)
     assert isinstance(response, DataResponse)
     return response.result.splitlines()
 
@@ -189,7 +190,8 @@ def test_outline_paths_when_used_in_a_query_then_find_as_many_values_as_they_say
         yq_path, described = line.split("  ", 1)
         count = int(described.split("x,")[0].split(", ")[-1])
         query = f"[{yq_path} | select(. != null)] | length"
-        assert data_query(str(path), query).result == count, line
+        found = execute_yq(query, input_file=path, input_format=FormatType.JSON)
+        assert found.data == count, line
 
 
 @pytest.mark.integration
@@ -203,7 +205,7 @@ def test_outline_when_yaml_has_several_documents_then_describes_them_as_one(
         '. | select(kind == "map") | .kind  string, 2x, 14 chars',
         '. | select(kind == "map") | .port  number, 1x, 1 chars, values: 1',
     ]
-    only = data(str(path), return_type="keys", document_index=1)
+    only = data(str(path), document_index=1)
     assert isinstance(only, DataResponse)
     assert ".port  number, 1x, 1 chars, values: 1" in only.result
 
@@ -253,7 +255,7 @@ PARTS = {
         {f"{i} {'é' * 90}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
     ],
 )
-def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
+def test_outline_when_data_is_large_and_varied_then_stays_short(
     tmp_path: Path, content: Any
 ) -> None:
     path = tmp_path / "a.json"
@@ -261,9 +263,6 @@ def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
     lines = outline(path, content)
 
     assert len("\n".join(lines)) < 10_000
-    response = data(str(path), return_type="keys")
-    assert isinstance(response, DataResponse)
-    assert response.nextCursor is None
 
 
 def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -> None:
@@ -295,7 +294,7 @@ def test_outline_when_parts_are_left_out_then_they_can_be_reached(
     content = {"parts of all": [PARTS]}
     lines = outline(path, content)
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     key_path = str(response.advisory).split("such as ")[1]
@@ -310,7 +309,7 @@ def test_outline_when_all_is_shown_then_says_nothing_about_more(tmp_path: Path) 
     path = tmp_path / "a.json"
     path.write_text("[1]", "utf-8")
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     assert response.advisory is None
@@ -323,7 +322,7 @@ def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_o
     settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(290)}
     path.write_text(json.dumps({"plain": 1, "empty": {}} | settings), "utf-8")
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     assert str(response.advisory).endswith("such as .setting_0")

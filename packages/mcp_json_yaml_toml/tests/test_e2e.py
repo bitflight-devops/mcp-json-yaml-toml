@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import socket
@@ -55,41 +54,13 @@ def test_server_when_it_starts_then_sends_no_request(tmp_path: Path) -> None:
             proxy.accept()
 
 
-def test_query_when_expression_filters_then_returns_value(
+def test_data_when_file_is_yaml_then_returns_its_outline(
     mcp_client_module: MCPClient, app_yaml: Path
 ) -> None:
-    """The server runs yq and returns its result."""
-    result = mcp_client_module.call_tool(
-        "data_query", {"file_path": str(app_yaml), "expression": ".server.port"}
-    )
+    """The server runs yq and describes its result."""
+    result = mcp_client_module.call_tool("data", {"file_path": str(app_yaml)})
 
-    assert result["result"].strip() == "80"
-
-
-SAME_DATA = {
-    "json": '{"server": {"port": 80, "host": "a"}}',
-    "jsonl": '{"server":{"port":80,"host":"a"}}\n',
-    "toml": '[server]\nport = 80\nhost = "a"\n',
-    "yaml": "server:\n  port: 80\n  host: a\n",
-}
-
-
-@pytest.mark.parametrize(
-    ("source", "target"), list(itertools.permutations(SAME_DATA, 2))
-)
-def test_query_when_output_format_differs_then_converts_the_file(
-    mcp_client_module: MCPClient, tmp_path: Path, source: str, target: str
-) -> None:
-    path = tmp_path / f"app.{source}"
-    path.write_text(SAME_DATA[source], encoding="utf-8")
-
-    result = mcp_client_module.call_tool(
-        "data_query",
-        {"file_path": str(path), "expression": ".", "output_format": target},
-    )
-
-    expected = SAME_DATA[target]
-    assert result["result"] == (json.loads(expected) if target == "json" else expected)
+    assert ".server.port  number, 1x, 2 chars, values: 80" in result["result"]
 
 
 def test_diff_when_values_differ_then_reports_them(
@@ -180,14 +151,11 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     file = {"file_path": str(services)}
     server = start_server(MCP_SCHEMA_CACHE_DIRS=str(home))
 
-    assert {"data_query", "data", "data_schema"} <= server.list_tools().keys()
+    assert {"data", "data_schema"} <= server.list_tools().keys()
 
-    read = {**file, "expression": "."}
-    pages = [server.call_tool("data_query", read)]
-    while (cursor := pages[-1].get("nextCursor")) and len(pages) < 10:
-        pages.append(server.call_tool("data_query", {**read, "cursor": cursor}))
-    assert len(pages) > 1
-    assert "".join(page["result"] for page in pages) == original
+    outline = server.call_tool("data", file)["result"]
+    assert ".services[].port  number, 800x" in outline
+    assert len(outline) < 500
 
     validate = {**file, "action": "validate"}
     services.write_text(original.replace("8003", '"9003"'), encoding="utf-8")
@@ -200,7 +168,7 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     services.write_text(original.replace("8003", "9003"), encoding="utf-8")
     assert server.call_tool("data_schema", validate)["schema_check"] == "valid"
     port = server.call_tool("data", {**file, "key_path": "services[3].port"})
-    assert port["result"].strip() == "9003"
+    assert port["result"].endswith("values: 9003")
 
 
 def read_skill_file(client: MCPClient, uri: str) -> str:

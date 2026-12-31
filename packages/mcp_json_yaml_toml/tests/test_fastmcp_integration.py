@@ -56,35 +56,32 @@ async def client() -> AsyncGenerator[Client[Any], None]:
 
 
 @pytest.mark.asyncio
-async def test_data_query_when_json_via_mcp_protocol_then_returns_result(
+async def test_data_when_json_via_mcp_protocol_then_returns_outline(
     client: Client[Any], tmp_path: Path
 ) -> None:
-    """Test data_query tool with a JSON file."""
+    """The outline of a JSON file reaches the client."""
     test_file = tmp_path / "test.json"
     data = {"users": [{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]}
     test_file.write_text(json.dumps(data))
 
     result = await client.call_tool(
-        "data_query",
-        arguments={"file_path": str(test_file), "expression": ".users[0].name"},
+        "data", arguments={"file_path": str(test_file), "key_path": "users[0]"}
     )
 
     response = extract_text_response(result)
 
     assert response["success"] is True
-    assert response["result"] == "Alice"
-    assert response["format"] == "json"
+    assert '.users[0].name  string, 1x, 7 chars, values: "Alice"' in response["result"]
 
 
 @pytest.mark.asyncio
-async def test_data_query_when_missing_file_via_mcp_protocol_then_returns_error(
+async def test_data_when_missing_file_via_mcp_protocol_then_returns_error(
     client: Client[Any],
 ) -> None:
     """Test error handling for missing file."""
     with pytest.raises(Exception) as excinfo:
         await client.call_tool(
-            "data_query",
-            arguments={"file_path": "/nonexistent/file.json", "expression": "."},
+            "data", arguments={"file_path": "/nonexistent/file.json"}
         )
 
     # FastMCP client might raise the tool error directly or wrap it

@@ -130,7 +130,7 @@ def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
     assert checked["schema_check"] == "invalid"
 
 
-def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
+def test_first_outline_when_two_servers_have_no_yq_then_home_holds_one(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
@@ -150,14 +150,17 @@ def test_first_query_when_two_servers_have_no_yq_then_home_holds_one(
         for _ in range(2)
     ]
 
-    def query(server: MCPClient) -> str:
+    def outline(server: MCPClient) -> str:
         result = server.call_tool(
-            "data_query", {"file_path": str(home / "app.yaml"), "expression": ".port"}
+            "data", {"file_path": str(home / "app.yaml"), "key_path": "port"}
         )
-        return result["result"].strip()
+        return result["result"]
 
     with ThreadPoolExecutor() as pool:
-        assert list(pool.map(query, servers)) == ["80", "80"]
+        assert (
+            list(pool.map(outline, servers))
+            == [".port  number, 1x, 2 chars, values: 80"] * 2
+        )
 
     # Windows cannot delete the lock file while the other server has it open
     ignored = ".lock" if os.name == "nt" else None
@@ -248,38 +251,14 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     assert "$.port" in result["schema_message"]
 
 
-@pytest.mark.parametrize(
-    "city", ["Zürich ✓", pytest.param("ü" * 100_000, id="longer-than-a-command-line")]
-)
-def test_query_when_expression_is_hard_to_pass_to_yq_then_finds_the_value(
-    mcp_client_module: MCPClient, tmp_path: Path, city: str
-) -> None:
-    config = tmp_path / "app.json"
-    config.write_text(
-        json.dumps({"a": city, "b": "x"}, ensure_ascii=False), encoding="utf-8"
-    )
-
-    result = mcp_client_module.call_tool(
-        "data_query",
-        {
-            "file_path": str(config),
-            "expression": f'to_entries | map(select(.value == "{city}") | .key)',
-        },
-    )
-
-    assert result["result"] == ["a"]
-
-
-def test_query_when_path_starts_with_tilde_then_reads_from_home(
+def test_data_when_path_starts_with_tilde_then_reads_from_home(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
 
-    result = start_server().call_tool(
-        "data_query", {"file_path": "~/app.yaml", "expression": ".port"}
-    )
+    result = start_server().call_tool("data", {"file_path": "~/app.yaml"})
 
-    assert result["result"].strip() == "80"
+    assert ".port  number" in result["result"]
 
 
 @pytest.mark.parametrize(

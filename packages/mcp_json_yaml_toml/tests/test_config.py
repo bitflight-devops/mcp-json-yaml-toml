@@ -14,7 +14,6 @@ from mcp_json_yaml_toml.config import (
     get_enabled_formats_str,
     is_format_enabled,
     parse_enabled_formats,
-    validate_format,
 )
 
 
@@ -222,87 +221,6 @@ class TestIsFormatEnabled:
 
         assert json_enabled is True
         assert yaml_enabled is False
-
-
-class TestValidateFormat:
-    """Test validate_format function."""
-
-    def test_validate_format_when_json_then_returns_format_type(self) -> None:
-        """Test validate_format accepts valid JSON format.
-
-        Tests: Valid format validation
-        How: Call validate_format with 'json'
-        Why: Verify valid formats are accepted
-        """
-        result = validate_format("json")
-
-        assert result == FormatType.JSON
-        assert isinstance(result, FormatType)
-
-    def test_validate_format_when_yaml_then_returns_format_type(self) -> None:
-        """Test validate_format accepts valid YAML format.
-
-        Tests: YAML validation
-        How: Call validate_format with 'yaml'
-        Why: Verify YAML is valid format
-        """
-        result = validate_format("yaml")
-
-        assert result == FormatType.YAML
-
-    def test_validate_format_when_toml_then_returns_format_type(self) -> None:
-        """Test validate_format accepts valid TOML format.
-
-        Tests: TOML validation
-        How: Call validate_format with 'toml'
-        Why: Verify TOML is valid format
-        """
-        result = validate_format("toml")
-
-        assert result == FormatType.TOML
-
-    def test_validate_format_when_xml_then_returns_format_type(self) -> None:
-        """Test validate_format accepts valid XML format.
-
-        Tests: XML validation
-        How: Call validate_format with 'xml'
-        Why: Verify XML is valid format
-        """
-        result = validate_format("xml")
-
-        assert result == FormatType.XML
-
-    def test_validate_format_when_mixed_case_then_returns_normalized(self) -> None:
-        """Test validate_format is case-insensitive.
-
-        Tests: Case-insensitive validation
-        How: Validate mixed-case format strings
-        Why: Ensure user-friendly validation
-        """
-        assert validate_format("JSON") == FormatType.JSON
-        assert validate_format("Json") == FormatType.JSON
-        assert validate_format("YAML") == FormatType.YAML
-        assert validate_format("Yaml") == FormatType.YAML
-
-    def test_validate_format_when_invalid_then_error_includes_valid_formats(
-        self,
-    ) -> None:
-        """Test validate_format error message includes valid formats.
-
-        Tests: Error message quality
-        How: Catch ValueError and check message
-        Why: Ensure helpful error messages for users
-        """
-        with pytest.raises(ValueError) as exc_info:
-            validate_format("badformat")
-
-        error_msg = str(exc_info.value)
-        assert "Invalid format 'badformat'" in error_msg
-        assert "Valid formats:" in error_msg
-        assert "json" in error_msg
-        assert "yaml" in error_msg
-        assert "toml" in error_msg
-        assert "xml" in error_msg
 
 
 class TestGetEnabledFormatsStr:
