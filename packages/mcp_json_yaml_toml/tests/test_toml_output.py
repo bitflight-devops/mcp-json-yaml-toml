@@ -470,13 +470,52 @@ def test_query_when_toml_cannot_be_read_then_says_why(
         data_query(str(source), ".b", output_format=FormatType.JSON)
 
 
-def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_time_then_reads_it() -> None:
-    content = "[[a.b]]\n[c]\ntime = 01:02:03.5\n[[a.b.d]]\nn = 1\n"
+def test_load_toml_when_a_file_has_unusual_times_then_keeps_their_text() -> None:
+    """tomlkit refuses this order of tables, and takes minutes for many dotted keys."""
+    content = (
+        "[[a.b]]\n[c] # 01:02:03.1\n"
+        "long = 2024-01-02 03:04:05.123456789Z\n"
+        "zero = [2024-01-02t03:04:05+00:00, 01:02:03.50, 01:02:03]\n"
+        "day = 2024-01-02\n"
+        '"at 01:02:03.5" = "from 01:02:03.7 to 01\\u003a02:03.000001"\n'
+        "[[a.b.d]]\nn = 1.50\n"
+    )
 
-    assert load_toml(content) == {
-        "a": {"b": [{"d": [{"n": 1}]}]},
-        "c": {"time": datetime.time(1, 2, 3, 500000)},
-    }
+    data = load_toml(content)
+
+    assert data["a"] == {"b": [{"d": [{"n": 1.5}]}]}
+    assert data["c"]["long"].text == "2024-01-02T03:04:05.123456789Z"
+    assert data["c"]["long"].value == datetime.datetime(
+        2024, 1, 2, 3, 4, 5, 123456, tzinfo=datetime.UTC
+    )
+    assert [time.text for time in data["c"]["zero"]] == [
+        "2024-01-02T03:04:05+00:00",
+        "01:02:03.50",
+        "01:02:03",
+    ]
+    assert data["c"]["day"] == datetime.date(2024, 1, 2)
+    assert data["c"]["at 01:02:03.5"] == "from 01:02:03.7 to 01:02:03.000001"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ('.a tag = "!!int"', "a: 15\nd: '2024-01-01'\nn: 7\n"),
+        ('.d tag = "!!timestamp"', "a: '15'\nd: 2024-01-01\nn: 7\n"),
+        ('.n style = "single"', "a: '15'\nd: '2024-01-01'\nn: '7'\n"),
+    ],
+    ids=["to number", "to date", "quote a number"],
+)
+def test_query_when_expression_changes_a_type_then_yaml_quotes_follow_it(
+    tmp_path: Path, expression: str, expected: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('a = "15"\nd = "2024-01-01"\nn = 7\n', encoding="utf-8")
+
+    result = data_query(str(source), expression, output_format=FormatType.YAML).result
+
+    assert result == expected
 
 
 @pytest.mark.integration

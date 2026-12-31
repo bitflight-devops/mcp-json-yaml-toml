@@ -33,6 +33,8 @@ ONLY_COMMENTS = re.compile(r"(?:\s|#[^\n]*)*+")
 # Turns the one-line text of write_flow into YAML as a person writes it. A string that
 # needs its single quotes and a value that needs its tag keep them.
 TIDY_STYLE = '(... | select(style != "single" and style != "tagged")) style=""'
+# Before an expression, no text has quotes, because they would stay if it became a number
+PLAIN_STYLE = '(... | select(style != "tagged")) style=""'
 HAS_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
 UNKNOWN_TAG = "!!unknown"
@@ -615,6 +617,7 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
         untag = (
             ' | (.. | select(tag == "!!float" and style == "tagged"'
             ' and (to_string | test("^-?[.](inf|nan)$")))) style=""'
+            f' | (... | select({yq_is_text_like(AMBIGUOUS_TEXT_RE.pattern)})) style="single"'
         )
     else:
         prefix, form = "!!float ", "${1}"
@@ -714,6 +717,7 @@ def dump_yaml(data: Any, tags: Tags = NO_TAGS) -> str:
 
 
 __all__ = [
+    "PLAIN_STYLE",
     "TIDY_STYLE",
     "AnchorUse",
     "Tags",

@@ -27,7 +27,7 @@ from mcp_json_yaml_toml.backends.yq_process import (
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml, load_toml, to_toml_value
 from mcp_json_yaml_toml.yaml_utils import (
-    TIDY_STYLE,
+    PLAIN_STYLE,
     Tags,
     check_aliases,
     closes_a_bracket_too_early,
@@ -386,7 +386,7 @@ def execute_yq(
         tags = Tags(not_finite=True)
         input_data, input_file = toml_as_yaml(text, write_flow, tags), None
         expression = rewrite_not_finite(expression, output_format)
-        expression = f"{TIDY_STYLE} | {expression}"
+        expression = f"{PLAIN_STYLE} | {expression}"
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:
         check_small_input_aliases(input_data, input_file)

@@ -10,7 +10,6 @@ The standard library's ``tomllib`` says what is TOML, so it judges the text.
 
 from __future__ import annotations
 
-import contextlib
 import datetime
 import re
 import tomllib
@@ -20,8 +19,7 @@ from typing import Any
 
 import tomli
 import tomlkit
-from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import Date, DateTime, Float, Item, Time
+from tomlkit.items import Date, DateTime, Item, Time
 
 from mcp_json_yaml_toml.uncertain_values import UnquotedDate, WrittenFloat
 
@@ -48,6 +46,12 @@ FILLED_TWICE = (
 # A time with a fraction, or with a zero offset that is not "Z"
 UNUSUAL_TIME = re.compile(r":\d\d(\.\d|[+-]00:00)")
 
+TIME = re.compile(
+    r"(?P<clock>[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?"
+    r"(?P<offset>[Zz]|[+-][0-9]{2}:[0-9]{2})?"
+)
+MAX_NUMBERED_TIMES = 999_999
+
 
 @cache
 def reads_toml_1_1() -> bool:
@@ -73,28 +77,15 @@ def judges_toml(error: tomllib.TOMLDecodeError, content: str) -> bool:
     )
 
 
-def with_unquoted_dates(value: Any, *, keep_digits: bool = False) -> Any:
-    """Turn TOML data into plain data, but mark its dates and times.
-
-    Args:
-        value: Data from tomlkit.
-        keep_digits: Return each float as a ``WrittenFloat``. The fast schema check
-            takes only plain floats.
-    """
+def with_unquoted_dates(value: Any) -> Any:
+    """Turn TOML data into plain data, but mark its dates and times."""
     match value:
         case dict():
-            return {
-                key: with_unquoted_dates(item, keep_digits=keep_digits)
-                for key, item in value.items()
-            }
+            return {key: with_unquoted_dates(item) for key, item in value.items()}
         case list():
-            return [
-                with_unquoted_dates(item, keep_digits=keep_digits) for item in value
-            ]
+            return [with_unquoted_dates(item) for item in value]
         case Date() | DateTime() | Time():
             return UnquotedDate(value.as_string(), value.unwrap())
-        case Float() if keep_digits:
-            return WrittenFloat(value.as_string())
         case Item():
             return value.unwrap()
         case _:
@@ -115,20 +106,55 @@ def has_times(value: Any) -> bool:
 def load_toml(content: str) -> dict[str, Any]:
     """Read TOML text.
 
-    tomli cuts a fraction of a second to six digits. So if the text of a time can differ
-    from its value, each date and time is an ``UnquotedDate`` with its text, unless
-    tomlkit refuses the file. tomlkit can take many times as long as tomli.
+    tomli cuts a fraction of a second to six digits, and does not tell ``+00:00`` from
+    ``Z``. So if a file has such a time, tomli reads it once more with a number in place
+    of each fraction, and the number says which text of the file belongs to the time.
+    A file with a million times is read once, because the numbers have six digits.
 
     Raises:
         ValueError: If the text is not TOML.
     """
     data = tomli.loads(content, parse_float=WrittenFloat)
-    if has_times(data) and UNUSUAL_TIME.search(content):
-        with contextlib.suppress(TOMLKitError):
-            # tomli reads a line break in a string as a line feed, and tomlkit does not
-            document = tomlkit.parse(content.replace("\r\n", "\n"))
-            return with_unquoted_dates(document, keep_digits=True)
-    return data
+    if not (UNUSUAL_TIME.search(content) and has_times(data)):
+        return data
+    times: list[re.Match[str]] = []
+
+    def number(time: re.Match[str]) -> str:
+        times.append(time)
+        return f"{time['clock']}.{len(times):06}{time['offset'] or ''}"
+
+    numbered = TIME.sub(number, content)
+    if len(times) > MAX_NUMBERED_TIMES:
+        return data
+    return with_text_of_times(data, tomli.loads(numbered), times)
+
+
+def with_text_of_times(value: Any, numbered: Any, times: list[re.Match[str]]) -> Any:
+    """Give each time the text that the file has for it.
+
+    Args:
+        value: Data of the file.
+        numbered: The same data, but the microseconds of a time are its place in times.
+        times: The text of each time in the file, and of what looks like one.
+    """
+    match value:
+        case dict():
+            return {
+                key: with_text_of_times(item, other, times)
+                for (key, item), other in zip(
+                    value.items(), numbered.values(), strict=True
+                )
+            }
+        case list():
+            return [
+                with_text_of_times(item, other, times)
+                for item, other in zip(value, numbered, strict=True)
+            ]
+        case datetime.datetime() | datetime.time() if numbered.microsecond:
+            day = f"{value.date()}T" if isinstance(value, datetime.datetime) else ""
+            return UnquotedDate(day + times[numbered.microsecond - 1][0], value)
+        case _:
+            return value
 
 
 def check_toml(content: str) -> None:

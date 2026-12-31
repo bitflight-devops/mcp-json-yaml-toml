@@ -11,7 +11,7 @@ Each dependency of the server does something that yq and the Python standard lib
 | `jsonschema-rs`      | Checks data against a JSON schema first, because it is much faster than `jsonschema`.                                                                                                                                                  |
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
 | `tomli`              | Reads TOML for queries. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                                                       |
-| `tomlkit`            | Reads TOML for the schema check, and gives the text of a date for queries. It also writes TOML, so the server needs no second library, such as `tomli-w`.                                                                              |
+| `tomlkit`            | Reads TOML for the schema check. It also writes TOML, so the server needs no second library, such as `tomli-w`.                                                                                                                        |
 | `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                                                    |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
@@ -53,7 +53,7 @@ It also refuses some valid files, such as one that has `0b11` or a date or time 
 
 So `tomli` reads the file, and yq gets its data as YAML from `toml_as_yaml` in `backends/yq.py`. That YAML has no comments. For a result in TOML, yq reads the file too, and the server uses that output only if it holds the same data, as described above.
 
-`tomli` cuts a fraction of a second to six digits. If a file has a time, `tomlkit` therefore gives the text of its dates and times.
+`tomli` cuts a fraction of a second to six digits. If a file has a time with a fraction or with `+00:00`, `load_toml` therefore takes the text of its dates and times from the file.
 
 For the schema check, `tomlkit` alone reads the data. It accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`. `tomllib` stops at the first TOML 1.1 syntax, so the server misses a table that is filled twice after it.
 
