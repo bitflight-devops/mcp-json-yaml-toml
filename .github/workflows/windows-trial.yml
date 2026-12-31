@@ -1,0 +1,42 @@
+name: Windows trial
+
+on:
+  push:
+    branches: [claude/windows-ssh-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  without-the-fix:
+    runs-on: windows-latest
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 722d03896c1b3857b33ce7954b854957d093dcdb
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run pytest -m e2e --no-cov -k "ssh_takes_too_long or never_answers"
+  with-the-fix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: "3.15"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - shell: bash
+        run: |
+          uv build --wheel
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+      - run: uv run pytest -m e2e --no-cov -k "ssh_takes_too_long or never_answers"
+      - if: always()
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
