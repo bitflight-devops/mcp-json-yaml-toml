@@ -198,6 +198,7 @@ def link(path: Path, target: Path) -> None:
         pytest.skip("This account cannot create links")
 
 
+@pytest.mark.e2e
 def test_schema_when_path_leaves_a_linked_folder_then_stays_in_the_project(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,6 +211,7 @@ def test_schema_when_path_leaves_a_linked_folder_then_stays_in_the_project(
     assert schema_for(home, "link/../tool.json") == LOCAL
 
 
+@pytest.mark.e2e
 def test_schema_when_the_file_is_a_link_then_starts_in_the_folder_of_the_real_file(
     home: Path,
 ) -> None:

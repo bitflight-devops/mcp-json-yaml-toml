@@ -1134,6 +1134,7 @@ def test_custom_catalog_when_its_schema_file_is_missing_then_validate_says_so(
 @pytest.mark.integration
 @pytest.mark.usefixtures("schemas_unavailable", "catalog_tools")
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+@pytest.mark.e2e
 def test_custom_catalog_when_path_is_a_pipe_then_does_not_wait_for_it(
     tmp_path: Path,
 ) -> None:
