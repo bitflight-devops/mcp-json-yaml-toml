@@ -17,6 +17,8 @@ The server uses three-outcome rules. On real files, both ways gave the same answ
 
 ## The evidence
 
+The scripts, the results, and the code of sorted errors are in the [evidence folder for this page](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/100e1f40254f0d38e03dc75a9db1fe98b9233d46/research-evidence/uncertain).
+
 ### What was counted
 
 We wrote down these three faults before the code of sorted errors:
@@ -81,7 +83,6 @@ Many tags cost more, because yq copies each tagged value. A later fix, for a rep
 - The real files have tags. We did not test real TOML files with dates.
 - The real files come from the same collection as those on the page about [YAML tags](yaml-tags.md), so they were not new to us.
 - No second reader reran these numbers.
-- The scripts and the code of sorted errors are not in the [evidence branch](README.md#the-evidence).
 
 ## What would change the choice
 
