@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 import jsonschema_rs
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.formats.base import parse_content
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.first_check import metaschema_check
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -563,3 +565,10 @@ def test_validator_when_schema_and_data_are_ordinary_then_the_first_check_is_eno
 
     assert validator.surely_fits(data)
     assert not validator.surely_fits({**data, "name": "B"})
+
+
+def test_first_check_when_toml_has_a_float_then_can_say_that_it_fits() -> None:
+    data, _ = parse_content("price = 1.50\n", FormatType.TOML)
+    schema = {"properties": {"price": {"type": "number"}}}
+
+    assert build_validator(schema).surely_fits(data)

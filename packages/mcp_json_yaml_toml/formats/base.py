@@ -12,7 +12,6 @@ from typing import Any
 
 import tomlkit
 from fastmcp.exceptions import ToolError
-from tomlkit.items import Date, DateTime, Item, Time
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -21,8 +20,7 @@ from mcp_json_yaml_toml.backends.base import (
 )
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
-from mcp_json_yaml_toml.toml_utils import check_toml
-from mcp_json_yaml_toml.uncertain_values import UnquotedDate
+from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
 from mcp_json_yaml_toml.yaml_utils import (
     count_yaml_documents,
     load_yaml_documents,
@@ -52,21 +50,6 @@ def detect_file_format(file_path: str | Path) -> FormatType:
             f"Cannot detect format from extension '.{suffix}'. "
             f"Supported formats: {', '.join(valid_formats)}"
         ) from None
-
-
-def with_unquoted_dates(value: Any) -> Any:
-    """Turn TOML data into plain data, but mark its dates and times."""
-    match value:
-        case dict():
-            return {key: with_unquoted_dates(item) for key, item in value.items()}
-        case list():
-            return [with_unquoted_dates(item) for item in value]
-        case Date() | DateTime() | Time():
-            return UnquotedDate(value.as_string(), value.unwrap())
-        case Item():
-            return value.unwrap()
-        case _:
-            return value
 
 
 def not_utf8(error: UnicodeDecodeError) -> str:
