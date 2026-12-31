@@ -1,0 +1,46 @@
+
+test: 3043 of 3143 files
+                             right  choice   mixed   vague   wrong  silent
+server today                  1699       0      28    1303      13       0
+jsonschema best_match         1842       0      31     997     173       0
+our planned rule              2680     159      22     140      42       0
+VS Code JSON                  2798       0      60      19     116      50
+yaml-language-server          2866       0      58       5     114       0
+   ('our', 'delete')           278      73       6      34       0       0
+   ('our', 'double')           475      26       2      15       5       0
+   ('our', 'invent')           310       0       0      15       3       0
+   ('our', 'rename')           408      60       5      17       3       0
+   ('our', 'swap')             149       0       3      19      23       0
+   ('our', 'type')             824       0       3      32       6       0
+   ('our', 'word')             236       0       3       8       2       0
+   ('vs', 'delete')            342       0       7       2      36       4
+   ('vs', 'double')            487       0      15       0      12       9
+   ('vs', 'invent')            311       0       1       1       3      12
+   ('vs', 'rename')            435       0      18       7      31       2
+   ('vs', 'swap')              155       0       5       2      29       3
+   ('vs', 'type')              830       0      10       4       5      16
+   ('vs', 'word')              238       0       4       3       0       4
+ours, VS Code: [(('right', 'right'), 2571), (('choice', 'right'), 111), (('vague', 'right'), 101), (('right', 'silent'), 45), (('right', 'wrong'), 37), (('choice', 'wrong'), 28), (('wrong', 'wrong'), 27), (('vague', 'wrong'), 24), (('mixed', 'mixed'), 22)]
+
+fresh: 339 of 339 files
+                             right  choice   mixed   vague   wrong  silent
+server today                    35       0       0     304       0       0
+jsonschema best_match           95       0       0     243       1       0
+our planned rule               290       3       0      46       0       0
+VS Code JSON                   320       0       7       4       8       0
+yaml-language-server           320       0       7       4       8       0
+   ('our', 'delete')            16       2       0      18       0       0
+   ('our', 'double')            47       0       0       4       0       0
+   ('our', 'invent')            52       0       0       5       0       0
+   ('our', 'rename')            67       1       0       6       0       0
+   ('our', 'swap')              19       0       0       1       0       0
+   ('our', 'type')              68       0       0      10       0       0
+   ('our', 'word')              21       0       0       2       0       0
+   ('vs', 'delete')             25       0       1       4       6       0
+   ('vs', 'double')             51       0       0       0       0       0
+   ('vs', 'invent')             57       0       0       0       0       0
+   ('vs', 'rename')             67       0       6       0       1       0
+   ('vs', 'swap')               20       0       0       0       0       0
+   ('vs', 'type')               77       0       0       0       1       0
+   ('vs', 'word')               23       0       0       0       0       0
+ours, VS Code: [(('right', 'right'), 283), (('vague', 'right'), 36), (('vague', 'wrong'), 6), (('right', 'mixed'), 6), (('vague', 'vague'), 4), (('choice', 'wrong'), 1), (('choice', 'right'), 1), (('choice', 'mixed'), 1), (('right', 'wrong'), 1)]

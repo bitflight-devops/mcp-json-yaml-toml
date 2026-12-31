@@ -1,0 +1,18 @@
+import json,glob,sys
+from collections import Counter,defaultdict
+sys.argv=["score.py","EVIDENCE_ROOT/q/wording/w/fresh.json","fresh","0"]
+exec(open("score.py").read().split("T={n")[0])
+W="EVIDENCE_ROOT/q/wording/w/"
+for which,cf in (("test",sorted(glob.glob("c_test_*.json"))),("fresh",[W+"fresh.json"])):
+    C={m["id"]:m for f in cf for m in json.load(open(f))}; R={r["id"]:r for f in glob.glob(f"o_{which}_*.json") for r in json.load(open(f))}
+    rows={r["id"]:r for r in json.load(open(W+f"rows_{which}.json"))}
+    ok=[i for i in C if i in R and R[i]["vscode"] is not None and i in rows]
+    T=defaultdict(Counter); K=defaultdict(Counter); both=Counter()
+    for i in ok:
+        t=[S(x) for x in C[i]["truth"]]; v=verdict(R[i]["vscode"],t); y=verdict(R[i]["yamlls"],t)
+        T["server today"][rows[i]["today (4037832)"]]+=1; T["jsonschema best_match"][rows[i]["best_match"]]+=1; T["our planned rule"][rows[i]["facts"]]+=1
+        T["VS Code JSON"][v]+=1; T["yaml-language-server"][y]+=1; K["vs",C[i]["kind"]][v]+=1; K["our",C[i]["kind"]][rows[i]["facts"]]+=1; both[rows[i]["facts"],v]+=1
+    print(f"\n{which}: {len(ok)} of {len(C)} files"); H=("right","choice","mixed","vague","wrong","silent"); print(" "*26+"".join(f"{h:>8}" for h in H))
+    for n,c in T.items(): print(f"{n:26}"+"".join(f"{c[h]:8}" for h in H))
+    for n,c in sorted(K.items()): print(f"   {str(n):23}"+"".join(f"{c[h]:8}" for h in H))
+    print("ours, VS Code:",both.most_common(9))

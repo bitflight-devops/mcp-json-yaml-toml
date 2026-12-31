@@ -1,0 +1,21 @@
+// What three tools say about each broken file. Usage: node js.mjs <cases.json> <set> <schemas.json> <out> <part> <parts>
+import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
+const N="EVIDENCE_ROOT/research-engine/js/"; const req=createRequire(N+"x.js"); const imp=(m)=>import(req.resolve(m));
+import { pathToFileURL } from "node:url";
+const vs=await import(pathToFileURL(N+"node_modules/vscode-json-languageservice/lib/esm/jsonLanguageService.js").href);
+const { TextDocument }=await import(pathToFileURL(N+"node_modules/vscode-languageserver-textdocument/lib/esm/main.js").href);
+const yl=await import(pathToFileURL(N+"node_modules/yaml-language-server/out/server/src/index.js").href).catch(()=>import(pathToFileURL(N+"node_modules/yaml-language-server/out/src/index.js").href));
+const [cf,set,sf,of,part,parts]=process.argv.slice(2); const S=JSON.parse(fs.readFileSync(sf)); const cases=JSON.parse(fs.readFileSync(cf)).filter((m)=>m.set===set).filter((_,i)=>i%+parts===+part);
+let now=""; const byName=(u)=>{const b=u.replace(/#.*$/,"").split("/").pop(); const n=u.replace(/#.*$/,"").replace(/^https?:\/\/(json|www)\.schemastore\.org\//,"").replace(/\.json$/,""); const s=S["ref:"+b]??S[n]; if(!s) return JSON.stringify(strip(now)); return JSON.stringify(s);};
+const strip=(n)=>{const c=structuredClone(S[n]); delete c.$id; delete c.id; return c;};
+function nodePath(n){const p=[]; while(n?.parent){ if(n.parent.type==="property"){p.unshift(n.parent.keyNode.value); n=n.parent;} else if(n.parent.type==="array") p.unshift(n.parent.items.indexOf(n)); n=n.parent;} return p;}
+const ls={},ys={},ids={}; const out=[]; const t0=Date.now();
+const places=(d,doc,j)=>d.map((x)=>{const n=j.getNodeFromOffset(doc.offsetAt(x.range.start),true); let p=nodePath(n); const k=x.message.match(/^Missing property "(.*)"/); if(k) p=[...p,k[1]]; return [p,x.message.slice(0,300)];});
+for(const m of cases){ if(now!==m.schema){for(const o of [ls,ys,ids]) for(const k in o) delete o[k];} now=m.schema; const text=JSON.stringify(m.doc,null,1); const row={id:m.id}; const doc=TextDocument.create(`file:///${m.id}.json`,"json",1,text);
+ const l=ls[m.schema]??=vs.getLanguageService({schemaRequestService:async(u)=>byName(u)}); const j=l.parseJSONDocument(doc);
+ try{ const d=await l.doValidation(doc,j,{schemaValidation:"error",schemaRequest:"error"},ids[m.schema]??=strip(m.schema)); row.vscode=places(d,doc,j);}catch(e){row.vscode=null; row.vserr=String(e).slice(0,200);}
+ try{ let y=ys[m.schema]; if(!y){ y=ys[m.schema]=yl.getLanguageService({schemaRequestService:async(u)=>byName(u),workspaceContext:{resolveRelativePath:(a)=>a}}); y.configure({validate:true,customTags:[],schemas:[{uri:"mem://"+m.schema+".json",fileMatch:["*"],schema:strip(m.schema)}],yamlVersion:"1.2"}); }
+  const yd=TextDocument.create(`file:///${m.id}.yaml`,"yaml",1,text); const d=await y.doValidation(yd,false); row.yamlls=places(d,yd,j);}catch(e){row.yamlls=null; row.ylerr=String(e).slice(0,200);}
+ out.push(row);
+}
+fs.writeFileSync(of,JSON.stringify(out)); console.log("done",out.length,(Date.now()-t0)/1000,"s","vs errors",out.filter(r=>!r.vscode).length,"yaml errors",out.filter(r=>!r.yamlls).length, out.find(r=>r.vserr)?.vserr, out.find(r=>r.ylerr)?.ylerr); process.exit(0);

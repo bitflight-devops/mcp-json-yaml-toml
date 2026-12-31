@@ -1,0 +1,27 @@
+import json,sys,glob
+from collections import Counter
+sys.path.insert(0,"EVIDENCE_ROOT/q/wording/w")
+cases=json.load(open(sys.argv[1])); which=sys.argv[2]; C={m["id"]:m for m in cases if m["set"]==which}
+R={r["id"]:r for f in glob.glob(f"o_{which}_*.json") for r in json.load(open(f))}
+S=lambda p:[str(x) for x in p]; pre=lambda a,b:b[:len(a)]==a
+# messages that say only that nothing matched, or that name a set of types/values at a place above the mistake
+def verdict(ps,truth):
+    r=w=v=0
+    for p,msg in ps:
+        if "deprecated" in msg: continue
+        p=S(p)
+        if p in truth or any(pre(t,p) and len(p)>len(t) for t in truth): r+=1
+        elif any(pre(p,t) for t in truth) and ("Matches multiple" in msg or "Incorrect type" not in msg and "Value is not" not in msg and "Missing prop" not in msg and "not allowed" not in msg): v+=1
+        else: w+=1
+    return ("mixed" if w else "right") if r else ("wrong" if w else "vague" if v else "silent")
+T={n:Counter() for n in ("vscode","yamlls")}; ex=[]
+for i,m in C.items():
+    if i not in R: continue
+    t=[S(x) for x in m["truth"]]
+    for n in T:
+        g=R[i][n]; k="error" if g is None else verdict(g,t); T[n][k]+=1
+        if k in("wrong","mixed","silent"): ex.append((n,k,m["schema"],m["kind"],t,[(S(p),x[:110]) for p,x in g or []][:4]))
+print(which,"files",len(C),"answered",len(R))
+for n,c in T.items(): print(f"{n:8}",dict(c))
+import random; random.seed(3); random.shuffle(ex)
+for e in ex[:int(sys.argv[3])]: print(*e,sep=" | ")
