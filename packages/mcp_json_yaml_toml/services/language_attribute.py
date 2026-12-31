@@ -22,7 +22,9 @@ __all__ = [
 # Git ends the value at whitespace, so GitHub's linguist takes a hyphen for each space
 JSONC_LANGUAGES = frozenset({"json-with-comments", "jsonc"})
 
-DATA_LANGUAGES = JSONC_LANGUAGES | {"json", "jsonl", "toml", "yaml", "yml"}
+# Linguist has more kinds of data than these, such as JSON5 and OASv3-yaml, and the name
+# of each kind that fits a JSON, TOML or YAML file holds one of them
+DATA_LANGUAGE_PARTS = ("json", "toml", "yaml", "yml")
 
 # What Git prints for an attribute without a value
 NO_LANGUAGE = frozenset({"set", "unset", "unspecified"})
@@ -39,8 +41,10 @@ def language_attribute(path: Path) -> str | None:
 
 
 def is_other_language(language: str | None) -> bool:
-    """Tell whether Git gives a file a language that is none of this server's formats."""
-    return bool(language) and language.lower() not in DATA_LANGUAGES | NO_LANGUAGE
+    """Tell whether Git gives a file a language that is no kind of JSON, TOML or YAML."""
+    if not language or language in NO_LANGUAGE:
+        return False
+    return not any(part in language.lower() for part in DATA_LANGUAGE_PARTS)
 
 
 def attribute_pattern(path: Path) -> str | None:

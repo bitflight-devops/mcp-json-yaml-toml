@@ -181,7 +181,7 @@ def new_faults(now: Version, before: Version | None) -> list[Fault]:
 def template_note(path: Path, language: str | None) -> str:
     """Say what ends the reports on a file if it is a template."""
     choices = [f"give the file a name that does not end in `{path.suffix}`"]
-    if record := way_to_record(path, language, "Jinja"):
+    if record := way_to_record(path.resolve(), language, "Jinja"):
         choices.insert(
             0, f"{record}, with the language of the template in place of `Jinja`"
         )
@@ -204,10 +204,10 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
     if any(fault.has_marks for fault in faults):
         file = path.resolve()
         language = language_attribute(file)
-        if in_template_folder(path) or is_other_language(language):
+        if in_template_folder(file) or is_other_language(language):
             faults = [fault for fault in faults if not fault.has_marks]
         else:
-            note = template_note(file, language)
+            note = template_note(path, language)
     if not faults:
         return None
     file_format = detect_file_format(path)

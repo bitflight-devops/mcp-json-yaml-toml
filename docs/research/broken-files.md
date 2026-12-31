@@ -54,7 +54,7 @@ Rule D is silent on a broken file with marks if the file is new or was already b
 The new rule leaves out a broken file with marks only in these cases:
 
 - The file is in a template path, as in rule B.
-- Git gives it a `linguist-language` that is not JSON, JSON with Comments, YAML, or TOML. Somebody has recorded what the file is, so the check does not have to guess.
+- Git gives it a `linguist-language` that is no kind of JSON, YAML, or TOML. Somebody has recorded what the file is, so the check does not have to guess.
 
 We gave the parse results of the same 22,870 versions to the code before and after this change. The reports go from 99 to 322, and none goes away:
 

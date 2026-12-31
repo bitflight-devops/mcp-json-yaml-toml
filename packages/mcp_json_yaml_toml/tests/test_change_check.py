@@ -314,7 +314,13 @@ def test_check_when_the_suggested_line_is_added_then_the_template_is_left_out(
 
 @pytest.mark.parametrize(
     "attribute",
-    ["linguist-language=YAML", "linguist-language=yml", "linguist-language"],
+    [
+        "linguist-language=YAML",
+        "linguist-language=yml",
+        "linguist-language=OASv3-yaml",
+        "linguist-language=JSON5",
+        "linguist-language",
+    ],
 )
 def test_check_when_gitattributes_names_no_template_language_then_says_what_to_change(
     tmp_path: Path, edit: Callable[..., str], attribute: str
@@ -326,6 +332,29 @@ def test_check_when_gitattributes_names_no_template_language_then_says_what_to_c
         "change the `linguist-language` that `.gitattributes` gives the file to "
         "`Jinja`, with the language of the template in place of `Jinja`; or"
     ) in edit("a.yaml", MARKED)
+
+
+def test_check_when_a_link_leads_to_a_template_folder_then_the_file_is_left_out(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "a.yaml").symlink_to("templates/b.yaml")
+
+    assert not edit("a.yaml", TEMPLATE)
+    assert "cannot be parsed" in edit("a.yaml", BROKEN)
+
+
+def test_check_when_a_link_names_a_template_then_the_report_goes_by_its_ending(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "a.yaml").symlink_to("b.tmpl")
+
+    result = edit("a.yaml", TEMPLATE)
+
+    assert "add `/b.tmpl linguist-language=Jinja` to" in result
+    assert "a name that does not end in `.yaml`" in result
 
 
 def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_count(

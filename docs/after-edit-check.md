@@ -38,7 +38,7 @@ These rules complete the table:
 - The template marks are `{{`, `{%`, `<%`, and `<$`. `${{ }}`, which GitHub uses, does not count. A data file can hold a mark too, so a mark alone does not make a template.
 - A template is a file with a mark that is in a template folder, or that `.gitattributes` records as a template.
 - A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
-- To record a file as a template, name the language of the template in `.gitattributes`, such as `recipe/meta.yaml linguist-language=Jinja`. Any language counts except JSON, JSON with Comments, YAML, and TOML. You do not have to commit `.gitattributes` first. GitHub reads the same attribute to tell the language of a file.
+- To record a file as a template, name the language of the template in `.gitattributes`, such as `recipe/meta.yaml linguist-language=Jinja`. Any language counts, except one with `json`, `yaml`, `yml`, or `toml` in its name, such as `JSON5`. You do not have to commit `.gitattributes` first. GitHub reads the same attribute to tell the language of a file.
 - The report on any other broken file with a mark gives the error first. Then it names two ways to end the reports if the file is a template. One is a line for `.gitattributes`, and the other is a name with another ending. Outside a Git repository, the report names only the second way.
 - In JSON Lines, each line counts on its own, also for the marks. The check leaves out a broken line that stands unchanged in the last commit.
 - A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
