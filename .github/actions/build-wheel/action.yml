@@ -28,10 +28,12 @@ runs:
         scripts/build_core.sh
         uv build --wheel
 
+    # Without its dependencies, because a release publishes the wheel after this step.
     - name: Run jyt-core from the wheel
       shell: bash
       run: |
-        uv run --isolated --no-project --with dist/*.whl python -c '
+        uv pip install --system --no-deps --target "$RUNNER_TEMP/wheel" dist/*.whl
+        PYTHONPATH="$RUNNER_TEMP/wheel" uv run --no-project python -c '
         from mcp_json_yaml_toml.backends.core import CORE_PATH, run_core
         print(CORE_PATH)
         assert run_core("outline", [[{}], []])

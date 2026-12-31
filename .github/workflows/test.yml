@@ -112,11 +112,8 @@ jobs:
             find scripts -name "*.sh" | xargs -r shellcheck
           fi
 
-      - name: shfmt
-        run: |
-          if [ -d "scripts" ]; then
-            find scripts -name "*.sh" | xargs -r npx -y shfmt -d
-          fi
+      - name: Check Formatting (shfmt)
+        run: uv run prek run shell-fmt-go --all-files --show-diff-on-failure
 
   validate-manifest:
     name: Validate MCPB Manifest
@@ -209,6 +206,7 @@ jobs:
   # GitHub is often short of macOS runners, so only the release waits for this job.
   platform:
     name: Platform Tests
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
