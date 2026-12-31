@@ -60,8 +60,10 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
     [[hook]] = load_yaml_documents(HOOKS.read_text(encoding="utf-8"))
     [program, *arguments] = hook["entry"].split()
     assert program == "mcp-json-yaml-toml"
-    hook |= {"language": "system", "entry": server_command()[0]}
-    hook["args"] = [*server_command()[1:], *arguments]
+    [server, *start] = server_command()
+    # prek reads a backslash in the entry as the start of an escape
+    hook |= {"language": "system", "entry": Path(server).as_posix()}
+    hook["args"] = [*start, *arguments]
     project = tmp_path / "project"
     schemas = home / ".cache/mcp-json-yaml-toml/schemas"
     for folder in (project / ".schemas", schemas):
