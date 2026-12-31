@@ -551,3 +551,41 @@ def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
         f"The key '{'k' * 200}...' is twice in '.{'k' * 199}...'. "
         "An outline shows only the last one."
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "expected"),
+    [
+        (
+            None,
+            [
+                '.web.restart  string, 1x, 8 chars, values: "always"',
+                '.web.image  string, 1x, 5 chars, values: "app"',
+            ],
+        ),
+        (
+            ".web",
+            [
+                ".web  object, 1x, 34 chars",
+                '.web.restart  string, 1x, 8 chars, values: "always"',
+                '.web.image  string, 1x, 5 chars, values: "app"',
+            ],
+        ),
+    ],
+    ids=["file", "key-path"],
+)
+def test_outline_when_an_alias_points_to_a_merged_mapping_then_shows_its_keys(
+    tmp_path: Path, key_path: str | None, expected: list[str]
+) -> None:
+    """In a list, yq leaves a merge key below an alias as a key named ``<<``."""
+    content = (
+        "base: &base\n  restart: always\n"
+        "app: &app\n  <<: *base\n  image: app\n"
+        "web: *app\n"
+    )
+
+    lines = outline(tmp_path / "compose.yaml", content, key_path=key_path)
+
+    assert lines[-len(expected) :] == expected
+    assert not any("<<" in line for line in lines)
