@@ -348,7 +348,7 @@ The reply has the settings in `config`.
 
 ## `data_diff`
 
-Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count.
+Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count. Dates and times are compared as text, so `17:00:00.5` and `17:00:00.50` differ.
 
 ### Parameters
 

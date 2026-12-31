@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
 LOCAL_TIME_TAG = "!toml-local-time"
 
+# The parts of an expression whose brackets do not count
+TEXT_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|#[^\n]*')
+
 # Turns the one-line text of write_flow into YAML as a person writes it. A string that
 # needs its single quotes and a value that needs its tag keep them.
 TIDY_STYLE = '(... | select(style != "single" and style != "tagged")) style=""'
@@ -589,12 +592,25 @@ class Tags:
 NO_TAGS = Tags()
 
 
+def closes_a_bracket_too_early(expression: str) -> bool:
+    """Tell whether text such as ``.a) | (.b`` would fit between two brackets."""
+    depth = 0
+    for bracket in re.findall(r"[()]", TEXT_OR_COMMENT.sub("", expression)):
+        depth += 1 if bracket == "(" else -1
+        if depth < 0:
+            return True
+    return False
+
+
 def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
     """Make an expression return infinity and NaN in a form that the output allows.
 
     yq writes a result that it calculated as ``+Inf``, which is a string in YAML and an
     error in TOML. YAML output would also show the tag of ``!!float inf``.
     """
+    if closes_a_bracket_too_early(expression):
+        # yq has to report it, and the brackets below would make it valid
+        return expression
     if output_format == FormatType.YAML:
         prefix, form = "", ".${1}"
         untag = ' | (.. | select(tag == "!!float" and style == "tagged")) style=""'

@@ -597,3 +597,29 @@ def test_query_table_when_a_pattern_key_has_an_equal_value_then_keeps_the_right_
     result = data_query(str(source), '{"x": .port}').result
 
     assert result == f"x = {value}\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_format", [FormatType.JSON, FormatType.TOML])
+def test_query_when_brackets_do_not_match_then_says_so(
+    tmp_path: Path, output_format: FormatType
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("a = 1\nb = 2\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="bad expression"):
+        data_query(str(source), ".a) | (.b", output_format=output_format)
+
+
+@pytest.mark.integration
+def test_query_when_a_bracket_is_in_text_or_a_comment_then_it_does_not_count(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text('a = "x"\n', encoding="utf-8")
+
+    result = data_query(
+        str(source), '.a + ")" # :)', output_format=FormatType.JSON
+    ).result
+
+    assert str(result).strip('"\n') == "x)"
