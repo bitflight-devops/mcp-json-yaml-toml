@@ -1,11 +1,12 @@
 # Tools
 
-The server has four tools for JSON, JSON Lines, YAML, and TOML files. None of them changes a data file. Agents edit with their own tools, and then check the file with `data_schema`.
+The server has three tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. None of them returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
+
+To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and `yq --yaml-fix-merge-anchor-to-spec` for YAML. Without that flag, yq 4.55.1 lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
 
 | Tool                          | What it does                                                          |
 | ----------------------------- | --------------------------------------------------------------------- |
-| [`data`](#data)               | Gets one value, an outline of the file, or the schema of the file     |
-| [`data_query`](#data_query)   | Runs a yq expression, and can return the result in another format     |
+| [`data`](#data)               | Shows the structure of a file, or the schema that it has              |
 | [`data_schema`](#data_schema) | Checks a file against its schema, and manages which schema a file has |
 | [`data_diff`](#data_diff)     | Compares the data of two files                                        |
 
@@ -26,23 +27,9 @@ The ending of the file name decides the format:
 
 [`MCP_CONFIG_FORMATS`](environment-variables.md#formats-and-schemas) can turn formats off.
 
-### Pages
-
-A result of more than 10,000 characters comes in pages. The reply then has a `nextCursor`. To get the next page, repeat the call and pass that value as `cursor`:
-
-```json
-{
-  "file_path": "large.json",
-  "key_path": ".",
-  "cursor": "eyJvZmZzZXQiOjEwMDAwfQ=="
-}
-```
-
-The last page has no `nextCursor`. A result that comes in pages is text, also if its format is JSON.
-
 ### Several YAML documents
 
-`document_index` picks one document of a YAML file, counted from 0. Without it, `data` and `data_query` use all documents, and return a list if the output is JSON.
+`document_index` picks one document of a YAML file, counted from 0. Without it, `data` describes all documents together.
 
 ### Errors
 
@@ -50,38 +37,59 @@ A call that fails returns a tool error with a message, such as `File not found: 
 
 If a file is not UTF-8 text, the result depends on the tool and the format:
 
-| Tool                    | Format        | Result                                                                                 |
-| ----------------------- | ------------- | -------------------------------------------------------------------------------------- |
-| `data` and `data_query` | JSON          | `U+FFFD` stands in place of each byte that cannot be read. TOML output gives an error. |
-| `data` and `data_query` | JSON Lines    | The lines with such a byte are left out, and the `advisory` names them.                |
-| `data` and `data_query` | YAML and TOML | An error                                                                               |
-| `data_schema`           | Any           | The file does not parse.                                                               |
+| Tool          | Format        | Result                                                                  |
+| ------------- | ------------- | ----------------------------------------------------------------------- |
+| `data`        | JSON          | `U+FFFD` stands in place of each byte that cannot be read.              |
+| `data`        | JSON Lines    | The lines with such a byte are left out, and the `advisory` names them. |
+| `data`        | YAML and TOML | An error                                                                |
+| `data_schema` | Any           | The file does not parse.                                                |
 
 ## `data`
 
-Gets a value, an outline, or the schema of a file.
+Shows the structure of a file as an outline, or returns the schema that the file has. Use it before you read from a file that is large or that you do not know.
 
 ### Parameters
 
-| Parameter        | Type    | Default           | Meaning                                                                   |
-| ---------------- | ------- | ----------------- | ------------------------------------------------------------------------- |
-| `file_path`      | string  | Required          | The file                                                                  |
-| `key_path`       | string  | None              | The [path of one value](#key-paths). Required for `return_type` `all`     |
-| `return_type`    | enum    | `all`             | `all` for the value, or `keys` for an [outline](#outlines)                |
-| `data_type`      | enum    | `data`            | `data`, `schema` for the schema of the file, or `meta` for server details |
-| `output_format`  | enum    | The file's format | `json`, `yaml`, or `toml`                                                 |
-| `cursor`         | string  | None              | The `nextCursor` of the page before                                       |
-| `document_index` | integer | None              | One [YAML document](#several-yaml-documents)                              |
+| Parameter        | Type    | Default  | Meaning                                                                                       |
+| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------- |
+| `file_path`      | string  | Required | The file                                                                                      |
+| `key_path`       | string  | None     | The [path of the part](#key-paths) to outline. Without it, the outline covers the whole file. |
+| `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details     |
+| `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                  |
 
 With `data_type` `schema`, the reply has the `schema`, and where it comes from in `schema_info`. If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
 
 With `data_type` `meta`, the reply has the version and the uptime of the server. The call still needs a `file_path`, but the server does not read the file.
 
+### Outlines
+
+An outline shows each path once, with its type, how often it occurs, and its size. It also shows the values, if there are only a few and none is long:
+
+```json
+{
+  "file_path": "sessions.json"
+}
+```
+
+The `result` is text with one line for each path:
+
+```text
+.projects  object, 1x, 7887542 chars, keys: /code/api, /code/web and 118 more
+.projects[]  object, 120x, 7883702 chars
+.projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
+```
+
+`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths are in the language of yq. But yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. In `jq`, a key with a hyphen needs quotes, as in `.["api-key"]`, and `kind`, which stands in some paths of a list with mixed items, does not exist.
+
+JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has such keys, the `advisory` names the first five and counts the rest. They can be outside the part at the `key_path`.
+
+An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
+
 ### Key paths
 
 The same rules apply to JSON, YAML, and TOML:
 
-| Key path              | Value                                                   |
+| Key path              | Part of the file                                        |
 | --------------------- | ------------------------------------------------------- |
 | `project.name`        | The key `name` in `project`. A leading `.` is optional. |
 | `servers[0].name`     | An item of a list. `[-1]` is the last one.              |
@@ -90,91 +98,19 @@ The same rules apply to JSON, YAML, and TOML:
 | `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- A path that matches nothing gives `null`, as text unless the output is JSON. In YAML and TOML output, a quoted key with `*` or `?` that matches nothing gives an empty text.
+- For a path that matches nothing, `result` is `null`.
 - A negative index before the start of a list gives an error. So does `[-1]` on an empty list or on a key that does not exist.
-- A key path is not a yq expression. To use one, call [`data_query`](#data_query).
+- A key path is not a yq or `jq` expression.
 
 ### Reply
 
-This call gets one value:
-
-```json
-{
-  "file_path": "pyproject.toml",
-  "key_path": "project.name",
-  "output_format": "json"
-}
-```
-
-The reply has these fields:
-
-| Field         | Meaning                                                                                                                                                                                                                                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                                                                                                                                                                                                     |
-| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                                                                                                                                                                                         |
-| `file`        | The absolute path of the file                                                                                                                                                                                                                                                                                                                     |
-| `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                                                                                                                                                                                         |
-| `nextCursor`  | The value for the next page                                                                                                                                                                                                                                                                                                                       |
-| `advisory`    | What to know about the result, such as lines that were left out                                                                                                                                                                                                                                                                                   |
-| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the catalog in another repository that names the schema, if one does. A result that has several pages does not include `schema_info`. |
-
-### Outlines
-
-An outline shows every path once, with its type, how often it occurs, and its size. It also shows the values, if there are only a few and none is long. Use it first on a file that is large or that you do not know:
-
-```json
-{
-  "file_path": "sessions.json",
-  "return_type": "keys"
-}
-```
-
-The result is text with one line for each path:
-
-```text
-.projects  object, 1x, 7887542 chars, keys: /code/api, /code/web and 118 more
-.projects[]  object, 120x, 7883702 chars
-.projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
-```
-
-`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths work in `data_query`.
-
-An outline always fits on one page. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide for a page, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
-
-## `data_query`
-
-Runs a [yq expression](https://mikefarah.gitbook.io/yq) on a file.
-
-### Parameters
-
-| Parameter        | Type    | Default           | Meaning                                                          |
-| ---------------- | ------- | ----------------- | ---------------------------------------------------------------- |
-| `file_path`      | string  | Required          | The file                                                         |
-| `expression`     | string  | Required          | The yq expression                                                |
-| `output_format`  | enum    | The file's format | `json`, `jsonl`, `yaml`, `toml`, `xml`, `csv`, `tsv`, or `props` |
-| `cursor`         | string  | None              | The `nextCursor` of the page before                              |
-| `document_index` | integer | None              | One [YAML document](#several-yaml-documents)                     |
-
-The reply has the same fields as [that of `data`](#reply). `schema_info` is always `null`.
-
-In a TOML file, an expression sees only the data. `line_comment` and the other comment operators give an empty text, `line` does not give the line in the file, and `filename` gives `-`. A whole number that the expression turns into text is decimal, so `.mode | to_string` gives `493` for `0o755`. yq compares numbers as text, so `.price == 1.5` is false for `1.50`, and `.mask == 0xFF` is false for `0xFF`. Use `.mask == 255`.
-
-yq writes `csv` and `tsv` only from a list. To return a whole file in another format, or to merge two files, see [Convert and merge files](convert-and-merge.md).
-
-### Expressions
-
-The language looks like that of jq, but is not the same. In yq, the keys of a new object need quotes:
-
-| To get                           | Expression                                                                               |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| One value                        | `.spec.template.spec.containers[0].image`                                                |
-| The last item                    | `.items[-1]`                                                                             |
-| The keys of an object            | `.dependencies \| keys`                                                                  |
-| A count                          | `.items \| length`                                                                       |
-| The items that fit a condition   | `.servers[] \| select(.environment == "production") \| .host`                            |
-| Objects with other keys          | `.users \| map({"name": .fullName, "email": .email})`                                    |
-| The entries whose value fits     | `.dependencies \| to_entries \| map(select(.value \| test("^\\^1\\."))) \| from_entries` |
-| A sorted list without duplicates | `.tags \| unique \| sort`                                                                |
+| Field               | Meaning                                                                                                                                                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`            | The outline, or `null` if there is nothing to describe                                                                                                                                                                                                                            |
+| `structure_summary` | Why `result` is `null`                                                                                                                                                                                                                                                            |
+| `file`              | The absolute path of the file                                                                                                                                                                                                                                                     |
+| `advisory`          | What to know about the outline, such as parts or lines that were left out                                                                                                                                                                                                         |
+| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the catalog in another repository that names the schema, if one does. |
 
 ## `data_schema`
 
@@ -409,8 +345,7 @@ The [check after each edit](after-edit-check.md) sends the same note once, when 
 A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Blank lines are allowed.
 
 - The outline of `data` describes all lines together, such as `.type  string, 50000x`.
-- `data_query` runs the expression on each line by itself, and returns one result for each line. `select(.type == "error") | .message` works. An expression cannot count, sort, or group the lines. To count them, use the outline.
-- If some lines are not JSON, such as a last line that is cut off, `data` and `data_query` use the others. The `advisory` names the lines that they left out.
+- If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the lines that it left out.
 - `document_index` and `data_diff` do not work with these files.
 
 `validate` checks each line against the one schema of the file:
@@ -425,23 +360,13 @@ If the lines have several shapes, give each shape a constant in its option of `o
 
 ## Long integers
 
-yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON without yq where it can, so that the integer stays exact:
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline, in `data_diff`, and in `validate`. These are the exceptions:
 
-| Call                                                                                               | Integers above 2^53 in JSON or JSON Lines              |
-| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `data` and `data_query` with a plain path, such as `.items[].id`, and output in JSON or JSON Lines | Exact                                                  |
-| `data` and `data_query` with a plain path to an object, and output in TOML                         | Exact                                                  |
-| `data` and `data_query` with any other expression or output format                                 | yq may round them. The `advisory` names the first one. |
-| `data_diff` and `validate`                                                                         | Exact                                                  |
-
-A plain path has only keys, quoted keys without `*` or `?`, indexes, and `[]`.
-
-These rules complete the table:
-
-- Some clients round such an integer when they read a response. Claude Code 2.1.358 is one of them. A JSON result that holds one is therefore JSON text. `data_diff` shows it as text too, for example `1100000000000000001 (integer)`. The `advisory` says so.
-- yq reads a file that has the same key twice in one object, or half of a surrogate pair. `data`, `data_query`, and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
+- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
+
+Some clients round such an integer when they read a response. Claude Code 2.1.358 is one of them. `data_diff` therefore shows it as text, for example `1100000000000000001 (integer)`. The `advisory` says so.
 
 In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
 

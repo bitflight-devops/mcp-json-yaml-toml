@@ -131,12 +131,7 @@ def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
     # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
     # JSON refuses inf and nan, which YAML and TOML have, and is slow on large TOML.
     if input_format == FormatType.JSON:
-        execute_yq(
-            ".",
-            input_file=path,
-            input_format=input_format,
-            output_format=FormatType.JSON,
-        )
+        execute_yq(".", input_file=path, input_format=input_format)
     try:
         return parse_content_for_validation(text, input_format)
     except ToolError as e:

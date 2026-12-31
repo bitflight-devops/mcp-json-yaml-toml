@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml import server
-from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.models.responses import DataResponse
 
 if TYPE_CHECKING:
@@ -33,25 +32,12 @@ def file_for(workspace: Workspace, file_format: str) -> Path:
 
 
 @pytest.mark.parametrize("file_format", FORMATS)
-def test_data_query(
+def test_data_outline_of_key_path(
     benchmark: BenchmarkFixture, workspace: Workspace, file_format: str
 ) -> None:
-    """Filter the enabled services with a yq expression."""
+    """Get the outline of one entry, and find the schema that the file names."""
     path = str(file_for(workspace, file_format))
-    expression = ".services[] | select(.enabled) | .name"
-    result = benchmark(
-        server.data_query, path, expression, output_format=FormatType.JSON
-    )
-    assert result.success
-
-
-@pytest.mark.parametrize("file_format", FORMATS)
-def test_data_read_key_path(
-    benchmark: BenchmarkFixture, workspace: Workspace, file_format: str
-) -> None:
-    """Read one value by its key path, and find the schema that the file names."""
-    path = str(file_for(workspace, file_format))
-    result = benchmark(server.data, path, key_path="services[150].env")
+    result = benchmark(server.data, path, key_path="services[150]")
     assert isinstance(result, DataResponse)
     assert result.schema_info is not None
 
@@ -62,7 +48,7 @@ def test_data_outline(
 ) -> None:
     """Get the outline of a whole file, which agents ask for first on a large file."""
     path = str(workspace.json_file.with_name(file_name))
-    result = benchmark(server.data, path, return_type="keys")
+    result = benchmark(server.data, path)
     assert result.success
 
 
@@ -76,19 +62,6 @@ def test_data_schema_validate(
     path = str(workspace.json_file.with_name(file_name))
     result: dict[str, Any] = benchmark(server.data_schema, "validate", file_path=path)
     assert result["schema_check"] == "valid", result
-
-
-@pytest.mark.parametrize(
-    ("source", "target"),
-    [("yaml", FormatType.JSON), ("json", FormatType.YAML), ("json", FormatType.TOML)],
-)
-def test_data_query_converts(
-    benchmark: BenchmarkFixture, workspace: Workspace, source: str, target: FormatType
-) -> None:
-    """Convert the configuration to another format, without writing a file."""
-    path = str(file_for(workspace, source))
-    result = benchmark(server.data_query, path, ".", output_format=target)
-    assert result.success
 
 
 def test_data_diff(benchmark: BenchmarkFixture, workspace: Workspace) -> None:

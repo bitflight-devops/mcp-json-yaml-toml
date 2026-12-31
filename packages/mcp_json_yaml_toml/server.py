@@ -1,4 +1,4 @@
-"""MCP server for reading and checking JSON, YAML, and TOML files.
+"""MCP server for the structure and the schemas of JSON, YAML, and TOML files.
 
 Composes the FastMCP server from the components in ``tools/`` and defines
 ``main()``. Business logic lives in ``services/``.
@@ -25,29 +25,28 @@ from mcp_json_yaml_toml.tools.prompts import (
     explain_config,
     suggest_improvements,
 )
-from mcp_json_yaml_toml.tools.query import data_query
 from mcp_json_yaml_toml.tools.schema import data_schema, setup_jyt, setup_schemas
 from mcp_json_yaml_toml.version import __version__
 
 mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
-    description="Check, query, convert, and compare JSON, JSON Lines, YAML, and TOML files.",
+    description="Show the structure of JSON, JSON Lines, YAML, and TOML files, check them against their schemas, and compare them.",
     # Clients may show only this text until an agent searches for the tools, so it has
     # to say when to use them
     instructions=(
-        "For work on JSON, JSON Lines (.jsonl), YAML and TOML files. It has no tool for edits: use your own, "
-        "and then check the file with data_schema: it finds keys and values that the file's "
+        "For work on JSON, JSON Lines (.jsonl), YAML and TOML files. Before you read values "
+        "from a large or unknown file, call data for an outline: it shows the paths in the file, "
+        "with type, count and size, so you know what to ask for. Then read the values "
+        "with your own tools: jq 1.7 or Python for JSON, Python's tomllib for TOML, and "
+        "yq --yaml-fix-merge-anchor-to-spec for YAML. Check a file with data_schema before "
+        "you rely on it, and after you edit it with your own tools: it finds keys and values that the file's "
         "schema does not allow, which are easy to miss. Do the same when you are asked "
-        "whether a file is right. For a large or unknown file, start with "
-        "data and return_type keys, which gives an outline. data also reads one key path, "
-        "and data_query reads values with a yq expression. "
-        "When a response contains nextCursor, pass it back as cursor to read the next "
-        "page."
+        "whether a file is right."
     ),
     website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
     mask_error_details=False,
-    tools=[data, data_diff, data_query, data_schema],
+    tools=[data, data_diff, data_schema],
 )
 for prompt in (
     explain_config,
@@ -64,7 +63,6 @@ __all__ = [
     "convert_to_schema",
     "data",
     "data_diff",
-    "data_query",
     "data_schema",
     "explain_config",
     "main",

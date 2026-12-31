@@ -1,6 +1,6 @@
 """Answer a plain path on JSON without yq, which keeps every integer exact.
 
-A plain path is keys, quoted keys, indexes, ``[]``, and ``.``, with the brackets that
+A plain path is keys, quoted keys, indexes, and ``.``, with the brackets that
 collect results that ``data`` writes around it. Python's JSON reader keeps an integer of
 any size, where yq's makes a 64-bit float of it. Anything this module cannot answer the
 same way yq would goes to yq instead, so an error, a file yq reads differently, and a
@@ -14,7 +14,6 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.json_utils import (
     ESCAPED_SURROGATE_RE,
@@ -23,9 +22,7 @@ from mcp_json_yaml_toml.json_utils import (
     reject_unpaired_surrogates,
 )
 
-__all__ = ["LOOKUP_FORMATS", "MAX_INT64", "look_up_path", "plain_path"]
-
-LOOKUP_FORMATS = {FormatType.JSON, FormatType.JSONL}
+__all__ = ["MAX_INT64", "look_up_path"]
 
 # yq prints a whole float as an integer while int64 holds it, and in exponent form above
 MAX_INT64 = 2**63
@@ -38,16 +35,13 @@ NAME = r"[A-Za-z_][\w-]*"
 TEXT = r'"(?:[^"\\*?\x00-\x1f]|\\["bfnrt]|\\\\(?!\\\\))*"'
 # yq looks up [01] and [-0] in a mapping as the keys "01" and "-0"
 INDEX = "0|-?[1-9][0-9]{0,18}"
-SUBSCRIPT = rf"\[(?:{INDEX}|{TEXT})?\]"
+SUBSCRIPT = rf"\[(?:{INDEX}|{TEXT})\]"
 # yq takes .a and .["a"], but its lexer refuses a quoted key behind the dot
 STEP = rf"\.{NAME}(?:{SUBSCRIPT})*|\.(?:{SUBSCRIPT})+"
 # data asks for [[.a.b]], which collects the results in two brackets
 PLAIN_PATH = re.compile(rf"(?P<open>\[*)(?P<path>\.|(?:{STEP})+)(?P<close>\]*)")
 # A dot with nothing behind it starts the path, as in .[0]
-PART = re.compile(
-    rf"\.(?P<name>{NAME})?"
-    rf"|(?P<every>\[\])|\[(?P<index>{INDEX})\]|\[(?P<key>{TEXT})\]"
-)
+PART = re.compile(rf"\.(?P<name>{NAME})?|\[(?P<index>{INDEX})\]|\[(?P<key>{TEXT})\]")
 
 
 class NeedsYQError(Exception):
@@ -59,11 +53,11 @@ class PlainPath:
     """A path that yq would walk, and how often it collects the results.
 
     Attributes:
-        parts: A key, an index, or None for ``[]``, in the order they are walked.
+        parts: The keys and indexes, in the order they are walked.
         collect: How many brackets stand around the path.
     """
 
-    parts: tuple[str | int | None, ...]
+    parts: tuple[str | int, ...]
     collect: int
 
 
@@ -89,7 +83,7 @@ def plain_path(expression: str) -> PlainPath | None:
     match = PLAIN_PATH.fullmatch(expression)
     if match is None or len(match["open"]) != len(match["close"]):
         return None
-    parts: list[str | int | None] = []
+    parts: list[str | int] = []
     read = 0
     for part in PART.finditer(match["path"]):
         read += len(part[0])
@@ -97,8 +91,6 @@ def plain_path(expression: str) -> PlainPath | None:
             if not is_index(part["index"]):
                 return None
             parts.append(int(part["index"]))
-        elif part["every"] is not None:
-            parts.append(None)
         elif part["name"] is not None:
             parts.append(part["name"])
         elif part["key"] is not None:
@@ -108,7 +100,7 @@ def plain_path(expression: str) -> PlainPath | None:
     return PlainPath(tuple(parts), len(match["open"]))
 
 
-def walk(value: Any, part: str | int | None) -> list[Any]:
+def walk(value: Any, part: str | int) -> list[Any]:
     """Return what yq finds at one part of a path.
 
     A missing key is null, a scalar has nothing behind it, and a list takes only an
@@ -117,10 +109,6 @@ def walk(value: Any, part: str | int | None) -> list[Any]:
     Raises:
         NeedsYQError: If yq answers with an error.
     """
-    if part is None:
-        if isinstance(value, dict):
-            return list(value.values())
-        return list(value) if isinstance(value, list) else []
     if isinstance(value, dict):
         # An index of a mapping is the key that its digits spell
         return [value.get(part if isinstance(part, str) else str(part))]
@@ -172,33 +160,22 @@ def read_json(text: str) -> list[Any]:
     return values
 
 
-def write_json(value: Any, output_format: FormatType) -> str:
+def write_json(value: Any) -> str:
     """Write a value the way yq prints it.
 
     Raises:
         ValueError: If yq would not print it, because the number is not finite or the
             text has half of a surrogate pair, which yq reads as another character.
     """
-    if output_format == FormatType.JSONL:
-        text = json.dumps(
-            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-        )
-    else:
-        text = json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2)
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2)
     text.encode("utf-8")
     for separator, escape in LINE_SEPARATORS.items():
         text = text.replace(separator, escape)
     return f"{text}\n"
 
 
-def look_up_path(expression: str, text: str, output_format: FormatType) -> str | None:
-    """Return yq's output for a plain path on JSON text, or None if yq must run.
-
-    Only JSON and JSON Lines output is written here. yq writes every other format, and
-    its YAML writer is what the formats go through, so they keep its 64-bit integers.
-    """
-    if output_format not in LOOKUP_FORMATS:
-        return None
+def look_up_path(expression: str, text: str) -> str | None:
+    """Return yq's output for a plain path on JSON text, or None if yq must run."""
     path = plain_path(expression)
     if path is None:
         return None
@@ -211,7 +188,7 @@ def look_up_path(expression: str, text: str, output_format: FormatType) -> str |
                 values = [found for value in values for found in walk(value, part)]
             for _ in range(path.collect):
                 values = [values]
-            output.extend(write_json(value, output_format) for value in values)
+            output.extend(map(write_json, values))
     except (NeedsYQError, ValueError, RecursionError):
         return None
     return "".join(output)

@@ -467,12 +467,7 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
         schema_format = detect_file_format(schema_path)
     except ToolError:
         schema_format = FormatType.JSON
-    schema = execute_yq(
-        ".",
-        input_file=schema_path,
-        input_format=schema_format,
-        output_format=FormatType.JSON,
-    ).data
+    schema = execute_yq(".", input_file=schema_path, input_format=schema_format).data
     if isinstance(schema, bool):
         # true accepts everything and false nothing. These objects mean the same.
         return {} if schema else {"not": {}}

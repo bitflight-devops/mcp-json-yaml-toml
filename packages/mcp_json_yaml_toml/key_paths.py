@@ -35,7 +35,7 @@ YQ_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"})
 
 KEY_PATH_HELP = (
     "A key path is like servers[0].name. Quote a key that has special characters, like "
-    'files["a.txt"]. For a yq expression, use data_query.'
+    'files["a.txt"]. It is not a yq or jq expression.'
 )
 
 

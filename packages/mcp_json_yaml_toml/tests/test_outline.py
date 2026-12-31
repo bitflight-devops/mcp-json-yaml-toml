@@ -1,4 +1,4 @@
-"""Tests for the outline of a file, which data returns for return_type "keys"."""
+"""Tests for the outline of a file, which data returns."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
+from mcp_json_yaml_toml.services.get_operations import MAX_KEY_CHECK_BYTES
 from mcp_json_yaml_toml.tools.data import data
-from mcp_json_yaml_toml.tools.query import data_query
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
 def outline(path: Path, content: Any, key_path: str | None = None) -> list[str]:
     text = content if isinstance(content, str) else json.dumps(content)
     path.write_text(text, encoding="utf-8")
-    response = data(str(path), key_path=key_path, return_type="keys")
+    response = data(str(path), key_path=key_path)
     assert isinstance(response, DataResponse)
     return response.result.splitlines()
 
@@ -189,7 +191,8 @@ def test_outline_paths_when_used_in_a_query_then_find_as_many_values_as_they_say
         yq_path, described = line.split("  ", 1)
         count = int(described.split("x,")[0].split(", ")[-1])
         query = f"[{yq_path} | select(. != null)] | length"
-        assert data_query(str(path), query).result == count, line
+        found = execute_yq(query, input_file=path, input_format=FormatType.JSON)
+        assert found.data == count, line
 
 
 @pytest.mark.integration
@@ -203,7 +206,7 @@ def test_outline_when_yaml_has_several_documents_then_describes_them_as_one(
         '. | select(kind == "map") | .kind  string, 2x, 14 chars',
         '. | select(kind == "map") | .port  number, 1x, 1 chars, values: 1',
     ]
-    only = data(str(path), return_type="keys", document_index=1)
+    only = data(str(path), document_index=1)
     assert isinstance(only, DataResponse)
     assert ".port  number, 1x, 1 chars, values: 1" in only.result
 
@@ -253,7 +256,7 @@ PARTS = {
         {f"{i} {'é' * 90}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
     ],
 )
-def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
+def test_outline_when_data_is_large_and_varied_then_stays_short(
     tmp_path: Path, content: Any
 ) -> None:
     path = tmp_path / "a.json"
@@ -261,9 +264,6 @@ def test_outline_when_data_is_large_and_varied_then_fits_on_a_page(
     lines = outline(path, content)
 
     assert len("\n".join(lines)) < 10_000
-    response = data(str(path), return_type="keys")
-    assert isinstance(response, DataResponse)
-    assert response.nextCursor is None
 
 
 def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -> None:
@@ -295,7 +295,7 @@ def test_outline_when_parts_are_left_out_then_they_can_be_reached(
     content = {"parts of all": [PARTS]}
     lines = outline(path, content)
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     key_path = str(response.advisory).split("such as ")[1]
@@ -310,7 +310,7 @@ def test_outline_when_all_is_shown_then_says_nothing_about_more(tmp_path: Path) 
     path = tmp_path / "a.json"
     path.write_text("[1]", "utf-8")
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     assert response.advisory is None
@@ -323,7 +323,7 @@ def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_o
     settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(290)}
     path.write_text(json.dumps({"plain": 1, "empty": {}} | settings), "utf-8")
 
-    response = data(str(path), return_type="keys")
+    response = data(str(path))
 
     assert isinstance(response, DataResponse)
     assert str(response.advisory).endswith("such as .setting_0")
@@ -337,3 +337,217 @@ def test_outline_when_the_key_path_is_almost_a_page_then_describes_the_value(
     assert outline(tmp_path / "a.json", {key: 1}, key) == [
         f".{key}  number, 1x, 1 chars, values: 1"
     ]
+
+
+BAD_KEYS = {
+    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in the top level"),
+    "repeated-in-a-merged-mapping": (
+        "base: &b\n  x: 1\n  x: 2\nm:\n  <<: *b\nok: 9\n",
+        "The key 'x' is twice in '.base'",
+    ),
+    "two-merge-keys": (
+        "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
+        "There are two merge keys in '.m'",
+    ),
+    "a-repeated-key-that-looks-like-a-merge-key": (
+        'a:\n  "<<": 1\n  "<<": 2\nok: 9\n',
+        "The key '<<' is twice in '.a'",
+    ),
+    "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
+    "a-list-with-infinity-as-a-key": (
+        "? [1, .inf]\n: value\nok: 9\n",
+        "A list or mapping is a key",
+    ),
+    "an-alias-to-a-list-as-a-key": (
+        "base: &b [1]\nm:\n  *b : 1\nok: 9\n",
+        "A list or mapping is a key in '.m'",
+    ),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("content", "problem"), BAD_KEYS.values(), ids=BAD_KEYS)
+def test_outline_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
+    tmp_path: Path, content: str, problem: str
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    whole = data(str(source))
+    one_value = data(str(source), "ok")
+
+    assert problem in str(whole["advisory"])
+    assert problem in str(one_value["advisory"])
+    assert "values: 9" in one_value["result"]
+
+
+@pytest.mark.integration
+def test_outline_when_an_alias_to_text_is_a_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("base: &b name\nmap:\n  *b : 1\n", encoding="utf-8")
+
+    result = data(str(source))
+
+    assert ".map.name" in result["result"]
+    assert result["advisory"] is None
+
+
+@pytest.mark.integration
+def test_outline_when_another_document_has_the_repeated_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("ok: 9\n---\ndup: 1\ndup: 2\n", encoding="utf-8")
+
+    sound = data(str(source), document_index=0)
+    faulty = data(str(source), document_index=1)
+
+    assert sound["advisory"] is None
+    assert "The key 'dup' is twice" in str(faulty["advisory"])
+
+
+@pytest.mark.integration
+def test_outline_when_several_keys_are_faulty_then_the_advisory_names_five(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    repeated = "".join(f"m{n}:\n  k: 1\n  k: 2\n" for n in range(6))
+    source.write_text(f"? [a, b]\n: v\n{repeated}", encoding="utf-8")
+
+    advisory = data(str(source), "m0")["advisory"]
+
+    assert advisory.startswith("A list or mapping is a key in the top level")
+    assert [f"twice in '.m{n}'" in advisory for n in range(6)] == [True] * 4 + [
+        False
+    ] * 2
+    assert advisory.endswith("More such keys: 2.")
+
+
+@pytest.mark.integration
+def test_outline_when_a_key_holds_a_tab_then_the_advisory_names_the_key(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text('outer:\n  "a\\tb":\n    k: 1\n    k: 2\n', encoding="utf-8")
+
+    result = data(str(source))
+
+    assert result["advisory"] == (
+        "The key 'k' is twice in '.outer[\"a\\tb\"]'. "
+        "An outline shows only the last one."
+    )
+
+
+@pytest.mark.integration
+def test_outline_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
+    tmp_path: Path,
+) -> None:
+    """The check is a second pass over the whole file, so a large file is skipped."""
+    repeated = "dup: 1\ndup: 2\n"
+    small = tmp_path / "small.yaml"
+    small.write_text(repeated, encoding="utf-8")
+    large = tmp_path / "large.yaml"
+    filler = "".join(f"key_{n}: value {n}\n" for n in range(MAX_KEY_CHECK_BYTES // 10))
+    large.write_text(repeated + filler, encoding="utf-8")
+
+    assert large.stat().st_size > MAX_KEY_CHECK_BYTES
+    assert "The key 'dup' is twice" in str(data(str(small), "dup")["advisory"])
+    assert data(str(large), "dup")["advisory"] is None
+
+
+@pytest.mark.parametrize(
+    ("content", "key_path"),
+    [('{"a": 1}', "b"), ('{"a": {"b": null}}', "a.b"), ("null", None)],
+)
+def test_outline_when_there_is_nothing_to_show_then_says_so(
+    tmp_path: Path, content: str, key_path: str | None
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text(content, encoding="utf-8")
+
+    reply = data(str(source), key_path)
+
+    assert reply["result"] is None
+    assert reply["structure_summary"] == "There is no data here, or only null"
+
+
+@pytest.mark.integration
+def test_outline_when_numbers_are_long_then_leaves_them_out(tmp_path: Path) -> None:
+    source = tmp_path / "source.jsonl"
+    numbers = [str(digit) * 2000 for digit in range(1, 7)] * 2
+    source.write_text("\n".join(numbers), encoding="utf-8")
+
+    assert data(str(source))["result"] == ".  number, 12x, 24000 chars"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "advisory"),
+    [
+        (
+            "a: 1\na: 2\nb: 3\nb: 4\n",
+            (
+                "The key 'a' is twice in the top level. An outline shows only the last one. "
+                "The key 'b' is twice in the top level. An outline shows only the last one."
+            ),
+        ),
+        (
+            "x: &x {p: 1}\ny: &y {q: 1}\nz:\n  <<: *x\n  <<: *y\n",
+            "There are two merge keys in '.z', and yq merges both.",
+        ),
+        (
+            "? [a]\n: 1\n? [b]\n: 2\n",
+            (
+                "A list or mapping is a key in the top level. "
+                'An outline has "" for all such keys there, and shows only the last one.'
+            ),
+        ),
+        (
+            "? [1, 2]\n: x\n? [3]\n: y\na: 1\na: 2\n",
+            (
+                "A list or mapping is a key in the top level. "
+                'An outline has "" for all such keys there, and shows only the last one. '
+                "The key 'a' is twice in the top level. An outline shows only the last one."
+            ),
+        ),
+        (
+            "x: &x [1]\ny: &y [2]\nz:\n  *x : 1\n  *y : 2\n",
+            (
+                "A list or mapping is a key in '.z'. "
+                'An outline has "" for all such keys there, and shows only the last one.'
+            ),
+        ),
+    ],
+    ids=[
+        "two-repeated-keys",
+        "two-merge-keys",
+        "two-list-keys",
+        "list-and-repeated",
+        "two-aliases-to-lists",
+    ],
+)
+def test_outline_when_one_mapping_has_faulty_keys_then_the_advisory_has_no_other_text(
+    tmp_path: Path, content: str, advisory: str
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    assert data(str(source))["advisory"] == advisory
+
+
+@pytest.mark.integration
+def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    key = "k" * 1000
+    source.write_text(f"{key}:\n  {key}: 1\n  {key}: 2\n", encoding="utf-8")
+
+    advisory = data(str(source))["advisory"]
+
+    assert advisory == (
+        f"The key '{'k' * 200}...' is twice in '.{'k' * 199}...'. "
+        "An outline shows only the last one."
+    )

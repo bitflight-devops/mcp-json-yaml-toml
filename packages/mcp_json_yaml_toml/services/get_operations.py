@@ -1,19 +1,19 @@
 """Get operations of the ``data`` tool.
 
-Values come from ``query_operations``. This module adds the outline, the
-schema, and the server information.
+They are the outline, the schema, and the server information.
 """
 
 from __future__ import annotations
 
 import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
+    detect_file_format,
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
@@ -26,11 +26,7 @@ from mcp_json_yaml_toml.models.responses import (
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import outline
-from mcp_json_yaml_toml.services.query_operations import (
-    build_data_response,
-    execute_on_file,
-    query_file,
-)
+from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
     old_copies_note,
@@ -39,13 +35,14 @@ from mcp_json_yaml_toml.services.schema_validation import (
     unchecked_schema_message,
 )
 from mcp_json_yaml_toml.version import __version__
+from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
-__all__ = ["get_data", "get_schema", "get_server_info", "get_structure"]
+__all__ = ["get_schema", "get_server_info", "get_structure"]
 
 
 def get_server_info() -> ServerInfoResponse:
@@ -126,7 +123,7 @@ def read_documents(
         The values, and a note on JSON lines that were left out, if any.
 
     Raises:
-        ToolError: If query fails
+        ToolError: If the file cannot be read
     """
     input_format, document_index = check_input_file(path, document_index)
     if input_format == FormatType.JSONL and not key.parts:
@@ -137,79 +134,67 @@ def read_documents(
     selected = wrap_expression_for_document(read_expression(key), document_index)
     expression = f"[[{selected}]]"
     try:
-        result, left_out = execute_on_file(
-            path, expression, input_format, FormatType.JSON
-        )
+        result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
-        raise ToolError(f"Query failed: {e}") from e
+        raise ToolError(f"Cannot outline the file: {e}") from e
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out
 
 
+# The check is a second yq pass over the whole file. Measured: 13 ms for 6 KB, 96 ms for
+# 100 KB, 1.0 s for 1 MB, and 13 s for 16 MB. A larger file is not checked.
+MAX_KEY_CHECK_BYTES = 100_000
+
+
+def yaml_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say which keys of a YAML file the outline does not show as they are, if any."""
+    if detect_file_format(path) != FormatType.YAML:
+        return None
+    try:
+        if path.stat().st_size > MAX_KEY_CHECK_BYTES:
+            return None
+        return describe_key_faults(path, document_index)
+    except (YQExecutionError, OSError) as e:
+        return f"The keys of the file could not be checked: {e}"
+
+
 def get_structure(
-    path: Path, key_path: str | None, cursor: str | None, document_index: int | None
+    path: Path,
+    key_path: str | None,
+    document_index: int | None,
+    schema_manager: SchemaManager,
 ) -> DataResponse:
-    """Handle GET operation with return_type='keys'.
+    """Outline a file, or the part of it at a key path, and name the schema of the file.
 
     Raises:
-        ToolError: If query fails
+        ToolError: If the file cannot be read, or the key path is invalid.
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)
+    notes = [note for note in (yaml_key_faults(path, document_index), left_out) if note]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
             result=None,
             format=FormatType.JSON,
             file=str(path),
-            structure_summary="Empty or invalid data",
-            advisory=left_out or None,
+            structure_summary="There is no data here, or only null",
+            advisory=" ".join(notes) or None,
+            schema_info=schema_manager.get_schema_info_for_file(path),
         )
 
     text, deeper = outline(documents, key.parts)
-    response = build_data_response(text, None, path, cursor)
-    notes = [left_out] if left_out else []
     if deeper:
         notes.append(
             "The deepest parts are left out. To see more, pass the key_path of one "
             f"value whose keys are named, such as {deeper}"
         )
-    if notes:
-        response.advisory = " ".join(notes)
-    return response
-
-
-def get_data(
-    path: Path,
-    key_path: str | None,
-    *,
-    return_type: Literal["keys", "all"],
-    output_format: str | None,
-    cursor: str | None,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-) -> DataResponse:
-    """Get a value or its structure, and name the schema of the file.
-
-    Raises:
-        ToolError: If the file cannot be read, or the key path is missing or invalid.
-    """
-    if return_type == "keys":
-        response = get_structure(path, key_path, cursor, document_index)
-    elif key_path is None:
-        check_input_file(path, document_index)
-        raise ToolError(
-            "key_path is required, unless return_type is 'keys' or data_type is 'schema'"
-        )
-    else:
-        response = query_file(
-            path,
-            read_expression(parsed_key_path(key_path)),
-            output_format=output_format,
-            cursor=cursor,
-            document_index=document_index,
-        )
-    if not response.paginated:
-        response.schema_info = schema_manager.get_schema_info_for_file(path)
-    return response
+    return DataResponse(
+        success=True,
+        result=text,
+        format="text",
+        file=str(path),
+        advisory=" ".join(notes) or None,
+        schema_info=schema_manager.get_schema_info_for_file(path),
+    )

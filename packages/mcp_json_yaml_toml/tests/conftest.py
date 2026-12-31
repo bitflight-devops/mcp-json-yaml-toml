@@ -156,43 +156,6 @@ env: prod
 
 
 @pytest.fixture
-def sample_toml_config(tmp_path: Path) -> Path:
-    """Create sample TOML file for testing.
-
-    Tests: TOML format handling
-    How: Write sample TOML config to temp file
-    Why: Enable testing TOML-specific features
-
-    Args:
-        tmp_path: Pytest temporary directory
-
-    Returns:
-        Path to created TOML file
-    """
-    toml_content = """name = "test-app"
-version = "1.0.0"
-
-[database]
-host = "localhost"
-port = 5432
-
-[database.credentials]
-username = "admin"
-password = "secret"
-
-[features]
-enabled = true
-beta = false
-
-servers = ["server1.example.com", "server2.example.com"]
-"""
-
-    file_path = tmp_path / "config.toml"
-    file_path.write_text(toml_content, encoding="utf-8")
-    return file_path
-
-
-@pytest.fixture
 def sample_json_schema(tmp_path: Path) -> Path:
     """Create sample JSON schema file for validation testing.
 
