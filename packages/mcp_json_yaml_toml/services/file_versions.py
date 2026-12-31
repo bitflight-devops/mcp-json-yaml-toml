@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -39,9 +38,6 @@ MAX_MB = {
     FormatType.YAML: 1,
 }
 
-# GitHub's expressions stand in files that are not templates
-GITHUB_EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
-TEMPLATE_MARK = re.compile(r"\{\{|\{%|<%|<\$")
 REPEATED_KEY = "Invalid YAML: duplicate key"
 YQ_PREFIX = "yq command failed: bad file '-': "
 
@@ -52,13 +48,11 @@ class Fault:
 
     Attributes:
         why: The reason, with the number of the line in JSON Lines.
-        has_marks: Whether the file or the line looks like a template.
         known_by: What an earlier version with the same fault has too. Empty if the
             fault counts again after each change.
     """
 
     why: str
-    has_marks: bool = False
     known_by: str = ""
 
 
@@ -84,18 +78,6 @@ class Version:
     def is_blank(self) -> bool:
         """Whether the file is empty, apart from spaces and line breaks."""
         return self.text is not None and not self.text.strip()
-
-
-def has_template_marks(text: str) -> bool:
-    return bool(TEMPLATE_MARK.search(GITHUB_EXPRESSION.sub("", text)))
-
-
-def in_template_folder(path: Path) -> bool:
-    """Tell whether a path is made for templates, seen from the top of its repository."""
-    folder = path.parent.resolve()
-    top = next((f for f in (folder, *folder.parents) if (f / ".git").exists()), None)
-    folders = folder.relative_to(top).parts if top else folder.parts
-    return "templates" in folders or any("{{" in part for part in (*folders, path.name))
 
 
 def is_too_large(content: bytes, file_format: FormatType) -> bool:
@@ -139,7 +121,7 @@ def read_documents(text: str, file_format: FormatType) -> Version:
     why = " ".join(str(cause).removeprefix(YQ_PREFIX).split())
     if not is_fault:
         return Version(text, unread=why)
-    return Version(text, faults=(Fault(why, has_template_marks(text)),))
+    return Version(text, faults=(Fault(why),))
 
 
 def read_lines(content: bytes) -> Version:
@@ -153,7 +135,7 @@ def read_lines(content: bytes) -> Version:
     faults = []
     for number, why in data.bad_lines.items():
         line = lines[number - 1].decode(errors="replace")
-        faults.append(Fault(f"line {number}: {why}", has_template_marks(line), line))
+        faults.append(Fault(f"line {number}: {why}", known_by=line))
     return Version(utf8_text(content), data, tuple(faults))
 
 
@@ -165,25 +147,21 @@ def utf8_text(content: bytes) -> str | None:
         return None
 
 
-def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
-    """Leave out the faults that a template has on purpose, and those from before.
+def new_faults(now: Version, before: Version | None) -> list[Fault]:
+    """Leave out the faults from before that do not count again after each change.
 
     Args:
-        path: The file.
-        now: What it holds now.
+        now: What the file holds now.
         before: What it held in the last commit, or None if it was not there.
     """
-    if before is None or before.unread:
-        return [fault for fault in now.faults if not fault.has_marks]
-    if not before.faults:
-        is_template = in_template_folder(path)
-        return [f for f in now.faults if not (f.has_marks and is_template)]
+    if before is None or not before.faults:
+        return list(now.faults)
     known = Counter(fault.known_by for fault in before.faults if fault.known_by)
     found = []
     for fault in now.faults:
         if known[fault.known_by] > 0:
             known[fault.known_by] -= 1
-        elif not fault.has_marks and not fault.why.startswith(REPEATED_KEY):
+        elif not fault.why.startswith(REPEATED_KEY):
             found.append(fault)
     return found
 
@@ -207,7 +185,7 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
     """
     if now.is_blank and before and not before.is_blank:
         return Finding(path, "is empty", ", and the last commit had content")
-    faults = new_faults(path, now, before)
+    faults = new_faults(now, before)
     if not faults:
         return None
     file_format = detect_file_format(path)
