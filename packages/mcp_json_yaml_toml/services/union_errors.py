@@ -276,7 +276,10 @@ class UnionErrors:
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
         for path, error in errors:
             inside[path[0] if path else None].append((path[1:], error))
-        for part in self.parts(rule):
+        parts = list(self.parts(rule))
+        inner_rules = [one for part in parts for one in children(part, value)]
+        forbidden = {key for key, _, inner in inner_rules if inner is False}
+        for part in parts:
             is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
             for forms in (part[name] for name in UNIONS if name in part):
                 failed = (e for _, e in inside[None] if e.validator_value is forms)
@@ -291,10 +294,10 @@ class UnionErrors:
                 is_listed |= best.is_listed
                 values += best.values
                 keys += best.keys
-            for key, item, inner in children(part, value):
-                found = self.fit(inner, item, inside[key])
-                keys += inner is not False
-                values += found.is_listed or bool(found.keys and not inside[key])
+        for key, item, inner in inner_rules:
+            found = self.fit(inner, item, inside[key])
+            keys += key not in forbidden
+            values += found.is_listed or bool(found.keys and not inside[key])
         return Fit(is_listed, values, keys)
 
     def explain(self, error: ValidationError) -> list[Cause]:
