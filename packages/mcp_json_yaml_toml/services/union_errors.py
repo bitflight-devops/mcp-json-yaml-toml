@@ -125,13 +125,10 @@ def errors_by_form(error: ValidationError) -> Forms:
     """Group the errors of a value by the form that they are from."""
     forms: defaultdict[int, list[ValidationError]] = defaultdict(list)
     for inner in error.context:
-        forms[int(inner.schema_path[0])].append(inner)
-    # A form that is `false` allows nothing, so there is nothing to correct for it
-    return {
-        index: errors
-        for index, errors in forms.items()
-        if not any(e.schema is False and len(e.schema_path) == 1 for e in errors)
-    }
+        # The error of a form that is `false` has no path
+        if inner.schema_path:
+            forms[int(inner.schema_path[0])].append(inner)
+    return forms
 
 
 def refuses_type(error: ValidationError) -> bool:
@@ -143,11 +140,7 @@ def refuses_type(error: ValidationError) -> bool:
         return kind(error.instance) not in kinds
     if error.validator in UNIONS and error.context:
         return not taking_type(errors_by_form(error))
-    if error.validator is None:
-        # The schema `false` can apply only under a condition, as in dependentSchemas
-        rules = {rule for rule in error.schema_path if isinstance(rule, str)}
-        return rules <= {*LINKS, "allOf"}
-    return error.validator == "type"
+    return error.validator in {"type", None}
 
 
 def taking_type(forms: Forms) -> Forms:
@@ -317,8 +310,9 @@ class UnionErrors:
                 described.add(key)
                 if found.is_listed or (found.described and not inside[key]):
                     good.add(key)
-        # Most are empty, and all empty frozensets are one object
-        return Fit(is_listed, *map(frozenset, (good, described, refused)))
+        if not described and not refused:
+            return Fit(is_listed)
+        return Fit(is_listed, frozenset(good), frozenset(described), frozenset(refused))
 
     def explain(self, error: ValidationError) -> list[Cause]:
         """Find what to correct in a value, by the form that it is closest to."""

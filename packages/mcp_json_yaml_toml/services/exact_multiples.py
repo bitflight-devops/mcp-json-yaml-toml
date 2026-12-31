@@ -1,7 +1,7 @@
 """The dialects of jsonschema, with two corrections.
 
 jsonschema divides binary floats for multipleOf, and then 19.99 is not a multiple of 0.01.
-It also does not say where the schema `false` stands, and which value it forbids.
+It also does not say which key or item the schema `false` forbids.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ FORBIDDEN = "false"
 
 
 def adapt(dialect: Any, keyword: str, version: str) -> Any:
-    """Copy a dialect, with the exact rule and with the place of a forbidden value.
+    """Copy a dialect, with the exact rule and with the place of a forbidden key.
 
     The version makes jsonschema use the copy also for a schema that another one links to.
     """
@@ -77,13 +77,12 @@ def adapt(dialect: Any, keyword: str, version: str) -> Any:
         errors: Iterator[ValidationError] = dialect.descend(
             validator, instance, schema, path, schema_path, **others
         )
-        if schema is not False:
+        if schema is not False or path is None:
             return errors
         # jsonschema leaves out both paths here
         error = next(errors)
-        if path is not None:
-            error.validator = FORBIDDEN
-            error.path.appendleft(path)
+        error.validator = FORBIDDEN
+        error.path.appendleft(path)
         if schema_path is not None:
             error.schema_path.appendleft(schema_path)
         return iter([error])
