@@ -200,6 +200,7 @@ def distinct(values: Iterable[Any]) -> list[Any]:
 
 def merged(causes: list[Cause], path: Path) -> Cause:
     """Say in one cause what each form has against the same key or value."""
+    # A form that allows the key says more than one that does not know it
     causes = [cause for cause in causes if cause.path == path] or causes
     errors = [cause.error for cause in causes]
     first = errors[0]

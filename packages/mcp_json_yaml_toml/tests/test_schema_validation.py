@@ -1971,6 +1971,21 @@ def test_validate_when_a_form_cannot_be_compared_then_names_what_each_one_wants(
 
 
 @pytest.mark.integration
+def test_validate_when_a_form_links_to_itself_then_still_names_what_is_missing(
+    tmp_path: Path,
+) -> None:
+    link = {"$ref": "#/$defs/n"}
+    schema = {
+        "$defs": {"n": {"anyOf": [TEXT, link]}},
+        "properties": {"v": {"anyOf": [needs("b", a=link), needs("c", "d", a=link)]}},
+    }
+
+    message = validate(tmp_path, {"v": {"a": "x"}}, schema)["schema_message"]
+
+    assert message == f"$.v: {CLOSEST}'b' is a required property"
+
+
+@pytest.mark.integration
 def test_validate_when_a_fact_is_known_then_leaves_out_a_guess_about_that_value(
     tmp_path: Path,
 ) -> None:
