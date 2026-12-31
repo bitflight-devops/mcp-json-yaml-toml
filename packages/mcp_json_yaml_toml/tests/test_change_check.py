@@ -1148,12 +1148,25 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
 
 @needs_node
 @pytest.mark.e2e
+def test_extension_when_a_command_does_not_name_the_changed_file_then_adds_the_report(
+    config: Path, run_extension: Callable[..., dict[str, Any]]
+) -> None:
+    commit(config.parent)
+    config.with_name("script.sh").write_text("echo '{' > app.json", "utf-8")
+
+    played = run_extension(WORKS, shell("sh script.sh"), waitMs=30_000)
+
+    assert "app.json cannot be parsed as JSON" in played["texts"][0]
+
+
+@needs_node
+@pytest.mark.e2e
 def test_extension_when_there_are_subagents_then_they_use_one_server(
     config: Path, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
     played = run_extension(
         WORKS,
-        shell("echo hi"),
+        {"toolName": "write", "input": {"path": "notes.md"}},
         shell("touch app.json") | {"endFirst": True},
         sessions=2,
         waitMs=30_000,
@@ -1161,7 +1174,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # For the start and for the check. The first command names no data file
+    # For the start and for the check. The first call changes no data file
     assert played["waits"] == 2
 
 
@@ -1244,7 +1257,8 @@ def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
         f"sleep 3; {WORKS}",
         too_early,
         later,
-        shell("kill $(cat pids)"),
+        # The check after it already starts the server again
+        shell("kill $(cat pids)") | {"waitMs": 500},
         too_early,
         later,
         waitMs=30_000,
