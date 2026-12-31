@@ -505,6 +505,7 @@ def test_check_when_the_last_commit_did_not_parse_then_new_ones_are_named(
     assert "has comments (first on line 3)." in edit(path, COMMENTS)
 
 
+@pytest.mark.e2e
 def test_check_when_the_file_is_a_link_then_the_suggested_line_turns_the_note_off(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
@@ -519,6 +520,7 @@ def test_check_when_the_file_is_a_link_then_the_suggested_line_turns_the_note_of
     assert not edit(link, COMMENTS)
 
 
+@pytest.mark.e2e
 def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
@@ -530,6 +532,7 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
     assert not edit(path, COMMENTS)
 
 
+@pytest.mark.e2e
 def test_check_when_a_command_names_a_file_and_a_link_to_it_then_reports_once(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
@@ -546,6 +549,7 @@ def test_check_when_a_command_names_a_file_and_a_link_to_it_then_reports_once(
     assert check_changed_files(str(tmp_path), command=command) == "{}"
 
 
+@pytest.mark.e2e
 def test_check_when_a_link_replaced_the_file_then_old_errors_are_not_blamed(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
@@ -559,6 +563,7 @@ def test_check_when_a_link_replaced_the_file_then_old_errors_are_not_blamed(
     assert not edit(path, text.replace("}", ', "port": 1}'))
 
 
+@pytest.mark.e2e
 def test_check_when_the_file_behind_a_link_had_comments_then_says_nothing(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:

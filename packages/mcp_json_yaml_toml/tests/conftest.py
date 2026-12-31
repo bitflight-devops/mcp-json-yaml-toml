@@ -19,12 +19,15 @@ from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.git_reads import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
+from mcp_json_yaml_toml.tests.links import links_made, require_marker
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from _pytest.logging import LogCaptureFixture
+
+links_before = pytest.StashKey[int]()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -58,6 +61,27 @@ def fakes_must_run(
     name = getattr(request.node, "originalname", request.node.name)
     with require_fakes_to_run(monkeypatch, name):
         yield
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Count the links before any fixture runs, also one that several tests share."""
+    item.stash[links_before] = len(links_made)
+
+
+@pytest.fixture(autouse=True)
+def links_need_the_marker(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Generator[None]:
+    """Fail a test of links that would run only on Linux."""
+    yield
+    # For each folder that it makes, pytest makes a link beside the folder
+    base = tmp_path_factory.getbasetemp()
+    beside = {base, base.parent}
+    made = links_made[request.node.stash[links_before] :]
+    made = [link for link in made if link.parent not in beside]
+    marked = request.node.get_closest_marker("e2e") is not None
+    require_marker(made, marked=marked)
 
 
 @pytest.fixture

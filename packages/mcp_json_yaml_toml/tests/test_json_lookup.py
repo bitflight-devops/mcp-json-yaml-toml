@@ -203,6 +203,7 @@ def test_query_when_yq_may_round_then_plain_path_is_advised_only_if_it_helps(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+@pytest.mark.e2e
 def test_query_when_file_is_a_pipe_then_only_yq_reads_it(tmp_path: Path) -> None:
     path = tmp_path / "a.json"
     os.mkfifo(path)

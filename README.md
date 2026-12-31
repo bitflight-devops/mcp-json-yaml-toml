@@ -42,12 +42,12 @@ AI coding tools often destroy structured data files:
 
 - **Token-efficient**: Extract exactly what you need without loading entire files.
 - **Schema validation**: Check files against the schemas that you choose, or against schemas in SchemaStore.org that fit the file's name.
-- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them when an edit broke the file, and what breaks its schema.
+- **Checks after every edit**: Agents edit with their own tools, and the [plugin](docs/clients.md#claude-code) tells them when an edit broke the file, and what breaks its schema. [The check after each edit](docs/after-edit-check.md) has the rules.
 - **Outline of large files**: See every path, type and count of a file of any size on one page.
 - **Multi-format**: JSON, JSON Lines, YAML, and TOML through a unified interface.
 - **Directive-based detection**: Support for `# yaml-language-server`, `# $schema:`, `#:schema`, and `$schema` keys in all formats.
 - **Local-First**: All processing happens locally. No data ever leaves your machine.
-- **Transparent JIT Assets**: The server auto-downloads `yq` if missing and fetches missing schemas from SchemaStore.org for local caching.
+- **Downloads what is missing**: The server downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits, and it downloads schemas from SchemaStore.org and keeps a copy. To avoid the first download, [install yq yourself](docs/install-yq.md).
 
 > [!NOTE]
 >
@@ -96,7 +96,7 @@ Add this to your client's MCP configuration:
 ```
 
 > [!TIP]
-> See [docs/clients.md](docs/clients.md) for detailed setup guides for Cursor, VS Code, and more.
+> [Add the server to your client](docs/clients.md) has the steps for Codex, VS Code, Zed, Cursor, and other clients.
 
 ---
 
