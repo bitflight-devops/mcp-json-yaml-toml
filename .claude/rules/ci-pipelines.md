@@ -35,7 +35,7 @@ push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: starts auto-publish.yml for the tested commit
       → build: git-cliff picks the version, by the rules in cliff.toml
-               release_note.py takes the note of each change from its pull request
+               release_note.py takes the reason of each change from its pull request
                git-cliff writes the notes
                uv build
       → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
@@ -57,9 +57,9 @@ uv run git-cliff --bump --unreleased --context |
 
 `feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, starts a major release for any type. Other commits start no release and are not in the notes.
 
-The notes give each change the `release-note` and `upgrade-steps` blocks of its pull request, as they are when `build` runs. When a pull request landed as several commits, the first of them in the notes gets the blocks. A commit without a pull request, or with a pull request without a `release-note` block, gets the body of the commit.
+The notes give each change the `## Why` section of its pull request, as it is when `build` runs. When a pull request landed as several commits, the first of them in the notes gets it. A commit without a pull request, or with a pull request without that section, gets the body of the commit.
 
-`build` stops before anything is published when GitHub does not answer, or when it is not certain where a block ends. The error names the pull request. Correct its body, and re-run the failed jobs of that run. Nothing checks an edit that is made after the merge.
+`build` stops before anything is published when GitHub does not answer. Re-run the failed jobs of that run. Nothing checks an edit of the section that is made after the merge.
 
 The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
 
@@ -73,15 +73,7 @@ Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and
 
 Triggers: a pull request to main that is opened or reopened, gets a commit, or has its title or body edited.
 
-| Title                                              | `release-note` | `upgrade-steps` |
-| -------------------------------------------------- | -------------- | --------------- |
-| `feat`, `fix`, `perf`, or `revert`                 | Required       | Must be empty   |
-| Any type with `!`                                  | Required       | Required        |
-| Any other type                                     | Must be empty  | Must be empty   |
-| No type, such as `Merge …` or `fixup! …`           | Refused        | Refused         |
-| In the release only when its type is in lower case | Refused        | Refused         |
-
-`cliff.toml` decides which titles are in the release, and `release_note.py` asks git-cliff.
+The check fails when `cliff.toml` puts the title in the release and the `## Why` section is missing or empty. It also refuses a title that git-cliff would leave out by mistake: one without a type, such as `fixup! …`, or with a type that is not in lower case.
 
 The check reads the title and the body of the pull request, and not its commits. Squash the pull request, and give the squash commit the title of the pull request.
 

@@ -18,14 +18,11 @@ OWNER = "bitflight-devops"
 REPOSITORY = f"{OWNER}/mcp-json-yaml-toml"
 PROGRAMS = Path(sys.executable).parent
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
-NOTE = "A long file stopped the server with `RecursionError`.\n\nIt returns the first page now."
-STEPS = "Calls of `data_merge` fail. Use yq:\n\n```sh\nyq ea a.yml b.yml\n```"
+WHY = "A long file stopped the server with `RecursionError`.\n\nIt returns the first page now."
 
 
-def fill(note: str = "", steps: str = "") -> str:
-    return TEMPLATE.replace(
-        "````release-note\n\n", f"````release-note\n{note}\n"
-    ).replace("````upgrade-steps\n\n", f"````upgrade-steps\n{steps}\n")
+def fill(why: str) -> str:
+    return TEMPLATE.replace("\n## What changed", f"\n{why}\n\n## What changed")
 
 
 def pull(number: int, body: str | None, **changes: Any) -> dict[str, Any]:
@@ -163,50 +160,32 @@ def test_release_rules_when_commits_have_no_pull_request_then_notes_give_their_b
         assert left_out not in notes
 
 
-BARE_FENCE = "Run:\n\n```\nyq a.yml\n```\n\nThen look."
+CODE = "Run:\n\n```sh\n## All files\nyq a.yml\n```\n\n### Then\n\n- Look."
 
 
 @pytest.mark.parametrize(
     ("body", "printed"),
     [
-        pytest.param(fill(NOTE), NOTE, id="filled template"),
-        pytest.param(fill(NOTE).replace("\n", "\r\n"), NOTE, id="CRLF"),
-        pytest.param(fill("  - One\n  - Two"), "  - One\n  - Two", id="indented"),
-        pytest.param(fill(BARE_FENCE), BARE_FENCE, id="code"),
-        pytest.param(fill(STEPS), STEPS, id="code with a language"),
+        pytest.param(fill(WHY), WHY, id="filled template"),
+        pytest.param(fill(WHY).replace("\n", "\r\n"), WHY, id="CRLF"),
+        pytest.param(fill(CODE), CODE, id="code and a smaller heading"),
+        pytest.param(f"## Why\n{WHY}", WHY, id="only this section"),
         pytest.param(
-            fill("Run:\n\n```\n\n# comment\nyq\n```\n\nThen look."),
-            "Run:\n\n```\n\n# comment\nyq\n```\n\nThen look.",
-            id="code with a comment",
+            f"## Scope\n\nAll.\n\n## Why\n\n{WHY}\n\n# Bot\n\nx", WHY, id="order"
         ),
-        pytest.param(
-            f"{fill(NOTE)}\n## Summary by a bot\n\n```\nx\n```\n",
-            NOTE,
-            id="bot section",
-        ),
-        pytest.param(
-            f"````release-note\n{NOTE}\n````\n\n---\nMade by a bot\n\n```\nx\n```",
-            NOTE,
-            id="trailer",
-        ),
-        pytest.param(
-            f"<!--\n```release-note\nHidden\n```\n-->\n\n{fill(NOTE)}",
-            NOTE,
-            id="comment",
-        ),
-        pytest.param(
-            f"> ```release-note\n> Quoted\n> ```\n\n{fill(NOTE)}", NOTE, id="quote"
-        ),
+        pytest.param(f"> ## Why\n>\n> Quoted\n\n{fill(WHY)}", WHY, id="quote"),
+        pytest.param(f"## Why\n\n<!-- Hint. --> {WHY}", WHY, id="text after a hint"),
         pytest.param(
             fill("{{ version }} {% raw %} {# x #} &amp;"),
             "{{ version }} {% raw %} {# x #} &amp;",
             id="template syntax",
         ),
-        pytest.param(fill(), "Body of the commit.", id="empty template"),
+        pytest.param(TEMPLATE, "Body of the commit.", id="empty template"),
+        pytest.param("Bumps a.", "Body of the commit.", id="no section"),
         pytest.param(None, "Body of the commit.", id="no body"),
     ],
 )
-def test_release_note_when_a_pull_request_has_one_then_the_release_prints_exactly_it(
+def test_release_when_a_pull_request_says_why_then_the_release_prints_exactly_it(
     repository: Repository, body: str | None, printed: str
 ) -> None:
     sha = repository.commit("fix(a): b (#7)\n\nBody of the commit.", pull(7, body))
@@ -214,37 +193,11 @@ def test_release_note_when_a_pull_request_has_one_then_the_release_prints_exactl
     assert repository.notes().partition(f"{sha}))\n\n")[2] == printed
 
 
-def test_release_note_when_a_change_breaks_then_the_upgrade_steps_follow_the_note(
-    repository: Repository,
-) -> None:
-    repository.commit("refactor(a)!: b (#7)\n\nBody.", pull(7, fill(NOTE, STEPS)))
-
-    notes = repository.notes()
-
-    assert notes.endswith(f"{NOTE}\n\n##### How to upgrade\n\n{STEPS}")
-    assert "Body." not in notes
-
-
-@pytest.mark.parametrize(
-    ("message", "after"),
-    [
-        ("fix(a): b\n\nBREAKING CHANGE: Use c.", "\n\nBREAKING CHANGE: Use c."),
-        ("fix(a)!: b", ""),
-    ],
-)
-def test_release_note_when_only_the_commit_breaks_then_its_own_text_follows_the_note(
-    repository: Repository, message: str, after: str
-) -> None:
-    repository.commit(message, pull(7, fill(NOTE)))
-
-    assert repository.notes().endswith(f"{NOTE}{after}")
-
-
 @pytest.mark.parametrize("way", ["merge", "rebase"])
-def test_release_note_when_a_pull_request_lands_as_several_commits_then_the_first_printed_has_it(
+def test_release_when_a_pull_request_lands_as_several_commits_then_the_first_printed_has_it(
     repository: Repository, way: str
 ) -> None:
-    change = pull(8, fill(NOTE, STEPS))
+    change = pull(8, fill(WHY))
     if way == "merge":
         repository.run(*GIT, "checkout", "-b", "topic")
     repository.commit("ci(a): left out", change)
@@ -257,14 +210,14 @@ def test_release_note_when_a_pull_request_lands_as_several_commits_then_the_firs
 
     notes = repository.notes()
 
-    assert notes.count(NOTE) == notes.count(STEPS) == 1
-    assert f"{breaking}))\n\n{NOTE}\n" in notes
+    assert notes.count(WHY) == 1
+    assert f"{breaking}))\n\n{WHY}\n" in notes
     assert "Body of one." in notes
     assert "Body of three." in notes
     assert "Body of two." not in notes
 
 
-def test_release_note_when_other_pull_requests_hold_the_commit_then_they_are_not_read(
+def test_release_when_other_pull_requests_hold_the_commit_then_they_are_not_read(
     repository: Repository,
 ) -> None:
     repository.commit(
@@ -272,16 +225,16 @@ def test_release_note_when_other_pull_requests_hold_the_commit_then_they_are_not
         pull(4, fill("Closed."), merged_at=None),
         pull(5, fill("Stacked."), base={"label": f"{OWNER}:topic"}),
         pull(6, fill("Fork."), base={"label": "someone:main"}),
-        pull(7, fill(NOTE)),
+        pull(7, fill(WHY)),
     )
 
-    assert repository.notes().endswith(NOTE)
+    assert repository.notes().endswith(WHY)
 
 
-def test_release_note_when_github_does_not_answer_then_the_release_stops(
+def test_release_when_github_does_not_answer_then_the_release_stops(
     repository: Repository,
 ) -> None:
-    repository.commit("fix(a): b (#7)", pull(7, fill(NOTE)))
+    repository.commit("fix(a): b (#7)", pull(7, fill(WHY)))
     shutil.rmtree(repository.api)
 
     with pytest.raises(subprocess.CalledProcessError) as error:
@@ -290,58 +243,43 @@ def test_release_note_when_github_does_not_answer_then_the_release_stops(
     assert "gh failed" in error.value.stderr
 
 
-def test_release_note_when_a_block_is_not_certain_then_the_release_stops(
-    repository: Repository,
-) -> None:
-    repository.commit("fix(a): b (#7)", pull(7, f"````release-note\n{NOTE}\n"))
-
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        repository.notes()
-
-    assert "Pull request #7: The `release-note` block" in error.value.stderr
-
-
 @pytest.mark.parametrize(
     ("title", "body"),
     [
-        ("fix(a): b", fill(NOTE)),
-        ("revert(a): b", fill(NOTE)),
-        ("docs(a)!: b", fill(NOTE, STEPS)),
+        ("fix(a): b", fill(WHY)),
+        ("revert(a): b", fill(WHY)),
+        ("docs(a)!: b", fill(WHY)),
+        ("ci(a): b", fill(WHY)),
         ("ci(a): b", TEMPLATE),
-        ("ci(a): b", None),
         ("ci(a:b): c", None),
-        ("chore(deps): bump a", "Bumps a.\n\n```\nBREAKING CHANGE: b\n```"),
+        ("chore(deps): bump a", "Bumps a.\n\nBREAKING CHANGE: b"),
     ],
 )
-def test_check_when_the_blocks_fit_the_title_then_it_passes(
+def test_check_when_the_release_can_print_the_reason_or_leaves_the_change_out_then_it_passes(
     tmp_path: Path, title: str, body: str | None
 ) -> None:
     assert not check(tmp_path, title, body)
 
 
+NO_WHY = "`## Why`"
 NO_TYPE = "does not start with a type"
-NOT_IN_RELEASE = "is not in the release"
-NO_NOTE = "prints the `release-note` block"
-NO_STEPS = "prints the `upgrade-steps` block"
 
 
 @pytest.mark.parametrize(
     ("title", "body", "problems"),
     [
-        ("fix(a): b", TEMPLATE, [NO_NOTE]),
-        ("feat(a): b", None, [NO_NOTE]),
-        ("feat(a)!: b", TEMPLATE, [NO_NOTE, NO_STEPS]),
-        ("docs(a)!: b", fill(NOTE), [NO_STEPS]),
-        ("fix(a): b", fill(NOTE, STEPS), ["the title has no `!`"]),
-        ("ci(a): b", fill(NOTE), [NOT_IN_RELEASE]),
-        ("ci(a): b", fill(NOTE, STEPS), [NOT_IN_RELEASE, NOT_IN_RELEASE]),
-        ("Fix(a): b", fill(NOTE), ["lower case"]),
-        ("Fix(a): b", TEMPLATE, ["lower case", NO_NOTE]),
-        ("fixup! fix(a): b", TEMPLATE, [NO_TYPE]),
+        ("fix(a): b", TEMPLATE, [NO_WHY]),
+        ("feat(a): b", None, [NO_WHY]),
+        ("docs(a)!: b", TEMPLATE, [NO_WHY]),
+        ("fix(a): b", TEMPLATE.replace("## Why", f"{WHY}\n\n## Reason"), [NO_WHY]),
+        ("fix(a): b", f"## Why\n\n<!-- Hint.\n\n{WHY}", [NO_WHY]),
+        ("Fix(a): b", fill(WHY), ["lower case"]),
+        ("Fix(a): b", TEMPLATE, ["lower case", NO_WHY]),
+        ("fixup! fix(a): b", fill(WHY), [NO_TYPE]),
         ("Merge branch a", TEMPLATE, [NO_TYPE]),
     ],
 )
-def test_check_when_the_blocks_do_not_fit_the_title_then_it_names_each_problem(
+def test_check_when_the_release_would_miss_something_then_it_names_each_problem(
     tmp_path: Path, title: str, body: str | None, problems: list[str]
 ) -> None:
     errors = check(tmp_path, title, body).splitlines()
@@ -352,55 +290,14 @@ def test_check_when_the_blocks_do_not_fit_the_title_then_it_names_each_problem(
         assert problem in error
 
 
-NOT_CLOSED = "has no closing line"
-HTML = "has HTML in it"
-THREE_BACKTICKS = "`release-note` block with four backticks"
-
-
-@pytest.mark.parametrize(
-    ("body", "problem"),
-    [
-        pytest.param("````release-note\nText", NOT_CLOSED, id="open"),
-        pytest.param(
-            f"{fill(NOTE)}\n````upgrade-steps\nText\n````",
-            "two `upgrade-steps` blocks",
-            id="two of a kind",
-        ),
-        pytest.param(
-            "````release-note\nText\n\n````upgrade-steps\n````",
-            NOT_CLOSED,
-            id="ended by the next block",
-        ),
-        pytest.param(fill("```sh\nyq"), NOT_CLOSED, id="open code inside"),
-        pytest.param(fill("<!-- Say who.\nIt broke."), HTML, id="open comment"),
-        pytest.param(fill("<!-- todo -->"), HTML, id="only a comment"),
-        pytest.param(fill("<details>\n\nIt broke."), HTML, id="open tag"),
-        pytest.param(fill("It broke. <details> More."), HTML, id="tag in a line"),
-        pytest.param(
-            f"```release-note\n{NOTE}\n```", THREE_BACKTICKS, id="three backticks"
-        ),
-        pytest.param(f"~~~~release-note\n{NOTE}\n~~~~", THREE_BACKTICKS, id="tildes"),
-        pytest.param(
-            fill("Run:\n````\nyq\n````\nMore."),
-            "other than `release-note`",
-            id="four backticks inside",
-        ),
-    ],
-)
-def test_check_when_the_end_of_a_block_is_not_certain_then_it_refuses_the_block(
-    tmp_path: Path, body: str, problem: str
-) -> None:
-    assert problem in check(tmp_path, "fix(a): b", body)
-
-
 def test_check_when_the_title_and_body_hold_commands_then_it_neither_runs_nor_prints_them(
     tmp_path: Path,
 ) -> None:
     made = tmp_path / "made"
     command = f"$(touch {made}) `touch {made}` ##[error]::error::"
 
-    errors = check(tmp_path, f"ci(a): {command}", fill(f"::error::\n{command}"))
+    errors = check(tmp_path, f"fix(a): {command}", f"::error::\n{command}")
 
-    assert NOT_IN_RELEASE in errors
+    assert NO_WHY in errors
     assert str(made) not in errors
     assert not made.exists()
