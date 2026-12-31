@@ -29,7 +29,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 ## What the server does
 
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
-- **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when an edit broke a file, and what breaks its schema. See [the check after each edit](docs/after-edit-check.md).
+- **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when its edit tool broke a file, and what breaks its schema. It does not see files that a shell command changes. See [the check after each edit](docs/after-edit-check.md).
 - **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md).
 - **Shows what a large file holds.** An outline shows paths, types, and counts on one page, and says if it leaves out the deepest ones.
 - **Returns only what you ask for.** A yq expression gets one value out of a file, so the agent does not read the rest.
@@ -72,7 +72,7 @@ Only the plugin checks each edit. With this JSON, the agent has to ask for the c
 
 ## Set up your schemas
 
-If each file has a schema, every edit can be checked. The server finds the schemas of many files by their names. For the others, run the prompt `set_up_schemas` of the server once for each project, and again after you add data files:
+A file can only be checked against a schema if it has one. The server finds the schemas of many files by their names. For the others, run the prompt `set_up_schemas` of the server once for each project, and again after you add data files:
 
 - With the plugin in Claude Code: `/mcp__plugin_json-yaml-toml_json-yaml-toml__set_up_schemas`
 - After `claude mcp add json-yaml-toml -- uvx mcp-json-yaml-toml`: `/mcp__json-yaml-toml__set_up_schemas`

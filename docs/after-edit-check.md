@@ -1,11 +1,20 @@
 # The check after each edit
 
-After an agent edits a JSON, JSON Lines, YAML, or TOML file, the plugin checks it and tells the agent what is wrong. It never blocks or undoes an edit. To install the plugin, see [Add the server to your client](clients.md).
+After an agent changes a JSON, JSON Lines, YAML, or TOML file with an edit tool, the plugin checks the file and tells the agent what is wrong. It never blocks or undoes an edit. To install the plugin, see [Add the server to your client](clients.md).
 
 ## Which files it checks
 
-- A file that the agent changes with its edit tools. In OMP and Pi, these are `edit` and `write`.
-- A file that a shell command changes, if the command names the file.
+The check runs after these edit tools:
+
+| Client      | Tools                                                                 |
+| ----------- | --------------------------------------------------------------------- |
+| Claude Code | `Edit` and `Write`                                                    |
+| Codex       | `apply_patch`, also when the agent calls it as a command in the shell |
+| OMP and Pi  | `edit` and `write`                                                    |
+
+It does not see a file that a shell command or another program changes. The [check before a commit](commit-hook.md) covers such a file if you set it up and the file is part of the commit.
+
+A file that Git ignores, or that is outside a repository, is not part of a commit. If a shell command changes it, neither of the two checks reads it. The agent can still check it with [`validate`](tools.md#validate).
 
 The check does not read a file over these limits. It says so once, and names the call that checks the file:
 

@@ -1,6 +1,6 @@
 {
   "name": "mcp-json-yaml-toml-hook",
-  "description": "Pi extension that checks JSON, YAML and TOML files against their schemas after every change",
+  "description": "Pi extension that checks JSON, YAML and TOML files against their schemas after each use of an edit tool",
   "private": true,
   "type": "module",
   "keywords": [
