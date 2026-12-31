@@ -108,15 +108,15 @@ This call gets one value:
 
 The reply has these fields:
 
-| Field         | Meaning                                                                                                                                                                    |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                              |
-| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                  |
-| `file`        | The absolute path of the file                                                                                                                                              |
-| `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                  |
-| `nextCursor`  | The value for the next page                                                                                                                                                |
-| `advisory`    | What to know about the result, such as lines that were left out                                                                                                            |
-| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). A result that has several pages does not include it. |
+| Field         | Meaning                                                                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                                                                                                                 |
+| `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                                                                                                     |
+| `file`        | The absolute path of the file                                                                                                                                                                                                                                 |
+| `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                                                                                                     |
+| `nextCursor`  | The value for the next page                                                                                                                                                                                                                                   |
+| `advisory`    | What to know about the result, such as lines that were left out                                                                                                                                                                                               |
+| `schema_info` | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. A result that has several pages does not include `schema_info`. |
 
 ### Outlines
 

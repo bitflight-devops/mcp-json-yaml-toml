@@ -23,15 +23,15 @@ class SchemaInfo:
             Store or an editor extension. A guess can be wrong. Any other schema
             was chosen by somebody.
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
-            name it. Empty if nothing is known against it. Replies leave it out, because
-            their message has it.
+            name it. Empty if nothing is known against it, and then replies leave it
+            out.
     """
 
     name: str
     url: str
     source: str
     guessed: bool
-    problem: str = Field(default="", exclude=True)
+    problem: str = Field(default="", exclude_if=lambda problem: not problem)
 
 
 @dataclass

@@ -39,7 +39,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     digest,
     leads_to_catalog,
     parse_git_address,
-    without_password,
+    without_login,
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -86,8 +86,8 @@ MAX_CACHE_STEM_CHARS = 50
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
 
-# The time to fetch from all Git repositories that lead to the schema of a file. The hook
-# of Pi and OMP waits 12 seconds for the whole check
+# The time to fetch from all Git repositories that lead to the schema of a file, or to
+# those of all files of an edit. The hook of Pi and OMP waits 12 seconds for its check
 GIT_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
@@ -370,7 +370,7 @@ def named_catalog(
     the entry is returned with that problem.
     """
     if not entry.fileMatch:
-        entry_name = entry.name or without_password(entry.url)
+        entry_name = entry.name or without_login(entry.url)
         problem = (
             f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
             'which says for which files. "**" stands for all files'
@@ -593,7 +593,10 @@ class SchemaManager:
         return SchemaInfo("User schema association", url, "user", guessed=False)
 
     def find_schemas(
-        self, file_path: Path, schema_url: str | None = None
+        self,
+        file_path: Path,
+        schema_url: str | None = None,
+        git_deadline: float | None = None,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -604,12 +607,16 @@ class SchemaManager:
         Args:
             file_path: File to find schemas for.
             schema_url: Schema chosen for this call.
+            git_deadline: When ``time.monotonic`` reaches this, no Git repository is
+                asked any more. Without it, this search has GIT_SECONDS.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
             commit.
         """
-        git_lookup = GitLookup(self.git_files, GIT_SECONDS)
+        if git_deadline is None:
+            git_deadline = time.monotonic() + GIT_SECONDS
+        git_lookup = GitLookup(self.git_files, git_deadline)
         found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())

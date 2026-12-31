@@ -226,7 +226,11 @@ def new_errors(
 
 
 def check_file(
-    path: Path, schema_manager: SchemaManager, started: float, settled: OutsideJson
+    path: Path,
+    schema_manager: SchemaManager,
+    started: float,
+    settled: OutsideJson,
+    git_deadline: float,
 ) -> CheckedFile:
     """Find what is wrong with a changed file: its syntax, or else its schema.
 
@@ -237,6 +241,7 @@ def check_file(
         schema_manager: Finds its schema.
         started: When the change began.
         settled: The comments and trailing commas that need not be named again.
+        git_deadline: When to stop the search for its schema in Git repositories.
     """
     try:
         edited = path.stat().st_mtime_ns
@@ -252,7 +257,7 @@ def check_file(
     if now.unread:
         found.append(unchecked(path, f"was not checked. {now.unread}"))
     elif not broken or isinstance(now.data, JsonLines):
-        found_schemas = schemas_of(path, schema_manager)
+        found_schemas = schemas_of(path, schema_manager, git_deadline)
         found += check_schema(change, found_schemas, schema_manager)
         note = check_json_text(change, settled, found_schemas.schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
@@ -304,10 +309,12 @@ def schema_file(
     return None
 
 
-def schemas_of(path: Path, schema_manager: SchemaManager) -> FoundSchemas:
+def schemas_of(
+    path: Path, schema_manager: SchemaManager, git_deadline: float
+) -> FoundSchemas:
     """Find the schemas that a file could have. None if the search does not work."""
     try:
-        return schema_manager.find_schemas(path)
+        return schema_manager.find_schemas(path, git_deadline=git_deadline)
     except (OSError, UnicodeDecodeError):
         return FoundSchemas([], {})
 

@@ -104,7 +104,7 @@ For `data/orders/a.json` in `shop`, the server reads the catalog of `product`, t
 | `git+https://git.example.com/orders.git#v2:contracts/order.schema.json` | One schema                                         |
 | `git+ssh://git@git.example.com/orders.git#v2`                           | The same with SSH                                  |
 
-- The server uses the Git program of the computer and the login that Git has there. It never asks for one, and it refuses an address that holds a password.
+- The server uses the Git program of the computer and the login that Git has there. It asks nobody for one. Only a program that the variable `GIT_ASKPASS` names still runs, because it can know the answer. An address that holds a password, or a user name with `https`, is refused, because messages repeat the address.
 - In a shared catalog, which is one that an entry leads to, `url` can be a path. It starts in the folder of that catalog, and leads to a schema in the same commit.
 - An address that leads to one schema also works in a file, as `schema_url`, and with `associate`.
 
@@ -133,9 +133,9 @@ A project follows the tag or branch that it names. The server looks for a new co
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
 - **To pin a whole product**, tag the repository that leads to the components. Its catalog at `v4` names the versions of the components that belong to release 4.
 
-If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so, and the check after each edit says so if it reports something. If the server has no commit of the repository, the file is `not checked`. The address in each message has the commit that was used, so two people with different results can compare it.
+If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so, and the check after each edit says so if it reports something. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. The address in each message has the commit that was used, so two people with different results can compare it.
 
-All repositories on the way to a schema share 8 seconds, and one with an old copy gets 3 of them. After a failure, a running server waits a minute before it tries again.
+All repositories on the way to a schema share 8 seconds. So do those for all files that one edit changes. After a failure, a running server waits a minute before it tries again.
 
 An older release of this server cannot read such an address. It says so, and does not check the files that the entry fits.
 

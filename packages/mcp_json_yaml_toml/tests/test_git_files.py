@@ -9,8 +9,10 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,10 +22,11 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
-from mcp_json_yaml_toml.tests.test_change_check import commit, git
+from mcp_json_yaml_toml.tests.test_change_check import commit, git, patch
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 from mcp_json_yaml_toml.tools.data import data
@@ -458,6 +461,8 @@ def test_file_when_an_address_does_not_lead_to_its_schema_then_each_check_says_w
 
     assert validated["schema_check"] == "not checked"
     assert exit_code == 0
+    read = data(str(shop / "data/orders/a.json"), "id")
+    assert reason in to_jsonable_python(read)["schema_info"]["problem"]
     name = place.partition("#")[0]
     for text in (
         validated["schema_message"],
@@ -515,10 +520,12 @@ def test_file_when_an_address_has_another_scheme_then_the_way_to_write_it_is_nam
         f"dev:{SECRET}/{SECRET}",
         f"dev:{SECRET}#{SECRET}",
         f"[:{SECRET}",
+        SECRET,
+        f"{SECRET}:x-oauth-basic",
     ],
 )
 @pytest.mark.parametrize("fits", [True, False])
-def test_address_when_it_holds_a_password_then_no_message_repeats_it(
+def test_address_when_it_holds_a_login_then_no_message_repeats_it(
     shop: Path, capsys: pytest.CaptureFixture[str], login: str, fits: bool
 ) -> None:
     url = f"git+https://{login}@git.example.com/orders.git#v1"
@@ -554,6 +561,43 @@ def test_git_error_when_the_settings_add_a_login_to_the_address_then_it_is_left_
 
     assert "fatal: credential url cannot be parsed: https://git.example.com/" in message
     assert SECRET not in message
+
+
+class LoginNeeded(BaseHTTPRequestHandler):
+    """Answers each request like a private repository."""
+
+    def do_GET(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Git"')
+        self.end_headers()
+
+
+@pytest.mark.parametrize(
+    ("variable", "asks"), [("SSH_ASKPASS", False), ("GIT_ASKPASS", True)]
+)
+def test_git_when_a_login_is_missing_then_it_opens_no_window(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    asks: bool,
+) -> None:
+    window = Path(write(shop / "window.sh", f"#!/bin/sh\ntouch '{shop}/asked'\n"))
+    window.chmod(0o755)
+    monkeypatch.delenv("GIT_ASKPASS", raising=False)
+    monkeypatch.setenv(variable, str(window))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "http")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    with ThreadingHTTPServer(("127.0.0.1", 0), LoginNeeded) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        host.answer_from(f"http://127.0.0.1:{server.server_port}/", monkeypatch)
+
+        message = validate(shop)["schema_message"]
+        server.shutdown()
+
+    assert "fatal: " in message
+    assert (shop / "asked").exists() is asks
 
 
 def test_git_when_nothing_else_is_set_then_only_https_and_ssh_are_allowed(
@@ -810,7 +854,7 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
     assert validate(shop)["schema_check"] == "invalid"
 
 
-def test_refresh_when_the_server_does_not_answer_then_the_old_copy_waits_less(
+def test_refresh_when_this_computer_cannot_keep_it_then_the_old_copy_counts(
     host: GitHost,
     shop: Path,
     wait: Callable[[float], None],
@@ -819,23 +863,45 @@ def test_refresh_when_the_server_does_not_answer_then_the_old_copy_waits_less(
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     validate(shop)
-    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
     wait(HOUR)
-    module = "mcp_json_yaml_toml.schemas.git_files"
-    monkeypatch.setattr(f"{module}.REFRESH_SECONDS", 1.0)
-    monkeypatch.setattr(f"{module}.FAIR_SECONDS", 0.5)
 
-    started = time.monotonic()
-    first = validate(shop)
-    first_seconds = time.monotonic() - started
-    within_a_minute = validate(shop)
+    def refuse(*_: object) -> str:
+        raise PermissionError(13, "Permission denied")
 
-    assert first["schema_check"] == "invalid"
-    assert "took too long" in first["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
-    # The server is silent for 5 seconds
-    assert first_seconds < 4
-    assert within_a_minute == first
-    assert time.monotonic() - started - first_seconds < 0.5
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.fetch", refuse)
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "invalid"
+    why = result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    assert "this computer could not fetch or keep it: [Errno 13]" in why
+
+
+def test_refresh_when_a_schema_did_not_change_then_it_needs_no_network(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    both = {
+        ".schemas/catalog.json": catalog(
+            entry("Order", "../order.json", "data/orders/a.json"),
+            entry("Return", "../return.json", "data/orders/b.json"),
+        ),
+        "order.json": id_is("string"),
+        "return.json": id_is("boolean"),
+    }
+    host.publish("orders", both)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    validate(shop, "data/orders/b.json")
+    new = host.publish("orders", {"order.json": id_is("null")})
+    wait(HOUR)
+    validate(shop)
+    host.rename("orders", "gone")
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert new in result["schema_info"].url
 
 
 def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
@@ -854,6 +920,24 @@ def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
     assert result["schema_check"] == "not checked"
     # Without a limit, it takes five answers
     assert time.monotonic() - started < 5 * 0.6
+
+
+def test_edit_when_it_changes_several_files_then_their_repositories_share_the_time(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("orders", "billing")
+    for name in names:
+        host.publish(name, ORDERS)
+        write(shop / f"{name}.json", "{}")
+    associate(shop, *(entry(n, f"git+{HOST}/{n}.git", f"{n}.json") for n in names))
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.GIT_SECONDS", 1.5)
+    started = time.monotonic()
+
+    told = check_changed_files(str(shop), command=patch(*(f"{n}.json" for n in names)))
+
+    assert time.monotonic() - started < 4
+    assert told.count("was not checked") == len(names)
 
 
 def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_together(
@@ -885,6 +969,30 @@ def test_cache_when_it_cannot_be_written_then_the_copies_last_for_the_session(
     assert first["schema_message"] == "$.id: 7 is not of type 'string'"
     assert validate(shop) == first
     assert host.was_asked_for("orders") == asked
+
+
+def test_cache_when_it_can_only_be_read_then_its_copies_count(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    first = validate(shop)
+    host.rename("orders", "gone")
+    make_folder = tempfile.TemporaryDirectory
+    cache = manager.git_files.cache
+
+    def refuse_the_cache(**options: Any) -> tempfile.TemporaryDirectory[str]:
+        if options.get("dir") == cache:
+            raise PermissionError(30, "Read-only file system")
+        return make_folder(**options)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse_the_cache)
+    manager.git_files = GitFiles(cache)
+
+    result = validate(shop)
+
+    assert result["schema_message"] == first["schema_message"]
+    assert not Path(result["schema_file"]).is_relative_to(cache)
 
 
 def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_it(

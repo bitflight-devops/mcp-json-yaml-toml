@@ -13,6 +13,7 @@ import math
 import os
 import posixpath
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -54,15 +55,16 @@ NOT_AN_ADDRESS = (
     "it is not an address in the form git+https://host/team/repository.git#version:path "
     "or git+ssh://git@host/team/repository.git#version:path"
 )
-LOGIN_IN_ADDRESS = (
-    "the address holds a password. Leave it out: Git uses the login that this computer "
-    "has for the host"
+HOLDS_A_LOGIN = (
+    "the address holds a login. Leave it out: Git uses the one that this computer has "
+    "for the host"
 )
 OTHER_SCHEME = (
     "only https:// and ssh:// addresses can be used after git+. An address such as "
     "git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 )
 OUTSIDE = "its path does not lead to a file inside the repository"
+COULD_NOT_KEEP = "this computer could not fetch or keep it"
 
 # A release arrives within this time. A refresh takes about a second
 MAX_AGE_SECONDS = 60 * 60
@@ -70,12 +72,8 @@ MAX_AGE_SECONDS = 60 * 60
 # A server that does not answer costs seconds, so each lookup must not try again
 RETRY_SECONDS = 60
 
-# With an old copy at hand, nobody has to wait longer for a new one
-REFRESH_SECONDS = 3.0
-
-# With less time than this, a fetch that takes too long can work in the next lookup.
-# Less than REFRESH_SECONDS, so that a refresh is not tried again at once
-FAIR_SECONDS = 2.5
+# With less time than this, a fetch that takes too long can work in the next lookup
+FAIR_SECONDS = 4.0
 
 # How many repositories to fetch from at the same time
 MAX_FETCHES = 32
@@ -106,6 +104,10 @@ PLACE_VARIABLES = frozenset({
     "GIT_REPLACE_REF_BASE",
     "GIT_SHALLOW_FILE",
 })
+
+# Git would open a window of the program in SSH_ASKPASS or core.askPass. A user who sets
+# this variable can have a program that knows the answer
+NO_WINDOW = {"GIT_ASKPASS": ""}
 
 # Nobody is there to answer a question. Git's messages are read in English
 QUIET = {
@@ -178,7 +180,7 @@ def parse_git_address(url: str) -> GitAddress | None:
 
     Raises:
         UnusableSchemaError: If the address must not be used. Show it only through
-            ``without_password`` then.
+            ``without_login`` then.
     """
     if not url.startswith(PREFIX):
         return None
@@ -201,8 +203,9 @@ def refusal(address: GitAddress) -> str:
     except ValueError:
         # Not the reason, because it can quote a part of a password
         return NOT_AN_ADDRESS
-    if parts.password is not None:
-        return LOGIN_IN_ADDRESS
+    # A token can be the name of the user. For SSH, the name is no secret
+    if parts.password is not None or (parts.scheme != "ssh" and parts.username):
+        return HOLDS_A_LOGIN
     if parts.scheme not in SCHEMES:
         return OTHER_SCHEME
     if not has_host:
@@ -210,14 +213,15 @@ def refusal(address: GitAddress) -> str:
     return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
 
 
-def without_password(url: str) -> str:
-    """Hide what can be a password in an address that must not be used."""
+def without_login(url: str) -> str:
+    """Hide what can be a login in an address that must not be used."""
     before, _, place = url.rpartition("@")
     scheme, mark, login = before.partition("://")
     if not mark:
         scheme, login = "", before
-    user, colon, _ = login.partition(":")
-    return f"{scheme}{mark}{user}:...@{place}" if colon else url
+    # Marks can be a part of a password. Without one, they come after the host
+    is_name = mark and not scheme.endswith("ssh") and not set(login) & set("/?#")
+    return f"{scheme}{mark}...@{place}" if ":" in login or is_name else url
 
 
 @dataclass(frozen=True)
@@ -239,8 +243,9 @@ class GitFiles:
     """Reads files in Git repositories, and keeps what it fetched.
 
     A folder for each repository holds a Git folder for each commit, the files that were
-    read from it, and a file for each tag or branch with the commit that it led to. Each
-    of them appears in one step, so processes that share the cache need no lock.
+    read from it, their contents by the id that Git gives them, and a file for each tag
+    or branch with the commit that it led to. Each of them appears in one step, so
+    processes that share the cache need no lock.
     """
 
     def __init__(self, cache: Path) -> None:
@@ -262,18 +267,21 @@ class GitFiles:
             UnusableSchemaError: If there is neither the file nor an old copy.
         """
         try:
-            base = self.usable_folder() / digest(address.repository)
+            base = self.folder_for(address.repository)
             commit, refresh_problem = self.find_commit(base, address, deadline)
             found = replace(address, ref=commit)
             file = self.read_file(base, found, deadline)
         except OSError as e:
-            raise UnusableSchemaError(
-                f"this computer could not fetch or keep it: {e}"
-            ) from e
+            raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
         return GitCopy(file, found, refresh_problem)
 
-    def usable_folder(self) -> Path:
-        """Get the cache, or a folder for this session if the cache cannot be written."""
+    def folder_for(self, repository: str) -> Path:
+        """Get the folder for what comes from a repository.
+
+        If the cache cannot be written, it is one for this session, which starts with the
+        copies that the cache has.
+        """
+        name = digest(repository)
         with self.folder_lock:
             if self.folder is None:
                 try:
@@ -283,7 +291,13 @@ class GitFiles:
                 except OSError:
                     self.session_cache = tempfile.TemporaryDirectory(prefix="mcp-git-")
                     self.folder = Path(self.session_cache.name)
-            return self.folder
+            folder = self.folder / name
+            if not folder.exists() and (self.cache / name).is_dir():
+                unfinished = shutil.ignore_patterns("new-*", "*.part")
+                # What can be copied is there after an error too
+                with contextlib.suppress(OSError):
+                    shutil.copytree(self.cache / name, folder, ignore=unfinished)
+            return folder
 
     def find_commit(
         self, base: Path, address: GitAddress, deadline: float
@@ -299,8 +313,6 @@ class GitFiles:
         known, age = read_pointer(pointer)
         if known and age < MAX_AGE_SECONDS:
             return known, ""
-        if known:
-            deadline = min(deadline, time.monotonic() + REFRESH_SECONDS)
         try:
             commit = self.unless_failed(
                 address.source, lambda: fetch(base, address, deadline)
@@ -322,13 +334,17 @@ class GitFiles:
             return file
         repository = git_folder(base, address.ref)
         blob = find_blob(repository, address, deadline)
-        # Git fetches the content now
-        content = self.unless_failed(
-            str(address),
-            lambda: git_output(repository, "cat-file", "blob", blob, deadline=deadline),
-        )
+        # Another commit can have the same content, and then no network is needed
+        kept = base / "contents" / blob
+        if not file_exists(kept):
+            args = ("cat-file", "blob", blob)
+            content = self.unless_failed(
+                str(address), lambda: git_output(repository, *args, deadline=deadline)
+            )
+            kept.parent.mkdir(exist_ok=True)
+            replace_file(kept, content)
         file.parent.mkdir(exist_ok=True)
-        replace_file(file, content)
+        replace_file(file, retry_while_in_use(kept.read_bytes))
         return file
 
     def unless_failed(self, name: str, get: Callable[[], T]) -> T:
@@ -340,8 +356,9 @@ class GitFiles:
             return get()
         except OutOfTimeError:
             raise
-        except UnusableSchemaError as e:
-            problem = f"{e} (a running server tries again a minute after a failure)"
+        except (OSError, UnusableSchemaError) as e:
+            why = f"{COULD_NOT_KEEP}: {e}" if isinstance(e, OSError) else e
+            problem = f"{why} (a running server tries again a minute after a failure)"
             self.failures[name] = (time.monotonic(), problem)
             raise UnusableSchemaError(problem) from e
 
@@ -355,10 +372,10 @@ class GitLookup:
             refreshed.
     """
 
-    def __init__(self, files: GitFiles, seconds: float) -> None:
-        """Start a search that has this much time for all repositories together."""
+    def __init__(self, files: GitFiles, deadline: float) -> None:
+        """Start a search."""
         self.files = files
-        self.deadline = time.monotonic() + seconds
+        self.deadline = deadline
         self.old_copies: dict[str, str] = {}
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
@@ -381,7 +398,7 @@ class GitLookup:
         try:
             address = parse_git_address(schema.url)
         except UnusableSchemaError as e:
-            return replace(schema, url=without_password(schema.url), problem=str(e))
+            return replace(schema, url=without_login(schema.url), problem=str(e))
         if address is None:
             return schema
         try:
@@ -543,7 +560,7 @@ def git_environment() -> dict[str, str]:
     kept = {
         name: value for name, value in os.environ.items() if name not in PLACE_VARIABLES
     }
-    return {"GIT_ALLOW_PROTOCOL": ":".join(SCHEMES)} | kept | QUIET
+    return NO_WINDOW | {"GIT_ALLOW_PROTOCOL": ":".join(SCHEMES)} | kept | QUIET
 
 
 def stop(process: subprocess.Popen[bytes]) -> None:
@@ -567,5 +584,5 @@ __all__ = [
     "digest",
     "leads_to_catalog",
     "parse_git_address",
-    "without_password",
+    "without_login",
 ]
