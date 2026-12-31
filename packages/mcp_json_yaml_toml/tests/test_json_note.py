@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures("empty_schema_store")
+
 COMMENTS = '{\n  "url": "https://a//b",\n  // why\n  "mode": "fast"\n}\n'
 COMMAS = '{\n  "mode": "fast",\n  "ports": [1, 2,]\n}\n'
 BOTH = '{\n  "mode": "fast",\n  // why\n  "ports": [1, 2,],\n}\n'

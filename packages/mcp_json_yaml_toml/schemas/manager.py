@@ -407,8 +407,10 @@ class SchemaManager:
         except UnusableSchemaError as e:
             self.catalog_problems[config_uri] = str(e)
             return []
-        self.catalog_problems.pop(config_uri, None)
         uris = dict.fromkeys(config.custom_catalogs.values())
+        # Another server can have removed a catalog that was missing
+        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
+            self.catalog_problems.pop(uri, None)
         if not uris:
             return []
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
