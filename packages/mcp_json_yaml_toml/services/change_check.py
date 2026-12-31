@@ -227,6 +227,9 @@ def version_errors(
         found.by_part[name] = errors
         if gap:
             found.gap = str(gap)
+            # The same gap in thousands of lines would take minutes
+            if isinstance(version.data, JsonLines):
+                break
     return found
 
 
@@ -351,7 +354,8 @@ def check_schema(
         before the change, and if every list was searched and names no schema for it.
     """
     path = change.path
-    if change.now.data is None:
+    data = change.now.data
+    if data is None or (isinstance(data, JsonLines) and not data.records):
         return []
     if not schemas:
         return report_missing_lists(change, schema_manager.catalog_problems)

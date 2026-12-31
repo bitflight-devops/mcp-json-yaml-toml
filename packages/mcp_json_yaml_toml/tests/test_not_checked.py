@@ -181,13 +181,13 @@ def test_check_when_a_line_has_an_old_error_then_still_names_what_was_not_checke
     log = tmp_path / "log.jsonl"
     log.write_text('{"mode": "turbo"}\n', "utf-8")
     commit(tmp_path)
-    log.write_text('{"mode": "turbo", "linked": 1}\n{"mode": "slowly"}\n', "utf-8")
+    log.write_text('{"mode": "slowly"}\n{"mode": "turbo", "linked": 1}\n', "utf-8")
 
     told = hook.check_changed_files(str(tmp_path), "log.jsonl")
 
     assert "log.jsonl was not fully checked" in told
     assert "turbo" not in told
-    assert "line 2: $.mode: 'slowly' is not one of" in told
+    assert "line 1: $.mode: 'slowly' is not one of" in told
 
 
 def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
@@ -253,15 +253,23 @@ def test_check_when_a_missing_catalog_was_replaced_elsewhere_then_forgets_it(
     assert not edit("other2.json", a=1)
 
 
-@pytest.mark.parametrize("text", ["", "a: 1\na: 2\n"], ids=["empty", "broken before"])
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("app.yaml", ""),
+        ("app.yaml", "a: 1\na: 2\n"),
+        ("log.jsonl", ""),
+        ("log.jsonl", "{"),
+    ],
+)
 def test_check_when_there_is_nothing_to_compare_then_does_not_blame_the_schema(
-    tmp_path: Path, web: Web, text: str
+    tmp_path: Path, web: Web, name: str, text: str
 ) -> None:
-    web.change(GUESSED, None)
-    (tmp_path / "app.yaml").write_text(text, "utf-8")
+    web.change(SCHEMA_STORE_CATALOG_URL, None)
+    (tmp_path / name).write_text(text, "utf-8")
     commit(tmp_path)
 
-    assert "schema" not in hook.check_changed_files(str(tmp_path), "app.yaml")
+    assert "schema" not in hook.check_changed_files(str(tmp_path), name)
 
 
 def test_check_when_the_search_worked_and_no_schema_fits_then_says_nothing(
