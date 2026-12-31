@@ -1956,6 +1956,25 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
             id="one of two, where one has a union inside",
         ),
         pytest.param(
+            {"anyOf": [needs("name", kind={"const": kind}) for kind in "ab"]},
+            {"kind": "c"},
+            f": {CLOSEST}'name' is a required property; "
+            f"$.v.kind: {CLOSEST}'a' was expected, or 'b' was expected",
+            id="a value inside, beside a key that every form wants",
+        ),
+        pytest.param(
+            {
+                "anyOf": [
+                    needs(w={"anyOf": [needs(x=needs(**{key: TEXT})) for key in "ab"]}),
+                    needs(u=TEXT),
+                ]
+            },
+            {"w": {"x": {"a": 1, "b": 2}}, "u": 3},
+            ": closest match of 3 allowed forms: w.x.a: 1 is not of type 'string', "
+            "or w.x.b: 2 is not of type 'string', or u: 3 is not of type 'string'",
+            id="a key deep in a union inside",
+        ),
+        pytest.param(
             {"anyOf": [{"pattern": f"^{key * 40}$"} for key in "abcde"]},
             "x",
             ": closest match of 5 allowed forms: "
