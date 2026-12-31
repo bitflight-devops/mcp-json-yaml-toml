@@ -218,7 +218,10 @@ def with_toml_notation(
         if len(lines) == len(values) + 1 == len(native):
             return [
                 written
-                if isinstance(value, int | float) and is_toml_number(written, value)
+                if isinstance(value, int | float)
+                # Each run of an expression such as shuffle has another order
+                and is_toml_number(line, value)
+                and is_toml_number(written, value)
                 else line
                 for line, value, written in zip(
                     lines, [*values, None], native, strict=True
@@ -290,7 +293,9 @@ def query_as_toml(
         raise TOMLOutputError(str(e)) from e
     if toml_text is not None:
         # yq keeps comments, so prefer its output when it holds the same data.
-        with contextlib.suppress(YQExecutionError, tomllib.TOMLDecodeError):
+        with contextlib.suppress(
+            YQExecutionError, tomllib.TOMLDecodeError, RecursionError
+        ):
             native = run_yq(
                 expression,
                 input_data=toml_text,

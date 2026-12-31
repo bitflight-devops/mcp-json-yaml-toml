@@ -651,3 +651,25 @@ def test_query_when_text_beside_a_number_has_a_line_separator_then_keeps_it(
     source.write_text('a = "x\u2028y"\nn = 0x5\n', encoding="utf-8")
 
     assert data_query(str(source), ".a, .n").result == "x\u2028y\n0x5\n"
+
+
+@pytest.mark.integration
+def test_query_when_each_run_has_another_order_then_no_number_is_lost(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("l = [1, 2, 3]\n", encoding="utf-8")
+
+    for _ in range(12):
+        result = data_query(str(source), ".l | shuffle | .[]").result
+        assert sorted(str(result).split()) == ["1", "2", "3"]
+
+
+@pytest.mark.integration
+def test_query_when_toml_is_nested_deeply_then_returns_the_table(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f"[{'.'.join('a' * 480)}]\nb = 2\n", encoding="utf-8")
+
+    assert "b = 2" in str(data_query(str(source), ".a").result)
