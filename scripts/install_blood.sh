@@ -43,17 +43,24 @@ if [ ! -d "toolchains/v${version}" ]; then
     mv "${new}/toolchain" "toolchains/v${version}"
 fi
 
+bin="${HOME}/.blood/bin"
 if [ "${system}" = windows-x86_64 ]; then
     # The compiler finds its library beside it, and Git Bash copies a file instead of linking it
-    bin=$(cygpath --windows "${HOME}/.blood/toolchains/v${version}/bin")
+    # An installed Blood stays as it is
+    [ -f bin/blood.exe ] || {
+        printf '#!/bin/sh\nexec "%s" "$@"\n' "${HOME}/.blood/toolchains/v${version}/bin/blood.exe" >bin/blood
+        chmod +x bin/blood
+    }
 else
     # An installed Blood finds the version that a package pins, so leave its default alone
     [ -e default ] || ln -s "toolchains/v${version}" default
     [ -e bin/blood ] || ln -s ../default/blood bin/blood
-    bin="${HOME}/.blood/bin"
 fi
 
 if [ -n "${GITHUB_PATH:-}" ]; then
-    echo "${bin}" >>"${GITHUB_PATH}"
+    case "${system}" in
+        windows-*) cygpath --windows "${bin}" ;;
+        *) echo "${bin}" ;;
+    esac >>"${GITHUB_PATH}"
 fi
 echo "Blood ${version} is in ~/.blood. Add ${bin} to PATH to use it."
