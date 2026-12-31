@@ -2,7 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write",
+        "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "mcp_tool",
@@ -11,29 +11,7 @@
             "input": {
               "cwd": "${cwd}",
               "file_path": "${tool_input.file_path}",
-              "command": "${tool_input.command}",
-              "duration_ms": "${duration_ms}",
-              "event": "${hook_event_name}"
-            },
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "mcp_tool",
-            "server": "plugin:json-yaml-toml:json-yaml-toml",
-            "tool": "check_changed_files",
-            "input": {
-              "cwd": "${cwd}",
-              "file_path": "${tool_input.file_path}",
-              "command": "${tool_input.command}",
-              "duration_ms": "${duration_ms}",
-              "event": "${hook_event_name}"
+              "duration_ms": "${duration_ms}"
             },
             "timeout": 30
           }

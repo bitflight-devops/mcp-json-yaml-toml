@@ -2,7 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write",
+        "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "mcp_tool",

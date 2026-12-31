@@ -67,8 +67,8 @@ def write_project_catalog(folder: Path, schema_url: str) -> None:
     )
 
 
-def now() -> str:
-    return f"@{int(time.time())} +0000"
+def date(seconds_ago: int = 0) -> str:
+    return f"@{int(time.time()) - seconds_ago} +0000"
 
 
 def git(folder: Path, *args: str, date: str = "2026-01-01T00:00:00Z") -> str:
@@ -89,6 +89,10 @@ def commit(folder: Path) -> None:
     git(folder, "commit", "-qm", "x", "--no-gpg-sign")
 
 
+def patch(*names: str) -> str:
+    return "\n".join(f"*** Update File: {name}\n-a\n+b" for name in names)
+
+
 def report(result: str) -> str:
     return json.loads(result)["hookSpecificOutput"]["additionalContext"]
 
@@ -100,47 +104,6 @@ def test_check_when_an_edit_tool_broke_the_schema_then_reports_the_allowed_value
 
     assert "'turbo' is not one of ['fast', 'slow']" in result
     assert "wrong one" not in result
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "python3 -c \"open('app.json', 'w').write(x)\"",
-        "sed -i s/fast/turbo/ ./app.json && echo done",
-        "cat > app.json <<'EOF'\n{}\nEOF",
-        "sed -i s/fast/turbo/ ~/app.json",
-        "rm 'other file.txt'; sed -i s/fast/turbo/ \"$PWD/x.json\" 'app.json'",
-    ],
-)
-def test_check_when_a_command_names_the_file_that_it_changed_then_reports_it(
-    config: Path, command: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(config.parent))
-    monkeypatch.setenv("USERPROFILE", str(config.parent))
-
-    result = check_changed_files(str(config.parent), command=command, duration_ms="50")
-
-    assert "turbo" in report(result)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "cd 'a b' && touch app.json",
-        'echo hi; cd "a b"; cd c; cd ..; touch app.json; touch ./app.json',
-        "(cd 'a b' && touch app.json)",
-    ],
-)
-def test_check_when_a_command_changes_the_folder_then_finds_the_file(
-    config: Path, command: str
-) -> None:
-    folder = config.parent / "a b"
-    (folder / "c").mkdir(parents=True)
-    config.rename(folder / config.name)
-
-    result = check_changed_files(str(config.parent), command=command)
-
-    assert report(result).count("turbo") == 1
 
 
 @pytest.mark.parametrize(
@@ -156,26 +119,9 @@ def test_check_when_the_file_has_another_name_or_format_then_reports_it(
         text = "{" + ",".join(lines) + "}" + " // why" * name.endswith("jsonc")
     (tmp_path / name).write_text(text, "utf-8")
 
-    result = check_changed_files(str(tmp_path), command=f"touch '{name}'")
+    result = check_changed_files(str(tmp_path), file_path=name)
 
     assert "turbo" in report(result)
-
-
-@pytest.mark.parametrize(
-    ("seconds_ago", "duration", "reported"),
-    [(5, "10000", True), (60, "10000", False), (60, "", True), (600, "", False)],
-)
-def test_check_when_a_command_ends_then_checks_what_changed_since_it_began(
-    config: Path, seconds_ago: int, duration: str, reported: bool
-) -> None:
-    changed = config.stat().st_mtime - seconds_ago
-    os.utime(config, (changed, changed))
-
-    result = check_changed_files(
-        str(config.parent), command="make app.json", duration_ms=duration
-    )
-
-    assert ("turbo" in result) is reported
 
 
 def test_check_when_the_file_is_fine_then_says_nothing(
@@ -246,7 +192,7 @@ def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
 ) -> None:
     (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
 
-    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+    result = check_changed_files(str(tmp_path), file_path="a.yaml")
 
     assert "cannot be parsed" in result
     assert ".gitattributes" not in result
@@ -427,7 +373,9 @@ def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
         (tmp_path / name).write_text(BROKEN, "utf-8")
 
     def check() -> str:
-        return report(check_changed_files(str(tmp_path), command="touch a.yaml b.yaml"))
+        return report(
+            check_changed_files(str(tmp_path), command=patch("a.yaml", "b.yaml"))
+        )
 
     with monkeypatch.context() as patched:
         patched.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
@@ -441,9 +389,40 @@ def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
     (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
     monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
 
-    result = check_changed_files(str(tmp_path), command="touch a.yaml")
+    result = check_changed_files(str(tmp_path), file_path="a.yaml")
 
     assert report(result) == "1 file needs a look: a.yaml"
+
+
+def test_check_when_a_patch_names_more_than_it_changed_then_checks_each_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A moved file is gone from its old name."""
+    (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
+    (tmp_path / "folder.json").mkdir()
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+    names = ("moved.yaml", "folder.json", "a.yaml", "./a.yaml")
+
+    result = check_changed_files(str(tmp_path), command=patch(*names))
+
+    assert report(result) == "1 file needs a look: a.yaml"
+
+
+@pytest.mark.parametrize(
+    ("seconds_ago", "duration", "reported"),
+    [(5, "10000", True), (60, "10000", False), (60, "", True), (600, "", False)],
+)
+def test_check_when_a_patch_ends_then_checks_what_changed_since_it_began(
+    config: Path, seconds_ago: int, duration: str, reported: bool
+) -> None:
+    changed = config.stat().st_mtime - seconds_ago
+    os.utime(config, (changed, changed))
+
+    result = check_changed_files(
+        str(config.parent), command=patch(config.name), duration_ms=duration
+    )
+
+    assert ("turbo" in result) is reported
 
 
 def test_check_when_an_edit_broke_the_project_catalog_then_reports_it(
@@ -538,21 +517,25 @@ def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
     assert "turbo" not in result
 
 
-def test_check_when_a_command_also_commits_the_change_then_reports_it(
-    tmp_path: Path, schema_url: str
+@pytest.mark.parametrize(
+    ("committed_ago", "duration", "reported"),
+    [(0, "50", True), (60, "50", False), (60, "90000", True), (60, "", True)],
+)
+def test_check_when_another_hook_commits_the_edit_first_then_reports_it(
+    tmp_path: Path, schema_url: str, committed_ago: int, duration: str, reported: bool
 ) -> None:
     config = tmp_path / "sub" / "app.json"
     config.parent.mkdir()
     save(config, schema_url, mode="fast", ports=["a"])
     commit(tmp_path)
     save(config, schema_url, mode="turbo", ports=["a"])
-    git(tmp_path, "commit", "-qam", "y", "--no-gpg-sign", date=now())
+    git(tmp_path, "commit", "-qam", "y", "--no-gpg-sign", date=date(committed_ago))
 
     result = check_changed_files(
-        str(config.parent), command="sed -i s/a/b/ app.json; git commit -am y"
+        str(tmp_path), file_path=str(config), duration_ms=duration
     )
 
-    assert "turbo" in report(result)
+    assert ("turbo" in result) is reported
     assert "'a'" not in result
 
 
@@ -570,15 +553,22 @@ def test_check_when_the_file_names_another_schema_then_reports_all_errors(
     assert "turbo" in report(result)
 
 
-def test_check_when_the_first_commit_holds_the_change_then_reports_it(
+def test_check_when_the_first_commit_holds_the_edit_then_reports_it(
     config: Path,
 ) -> None:
     commit(config.parent)
     git(
-        config.parent, "commit", "-q", "--amend", "-m", "y", "--no-gpg-sign", date=now()
+        config.parent,
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        "y",
+        "--no-gpg-sign",
+        date=date(),
     )
 
-    result = check_changed_files(str(config.parent), command="git add app.json")
+    result = check_changed_files(str(config.parent), file_path=str(config))
 
     assert "turbo" in report(result)
 
@@ -646,9 +636,10 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     paths = [tmp_path / f"{number}.json" for number in range(40)]
     for path in paths:
         save(path, schema_url, mode="x" * 5000)
-    command = f"touch {' '.join(path.name for path in paths)}"
 
-    result = report(check_changed_files(str(tmp_path), command=command))
+    result = report(
+        check_changed_files(str(tmp_path), command=patch(*(p.name for p in paths)))
+    )
 
     assert len(result) < 10_000
     assert "more files need a look:" in result
@@ -1075,7 +1066,15 @@ def test_check_when_a_repository_hides_another_with_a_program_then_does_not_run_
 
 
 @pytest.mark.parametrize(
-    "line", ["*** Update File: my app.json", "@@:open my app.json"]
+    "line",
+    [
+        "*** Add File: my app.json",
+        "*** Update File: my app.json\r",
+        " \t*** Update File: my app.json",
+        "*** Move to: my app.json",
+        "@@:open my app.json",
+        '@@:open "my app.json"',
+    ],
 )
 def test_check_when_a_patch_names_the_file_then_reports_it(
     tmp_path: Path, schema_url: str, line: str
@@ -1087,28 +1086,34 @@ def test_check_when_a_patch_names_the_file_then_reports_it(
     assert "turbo" in report(result)
 
 
+def test_check_when_a_patched_name_looks_like_a_home_folder_then_checks_the_others(
+    config: Path,
+) -> None:
+    result = check_changed_files(
+        str(config.parent), command=patch("~old.json", config.name)
+    )
+
+    assert "turbo" in report(result)
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize(
-    ("agent", "hooks", "event", "server_prefix"),
-    [
-        ("claude", "hooks.json", "PostToolUse", "plugin:json-yaml-toml:"),
-        ("claude", "hooks.json", "PostToolUseFailure", "plugin:json-yaml-toml:"),
-        ("codex", "codex.json", "PostToolUse", ""),
-    ],
+    ("agent", "hooks", "server_prefix"),
+    [("claude", "hooks.json", "plugin:json-yaml-toml:"), ("codex", "codex.json", "")],
 )
-def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
-    config: Path, agent: str, hooks: str, event: str, server_prefix: str
+def test_hook_when_called_as_the_plugin_sets_it_up_then_reports_the_file(
+    config: Path, agent: str, hooks: str, server_prefix: str
 ) -> None:
-    hook = json.loads((PLUGIN / "hooks" / hooks).read_text("utf-8"))["hooks"][event][0]
+    settings = json.loads((PLUGIN / "hooks" / hooks).read_text("utf-8"))
+    ((event, (hook,)),) = settings["hooks"].items()
     call = hook["hooks"][0]
     manifest = json.loads((PLUGIN / f".{agent}-plugin/plugin.json").read_text("utf-8"))
     ((server, start),) = manifest["mcpServers"].items()
     values = {
         "${cwd}": str(config.parent),
-        "${tool_input.file_path}": "",
-        "${tool_input.command}": "touch app.json",
-        "${duration_ms}": "",
-        "${hook_event_name}": event,
+        "${tool_input.file_path}": str(config),
+        "${tool_input.command}": f"*** Update File: {config.name}",
+        "${duration_ms}": "50",
     }
 
     client = MCPClient(args=start["args"][1:])
@@ -1124,6 +1129,33 @@ def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
     output = answer["hookSpecificOutput"]
     assert output["hookEventName"] == event
     assert "turbo" in output["additionalContext"]
+
+
+@pytest.mark.e2e
+def test_hook_when_an_older_plugin_calls_it_then_checks_edits_and_no_shell_command(
+    config: Path,
+) -> None:
+    """The plugin on a computer can be older than the server that it starts."""
+    client = MCPClient(args=["--hook"])
+    client.start()
+
+    def check(event: str, file_path: str = "", command: str = "") -> dict[str, Any]:
+        arguments = {
+            "cwd": str(config.parent),
+            "file_path": file_path,
+            "command": command,
+            "duration_ms": "50",
+            "event": event,
+        }
+        return client.call_tool("check_changed_files", arguments)
+
+    command = "sed -i s/fast/turbo/ app.json"
+    try:
+        assert check("PostToolUse", command=command) == {}
+        assert check("PostToolUseFailure", command=command) == {}
+        assert check("PostToolUse", file_path=str(config))["hookSpecificOutput"]
+    finally:
+        client.stop()
 
 
 RUN_EXTENSION = """
@@ -1210,6 +1242,10 @@ def shell(command: str) -> dict[str, Any]:
     return {"toolName": "bash", "input": {"command": command}, "run": command}
 
 
+def write(name: str) -> dict[str, Any]:
+    return {"toolName": "write", "input": {"path": name}, "run": f"touch {name}"}
+
+
 needs_node = pytest.mark.skipif(
     os.name == "nt" or shutil.which("node") is None, reason="needs node and a shell"
 )
@@ -1220,34 +1256,44 @@ needs_node = pytest.mark.skipif(
 def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
-    for name in ("b", "c"):
+    for name in ("b", "c", "d", "e", "f", "unchanged"):
         save(config.with_name(f"{name}.json"), schema_url, mode="turbo")
+    os.utime(config.with_name("unchanged.json"), (0, 0))
 
     played = run_extension(
-        # Longer than the margin for file times
-        f"sleep 3; {WORKS}",
+        WORKS,
         shell("touch app.json"),
-        {"toolName": "write", "input": {"path": "b.json"}},
+        write("app.json"),
+        write("b.json"),
         {
             "toolName": "edit",
             "input": {"input": "*** Update File: c.json"},
             "run": "touch c.json",
         },
+        {
+            "toolName": "edit",
+            "input": {"input": "# d.json\n# e.json", "paths": ["d.json", "e.json"]},
+            "run": "touch d.json e.json",
+        },
+        # OMP before 19.9.1 takes the tables of a TOML file for names of files
+        {
+            "toolName": "edit",
+            "input": {"input": "@@:open f.json\n[a]\n[b]", "paths": ["a", "b"]},
+            "run": "touch f.json",
+        },
+        {"toolName": "edit", "input": {"path": "unchanged.json"}},
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
-        shell("touch app.json"),
-        shell("echo '{' > app.json"),
+        write("app.json"),
+        write("app.json") | {"run": "echo '{' > app.json"},
         waitMs=30_000,
     )
 
     *checked, broken = played["texts"]
     assert "app.json cannot be parsed as JSON" in broken
-    for text, name in zip(checked, ["app", "b", "c", None, "app"], strict=True):
-        if name:
-            assert text.startswith("old ")
-            assert f"{name}.json breaks its schema" in text
-        else:
-            assert not text
+    reported = [re.findall(r"(\w+)\.json breaks its schema", text) for text in checked]
+    assert reported == [[], ["app"], ["b"], ["c"], ["d", "e"], ["f"], [], [], ["app"]]
+    assert all(text.startswith("old ") for text in checked if text)
 
 
 @needs_node
@@ -1258,14 +1304,14 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
     played = run_extension(
         WORKS,
         shell("echo hi"),
-        shell("touch app.json") | {"endFirst": True},
+        write("app.json") | {"endFirst": True},
         sessions=2,
         waitMs=30_000,
     )
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # For the start and for the check. The first command names no data file
+    # For the start and for the check. The first call is no edit
     assert played["waits"] == 2
 
 
@@ -1275,7 +1321,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 def test_extension_when_the_server_does_not_start_then_waits_at_most_once(
     uvx: str | None, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
-    calls = [shell("echo hi"), shell("touch app.json"), shell("touch app.json")]
+    calls = [shell("echo hi"), write("app.json"), write("app.json")]
 
     played = run_extension(uvx, *calls, waitMs=500)
 
@@ -1290,7 +1336,7 @@ def test_extension_when_the_user_cancels_then_stops_waiting(
 ) -> None:
     started = time.monotonic()
 
-    run_extension("exec sleep 50", shell("touch app.json"), cancelMs=200)
+    run_extension("exec sleep 50", write("app.json"), cancelMs=200)
 
     assert time.monotonic() - started < 15
 
@@ -1321,7 +1367,7 @@ def test_extension_when_a_check_gets_no_answer_then_goes_on(
     told: bool,
 ) -> None:
     """Only a server that is too slow is not started again, and the agent is told."""
-    calls = [shell("touch app.json"), shell("touch app.json")]
+    calls = [write("app.json"), write("app.json")]
     started = time.monotonic()
 
     played = run_extension(HANGS + then, *calls, **options)
@@ -1341,8 +1387,8 @@ def test_extension_when_a_check_gets_no_answer_then_goes_on(
 def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
     run_extension: Callable[..., dict[str, Any]],
 ) -> None:
-    too_early = shell("touch app.json") | {"waitMs": 500}
-    later = shell("touch app.json") | {"untilReport": True}
+    too_early = write("app.json") | {"waitMs": 500}
+    later = write("app.json") | {"untilReport": True}
 
     played = run_extension(
         f"sleep 3; {WORKS}",
