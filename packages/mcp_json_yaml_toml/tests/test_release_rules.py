@@ -325,6 +325,7 @@ def test_check_when_the_blocks_fit_the_title_then_it_passes(
     assert not check(tmp_path, title, body)
 
 
+NO_TYPE = "does not start with a type"
 NOT_IN_RELEASE = "is not in the release"
 NO_NOTE = "prints the `release-note` block"
 NO_STEPS = "prints the `upgrade-steps` block"
@@ -342,6 +343,8 @@ NO_STEPS = "prints the `upgrade-steps` block"
         ("ci(a): b", fill(NOTE, STEPS), [NOT_IN_RELEASE, NOT_IN_RELEASE]),
         ("Fix(a): b", fill(NOTE), ["lower case"]),
         ("Fix(a): b", TEMPLATE, ["lower case", NO_NOTE]),
+        ("fixup! fix(a): b", TEMPLATE, [NO_TYPE]),
+        ("Merge branch a", TEMPLATE, [NO_TYPE]),
     ],
 )
 def test_check_when_the_blocks_do_not_fit_the_title_then_it_names_each_problem(
@@ -356,6 +359,7 @@ def test_check_when_the_blocks_do_not_fit_the_title_then_it_names_each_problem(
 
 
 NOT_CLOSED = "has no closing line"
+HTML = "has HTML in it"
 THREE_BACKTICKS = "`release-note` block with four backticks"
 
 
@@ -374,11 +378,9 @@ THREE_BACKTICKS = "`release-note` block with four backticks"
             id="ended by the next block",
         ),
         pytest.param(fill("```sh\nyq"), NOT_CLOSED, id="open code inside"),
-        pytest.param(
-            fill("<!-- Say who meets it.\nIt broke."),
-            "comment that has no end",
-            id="open comment inside",
-        ),
+        pytest.param(fill("<!-- Say who.\nIt broke."), HTML, id="open comment"),
+        pytest.param(fill("<!-- todo -->"), HTML, id="only a comment"),
+        pytest.param(fill("<details>\n\nIt broke."), HTML, id="open tag"),
         pytest.param(
             f"```release-note\n{NOTE}\n```", THREE_BACKTICKS, id="three backticks"
         ),
@@ -396,7 +398,14 @@ def test_check_when_the_end_of_a_block_is_not_certain_then_it_refuses_the_block(
     assert problem in check(tmp_path, "fix(a): b", body)
 
 
-@pytest.mark.parametrize("first", ["fix(a): one", "Update stuff"])
+@pytest.mark.parametrize(
+    "first",
+    [
+        "fix(a): one\n\nBREAKING CHANGE: Use c.",
+        "Update stuff\n\nBREAKING CHANGE: Use c.",
+        "feat(a)!: one",
+    ],
+)
 @pytest.mark.parametrize(
     ("title", "body", "problem"),
     [
@@ -408,7 +417,7 @@ def test_check_when_the_end_of_a_block_is_not_certain_then_it_refuses_the_block(
 def test_check_when_a_commit_of_the_pull_request_breaks_then_the_title_must_say_so(
     repository: Repository, title: str, body: str, problem: str, first: str
 ) -> None:
-    repository.commit(f"{first}\n\nBREAKING CHANGE: Use c.")
+    repository.commit(first)
     repository.commit("fix(a): two")
 
     errors = check(
@@ -430,3 +439,18 @@ def test_check_when_the_title_and_body_hold_commands_then_it_neither_runs_nor_pr
     assert NOT_IN_RELEASE in errors
     assert str(made) not in errors
     assert not made.exists()
+
+
+def test_check_when_the_commits_have_long_messages_then_it_still_answers(
+    repository: Repository,
+) -> None:
+    for _ in range(3):
+        repository.commit(f"fix(a): b\n\n{'Long. ' * 10_000}")
+
+    assert not check(
+        repository.path,
+        "fix(a): b",
+        fill(NOTE),
+        repository=repository.path,
+        commits="v1.2.3..HEAD",
+    )

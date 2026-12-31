@@ -79,7 +79,7 @@ Triggers: a pull request to main that is opened or reopened, gets a commit, or h
 | Any type with `!`                                  | Required       | Required        |
 | No `!`, but a commit has a breaking change         | Refused        | Refused         |
 | Any other type                                     | Must be empty  | Must be empty   |
-| Does not pass the `conventional-pre-commit` hook   | Refused        | Refused         |
+| No type, such as `Merge …` or `fixup! …`           | Refused        | Refused         |
 | In the release only when its type is in lower case | Refused        | Refused         |
 
 `cliff.toml` decides which titles are in the release, and `release_note.py` asks git-cliff.
