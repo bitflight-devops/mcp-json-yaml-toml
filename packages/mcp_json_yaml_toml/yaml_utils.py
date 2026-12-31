@@ -28,6 +28,8 @@ LOCAL_TIME_TAG = "!toml-local-time"
 # The parts of an expression whose brackets do not count
 TEXT_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|#[^\n]*')
 
+ONLY_COMMENTS = re.compile(r"(?:\s|#[^\n]*)*+")
+
 # Turns the one-line text of write_flow into YAML as a person writes it. A string that
 # needs its single quotes and a value that needs its tag keep them.
 TIDY_STYLE = '(... | select(style != "single" and style != "tagged")) style=""'
@@ -616,7 +618,7 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
         untag = ""
     # The line breaks end a comment in the expression
     return (
-        f"(\n{expression or '.'}\n)"
+        f"(\n{'.' if ONLY_COMMENTS.fullmatch(expression) else expression}\n)"
         ' | (.. | select(tag == "!!float" and (to_string | test("(?i)^[+-]?(inf|nan)$"))))'
         ' |= (to_string | downcase | sub("^[+]", "")'
         f' | sub("[.]?(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){untag}'

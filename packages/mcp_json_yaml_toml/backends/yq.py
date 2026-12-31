@@ -200,6 +200,29 @@ def is_same_toml(one: Any, other: Any) -> bool:
             return one == other
 
 
+def yq_reading(expression: str, toml_text: str) -> str:
+    """Return the TOML that yq gives if it reads the file itself, or an empty text.
+
+    It has the comments and the notation of the file, but some values can be wrong.
+
+    Raises:
+        YQExecutionError: If yq cannot run, or takes too long. The result would have no
+            comments then, on a slow computer only.
+    """
+    try:
+        return run_yq(
+            expression,
+            input_data=toml_text,
+            input_file=None,
+            input_format=FormatType.TOML,
+            output_format=FormatType.TOML,
+        ).stdout
+    except YQExecutionError as e:
+        if e.returncode < 0:
+            raise
+        return ""
+
+
 def with_toml_notation(
     lines: list[str], values: list[Any], expression: str, toml_text: str
 ) -> list[str]:
@@ -207,26 +230,17 @@ def with_toml_notation(
 
     A number stays as it is if yq reads another value from the file.
     """
-    with contextlib.suppress(YQExecutionError):
-        native = run_yq(
-            expression,
-            input_data=toml_text,
-            input_file=None,
-            input_format=FormatType.TOML,
-            output_format=FormatType.TOML,
-        ).stdout.split("\n")
-        if len(lines) == len(values) + 1 == len(native):
-            return [
-                written
-                if isinstance(value, int | float)
-                # Each run of an expression such as shuffle has another order
-                and is_toml_number(line, value)
-                and is_toml_number(written, value)
-                else line
-                for line, value, written in zip(
-                    lines, [*values, None], native, strict=True
-                )
-            ]
+    native = yq_reading(expression, toml_text).split("\n")
+    if len(lines) == len(values) + 1 == len(native):
+        return [
+            written
+            if isinstance(value, int | float)
+            # Each run of an expression such as shuffle has another order
+            and is_toml_number(line, value)
+            and is_toml_number(written, value)
+            else line
+            for line, value, written in zip(lines, [*values, None], native, strict=True)
+        ]
     return lines
 
 
@@ -293,18 +307,10 @@ def query_as_toml(
         raise TOMLOutputError(str(e)) from e
     if toml_text is not None:
         # yq keeps comments, so prefer its output when it holds the same data.
-        with contextlib.suppress(
-            YQExecutionError, tomllib.TOMLDecodeError, RecursionError
-        ):
-            native = run_yq(
-                expression,
-                input_data=toml_text,
-                input_file=None,
-                input_format=FormatType.TOML,
-                output_format=FormatType.TOML,
-            )
-            if is_same_toml(tomllib.loads(native.stdout), tomllib.loads(content)):
-                return native
+        native = yq_reading(expression, toml_text)
+        with contextlib.suppress(tomllib.TOMLDecodeError, RecursionError):
+            if is_same_toml(tomllib.loads(native), tomllib.loads(content)):
+                return YQResult(stdout=native)
     return YQResult(stdout=content, rounded=rounded)
 
 

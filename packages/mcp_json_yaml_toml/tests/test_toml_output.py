@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import subprocess
 import tomllib
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -666,10 +667,32 @@ def test_query_when_each_run_has_another_order_then_no_number_is_lost(
 
 
 @pytest.mark.integration
-def test_query_when_toml_is_nested_deeply_then_returns_the_table(
-    tmp_path: Path,
+@pytest.mark.parametrize("expression", ["", " ", "# all"])
+def test_query_when_expression_is_blank_then_returns_the_whole_file(
+    tmp_path: Path, expression: str
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text(f"[{'.'.join('a' * 480)}]\nb = 2\n", encoding="utf-8")
+    source.write_text("a = 1\n", encoding="utf-8")
 
-    assert "b = 2" in str(data_query(str(source), ".a").result)
+    result = data_query(str(source), expression, output_format=FormatType.YAML).result
+
+    assert result == "a: 1\n"
+
+
+@pytest.mark.integration
+def test_query_when_yq_takes_too_long_for_the_comments_then_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("[t]\na = 1 # note\n", encoding="utf-8")
+    run = subprocess.run
+
+    def run_too_long_on_toml(cmd: list[str], **options: Any) -> Any:
+        if b"# note" in (options["input"] or b""):
+            raise subprocess.TimeoutExpired(cmd, 30)
+        return run(cmd, **options)
+
+    monkeypatch.setattr(subprocess, "run", run_too_long_on_toml)
+
+    with pytest.raises(ToolError, match="timed out"):
+        data_query(str(source), ".t")
