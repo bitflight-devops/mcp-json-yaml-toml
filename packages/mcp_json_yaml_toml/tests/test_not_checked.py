@@ -190,6 +190,21 @@ def test_check_when_a_line_has_an_old_error_then_still_names_what_was_not_checke
     assert "line 1: $.mode: 'slowly' is not one of" in told
 
 
+def test_check_when_an_old_line_has_an_error_and_a_gap_then_still_checks_the_next_line(
+    tmp_path: Path, web: Web
+) -> None:
+    web.change(SCHEMA_STORE_CATALOG_URL, {"schemas": [STORE["schemas"][0] | LINES]})
+    old = '{"mode": "turbo", "linked": 1}\n'
+    log = tmp_path / "log.jsonl"
+    log.write_text(old, "utf-8")
+    commit(tmp_path)
+    log.write_text(old + '{"mode": "slowly"}\n', "utf-8")
+
+    told = hook.check_changed_files(str(tmp_path), "log.jsonl")
+
+    assert "line 2: $.mode: 'slowly' is not one of" in told
+
+
 def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
     tmp_path: Path, web: Web
 ) -> None:

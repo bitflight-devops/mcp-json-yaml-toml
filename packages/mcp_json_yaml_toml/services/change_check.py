@@ -228,7 +228,7 @@ def version_errors(
         if gap:
             found.gap = str(gap)
             # The same gap in thousands of lines would take minutes
-            if isinstance(version.data, JsonLines):
+            if isinstance(version.data, JsonLines) and not errors:
                 break
     return found
 
