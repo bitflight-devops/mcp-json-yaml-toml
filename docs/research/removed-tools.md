@@ -39,7 +39,7 @@ The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong 
 
 - **Agents did not choose merge or the constraint tools.** With a free choice, they used `data_merge` in 0 of 20 jobs and the constraint tools in 0 of 8. They used `data_convert` in 0 of 16 and `data_diff` in 5 of 16.
 - **The constraint check gives wrong answers.** `yq`'s own documentation has 349 expressions that run without an input file. The check accepts 38 of them. It also accepts 9 of 15 that we broke on purpose. Only a run of the expression gives the real answer.
-- **`data_diff` was wrong in two of the four comparison jobs.** In all 4 runs with 19-digit ids it missed 2 of 3 changes. In all 4 runs that ignored the order of a list, it said "Files are identical" for files that differ. The agents caught all 8 wrong answers with their own Python. `data_diff` now finds all changes in long ids. `ignore_order` still ignores how often an item occurs, and [the tools page](../tools.md#data_diff) says so.
+- **`data_diff` was wrong in two of the four comparison jobs.** In all 4 runs with 19-digit ids it missed 2 of 3 changes. In all 4 runs that ignored the order of a list, it said "Files are identical" for files that differ. The agents caught all 8 wrong answers with their own Python. `data_diff` now finds all changes in long ids. `ignore_order` still ignores how often an item occurs.
 - **Merge loses comments.** `yq` keeps them. The server's tool was better in one job. It kept 19-digit ids in JSON, which `yq` rounds and `jq` 1.7 does not.
 - **The tools cost text.** The five are 4,111 of the 10,001 characters in all tool definitions.
 

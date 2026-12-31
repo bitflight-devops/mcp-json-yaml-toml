@@ -11,7 +11,7 @@ from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data, data_diff
+from mcp_json_yaml_toml.server import data
 from mcp_json_yaml_toml.toml_utils import load_toml
 
 if TYPE_CHECKING:
@@ -20,20 +20,6 @@ if TYPE_CHECKING:
 
 def read(path: Path) -> Any:
     return execute_yq(".", input_file=path, input_format=FormatType.TOML).data
-
-
-LOCAL_DATE_TOML = "released = 2024-01-01\nversion = 1.0\n"
-
-
-@pytest.mark.integration
-def test_data_diff_when_toml_dates_differ_then_reports_change(tmp_path: Path) -> None:
-    """Files with local dates can be compared."""
-    first = tmp_path / "first.toml"
-    first.write_text(LOCAL_DATE_TOML, encoding="utf-8")
-    second = tmp_path / "second.toml"
-    second.write_text(LOCAL_DATE_TOML.replace("2024", "2025"), encoding="utf-8")
-
-    assert data_diff(str(first), str(second)).summary == "1 values changed"
 
 
 FILE_PATTERNS_TOML = """\
@@ -86,22 +72,6 @@ def test_outline_when_toml_keys_are_patterns_then_lists_each_key(
 
     for key, [rule] in FILE_PATTERNS.items():
         assert f'["{key}"][]  string, 1x, 6 chars, values: "{rule}"' in outline
-
-
-@pytest.mark.integration
-def test_diff_when_toml_key_is_a_pattern_then_reports_only_that_key(
-    tmp_path: Path, file_patterns: Path
-) -> None:
-    before = tmp_path / "before.toml"
-    before.write_text(
-        FILE_PATTERNS_TOML.replace('"tests/*" = ["S101"]\n', ""), encoding="utf-8"
-    )
-
-    differences = data_diff(str(before), str(file_patterns)).differences
-
-    assert differences is not None
-    assert list(differences) == ["dictionary_item_added"]
-    assert "tests/*" in str(differences)
 
 
 @pytest.mark.integration
@@ -172,16 +142,6 @@ def test_outline_when_toml_is_not_utf8_then_says_where(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_diff_when_a_toml_file_is_broken_then_names_that_file(tmp_path: Path) -> None:
-    good, broken = tmp_path / "good.toml", tmp_path / "broken.toml"
-    good.write_text("a = 1\n", encoding="utf-8")
-    broken.write_text("a = \n", encoding="utf-8")
-
-    with pytest.raises(ToolError, match=r"broken\.toml"):
-        data_diff(str(good), str(broken))
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
 def test_outline_when_toml_has_infinity_then_does_not_call_it_text(
     tmp_path: Path, value: str
@@ -221,18 +181,6 @@ def test_execute_yq_when_toml_has_a_date_then_keeps_its_digits_and_offset(
     source.write_text(f"when = {date}\n", encoding="utf-8")
 
     assert read(source) == {"when": expected}
-
-
-@pytest.mark.integration
-def test_diff_when_toml_and_yaml_have_the_same_date_then_finds_no_difference(
-    tmp_path: Path,
-) -> None:
-    text = "2024-01-01T00:00:00.123+00:00"
-    as_toml, as_yaml = tmp_path / "a.toml", tmp_path / "a.yaml"
-    as_toml.write_text(f"when = {text}\n", encoding="utf-8")
-    as_yaml.write_text(f"when: {text}\n", encoding="utf-8")
-
-    assert not data_diff(str(as_toml), str(as_yaml)).has_differences
 
 
 @pytest.mark.integration

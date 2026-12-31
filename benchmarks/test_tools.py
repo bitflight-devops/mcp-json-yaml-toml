@@ -62,11 +62,3 @@ def test_data_schema_validate(
     path = str(workspace.json_file.with_name(file_name))
     result: dict[str, Any] = benchmark(server.data_schema, "validate", file_path=path)
     assert result["schema_check"] == "valid", result
-
-
-def test_data_diff(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
-    """Compare the JSON configuration with an edited YAML copy."""
-    result = benchmark(
-        server.data_diff, str(workspace.json_file), str(workspace.changed_yaml_file)
-    )
-    assert result.has_differences

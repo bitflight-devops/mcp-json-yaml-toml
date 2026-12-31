@@ -72,19 +72,6 @@ def test_data_when_file_is_toml_then_returns_its_outline(
     assert ".server.port  number, 1x, 2 chars, values: 81" in result["result"]
 
 
-def test_diff_when_values_differ_then_reports_them(
-    mcp_client_module: MCPClient, app_yaml: Path, app_toml: Path
-) -> None:
-    """Both a changed and a removed value are reported."""
-    result = mcp_client_module.call_tool(
-        "data_diff", {"file_path1": str(app_yaml), "file_path2": str(app_toml)}
-    )
-
-    assert result["has_differences"] is True
-    assert "port" in json.dumps(result["differences"])
-    assert "host" in json.dumps(result["differences"])
-
-
 def test_schema_when_value_is_invalid_then_names_its_path(
     mcp_client_module: MCPClient, app_yaml: Path, tmp_path: Path
 ) -> None:
@@ -120,23 +107,6 @@ def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
 
     assert result["parses"] is True
     assert "has comments (first on line 2)." in result["note"]
-
-
-def test_diff_when_value_changes_type_then_names_both_types(
-    mcp_client_module: MCPClient, tmp_path: Path
-) -> None:
-    """The type names reach the client as text."""
-    first = tmp_path / "a.json"
-    first.write_text('{"port": 80}', encoding="utf-8")
-    second = tmp_path / "b.json"
-    second.write_text('{"port": "80"}', encoding="utf-8")
-
-    result = mcp_client_module.call_tool(
-        "data_diff", {"file_path1": str(first), "file_path2": str(second)}
-    )
-
-    change = result["differences"]["type_changes"]["root['port']"]
-    assert (change["old_type"], change["new_type"]) == ("int", "str")
 
 
 def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(

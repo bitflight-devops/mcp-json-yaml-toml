@@ -1,6 +1,6 @@
 # Tools
 
-The server has three tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. None of them returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
+The server has two tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. Neither of them returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
 
 To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and `yq --yaml-fix-merge-anchor-to-spec` for YAML. Without that flag, yq 4.55.1 lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
 
@@ -8,7 +8,6 @@ To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python fo
 | ----------------------------- | --------------------------------------------------------------------- |
 | [`data`](#data)               | Shows the structure of a file, or the schema that it has              |
 | [`data_schema`](#data_schema) | Checks a file against its schema, and manages which schema a file has |
-| [`data_diff`](#data_diff)     | Compares the data of two files                                        |
 
 To set up the server, see [Add the server to your client](clients.md).
 
@@ -282,45 +281,6 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 
 The reply has the settings in `config`.
 
-## `data_diff`
-
-Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count. Dates and times are compared as text, so `17:00:00.5` and `17:00:00.50` differ. The text of a TOML date has a `T` before the time, also if the file has a space.
-
-### Parameters
-
-| Parameter      | Type    | Default  | Meaning                                                        |
-| -------------- | ------- | -------- | -------------------------------------------------------------- |
-| `file_path1`   | string  | Required | The old file                                                   |
-| `file_path2`   | string  | Required | The new file                                                   |
-| `ignore_order` | boolean | `false`  | Ignores the order of list items, and how often each one occurs |
-
-### Reply of a comparison
-
-```json
-{
-  "file_path1": "staging.yaml",
-  "file_path2": "production.toml"
-}
-```
-
-In this example, the port is 80 in the first file and 81 in the second, and `host` is only in the first. The reply has these fields, and the path and format of both files:
-
-```json
-{
-  "has_differences": true,
-  "summary": "1 values changed, 1 items removed",
-  "differences": {
-    "values_changed": {
-      "root['server']['port']": { "new_value": 81, "old_value": 80 }
-    },
-    "dictionary_item_removed": { "root['server']['host']": "a" }
-  },
-  "statistics": { "values_changed": 1, "dictionary_item_removed": 1 }
-}
-```
-
-`root` stands for the whole file. If both files hold the same data, `has_differences` is `false` and `differences` is `null`.
-
 ## JSON with comments
 
 The server reads comments and trailing commas in every JSON file. Other programs differ. Prettier reads them. Python's `json` module, `check-jsonschema`, and yq refuse them.
@@ -345,7 +305,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 
 - The outline of `data` describes all lines together, such as `.type  string, 50000x`.
 - If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the lines that it left out.
-- `document_index` and `data_diff` do not work with these files.
+- `document_index` does not work with these files.
 
 `validate` checks each line against the one schema of the file:
 
@@ -359,15 +319,12 @@ If the lines have several shapes, give each shape a constant in its option of `o
 
 ## Long integers
 
-yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline, in `data_diff`, and in `validate`. These are the exceptions:
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline and in `validate`. These are the exceptions:
 
-- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
-- For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
+- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` then names the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
 
-Some clients round such an integer when they read a response. Claude Code 2.1.358 is one of them. `data_diff` therefore shows it as text, for example `1100000000000000001 (integer)`. The `advisory` says so.
-
-In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
+In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. So the outline of a YAML file shows the first kind rounded, without an `advisory`, and gives an error for a file with the second kind. `validate` checks both kinds exactly.
 
 ## Prompts and skills
 
