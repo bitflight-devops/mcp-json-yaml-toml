@@ -18,7 +18,7 @@ A GitHub workflow job has two forms. When a job misspells `runs-on`, only one fo
 The server chooses the closest form, reports its errors as jsonschema words them, and says that this is a guess:
 
 1. Leave out the forms that do not take the value's type. If no form takes it, keep them all, each with the types or values that it wants.
-2. Take the form that describes most of the value. These counts decide, in this order: whether the form lists the value itself, the keys whose value fits, and the keys that the form knows.
+2. Take the form that describes most of the value. These counts decide, in this order: whether the form lists the value itself, the keys whose value fits, and the keys that the form names. A key that only `additionalProperties` allows does not count.
 3. If forms are equal, take those with the fewest errors.
 4. If forms are still equal, report the errors that they share. Then list the other errors by form, in about 240 characters. A list that is cut ends with "or 5 more".
 5. Start each of these messages with `closest match of 3 allowed forms:`. The number counts all forms, also those that step 1 left out. If the closest form has forms of its own, the number is about the inner ones.
@@ -48,14 +48,14 @@ We broke valid test files by script and checked which place each message names. 
 | Without this rule            | 1,709     | 0       | 21     | 1,303 | 10     |
 | yaml-language-server 2.0.0   | 2,866     | 0       | 58     | 5     | 114    |
 | With combined errors         | 2,815     | 156     | 23     | 8     | 41     |
-| **The closest form**         | **2,811** | **161** | **25** | **8** | **38** |
+| **The closest form**         | **2,805** | **167** | **26** | **8** | **37** |
 
 | The 339 files              | Right   | Choice | Mixed | Vague | Wrong |
 | -------------------------- | ------- | ------ | ----- | ----- | ----- |
 | Without this rule          | 35      | 0      | 0     | 304   | 0     |
 | yaml-language-server 2.0.0 | 320     | 0      | 7     | 4     | 8     |
 | With combined errors       | 319     | 15     | 0     | 4     | 1     |
-| **The closest form**       | **308** | **25** | **0** | **4** | **2** |
+| **The closest form**       | **310** | **24** | **0** | **4** | **1** |
 
 The rows for yaml-language-server are its saved answers, and a script read the places from its data instead of from a text.
 
@@ -65,13 +65,13 @@ Then we broke one more key beside the first mistake, which was possible in 2,441
 | -------------------- | --------- | ------- | ------ | ----- | ------ |
 | Without this rule    | 1,420     | 0       | 26     | 1,265 | 2      |
 | With combined errors | 2,556     | 97      | 36     | 4     | 20     |
-| **The closest form** | **2,498** | **148** | **43** | **4** | **20** |
+| **The closest form** | **2,496** | **149** | **44** | **5** | **19** |
 
 The combined errors have fewer choices because they left the other forms out. For a job with a misspelled `runs-on`, they named only the unknown key. Now the message also names the key that is missing.
 
 We chose the rules on 1,133 other files, and ran them on these files afterwards.
 
-Only the closest forms are explained, which keeps the check fast. A CloudFormation template with 400 resources indented under one resource took 1.8 seconds, the fastest of 3 runs. Without this rule it took 1.6 seconds, and with combined errors 18.7. For 100 broken Lambda functions, the times were 14.5, 12.2, and 24.8 seconds. Most of that is the search for errors in jsonschema.
+Only the closest forms are explained, which keeps the check fast. A CloudFormation template with 400 resources indented under one resource took 1.7 seconds, the fastest of 3 runs. Without this rule it took 1.6 seconds, and with combined errors 18.2. For 100 broken Lambda functions, the times were 14.1, 12.3, and 25.2 seconds. Most of that is the search for errors in jsonschema.
 
 ## The limits
 
