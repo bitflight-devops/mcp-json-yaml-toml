@@ -73,7 +73,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks. A comment must say something the code does not.
-- Write the body of a squash commit for the people who read the release. git-cliff copies the body of each `feat`, `fix`, `perf`, `revert`, and breaking commit into the release notes.
+- Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. For a commit without that section, the release prints the body of the commit.
+- Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line. The body of a pull request becomes the commit message, and the release prints a part of it.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
@@ -92,7 +93,9 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 | No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
-| Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |
+| Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
+| A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
+| No manual line wrapping in prose                     | Review                                                              |
 | One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
 | Evidence before a pull request                       | Review                                                              |
 | Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`        |
