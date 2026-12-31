@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -121,22 +122,31 @@ def plant(program: Path) -> Path:
     return program.with_name(f"{program.name}.ran")
 
 
-@pytest.mark.skipif(
-    os.name != "nt", reason="only Windows looks for programs in the current folder"
-)
-@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
-def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
-    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    # With it, Windows does not look in the current folder
-    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-    project = tmp_path / "project"
+def plant_in_project(folder: Path, name: str) -> tuple[Path, Path]:
+    project = folder / "project"
     project.mkdir()
-    (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
     mark = plant(project / name)
     run(project, str(project / name))
     assert mark.is_file(), "the planted program does not work, so this proves nothing"
     mark.unlink()
+    return project, mark
+
+
+@pytest.fixture
+def default_program_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.name != "nt":
+        pytest.skip("only Windows looks for programs in the current folder")
+    # With it, Windows does not look in the current folder
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+
+
+@pytest.mark.usefixtures("default_program_search")
+@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
+def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
+    home: Path, tmp_path: Path, name: str
+) -> None:
+    project, mark = plant_in_project(tmp_path, name)
+    (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
 
     env = {"HOME": str(home), "USERPROFILE": str(home)}
     if name.startswith("yq"):
@@ -145,3 +155,43 @@ def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_
 
     assert not mark.exists(), f"check ran {name} of the project: {result.stderr}"
     assert "1 file: " in result.stdout, result.stderr
+
+
+@pytest.mark.usefixtures("default_program_search")
+@pytest.mark.parametrize("name", ["git.exe", "git.cmd"])
+def test_check_when_the_project_has_a_program_named_git_then_uses_the_installed_one(
+    home: Path, tmp_path: Path, name: str
+) -> None:
+    project, _ = plant_in_project(tmp_path, name)
+    (project / "broken.json").write_text("{", encoding="utf-8")
+    (project / ".gitattributes").write_text("*.json -check-data\n", encoding="utf-8")
+    subprocess.run([str(shutil.which("git")), "init", "--quiet", project], check=True)
+
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    result = run(project, *server_command(), "check", "broken.json", **env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+START_EXTENSION = """
+const { default: extension } = await import(process.argv[1]);
+const handlers = {};
+extension({ on: (name, handler) => { handlers[name] = handler; } });
+handlers.session_start();
+await new Promise((done) => setTimeout(done, 5000));
+handlers.session_shutdown();
+"""
+
+
+@pytest.mark.usefixtures("default_program_search")
+def test_extension_when_the_project_has_a_program_named_uvx_then_never_runs_it(
+    tmp_path: Path,
+) -> None:
+    project, mark = plant_in_project(tmp_path, "uvx.exe")
+    extension = HOOKS.parent / "plugins/json-yaml-toml/hooks/post/check.js"
+    node = [str(shutil.which("node")), "--input-type=module", "--eval", START_EXTENSION]
+
+    played = run(project, *node, extension.as_uri())
+
+    assert played.returncode == 0, played.stderr
+    assert not mark.exists()
