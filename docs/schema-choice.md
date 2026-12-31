@@ -139,7 +139,7 @@ A project follows the tag or branch that it names. The server looks for a new co
 
 If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so, and the check after each edit says so if it reports something. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
-For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `check` names no commit for a valid file, but `validate` does, in `schema_info`. If no schema fits, no message names a commit, unless an old copy was used.
+For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits, unless an old copy was used.
 
 All repositories on the way to a schema share 8 seconds. So do those for all files that one edit changes. After a failure, a running server waits a minute before it tries again. Each `check`, such as the one in a commit hook, tries again. If a request had less than 4 seconds left, the next check tries again at once.
 
