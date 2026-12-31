@@ -92,8 +92,17 @@ NO_FILES = {
 }
 
 # A path can start with a mark that means something to Git. Its cleanup deletes what no
-# branch leads to, and the commits here have no branch
-GIT_ARGS = ("--literal-pathspecs", "-c", "gc.auto=0", "-c", "http.lowSpeedLimit=1")
+# branch leads to, and the commits here have no branch. On Windows, Git refuses a path of
+# more than 260 characters unless a setting allows it
+GIT_ARGS = (
+    "--literal-pathspecs",
+    *("-c", "gc.auto=0"),
+    *("-c", "http.lowSpeedLimit=1"),
+    *("-c", "core.longPaths=true"),
+)
+
+# What Git says if a server has another form of ids, by the version of their protocol
+OTHER_IDS = ("mismatched algorithms", "not support this repository's object format")
 
 # These place Git in another repository. It sets some of them for its hooks, and a hook
 # can start this check
@@ -128,8 +137,8 @@ class OutOfTimeError(UnusableSchemaError):
     """The time was too short to tell whether a repository can be read."""
 
 
-class DamagedCopyError(UnusableSchemaError):
-    """A part of a commit in the cache is missing, so the copy was deleted."""
+class MissingCommitError(UnusableSchemaError):
+    """The cache does not have a commit, or not all of it."""
 
 
 @dataclass(frozen=True)
@@ -279,18 +288,22 @@ class GitFiles:
         """
         try:
             base = self.folder_for(address.repository)
-            try:
-                return self.read_copy(base, address, deadline)
-            except DamagedCopyError:
-                return self.read_copy(base, address, deadline)
+            return self.copy_in(base, address, deadline)
         except OSError as e:
             raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
 
-    def read_copy(self, base: Path, address: GitAddress, deadline: float) -> GitCopy:
-        """Get a file, and fetch what is missing for it."""
+    def copy_in(self, base: Path, address: GitAddress, deadline: float) -> GitCopy:
+        """Get a file from the folder of its repository, and fetch what is missing."""
         commit, refresh_problem = self.find_commit(base, address, deadline)
         found = replace(address, ref=commit)
-        return GitCopy(self.read_file(base, found, deadline), found, refresh_problem)
+        try:
+            return GitCopy(
+                self.read_file(base, found, deadline), found, refresh_problem
+            )
+        except MissingCommitError:
+            commit = self.refresh(base, address, commit, deadline)
+        found = replace(address, ref=commit)
+        return GitCopy(self.read_file(base, found, deadline), found)
 
     def folder_for(self, repository: str) -> Path:
         """Get the folder for what comes from a repository.
@@ -319,32 +332,50 @@ class GitFiles:
     def find_commit(
         self, base: Path, address: GitAddress, deadline: float
     ) -> tuple[str, str]:
-        """Find the commit that a ref leads to, and make sure that it is in the cache.
+        """Find the commit that a ref leads to, and ask for a new one if it is old.
 
         Returns:
             The commit, and why it is an old one or empty text.
         """
-        if COMMIT_ID.fullmatch(address.ref) and git_folder(base, address.ref).is_dir():
+        if COMMIT_ID.fullmatch(address.ref):
             return address.ref, ""
-        pointer = base / digest(address.ref)
-        known, age = read_pointer(pointer)
+        known, age = read_pointer(base / digest(address.ref))
         if known and age < MAX_AGE_SECONDS:
             return known, ""
-
-        def refresh() -> str:
-            commit = fetch(base, address, deadline)
-            if known:
-                keep_files_of(base, known, commit, deadline)
-            # Last, so that the old commit counts until all of its files are there
-            replace_file(pointer, commit.encode())
-            return commit
-
         try:
-            return self.unless_failed(address.source, refresh), ""
+            return self.refresh(base, address, known, deadline), ""
         except UnusableSchemaError as e:
             if not known:
                 raise
             return known, str(e)
+
+    def refresh(
+        self, base: Path, address: GitAddress, known: str, deadline: float
+    ) -> str:
+        """Fetch the commit that a ref leads to now.
+
+        Args:
+            base: Folder of the repository.
+            address: Its ref is the one to ask for.
+            known: The commit that the ref led to before, or empty text. The files that
+                were read from it are fetched too.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+        """
+        pointer = base / digest(address.ref)
+        # A slow server can need several searches until the files are there too
+        unfinished = pointer.with_suffix(".next")
+
+        def refresh() -> str:
+            commit, age = read_pointer(unfinished)
+            if commit in {"", known} or age >= MAX_AGE_SECONDS:
+                commit = fetch(base, address, deadline)
+                replace_file(unfinished, commit.encode())
+            keep_files_of(base, known, commit, deadline)
+            # Last, so that the known commit counts until then
+            replace_file(pointer, commit.encode())
+            return commit
+
+        return self.unless_failed(address.source, refresh)
 
     def read_file(self, base: Path, address: GitAddress, deadline: float) -> Path:
         """Get the copy of a file from a commit that is in the cache."""
@@ -444,7 +475,7 @@ def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -
 
 def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
     """Fetch the files that were read from an old commit as they are in a new one."""
-    if old == new or not (base / old).is_dir():
+    if not old or old == new or not (base / old).is_dir():
         return
     read_before = {file.name for file in (base / old).iterdir()}
     repository = git_folder(base, new)
@@ -481,14 +512,14 @@ def read_pointer(pointer: Path) -> tuple[str, float]:
     """Read which commit a ref led to, and how many seconds ago that was.
 
     Returns:
-        Empty text if the ref was never fetched, or if its commit is gone.
+        Empty text if the ref was never fetched.
     """
     try:
         age = time.time() - pointer.stat().st_mtime
         commit = retry_while_in_use(pointer.read_bytes).decode()
     except (OSError, ValueError):
         return "", 0.0
-    return (commit if git_folder(pointer.parent, commit).is_dir() else ""), age
+    return (commit if COMMIT_ID.fullmatch(commit) else ""), age
 
 
 def fetch(base: Path, address: GitAddress, deadline: float) -> str:
@@ -500,7 +531,7 @@ def fetch(base: Path, address: GitAddress, deadline: float) -> str:
     try:
         return fetch_into_new(base, address, deadline)
     except UnusableSchemaError as e:
-        if "mismatched algorithms" not in str(e):
+        if not any(words in str(e) for words in OTHER_IDS):
             raise
         # Older versions of Git do not know this option, so it is only the second try
         return fetch_into_new(base, address, deadline, "--object-format=sha256")
@@ -521,12 +552,15 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
         smallest = ("--depth", "1", "--filter=blob:none")
         run("fetch", *options, *smallest, "--", "origin", address.ref)
         commit = run("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
+        place = git_folder(base, commit)
         try:
-            retry_while_in_use(lambda: new.rename(git_folder(base, commit)))
+            retry_while_in_use(lambda: new.rename(place))
         except OSError:
-            # It is there if another process was faster, or if nothing changed
-            if not git_folder(base, commit).is_dir():
-                raise
+            # It is there if another process was faster, or if nothing changed. A crash
+            # of the computer can have left only a part of it
+            if run_git(place, "ls-tree", commit, deadline=deadline).returncode:
+                retry_while_in_use(lambda: place.rename(Path(folder) / "old.git"))
+                retry_while_in_use(lambda: new.rename(place))
     return commit
 
 
@@ -534,15 +568,15 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     """Get the id of the content that a file has in a commit.
 
     Raises:
-        DamagedCopyError: If the repository cannot be read.
+        MissingCommitError: If Git cannot read the commit in the cache.
         UnusableSchemaError: If the commit has no file at the path.
     """
+    if not repository.is_dir():
+        raise MissingCommitError(f"commit {address.ref} is not on this computer")
     args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
     done = run_git(repository, *args, deadline=deadline)
     if done.returncode:
-        # A crash of the computer can leave a part of it
-        shutil.rmtree(repository, ignore_errors=True)
-        raise DamagedCopyError(git_error(done.stderr))
+        raise MissingCommitError(git_error(done.stderr))
     listed = done.stdout
     if not listed:
         raise UnusableSchemaError(f"commit {address.ref} has no such file")

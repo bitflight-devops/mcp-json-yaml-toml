@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -986,6 +987,43 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert new in validate(shop)["schema_info"]["url"]
 
 
+def make_copies_old(manager: SchemaManager) -> None:
+    for file in manager.git_files.cache.glob("*/*"):
+        if file.is_file():
+            os.utime(file, (0, 0))
+
+
+@pytest.mark.parametrize(
+    ("hours_later", "wanted"), [(False, "boolean"), (True, "null")]
+)
+def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
+    host: GitHost,
+    shop: Path,
+    manager: SchemaManager,
+    monkeypatch: pytest.MonkeyPatch,
+    hours_later: bool,
+    wanted: str,
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
+    make_copies_old(manager)
+    # Time for one of the two answers that a new commit takes
+    write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
+
+    first = validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
+    if hours_later:
+        make_copies_old(manager)
+        write(host.settings, SETTINGS)
+    second = validate(shop)
+
+    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert second["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+
+
 @pytest.mark.parametrize("pinned", [True, False])
 def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
     host: GitHost, shop: Path, manager: SchemaManager, pinned: bool
@@ -1003,11 +1041,55 @@ def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
 
 
+def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    host.publish("orders", TWO_SCHEMAS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    damaged.unlink()
+    host.rename("orders", "gone")
+
+    never_read = validate(shop, "data/orders/b.json")
+
+    assert "does not appear to be a git repository" in never_read["schema_message"]
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    path = "contracts/order.schema.json"
+    new = host.publish("orders", {path: id_is("boolean")})
+    in_the_call(shop, f"git+{HOST}/orders.git#{new}:{path}")
+    [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
+    damaged.unlink()
+    wait(HOUR)
+
+    result = validate(shop)
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert "old_copies_used" not in result
+
+
+@pytest.mark.parametrize("protocol", [0, 2])
 @pytest.mark.parametrize("own", ["sha1", "sha256"])
 @pytest.mark.parametrize("form", ["sha1", "sha256"])
 def test_repository_when_its_ids_have_another_form_than_new_ones_here_then_it_works(
-    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch, form: str, own: str
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    form: str,
+    own: str,
+    protocol: int,
 ) -> None:
+    by_id = "allowAnySHA1InWant = true"
+    write(host.settings, f"{SETTINGS}{by_id}\n[protocol]\nversion = {protocol}\n")
     monkeypatch.setenv("GIT_DEFAULT_HASH", form)
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
@@ -1226,6 +1308,23 @@ def test_check_when_an_earlier_one_was_killed_while_it_fetched_then_it_works(
     printed, _ = start_check(shop, home).communicate(timeout=120)
 
     assert "7 is not of type 'string'" in printed
+
+
+@pytest.mark.e2e
+def test_check_when_the_cache_lost_a_part_of_a_commit_then_it_is_fetched_again(
+    host: GitHost, home: Path, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    first, _ = start_check(shop, home).communicate(timeout=120)
+    [lost] = home.rglob("schemas/git/*/*.git/HEAD")
+    lost.unlink()
+    shutil.rmtree(lost.parent.with_suffix(""))
+
+    printed, _ = start_check(shop, home).communicate(timeout=120)
+
+    assert "7 is not of type 'string'" in printed
+    assert printed == first
 
 
 @pytest.mark.e2e
