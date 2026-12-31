@@ -22,7 +22,8 @@ Round 1 used the sentence "The line X in `.gitattributes` turns this check off".
 
 The trial has these limits:
 
-- 0 of 28 still allows a real rate of up to about 10%.
+- 0 of 18 still allows a real rate of up to about 15%, and 0 of 10 up to about 26%.
+- The report was reworded after round 2. It now gives the full path of `.gitattributes`, and says when that file does not end with a line break.
 - Two runs of round 1 do not count. One agent saw the rules, and the other did not run the check.
 - The agents ran the check as a command, not through a hook.
 - The agents may have seen the instructions of this project, and that its maintainer wants a way to turn the check off.
