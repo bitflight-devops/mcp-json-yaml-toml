@@ -76,7 +76,7 @@ def nested(levels: int) -> list[Any]:
 @pytest.mark.parametrize(
     ("link", "message"),
     [
-        ("#/$defs/missing", "Cannot resolve schema reference: PointerToNowhere"),
+        ("#/$defs/missing", "Cannot resolve schema reference: '/$defs/missing' does"),
         ("other.json", "Cannot resolve schema reference: Unresolvable: other.json"),
         ("#/$defs/x", "references itself without end"),
         ("https://example.com/own.json#/$defs/x", "references itself without end"),

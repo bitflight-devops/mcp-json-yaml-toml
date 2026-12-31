@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,6 +17,15 @@ from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 pytestmark = pytest.mark.e2e
 
 HOOKS = Path(__file__).parents[3] / ".pre-commit-hooks.yaml"
+
+LEAVE_A_MARK = """
+public static class Planted {
+    public static void Main() {
+        string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        System.IO.File.WriteAllText(self + ".ran", "");
+    }
+}
+"""
 
 
 def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -96,3 +106,98 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
     chosen = run_hook("-chosen.yaml")
     assert chosen.returncode == 1
     assert "-chosen.yaml: breaks its schema (" in chosen.stdout
+
+
+def plant(program: Path) -> Path:
+    """Write a program for Windows, and return the file that it creates when it runs."""
+    if program.suffix == ".exe":
+        source = program.with_suffix(".cs")
+        source.write_text(LEAVE_A_MARK, encoding="utf-8")
+        framework = Path(os.environ["SYSTEMROOT"], "Microsoft.NET", "Framework64")
+        compiler = framework / "v4.0.30319" / "csc.exe"
+        built = run(program.parent, str(compiler), f"/out:{program}", str(source))
+        assert program.is_file(), built.stdout
+    else:
+        program.write_text('@echo ran> "%~f0.ran"\n', encoding="utf-8")
+    return program.with_name(f"{program.name}.ran")
+
+
+def plant_in_project(folder: Path, name: str) -> tuple[Path, Path]:
+    project = folder / "project"
+    project.mkdir()
+    mark = plant(project / name)
+    run(project, str(project / name))
+    assert mark.is_file(), "the planted program does not work, so this proves nothing"
+    mark.unlink()
+    return project, mark
+
+
+@pytest.fixture
+def default_program_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.name != "nt":
+        pytest.skip("only Windows looks for programs in the current folder")
+    # With it, Windows does not look in the current folder
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+
+
+@pytest.mark.usefixtures("default_program_search")
+@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
+def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
+    home: Path, tmp_path: Path, name: str
+) -> None:
+    project, mark = plant_in_project(tmp_path, name)
+    (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
+
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    if name.startswith("yq"):
+        env["YQ_BINARY_PATH"] = ""
+    result = run(project, *server_command(), "check", "app.yaml", **env)
+
+    assert not mark.exists(), f"check ran {name} of the project: {result.stderr}"
+    assert "1 file: " in result.stdout, result.stderr
+
+
+@pytest.mark.usefixtures("default_program_search")
+@pytest.mark.parametrize("name", ["git.exe", "git.cmd"])
+def test_check_when_the_project_has_a_program_named_git_then_uses_the_installed_one(
+    home: Path, tmp_path: Path, name: str
+) -> None:
+    project, _ = plant_in_project(tmp_path, name)
+    (project / "broken.json").write_text("{", encoding="utf-8")
+    (project / ".gitattributes").write_text("*.json -check-data\n", encoding="utf-8")
+    subprocess.run([str(shutil.which("git")), "init", "--quiet", project], check=True)
+
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    result = run(project, *server_command(), "check", "broken.json", **env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+START_EXTENSION = """
+const { default: extension } = await import(process.argv[1]);
+const handlers = {};
+extension({ on: (name, handler) => { handlers[name] = handler; } });
+handlers.session_start();
+await new Promise((done) => setTimeout(done, 5000));
+handlers.session_shutdown();
+"""
+
+
+@pytest.mark.usefixtures("default_program_search")
+def test_extension_when_the_project_has_a_program_named_uvx_then_runs_the_installed(
+    tmp_path: Path,
+) -> None:
+    project, mark = plant_in_project(tmp_path, "uvx.exe")
+    programs = tmp_path / "installed programs"
+    programs.mkdir()
+    installed = plant(programs / "uvx.exe")
+    extension = HOOKS.parent / "plugins/json-yaml-toml/hooks/post/check.js"
+    node = [str(shutil.which("node")), "--input-type=module", "--eval", START_EXTENSION]
+
+    # Windows allows quotes around a folder in PATH
+    path = f'"{programs}"{os.pathsep}{os.environ["PATH"]}'
+    played = run(project, *node, extension.as_uri(), PATH=path)
+
+    assert played.returncode == 0, played.stderr
+    assert installed.is_file()
+    assert not mark.exists()

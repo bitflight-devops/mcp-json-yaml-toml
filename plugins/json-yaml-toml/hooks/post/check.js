@@ -3,9 +3,11 @@
 // An event handler cannot call the MCP servers of the agent, so this starts its own.
 
 import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const COMMAND = "uvx";
+const COMMAND = process.platform === "win32" ? "uvx.exe" : "uvx";
 const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 // OMP does not say when the user cancels, so these limits are also the longest wait
 const START_MS = 8_000;
@@ -35,8 +37,27 @@ function waitFor(answer, limitMs, cancelled) {
   return Promise.race([answer, stopped]);
 }
 
-function startServer() {
-  const child = spawn(COMMAND, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
+function canRun(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// Windows looks in the current folder first, where a project can have a uvx of its own
+function findCommand() {
+  return (process.env.PATH ?? "")
+    .split(delimiter)
+    .map((folder) => folder.replace(/^"(.*)"$/, "$1"))
+    .filter(isAbsolute)
+    .map((folder) => join(folder, COMMAND))
+    .find(canRun);
+}
+
+function startServer(command) {
+  const child = spawn(command, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
   const waiting = new Map();
   const server = {
     running: true,
@@ -117,7 +138,8 @@ function startServer() {
 function getServer() {
   const { server } = shared;
   if (!server || (!server.running && server.answered && !server.late)) {
-    shared.server = startServer();
+    const command = findCommand();
+    shared.server = command && startServer(command);
     return shared.server;
   }
   return server.running && (server.answered || !server.late)
