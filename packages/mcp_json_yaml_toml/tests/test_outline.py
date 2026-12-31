@@ -422,7 +422,7 @@ def test_outline_when_the_keys_fail_in_two_ways_then_the_advisory_describes_one(
     result = data(str(source))
 
     assert result["advisory"] == (
-        'A list or mapping is a key in the top level, and the outline has "" for it.'
+        'A list or mapping is a key in the top level, and an outline has "" for it.'
     )
 
 
@@ -437,7 +437,7 @@ def test_outline_when_a_key_holds_a_tab_then_the_advisory_names_the_key(
 
     assert result["advisory"] == (
         "The key 'k' is twice in '.outer[\"a\\tb\"]'. "
-        "The outline shows only the last one."
+        "An outline shows only the last one."
     )
 
 
@@ -476,3 +476,17 @@ def test_outline_when_there_is_nothing_to_show_then_says_why(
 
     assert reply["result"] is None
     assert reply["structure_summary"].startswith(reason)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "named"),
+    [("b", "'c' is twice in '.b'"), ("b.c", "'c' is twice in '.b'"), (None, "'x'")],
+)
+def test_outline_when_two_parts_have_a_repeated_key_then_names_the_one_asked_for(
+    tmp_path: Path, key_path: str | None, named: str
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("a:\n  x: 1\n  x: 2\nb:\n  c: 1\n  c: 2\n", encoding="utf-8")
+
+    assert named in data(str(source), key_path)["advisory"]

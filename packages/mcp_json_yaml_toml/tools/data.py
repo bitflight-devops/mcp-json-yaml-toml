@@ -53,8 +53,8 @@ def data(
     data: read values with your own tools. Use jq 1.7 or Python for JSON,
     Python's tomllib for TOML, and yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives
     wrong values for some TOML files, for long integers in JSON, and without that flag
-    for some merge keys. Paths are in yq's language: jq needs quotes around a key with a
-    hyphen, as in .["a-b"]. Check the file with data_schema.
+    for some merge keys. Paths are in yq's language. jq needs quotes around a key with a
+    hyphen, as in .["a-b"], and yq reads * and ? in a key as wildcards, even in quotes. Check the file with data_schema.
 
     Output contract: Returns {"success": bool, "result": str, "file": str, ...}.
     Side effects: None (read-only).

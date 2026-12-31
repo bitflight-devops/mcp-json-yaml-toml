@@ -257,13 +257,15 @@ def key_fault_message(kind: str, parts: list[str], key: str) -> str:
     """Say what the outline of a document shows for a key that JSON cannot keep."""
     where = f"'{key_path_text(parts)}'" if parts else "the top level"
     if kind == LIST_KEY:
-        return f'A list or mapping is a key in {where}, and the outline has "" for it.'
+        return f'A list or mapping is a key in {where}, and an outline has "" for it.'
     if kind == MERGE_KEY:
         return f"There are two merge keys in {where}, and yq merges both."
-    return f"The key '{key}' is twice in {where}. The outline shows only the last one."
+    return f"The key '{key}' is twice in {where}. An outline shows only the last one."
 
 
-def describe_key_faults(path: Path, document_index: int | None) -> str | None:
+def describe_key_faults(
+    path: Path, document_index: int | None, part: tuple[str | int, ...] = ()
+) -> str | None:
     """Say which key of a YAML file is missing or changed in its outline.
 
     yq reads a repeated key, or a list or mapping as a key, without an error, but
@@ -272,9 +274,11 @@ def describe_key_faults(path: Path, document_index: int | None) -> str | None:
     Args:
         path: The YAML file.
         document_index: The document to look at, or None for every document.
+        part: The keys that lead to the part that is outlined.
 
     Returns:
-        A description of the first such key, or None if the keys are sound.
+        A description of one such key, in the part if there is one, or None if the keys
+        are sound.
 
     Raises:
         YQExecutionError: If the file is not valid YAML.
@@ -285,7 +289,17 @@ def describe_key_faults(path: Path, document_index: int | None) -> str | None:
         # yq writes an empty selection as one empty item
         for fault in filter(None, document)
     ]
-    return key_fault_message(*faults[0]) if faults else None
+    if not faults:
+        return None
+    outlined = [str(key) for key in part]
+
+    def is_elsewhere(fault: list[Any]) -> bool:
+        _, parts, key = fault
+        inside = parts[: len(outlined)] == outlined
+        above = outlined[: len(parts) + 1] == [*parts, key]
+        return not (inside or above)
+
+    return key_fault_message(*min(faults, key=is_elsewhere))
 
 
 def with_ascii_anchor_names(text: str) -> str:
