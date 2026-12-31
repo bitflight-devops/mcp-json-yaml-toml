@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import re
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import unquote
 
 from fastmcp.exceptions import ToolError
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
@@ -48,6 +47,11 @@ from mcp_json_yaml_toml.services.uncertain_check import (
     UncertainCheck,
     UndecidedError,
     describe_undecided,
+)
+from mcp_json_yaml_toml.services.union_errors import (
+    UnionErrors,
+    cut_middle,
+    short_message,
 )
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
@@ -445,84 +449,6 @@ def by_position(path: Iterable[str | int]) -> list[tuple[int, str, int]]:
     return [(1, part, 0) if isinstance(part, str) else (0, "", part) for part in path]
 
 
-def cut_middle(text: str, limit: int) -> str:
-    """Cut the middle out of a long text."""
-    half = limit // 2
-    return text if len(text) <= limit else f"{text[:half]} [...] {text[-half:]}"
-
-
-def names_constant(option: Any, key: str | int, schema: Any) -> bool:
-    """Tell whether an option of a schema allows only one value for a key."""
-    followed = set()
-    while isinstance(option, dict) and isinstance(link := option.get("$ref"), str):
-        if link in followed or not link.startswith("#/"):
-            return False
-        followed.add(link)
-        option = schema
-        for part in unquote(link[2:]).split("/"):
-            name = part.replace("~1", "/").replace("~0", "~")
-            option = option.get(name) if isinstance(option, dict) else None
-    keys = option.get("properties") if isinstance(option, dict) else None
-    rule = keys.get(key) if isinstance(keys, dict) else None
-    return isinstance(rule, dict) and "const" in rule
-
-
-def with_its_constant(
-    error: ValidationError, fitting: list[list[ValidationError]], schema: Any
-) -> list[list[ValidationError]]:
-    """Find the option whose constant a value has, if all others name another one.
-
-    Args:
-        error: The error of the value that fits none of its options.
-        fitting: The errors of each option that allows the type of the value.
-        schema: The whole schema.
-    """
-    wrong = [
-        {e.path[0] for e in errors if e.validator == "const" and len(e.path) == 1}
-        for errors in fitting
-    ]
-    options = error.validator_value
-    if wrong.count(set()) != 1 or not isinstance(options, list):
-        return []
-    errors = fitting[wrong.index(set())]
-    option = options[int(errors[0].schema_path[0])]
-    if all(
-        any(names_constant(option, key, schema) for key in keys)
-        for keys in wrong
-        if keys
-    ):
-        return [errors]
-    return []
-
-
-def causes(error: ValidationError, schema: Any) -> list[ValidationError]:
-    """Find the errors in a value that fits none of its options.
-
-    Only if a single option allows the type of the value, such as an object where an
-    object or null is allowed, or if the value has the constant of a single option,
-    such as "type": "user". Among several, nothing says which one was meant, and the
-    errors of another one would blame values that are right. An option that allows any
-    text there says nothing either, because the text may be a misspelled constant.
-    """
-    if error.validator not in {"anyOf", "oneOf"}:
-        return [error]
-    options: defaultdict[Any, list[ValidationError]] = defaultdict(list)
-    for inner in error.context:
-        # The error of an option that is `false` has no path
-        if inner.schema_path:
-            options[inner.schema_path[0]].append(inner)
-    fitting = [
-        errors
-        for errors in options.values()
-        if not any(e.validator in {"type", None} and not e.path for e in errors)
-    ]
-    if len(fitting) > 1:
-        fitting = with_its_constant(error, fitting, schema)
-    if len(fitting) != 1:
-        return [error]
-    return [cause for inner in fitting[0] for cause in causes(inner, schema)]
-
-
 def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
     """Leave out values that jsonschema calls unexpected because of another error.
 
@@ -545,22 +471,31 @@ def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]
 
 def describe_error(error: ValidationError) -> str:
     """Say what is wrong with a value. Long values and lists of options are cut."""
-    value = repr(error.instance)
-    message = error.message.replace(value, cut_middle(value, MAX_VALUE_CHARS))
+    message = short_message(error, MAX_VALUE_CHARS)
     return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
 
 
 def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
-    """Find the errors that say what to correct."""
-    return without_side_effects([c for error in errors for c in causes(error, schema)])
+    """Find the errors that say what to correct, each one once."""
+    causes = UnionErrors(schema).explain_all(errors)
+    facts = [cause.path for cause in causes if cause.guessed_for is None]
+    said = [
+        cause.as_error()
+        for cause in causes
+        # A guess about a value says less than a fact about the same value
+        if (guess := cause.guessed_for) is None
+        or not any(path[: len(guess)] == guess for path in facts)
+    ]
+    once = {(error.json_path, error.message): error for error in said}
+    return without_side_effects(list(once.values()))
 
 
-def kind_of(error: ValidationError) -> tuple[str, str]:
+def kind_of(error: ValidationError) -> tuple[Any, ...]:
     """Describe an error without the value and the list positions that it is about."""
-    return (
-        LIST_INDEX.sub("[]", error.json_path),
-        error.message.replace(repr(error.instance), ""),
-    )
+    path = LIST_INDEX.sub("[]", error.json_path)
+    if error.context:
+        return path, *map(kind_of, error.context)
+    return path, error.message.replace(repr(error.instance), "")
 
 
 def format_errors(errors: list[ValidationError], schema: Any) -> str:

@@ -190,8 +190,8 @@ def test_validate_when_lines_are_wrong_then_names_their_line_and_value(
     assert result["schema_check"] == "invalid"
     assert result["schema_message"] == (
         "2 of 4 lines do not fit the schema. "
-        "Line 3: $.ms: 'x' is not of type 'integer'; "
-        "Line 4: $: 'text' is a required property"
+        "Line 3: $.ms: 'x' is not of type 'integer' (given $.type = 'tool'); "
+        "Line 4: $: 'text' is a required property (given $.type = 'user')"
     )
 
 
@@ -357,3 +357,23 @@ def test_server_when_a_log_has_windows_line_ends_then_checks_and_queries_it(
 
     assert found["result"].splitlines() == ['"user"', '"tool"']
     assert "Line 3: $.ms: 'x'" in checked["schema_message"]
+
+
+def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
+    log: Path,
+) -> None:
+    text = {"type": "string"}
+    schema = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
+    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
+        json.dumps(schema), "utf-8"
+    )
+
+    message = validate(log, *(f'{{"a": {n}, "b": -{n}}}' for n in range(1, 501)))[
+        "schema_message"
+    ]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
+        "$: closest match of the allowed forms: a: 1 is not of type 'string', "
+        "or b: -1 is not of type 'string'"
+    )
