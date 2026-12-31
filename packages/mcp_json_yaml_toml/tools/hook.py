@@ -53,7 +53,7 @@ def check_changed_files(
     started = start_time(float(duration_ms) if duration_ms else None)
     found: list[str] = []
     unread = []
-    for path in changed_files(Path(cwd), file_path, command, started):
+    for path in changed_files(Path(cwd), file_path, command):
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
@@ -95,7 +95,7 @@ def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
     edited, findings = last
     if hash(checked.findings) != findings:
         return full_report(checked.findings)
-    # A command can name a file that it only reads
+    # An edit that failed leaves the file as it was
     return "" if checked.edited == edited else reminder(checked.findings)
 
 

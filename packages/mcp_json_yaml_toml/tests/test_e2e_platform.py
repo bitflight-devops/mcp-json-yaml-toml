@@ -493,7 +493,7 @@ def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
     assert not check(recipe, "{")
 
 
-def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
+def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_unchanged(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
     (home / "schema.json").write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
@@ -501,17 +501,17 @@ def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
     head = "# yaml-language-server: $schema=schema.json\nport: 80\n"
     server = start_server("--hook")
 
-    def check(command: str) -> str:
-        arguments = {"cwd": str(home), "command": command}
+    def check() -> str:
+        arguments = {"cwd": str(home), "file_path": config.name}
         answer = server.call_tool("check_changed_files", arguments)
         return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
 
     config.write_text(head, encoding="utf-8")
-    assert check("cp old.yaml app.yaml").startswith(f"{config} breaks its schema (")
-    assert not check("cat app.yaml")
+    assert check().startswith(f"{config} breaks its schema (")
+    assert not check()
     config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
     left = "$.port: 80 is not of type 'string'."
-    assert check("cp new.yaml app.yaml").endswith(f" still breaks its schema: {left}")
+    assert check().endswith(f" still breaks its schema: {left}")
 
 
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
