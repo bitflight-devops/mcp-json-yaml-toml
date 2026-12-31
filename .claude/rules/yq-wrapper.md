@@ -10,7 +10,9 @@ paths:
 
 - `backends/base.py`: `FormatType`, `YQResult`, and the exceptions
 - `backends/binary_manager.py`: version pin, checksums, download, and discovery
-- `backends/yq.py`: `execute_yq()` and error parsing
+- `backends/shared_download.py`: one download of yq for servers that start at the same time
+- `backends/yq_process.py`: runs the yq binary, and reads its output and errors
+- `backends/yq.py`: `execute_yq()`, and what it does around yq's TOML faults
 
 ## Version Pinning
 
@@ -47,7 +49,8 @@ print(result.stdout)
 yq reads and queries TOML, but do not trust it to write TOML. Even in v4.55.1 it:
 
 - drops nulls, or writes them as `""` inside arrays
-- writes invalid escapes for control characters
+- writes control characters as `\x01`, which TOML allows only since version 1.1
+- can write a new top-level key into the last table of a list
 - cannot read local dates and times (`unsupported type LocalDate`)
 - turns `1.0` into `1` when the input is JSON
 
@@ -58,9 +61,7 @@ yq reads and queries TOML, but do not trust it to write TOML. Even in v4.55.1 it
 3. For TOML input, yq's own output is returned if it holds the same data, because it keeps comments.
 4. A result TOML cannot represent (a null, a list, several tables) raises `TOMLOutputError`.
 
-When the caller did not ask for TOML and got it only because the file is TOML,
-`should_fallback_toml_to_json()` in `formats/base.py` makes `data` and `data_query`
-return JSON instead of that error.
+When the caller did not ask for TOML and got it only because the file is TOML, `should_fallback_toml_to_json()` in `formats/base.py` makes `data` and `data_query` return JSON instead of that error.
 
 ## Binary Detection and Version Requirements
 
@@ -74,8 +75,7 @@ This project uses the Go-based mikefarah/yq, NOT the Python kislyuk/yq.
 4. Otherwise, accept `DEFAULT_YQ_VERSION` or newer
 5. If the version does not fit, download the one from `get_yq_version()` instead
 
-This ensures reproducible behavior - older system yq versions may lack required
-features (e.g., nested TOML output support added in v4.52.2).
+This ensures reproducible behavior - older system yq versions may lack required features (e.g., nested TOML output support added in v4.52.2).
 
 Key functions:
 

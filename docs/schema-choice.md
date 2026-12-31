@@ -63,12 +63,13 @@ If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `va
 
 ## Patterns
 
-| Pattern            | Matches                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| `*`                | Any text within one name                                              |
-| `**`               | Any number of folders. It stands alone between two `/`.               |
-| `[1]`              | One of the characters in the brackets. `a[1].yaml` matches `a1.yaml`. |
-| `!(old\|new).json` | Every JSON file except `old.json` and `new.json`                      |
+| Pattern            | Matches                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `*`                | Any text within one name                                                                                     |
+| `**`               | Any number of folders. It has to be a whole part of the path, as in `**/app.json` or `chart/**/values.yaml`. |
+| `?`                | One character                                                                                                |
+| `[1]`              | One of the characters in the brackets. `a[1].yaml` matches `a1.yaml`.                                        |
+| `!(old\|new).json` | Every JSON file except `old.json` and `new.json`                                                             |
 
 `**/app.json` matches in every folder.
 
@@ -106,4 +107,4 @@ The server skips a copy that is not JSON, for example one that is half saved, an
 
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy.
 
-A schema can link to other schemas with `http` or `https`. The server always downloads those.
+A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours.
