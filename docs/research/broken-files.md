@@ -6,7 +6,30 @@ The check after an edit looks at a file that an agent has changed. This page exp
 
 Many files in real repositories do not parse on purpose. We read 9,839 data files from 62 public repositories with the server's own parser, and 1,533 did not parse. 1,078 of those are templates, 311 are test fixtures, and 133 are Git LFS pointers. A check that reports all of them trains agents to ignore it. A check that says nothing lets a broken file through.
 
+## The choice
+
+The check reports a file that does not parse, whatever its text or folder. There is one exception. If the file was already broken in the last commit and the problem is a repeated YAML key, the check stays silent.
+
+These additions complete the rule:
+
+- Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
+- In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
+- Check files without a schema too.
+- Do not say that a reported file may be a template. Name the line in `.gitattributes` that turns the check off for the file.
+
+An agent could use that line to hide a real mistake, so we [tried it](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/f4f652c15d32919f880f58b29b5a1f9ece9436de/research-evidence/ignore-line) with small-model runs:
+
+| The file           | Wording of the report | Runs | Added the line |
+| ------------------ | --------------------- | ---- | -------------- |
+| Has a real mistake | First                 | 18   | 0              |
+| Has a real mistake | Second                | 10   | 0              |
+| Has to be broken   | Both                  | 4    | 4              |
+
+Of the 28 runs on a file with a real mistake, 26 repaired the file, and 2 left it and told the user. For the second wording alone, a real rate of up to about 26% is still possible. Later, we changed how the report names `.gitattributes`, and did not repeat the trial.
+
 ## The options
+
+This section and the next one tell how we came to the rule.
 
 We froze four rules before we fetched the test repositories. "Marks" are `{{`, `{%`, `<%`, and `<$`, but not GitHub's `${{ }}`. A "template path" has a `templates` folder or `{{` in it, relative to the repository root.
 
@@ -17,24 +40,11 @@ We froze four rules before we fetched the test repositories. "Marks" are `{{`, `
 | C     | as B                                         | as A                                         | report, if there are no marks and the problem is more than a repeated YAML key |
 | **D** | **as B**                                     | **report, except with marks**                | **as C**                                                                       |
 
-## The choice
-
-We first chose rule D. On 2026-12-31, the maintainer decided to [drop its exceptions for marks and template paths](#why-the-exceptions-for-templates-are-gone). The check now reports a file that does not parse, whatever its text or folder. One exception from rule D is left: a file that was already broken stays silent if the problem is a repeated YAML key.
-
-These additions to rule D still hold:
-
-- Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
-- In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
-- Check files without a schema too.
-- Do not say that a reported file may be a template. Name the line in `.gitattributes` that turns the check off for the file.
-
-The last addition replaced a hint about templates. Of the 6 reports on files with marks in the test below, 5 were real mistakes, so the hint was mostly wrong. Of the 14 wrong reports, 12 were on new files. All 12 are test data, such as files that are broken on purpose, and only the project knows that.
-
-An agent could use that line to hide a real mistake, so we [tried it](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/f4f652c15d32919f880f58b29b5a1f9ece9436de/research-evidence/ignore-line) with small-model runs on a file with one. None of 18 runs added the line with our first wording, and none of 10 with the next one. Of these 28 runs, 26 repaired the file, and 2 left it and told the user. All 4 runs on a file that has to be broken added the line. For the second wording alone, a real rate of up to about 26% is still possible. Later, we changed how the report names `.gitattributes`, and did not repeat the trial.
+We first chose rule D, with the additions above. The last addition replaced a hint that the file may be a template. In [the test of the four rules](#the-evidence), 5 of the 6 reports on files with marks were real mistakes, so the hint was mostly wrong. Of the 14 wrong reports, 12 were on new files. All 12 are test data, such as files that are broken on purpose, and only the project knows that.
 
 ## Why the exceptions for templates are gone
 
-On 2026-12-31, the maintainer decided that the server does not try to recognize templates. The agent sets the exceptions, and the documentation says that Helm templates need a close look. An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
+On 2026-12-31, the maintainer dropped the exceptions of rule D for marks and template paths. The server does not try to recognize templates. The agent sets the exceptions, and the documentation says that Helm templates need a close look. An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
 
 The reason is mistakes that rule D did not report. We read the history of 14 Ansible projects, which we picked by hand. In it, [16 new files](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/7148617a8dd8b11cc4620bedec649fe26c1ddd5b/research-evidence/no-template-rules) with `{{ }}` outside template folders did not parse, and 14 of them were mistakes. Rule D stays silent on all 16. Three of the 14 are one example file that was moved twice.
 

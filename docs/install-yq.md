@@ -2,9 +2,7 @@
 
 By default, the server downloads yq from GitHub when a call first needs it. Install yq yourself if the computer cannot reach GitHub, or if you do not want the download.
 
-1. Install [mikefarah/yq](https://github.com/mikefarah/yq#install) with one of these commands:
-
-   Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use.
+1. Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use. Install [mikefarah/yq](https://github.com/mikefarah/yq#install) with one of these commands:
 
    | System          | Command                                        |
    | --------------- | ---------------------------------------------- |
@@ -21,9 +19,14 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
    The output names `https://github.com/mikefarah/yq/` and a version.
 
-3. Compare the version with [the one that the server needs](yq-wrapper.md#version). If yours is the same or newer, and the server finds `yq` on its `PATH`, the server does not download yq. A copy that the server downloaded earlier still comes first. To use yours, follow step 4. Follow it too if your client starts the server with another `PATH`, or if your computer runs another system than Linux, macOS, or Windows, or has another processor than x86-64 or ARM64. There, the server does not look at its `PATH`.
+3. Compare the version with [the one that the server needs](yq-wrapper.md#version). The server uses your yq and downloads nothing if all of these are true:
 
-4. In any other case, set `YQ_BINARY_PATH` to the path of the file, such as `/usr/local/bin/yq`. [Change the settings of the server](clients.md#change-the-settings-of-the-server) shows where your client reads it.
+   - Your version is the same or newer.
+   - Your client starts the server with a `PATH` that has `yq`.
+   - The computer runs Linux, macOS, or Windows on an x86-64 or ARM64 processor. On any other computer, the server does not look at its `PATH`.
+   - The server has not already downloaded the version that it needs. That copy comes first.
+
+4. If one of them is not true, set `YQ_BINARY_PATH` to the path of the file, such as `/usr/local/bin/yq`. [Change the settings of the server](clients.md#change-the-settings-of-the-server) shows where your client reads it.
 
    The server then uses that file without a check of its version. A version older than the one that the server needs can fail or give wrong results.
 

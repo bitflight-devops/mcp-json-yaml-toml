@@ -1,87 +1,88 @@
-# Two ways to check a file that holds a value only its program understands
+# Two ways to check a value that only its program understands
 
-A date without quotes in TOML and a YAML value with a tag such as `!Ref` are values
-that only the reading program settles. [dates](dates.md) and [yaml-tags](yaml-tags.md)
-say what `validate` answers for them. This page compares the two ways of computing that
-answer, because the second one is much the smaller and the question is whether it is
-also true.
+What a YAML value with a tag such as `!Ref` means depends on the program that reads the file. The same is true for a TOML date without quotes. The pages on [dates without quotes](dates.md) and [YAML tags](yaml-tags.md) say what `validate` answers for these uncertain values.
 
-## The two ways
+## The question
 
-**Three outcomes in the rules.** Every rule of the schema is replaced by one that can
-answer "the data fits", "the data is wrong", or "it depends on the value". `anyOf`,
-`oneOf`, `if`, `contains`, `not`, `enum`, `const`, `uniqueItems`, `type` and
-`unevaluated*` each say how they combine a result that depends. This is what the server
-does.
+The server could compute that answer in two ways. The second one needs less code. This page asks whether its answers are as good.
 
-**One run and a walk of the errors.** The plain validator runs over data in which a
-tagged value is an object of no JSON type and a date is the text in the file, with
-`type` the one rule that knows a date. Each error it reports is then sorted into one
-that holds whatever the values mean and one that depends on them.
+## The options
 
-## What was counted
+- **Three-outcome rules.** Each rule of the schema can answer "the data fits", "the data is wrong", or "it depends on the value". `anyOf`, `oneOf`, `if`, `contains`, `not`, `enum`, `const`, `uniqueItems`, `type`, and `unevaluated*` each have code for the third answer.
+- **Sorted errors.** The normal validator runs once. Before that, each tagged value becomes a Python object that is no JSON value, and each date becomes its text. Only the rule `type` knows that the text was a date. The code then sorts the errors. Some hold whatever the value means, and the others depend on it.
 
-For a file and a schema, with the answer `invalid`, `not checked` or `valid`:
+## The choice
 
-- **False blame**: `invalid`, and some meaning of the values fits the schema.
-- **Missed real error**: no meaning fits, and the answer is not `invalid`.
-- **Wrong valid**: `valid`, and some meaning does not fit.
+The server uses three-outcome rules. On real files, both ways gave the same answers. On random schemas and data, sorted errors gave many more wrong answers.
 
-The meanings of a tagged value are every JSON value, sampled by 16 of them; of a TOML
-date, its text and a date object, which is of no JSON type. The truth is read from the
-plain validator over those meanings, and is exact where one or two values are uncertain.
+## The evidence
 
-## The numbers
+### What was counted
 
-Random schema and data pairs, about 1,180 of each kind, the same pairs for every way,
-drafts 3 to 2020-12:
+We wrote down these three faults before the code of sorted errors:
 
-| Way             | Kind | False blame | Missed real error | Wrong valid |
-| --------------- | ---- | ----------- | ----------------- | ----------- |
-| Drop the tag    | tag  | 195         | 0                 | 346         |
-| Three outcomes  | tag  | **0**       | **70**            | **0**       |
-| One run, a walk | tag  | 0           | 194               | 381         |
-| Date as a date  | date | 25          | 0                 | 52          |
-| Three outcomes  | date | **0**       | **16**            | **0**       |
-| One run, a walk | date | 42          | 125               | 15          |
+- **False blame.** The answer is `invalid`, but some meaning of the values makes the file fit the schema.
+- **Missed error.** No meaning makes the file fit, but the answer is not `invalid`.
+- **Wrong valid.** The answer is `valid`, but some meaning breaks the schema.
 
-263 real files with tags and their real schemas (CloudFormation, SAM, GitLab CI,
-mkdocs, authentik, Ansible), 259 of which have a truth:
+A tagged value can mean any JSON value, and we tried 16 of them. A TOML date can mean its text or a date object, which has no JSON type. For each meaning, the normal validator said whether the file fits. We did not count it as a fault if a date is accepted because it has the `format` that the schema wants. That is [a choice](dates.md#the-choice).
 
-| Way             | False blame | Missed real error | Wrong valid |
-| --------------- | ----------- | ----------------- | ----------- |
-| Drop the tag    | 31          | 0                 | 78          |
-| Three outcomes  | **0**       | **17**            | **0**       |
-| One run, a walk | 0           | 17                | 0           |
+The tables also show the answers without either way. There, the check drops the tag and reads what is left, or reads a TOML date as a date object.
 
-The two ways answered the same for every one of the 263 files. They differ only in how
-many values the message names.
+### Random schemas and data
 
-## What the numbers mean
+Every way got the same pairs of a schema and data, about 1,180 with a tag and about 1,180 with a date. The schemas use Draft 3 to 2020-12.
 
-On real schemas the smaller way is as good, and at the commit that measured it, it was
-about 220 lines shorter (502 added lines against 723). On made-up pairs it is much worse, for one reason that no
-amount of care removes: a value of no JSON type is **skipped in silence** by every rule
-that applies to one type only, such as `properties`, `minLength` or `minimum`. The
-plain validator cannot tell "nothing to check here" from "a rule said nothing because
-the value has no type", so it answers `valid` where the result depends. Real schemas
-hide this because they write `type` next to those rules; a hand-written schema often
-does not.
+| Uncertain value | Way                     | False blame | Missed error | Wrong valid |
+| --------------- | ----------------------- | ----------- | ------------ | ----------- |
+| Tag             | Drop the tag            | 195         | 0            | 346         |
+| Tag             | **Three-outcome rules** | **0**       | **70**       | **0**       |
+| Tag             | Sorted errors           | 0           | 194          | 381         |
+| Date            | Read as a date object   | 25          | 0            | 52          |
+| Date            | **Three-outcome rules** | **0**       | **16**       | **0**       |
+| Date            | Sorted errors           | 42          | 125          | 15          |
 
-A date without quotes is text for every rule, so a rule that constrains text without a
-`type` next to it, such as a bare `pattern`, blames a file that a program reading TOML
-dates would accept.
+### Real files with tags
 
-So the server keeps the three outcomes in the rules. The evidence for the choice, and
-the prototype of the other way, were measured at the commit that added this page.
+We checked 263 files with their real schemas. They belong to CloudFormation, SAM, GitLab CI, MkDocs, authentik, and Ansible. For 259 of them, we could tell which answer is right:
 
-## What was measured about the cost
+| Way                     | False blame | Missed error | Wrong valid |
+| ----------------------- | ----------- | ------------ | ----------- |
+| Drop the tag            | 31          | 0            | 78          |
+| **Three-outcome rules** | **0**       | **17**       | **0**       |
+| Sorted errors           | 0           | 17           | 0           |
 
-Loading one YAML file of 2 MB with a single tag, two runs each: 9.2 s and 11.3 s
-without the marking of tagged values, 16.5 s and 17.0 s when it took two walks of the
-file, and 10.4 s and 10.6 s when it takes one. At 4 MB the two walks passed yq's limit
-of 30 seconds and the one walk did not.
+Three-outcome rules and sorted errors gave the same answer for all 263 files. Only the number of values that the message names differs.
 
-Many tags cost more, because yq copies each tagged value. The later fix for a repeated key
-inside a tagged value adds another copy. With that fix, a check of a file of 1 MB with many
-tags takes 1.1 to 1.7 times as long as before this change.
+### Why sorted errors fail
+
+- **Tags.** Many rules apply to one type only, such as `properties`, `minLength`, and `minimum`. They skip a value without a JSON type and report nothing. The normal validator then says `valid`, although the result depends on the value. Real schemas hide this fault, because they write `type` next to such rules. Schemas that a person writes for one project often do not.
+- **Dates.** Every rule but `type` sees the date as text. A `pattern` without a `type` next to it then blames a file that is right for a program that reads the date as a date.
+
+Sorted errors would have saved about 220 lines. At the commit that we measured, they added 502 lines, and three-outcome rules added 723.
+
+## The cost
+
+To check a tagged value, the server first has to mark it. We loaded a YAML file of 2 MB with one tag, twice for each way:
+
+| How tagged values are marked            | First run  | Second run |
+| --------------------------------------- | ---------- | ---------- |
+| Not at all                              | 9.2 s      | 11.3 s     |
+| In a second pass over the file          | 16.5 s     | 17.0 s     |
+| **In the pass that marks other values** | **10.4 s** | **10.6 s** |
+
+With a file of 4 MB, the second pass went over the limit of 30 seconds for yq. The single pass did not.
+
+Many tags cost more, because yq copies each tagged value. A later fix, for a repeated key inside a tagged value, copies it once more. With that fix, a check of a 1 MB file with many tags takes 1.1 to 1.7 times as long as before [#173](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/173), the change that added three-outcome rules. [#222](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/222) lists the slow cases and the rare faults that are left.
+
+## The limits
+
+- The right answer is exact only for a file with one or two uncertain values. For a file with more, we did not try every combination of meanings.
+- The real files have tags. We did not test real TOML files with dates.
+- The real files come from the same collection as those on the page about [YAML tags](yaml-tags.md), so they were not new to us.
+- No second reader reran these numbers.
+- The scripts and the code of sorted errors are not in the [evidence branch](README.md#the-evidence).
+
+## What would change the choice
+
+Sorted errors would be good enough with a validator that tells "this rule does not apply to the value" apart from "the value fits this rule".
