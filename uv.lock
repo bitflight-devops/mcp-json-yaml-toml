@@ -1047,6 +1047,7 @@ name = "mcp-json-yaml-toml"
 source = { editable = "." }
 dependencies = [
     { name = "attrs" },
+    { name = "certifi" },
     { name = "deepdiff" },
     { name = "fastmcp" },
     { name = "httpx" },
@@ -1057,6 +1058,7 @@ dependencies = [
     { name = "portalocker" },
     { name = "tomli" },
     { name = "tomlkit" },
+    { name = "truststore" },
 ]
 
 [package.optional-dependencies]
@@ -1094,6 +1096,7 @@ release = [
 [package.metadata]
 requires-dist = [
     { name = "attrs", specifier = ">=26.1.0" },
+    { name = "certifi", specifier = ">=2026.11.20" },
     { name = "deepdiff", specifier = ">=8.6.1" },
     { name = "fastmcp", specifier = ">=4.2.11,<5" },
     { name = "httpx", specifier = ">=0.28.1" },
@@ -1106,6 +1109,7 @@ requires-dist = [
     { name = "portalocker", specifier = ">=3.2.0" },
     { name = "tomli", specifier = ">=2.5.0" },
     { name = "tomlkit", specifier = ">=0.14.0" },
+    { name = "truststore", specifier = ">=0.10.5" },
 ]
 provides-extras = ["telemetry"]
 
