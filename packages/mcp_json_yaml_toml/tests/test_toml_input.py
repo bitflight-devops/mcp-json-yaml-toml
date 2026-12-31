@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -122,6 +123,7 @@ def test_execute_yq_when_toml_table_name_matches_a_value_then_reads_file(
         ("a = {b.c = 1, b.d = 2}\n", {"a": {"b": {"c": 1, "d": 2}}}),
         ('"<<" = 1\n', {"<<": 1}),
         ("a = 0b1011\n", {"a": 11}),
+        ("a = 3.10\nb = [true, false]\n", {"a": 3.1, "b": [True, False]}),
         ("# only a comment\n", {}),
         ('a = {\n  b = "\\e",\n}\n', {"a": {"b": "\x1b"}}),
         (
@@ -129,7 +131,15 @@ def test_execute_yq_when_toml_table_name_matches_a_value_then_reads_file(
             {"z": {"q": 1}, "a": {"b": [{"d": [{"n": 1}]}]}, "c": {}},
         ),
     ],
-    ids=["dotted-inline", "merge-key", "binary", "no-keys", "toml-1.1", "split-list"],
+    ids=[
+        "dotted-inline",
+        "merge-key",
+        "binary",
+        "float-and-boolean",
+        "no-keys",
+        "toml-1.1",
+        "split-list",
+    ],
 )
 def test_execute_yq_when_toml_is_valid_then_returns_every_value(
     tmp_path: Path, content: str, expected: dict[str, Any]
@@ -137,7 +147,8 @@ def test_execute_yq_when_toml_is_valid_then_returns_every_value(
     source = tmp_path / "source.toml"
     source.write_text(content, encoding="utf-8")
 
-    assert read(source) == expected
+    # As JSON, because 1 == True in Python
+    assert json.dumps(read(source)) == json.dumps(expected)
 
 
 @pytest.mark.integration
@@ -168,6 +179,18 @@ def test_diff_when_a_toml_file_is_broken_then_names_that_file(tmp_path: Path) ->
 
     with pytest.raises(ToolError, match=r"broken\.toml"):
         data_diff(str(good), str(broken))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+def test_outline_when_toml_has_infinity_then_does_not_call_it_text(
+    tmp_path: Path, value: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f"a = {value}\n", encoding="utf-8")
+
+    with pytest.raises(ToolError, match="Cannot outline the file"):
+        data(str(source))
 
 
 def test_execute_yq_when_toml_file_is_gone_then_raises_execution_error(

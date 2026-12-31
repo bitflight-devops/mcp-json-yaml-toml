@@ -45,15 +45,16 @@ The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong 
 
 ## What to use instead
 
-| Job        | Command                                                                                                 |
-| ---------- | ------------------------------------------------------------------------------------------------------- |
-| Merge YAML | `yq 'explode(.) *c (load("b.yaml") \| explode(.) \| (.. \| select(kind != "scalar")) style="")' a.yaml` |
-| Merge JSON | `jq -s '.[0] * .[1]' a b`                                                                               |
-| Convert    | `yq -o=json . file`                                                                                     |
+| Job          | Command                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------- |
+| Merge YAML   | `yq 'explode(.) *c (load("b.yaml") \| explode(.) \| (.. \| select(kind != "scalar")) style="")' a.yaml`         |
+| Merge JSON   | `jq -s '.[0] * .[1]' a b`                                                                                       |
+| YAML to JSON | `yq -o=json . file`                                                                                             |
+| TOML to JSON | `python3 -c 'import json, sys, tomllib; print(json.dumps(tomllib.load(sys.stdin.buffer), default=str))' < file` |
 
 In the command for YAML, values of `b.yaml` win, and its lists replace those of `a.yaml`. Compare tags such as `!Ref` and the comments with the first file afterward, because some can change or move.
 
-The shorter `yq '. * load("b.yaml")' a.yaml` is not in the table. It can lose data, or write YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. Do not write TOML with yq 4.55.1. It drops a null, and it can put a new key into the wrong table.
+The shorter `yq '. * load("b.yaml")' a.yaml` is not in the table. It can lose data, or write YAML that cannot be read, if the second file is JSON or sets a value that has an anchor. Do not read or write TOML with yq 4.55.1. It [loses values](../module-usage.md#why-yq-does-not-read-the-values-of-toml) of some files. When it writes, it drops a null, and it can put a new key into the wrong table.
 
 ## The limits
 

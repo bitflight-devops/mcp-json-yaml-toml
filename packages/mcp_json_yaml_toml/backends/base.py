@@ -64,9 +64,6 @@ class FormatType(StrEnum):
     YAML = "yaml"
     TOML = "toml"
     XML = "xml"
-    CSV = "csv"
-    TSV = "tsv"
-    PROPS = "props"
 
 
 __all__ = [

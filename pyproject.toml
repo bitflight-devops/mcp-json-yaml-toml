@@ -124,9 +124,9 @@ pythonpath = [".", "packages/"]
 testpaths = ["packages/mcp_json_yaml_toml/tests"]
 
 [tool.ty.src]
-# The two directories that hold Python sources. `tests/` is a build artefact
-# directory here (no .py files); the test suite lives under `packages/`.
-include = ["packages", "scripts"]
+# `tests/` is a build artefact directory here (no .py files); the test suite lives
+# under `packages/`.
+include = ["packages"]
 
 [tool.ruff]
 src = [".github", ".gitlab", "packages", "scripts", "tests", "typings"]
@@ -349,5 +349,4 @@ show_missing = true
 [tool.coverage.run]
 omit = [
     "**/tests/*", # Exclude all test code from coverage measurement
-    "scripts/*", # Exclude all scripts from coverage measurement
 ]

@@ -284,7 +284,7 @@ def test_data_when_broken_yaml_has_an_ampersand_then_the_error_names_the_file(
     source = tmp_path / "source.yaml"
     source.write_text("name: AT&T\nbad: [\n", encoding="utf-8")
 
-    with pytest.raises(ToolError, match=r"Query failed.*source\.yaml"):
+    with pytest.raises(ToolError, match=r"Cannot outline the file.*source\.yaml"):
         data(str(source), "name")
 
 
@@ -297,7 +297,7 @@ def test_data_when_yaml_is_not_utf8_then_the_error_names_the_file(
     source = tmp_path / "source.yaml"
     source.write_bytes(anchors + b"name: caf\xe9\nok: 9\n")
 
-    with pytest.raises(ToolError, match=r"Query failed.*source\.yaml"):
+    with pytest.raises(ToolError, match=r"Cannot outline the file.*source\.yaml"):
         data(str(source), "ok")
 
 
@@ -416,5 +416,5 @@ def test_data_when_json_is_broken_then_says_so(tmp_path: Path) -> None:
     path = tmp_path / "a.json"
     path.write_text('{"a": // why\n}', "utf-8")
 
-    with pytest.raises(ToolError, match="Query failed"):
+    with pytest.raises(ToolError, match="Cannot outline the file"):
         data(str(path), "a")

@@ -577,3 +577,19 @@ def test_save_when_the_settings_are_a_link_then_the_file_behind_it_gets_them(
     assert saved.is_symlink()
     assert json.loads(shared.read_text("utf-8")) != {}
     assert shared.stat().st_mode == permissions
+
+
+@pytest.mark.parametrize(
+    "city", ["Zürich ✓", pytest.param("ü" * 40_000, id="longer-than-a-command-line")]
+)
+def test_outline_when_key_is_hard_to_pass_to_yq_then_finds_it(
+    mcp_client_module: MCPClient, tmp_path: Path, city: str
+) -> None:
+    config = tmp_path / "app.yaml"
+    config.write_text(f'"{city}":\n  port: 80\nother: x\n', encoding="utf-8")
+
+    result = mcp_client_module.call_tool(
+        "data", {"file_path": str(config), "key_path": f'["{city}"].port'}
+    )
+
+    assert result["result"].endswith("number, 1x, 2 chars, values: 80")

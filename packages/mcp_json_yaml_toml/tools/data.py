@@ -50,8 +50,9 @@ def data(
     Use before you read from a file that is large or that you do not know. The outline
     is short, however large the file is: one line for each path, with its type, count and
     size. If it leaves parts out, advisory says how to see them. It does not return the
-    data: read values with your own tools, such as jq, yq or Python. Check the file with
-    data_schema.
+    data: read values with your own tools. Use jq or Python for JSON, yq for YAML, and
+    Python's tomllib for TOML. yq loses values of some TOML files and rounds long
+    integers in JSON. Check the file with data_schema.
 
     Output contract: Returns {"success": bool, "result": str, "file": str, ...}.
     Side effects: None (read-only).

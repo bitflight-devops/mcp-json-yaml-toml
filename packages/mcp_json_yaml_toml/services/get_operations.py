@@ -110,7 +110,7 @@ def read_documents(
         The values, and a note on JSON lines that were left out, if any.
 
     Raises:
-        ToolError: If query fails
+        ToolError: If the file cannot be read
     """
     input_format, document_index = check_input_file(path, document_index)
     if input_format == FormatType.JSONL and not key.parts:
@@ -123,7 +123,7 @@ def read_documents(
     try:
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
-        raise ToolError(f"Query failed: {e}") from e
+        raise ToolError(f"Cannot outline the file: {e}") from e
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out

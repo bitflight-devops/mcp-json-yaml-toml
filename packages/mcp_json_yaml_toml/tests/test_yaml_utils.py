@@ -208,7 +208,7 @@ def test_data_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
     source = tmp_path / "source.yaml"
     source.write_text("a: [\n", encoding="utf-8")
 
-    with pytest.raises(ToolError, match="Query failed"):
+    with pytest.raises(ToolError, match="Cannot outline the file"):
         data(str(source))
     with pytest.raises(ToolError, match="Cannot count the documents"):
         data(str(source), "a", document_index=0)

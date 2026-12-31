@@ -112,7 +112,12 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("chosen", 1, "Not a file but a folder", "could not be read"),
         ("notes.txt", 1, "Cannot detect format", "could not be read"),
         ("feed.xml", 1, "Format 'xml' is not enabled", "could not be read"),
-        ("table.csv", 1, "Format 'csv' is not enabled", "could not be read"),
+        (
+            "table.csv",
+            1,
+            "Cannot detect format from extension '.csv'",
+            "could not be read",
+        ),
         ("guessed.json", 0, "guessed schema (", "invalid for a guessed schema"),
         ("several/a.json", 0, "2 schemas fit this file", "not checked"),
         ("comment.json", 0, "has comments", "without a schema"),

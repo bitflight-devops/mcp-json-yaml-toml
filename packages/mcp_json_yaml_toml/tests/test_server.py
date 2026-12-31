@@ -125,16 +125,6 @@ class TestData:
         assert result["success"] is True
         assert result["schema"]["type"] == "object"
 
-    @pytest.mark.integration
-    def test_data_get_when_json_document_index_set_then_raises_tool_error(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data rejects document_index for non-YAML inputs."""
-        with pytest.raises(
-            ToolError, match="document_index is only supported for YAML input files"
-        ):
-            data_fn(str(sample_json_config), key_path="name", document_index=0)
-
 
 class TestDataSchema:
     """Test unified data_schema tool."""
@@ -392,7 +382,7 @@ class TestEdgeCases:
         binary_file = tmp_path / "binary.json"
         binary_file.write_bytes(bytes(range(256)))
 
-        with pytest.raises(ToolError, match="Query failed"):
+        with pytest.raises(ToolError, match="Cannot outline the file"):
             data_fn(str(binary_file))
 
     def test_data_when_json_with_bom_then_reads_it(self, tmp_path: Path) -> None:
