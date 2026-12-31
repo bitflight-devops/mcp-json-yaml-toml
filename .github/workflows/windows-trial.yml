@@ -8,28 +8,26 @@ permissions:
   contents: read
 
 jobs:
-  git-asks-nothing:
+  certificates:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        broken: [no, askpass, manager]
+        include:
+          - { os: windows-latest, python: "3.15" }
+          - { os: windows-latest, python: "3.11" }
+          - { os: macos-latest, python: "3.15" }
+          - { os: ubuntu-latest, python: "3.15" }
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      UV_PYTHON: "3.15"
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: claude/certificates
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-      - if: matrix.broken == 'askpass'
-        shell: bash
-        run: sed -i.bak 's/^NO_WINDOW = .*/NO_WINDOW = {}/' packages/mcp_json_yaml_toml/schemas/git_files.py
-      - if: matrix.broken == 'manager'
-        shell: bash
-        run: sed -i.bak '/GCM_INTERACTIVE/d' packages/mcp_json_yaml_toml/schemas/git_files.py
-      - shell: bash
-        run: |
-          git config --show-origin --get-all credential.helper || true
-          uv run pytest -m e2e --no-cov -k "login_is_missing"
+      - run: uv run pytest --no-cov -k test_certificates -rA
+      - if: always()
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
