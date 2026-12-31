@@ -2160,6 +2160,19 @@ def test_validate_when_two_rules_find_the_same_error_then_says_it_once(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("sure_first", [True, False])
+def test_validate_when_a_form_repeats_a_sure_error_then_does_not_call_it_a_guess(
+    tmp_path: Path, sure_first: bool
+) -> None:
+    rules = [("required", ["a"]), ("anyOf", [needs("a"), needs("b", "c")])]
+    schema = dict(rules if sure_first else rules[::-1])
+
+    message = validate(tmp_path, {}, schema)["schema_message"]
+
+    assert message == "$: 'a' is a required property"
+
+
+@pytest.mark.integration
 def test_validate_when_one_option_has_several_errors_then_names_each(
     tmp_path: Path,
 ) -> None:
