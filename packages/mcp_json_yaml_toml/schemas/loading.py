@@ -1,27 +1,63 @@
-"""Schema content extraction -- functions that extract $schema URLs from file content."""
+"""What the search for a schema reads: files, catalogs, addresses, and patterns."""
 
 from __future__ import annotations
 
 import fnmatch
+import logging
+import os
 import re
 from operator import itemgetter
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 import tomlkit
+from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
+from strong_typing.serialization import json_to_object
 from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.schemas.config_file import file_exists
+from mcp_json_yaml_toml.schemas.models import SchemaCatalog
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
 
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
+    from strong_typing.core import Schema
 
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry
+
+logger = logging.getLogger(__name__)
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
+
+
+def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
+    """Read a schema catalog from JSON data, or return None if it is not one."""
+    try:
+        return json_to_object(SchemaCatalog, raw_catalog)
+    except (JsonKeyError, JsonTypeError, JsonValueError) as e:
+        logger.debug("Failed to parse catalog: %s", e)
+        return None
+
+
+def try_load_local_schema(schema_path: Path) -> Schema | None:
+    """Attempt to load a local JSON schema file."""
+    try:
+        if not schema_path.is_file():  # Reading a pipe could wait forever
+            return None
+        bytes_data = schema_path.read_bytes()
+        if not bytes_data:
+            return None
+        data = load_json_with_comments(bytes_data)
+    except (OSError, ValueError):
+        return None
+
+    if isinstance(data, dict) and all(isinstance(k, str) for k in data):
+        return data
+    return None
 
 
 def extract_from_json(content: str) -> str | None:
@@ -177,6 +213,34 @@ def name_matches(name: str, pattern: str) -> bool:
     )
 
 
+def is_url(reference: str) -> bool:
+    """Tell a URL from a path and from a name such as urn:acme:config."""
+    return "://" in reference
+
+
+def resolve_reference(reference: str, file_path: Path) -> str:
+    """Turn a path to an existing schema into a file URL.
+
+    Args:
+        reference: URL or path. A path can have escapes such as %20.
+        file_path: The file that names the schema. A relative path starts in its folder.
+
+    Returns:
+        A file URL if the path leads to a file, with the part of the schema that the
+        reference names after "#". Otherwise the reference as it is.
+    """
+    if is_url(reference):
+        return reference
+    name, _, part = reference.partition("#")
+    folder = file_path.resolve().parent
+    for text in (unquote(name), name):
+        # As in a URL, ".." takes away the folder before it, also if that is a link
+        path = Path(os.path.normpath(folder / text))
+        if file_exists(path):
+            return path.as_uri() + (f"#{part}" if part else "")
+    return reference
+
+
 def normalize_schema_url(url: str) -> str:
     """Give the URLs that serve the same schema one form."""
     url = url.removesuffix("#")
@@ -194,32 +258,6 @@ def names_folder(pattern: str) -> bool:
     """Tell whether a file pattern spells out a folder, or only the file's name."""
     folders = pattern.replace("\\", "/").split("/")[:-1]
     return any(folder.strip("*?") for folder in folders)
-
-
-def best_matches(
-    file_path: Path,
-    schemas: Iterable[tuple[SchemaInfo, list[str]]],
-    fits: Callable[[Path, str], bool] = match_in_any_folder,
-) -> list[SchemaInfo]:
-    """Find the schemas whose patterns fit a file.
-
-    Args:
-        file_path: File to find schemas for.
-        schemas: Each schema with its file patterns.
-        fits: Whether a pattern fits the file.
-
-    Returns:
-        Each schema once. If the pattern of one also names the folder, those that fit
-        only the file's name are left out.
-    """
-    by_folder: dict[str, SchemaInfo] = {}
-    by_name: dict[str, SchemaInfo] = {}
-    for schema, patterns in schemas:
-        for pattern in patterns:
-            if fits(file_path, pattern):
-                found = by_folder if names_folder(pattern) else by_name
-                found.setdefault(normalize_schema_url(schema.url), schema)
-    return list((by_folder or by_name).values())
 
 
 def words_of(text: str) -> list[str]:
