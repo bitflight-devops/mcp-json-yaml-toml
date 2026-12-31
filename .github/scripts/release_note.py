@@ -58,15 +58,15 @@ def run(program: str, *args: str) -> str:
     return result.stdout
 
 
-def classify(title: str) -> dict[str, Any] | None:
-    """Return the commit that git-cliff makes of a title, or None if cliff.toml leaves it out."""
+def classify(message: str) -> dict[str, Any] | None:
+    """Return the commit that git-cliff makes of a message, or None if cliff.toml leaves it out."""
     releases = json.loads(
         run(
             "git-cliff",
             f"--config={CONFIG}",
             "--offline",
             "--context",
-            f"--with-commit={title}",
+            f"--with-commit={message}",
             "HEAD..HEAD",
         )
     )
@@ -74,7 +74,7 @@ def classify(title: str) -> dict[str, Any] | None:
 
 
 def find_problems(title: str, body: str) -> list[str]:
-    """Return what the release would miss if a commit of this title landed."""
+    """Return what the release would get wrong if a squash commit of this title and body landed."""
     problems = []
     commit = classify(title)
     if commit is None and (commit := classify(title.lower())):
@@ -90,6 +90,13 @@ def find_problems(title: str, body: str) -> list[str]:
         problems.append(
             "The release prints the `## Why` section of a change with this title, and the section is missing or empty."
             " It tells people who have not seen the code who meets the problem, what happens to them, and what the change does about it."
+        )
+    # GitHub makes the body of the pull request the body of the squash commit
+    landed = classify(f"{title}\n\n{body}".replace("\r\n", "\n"))
+    if landed and any(footer["breaking"] for footer in landed["footers"]):
+        problems.append(
+            "A line in the description starts with `BREAKING CHANGE:`. The description becomes the commit message, so that line would start a major release, and the release would print everything after it."
+            " If this change breaks something, put `!` before the colon of the title, and say in `## Why` what stops working. In both cases, reword the line."
         )
     return problems
 

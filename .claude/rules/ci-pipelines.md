@@ -73,9 +73,9 @@ Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and
 
 Triggers: a pull request to main that is opened or reopened, gets a commit, or has its title or body edited.
 
-The check fails when `cliff.toml` puts the title in the release and the `## Why` section is missing or empty. It also refuses a title that git-cliff would leave out by mistake: one without a type, such as `fixup! …`, or with a type that is not in lower case.
+The check fails when `cliff.toml` puts the title in the release and the `## Why` section is missing or empty. It also refuses a title that git-cliff would leave out by mistake: one without a type, such as `fixup! …`, or with a type that is not in lower case. And it refuses a line in the body that starts with `BREAKING CHANGE:`, because the title says with `!` that a change breaks something.
 
-The check reads the title and the body of the pull request, and not its commits. Squash the pull request, and give the squash commit the title of the pull request.
+The repository allows only squash merges, and the squash commit gets the title and the body of the pull request. So the check reads those two, and not the commits. Do not change them in the merge dialog, because nothing checks that.
 
 ## Quality Gates — `.github/workflows/test.yml`
 

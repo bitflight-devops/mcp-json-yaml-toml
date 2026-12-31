@@ -265,7 +265,7 @@ def test_release_when_github_does_not_answer_then_the_release_stops(
         ("ci(a): b", fill(WHY)),
         ("ci(a): b", TEMPLATE),
         ("ci(a:b): c", None),
-        ("chore(deps): bump a", "Bumps a.\n\nBREAKING CHANGE: b"),
+        ("chore(deps): bump a", "Bumps a. No BREAKING CHANGE: b"),
     ],
 )
 def test_check_when_the_release_can_print_the_reason_or_leaves_the_change_out_then_it_passes(
@@ -276,6 +276,7 @@ def test_check_when_the_release_can_print_the_reason_or_leaves_the_change_out_th
 
 NO_WHY = "`## Why`"
 NO_TYPE = "does not start with a type"
+BREAKING = "`BREAKING CHANGE:`"
 
 
 @pytest.mark.parametrize(
@@ -290,6 +291,10 @@ NO_TYPE = "does not start with a type"
         ("Fix(a): b", TEMPLATE, ["lower case", NO_WHY]),
         ("fixup! fix(a): b", fill(WHY), [NO_TYPE]),
         ("Merge branch a", TEMPLATE, [NO_TYPE]),
+        ("chore(deps): bump a", "Bumps a.\n\nBREAKING CHANGE: b", [BREAKING]),
+        ("chore(deps): bump a", "Bumps a.\r\nBREAKING CHANGE: b\r\n", [BREAKING]),
+        ("fix(a): b", fill(f"{WHY}\n\nBREAKING CHANGE: c"), [BREAKING]),
+        ("fix(a)!: b", fill(f"{WHY}\n\nBREAKING CHANGE: c"), [BREAKING]),
     ],
 )
 def test_check_when_the_release_would_miss_something_then_it_names_each_problem(
