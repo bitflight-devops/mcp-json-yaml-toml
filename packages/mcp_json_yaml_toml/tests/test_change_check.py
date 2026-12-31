@@ -5,9 +5,13 @@ from __future__ import annotations
 import gc
 import json
 import os
+import re
 import shlex
 import shutil
+import socket
 import subprocess
+import sys
+import threading
 import time
 import tracemalloc
 from pathlib import Path
@@ -20,6 +24,7 @@ if TYPE_CHECKING:
 
 from mcp_json_yaml_toml import runtime
 from mcp_json_yaml_toml.schemas.models import SchemaInfo
+from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
@@ -184,7 +189,6 @@ FINE = "a:\n  b: 1\n"
 BROKEN = 'a:\n  b: "1\n'
 TEMPLATE = "a:\n{% if x %}\n  b: 1\n{% endif %}\n"
 REPEATED = "a: 1\na: 2\n"
-MAYBE_TEMPLATE = "It may be a template."
 # The last table is the one that the first line already filled
 TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
 
@@ -198,11 +202,11 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
         pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
         pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
         pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
-        pytest.param("a.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="became-a-template"),
+        pytest.param("a.yaml", FINE, TEMPLATE, "L2.C2", id="became-a-template"),
         pytest.param("x/templates/a.yaml", FINE, TEMPLATE, "", id="template-folder"),
         pytest.param("{{ x }}/a.yaml", FINE, TEMPLATE, "", id="template-path"),
         pytest.param("templates/a.yaml", FINE, BROKEN, "L2.C6", id="no-marks-there"),
-        pytest.param("templates.yaml", FINE, TEMPLATE, MAYBE_TEMPLATE, id="only-name"),
+        pytest.param("templates.yaml", FINE, TEMPLATE, "L2.C2", id="only-name"),
         pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
         pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
         pytest.param("a.yaml", NEW, TEMPLATE, "", id="new-template"),
@@ -245,7 +249,6 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
         return
     assert report(result).startswith(f"{path} ")
     assert expected in result
-    assert (MAYBE_TEMPLATE in result) is (expected == MAYBE_TEMPLATE)
 
 
 @pytest.mark.parametrize(("content", "reported"), [(BROKEN, True), (TEMPLATE, False)])
@@ -257,6 +260,7 @@ def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
     result = check_changed_files(str(tmp_path), command="touch a.yaml")
 
     assert ("cannot be parsed" in result) is reported
+    assert ".gitattributes" not in result
 
 
 def test_check_when_the_repository_is_in_a_templates_folder_then_that_does_not_count(
@@ -307,7 +311,7 @@ def test_check_when_another_branch_is_checked_out_then_compares_with_its_version
 
     assert check("c: 1") == "{}"
     git(tmp_path, "checkout", "-qf", "plain")
-    assert MAYBE_TEMPLATE in report(check("c: 2"))
+    assert "cannot be parsed" in report(check("c: 2"))
 
 
 def test_check_when_a_broken_file_was_committed_then_still_reports_it(
@@ -824,7 +828,6 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
             ["{\n[\n1\n", "{\n[\n2\n"],
             "a.jsonl still cannot be parsed as JSON Lines: line 1: ",
         ),
-        ("a.yaml", [TEMPLATE, f"{TEMPLATE}b: 1\n"], f". {MAYBE_TEMPLATE}"),
     ],
 )
 def test_check_when_a_fix_leaves_a_file_broken_then_reminds_of_it(
@@ -940,6 +943,152 @@ def test_check_when_a_file_still_cannot_be_checked_then_does_not_remind_of_it(
 
     assert "was not checked" in edit("a.toml", text)
     assert not edit("a.toml", f"{text}b = 1\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        pytest.param("a.yaml", BROKEN, id="syntax"),
+        pytest.param(
+            "a.json", '{"$schema": "app.schema.json", "mode": "turbo"}', id="schema"
+        ),
+        pytest.param("a.json", '{"a": 1} // why', id="comments"),
+        pytest.param("a.toml", "#:schema missing.json\na = 1\n", id="not-checked"),
+    ],
+)
+@pytest.mark.usefixtures("schema_url")
+def test_check_when_gitattributes_turns_it_off_then_is_silent_until_the_line_is_gone(
+    tmp_path: Path, edit: Callable[..., str], name: str, text: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    attributes = tmp_path / ".gitattributes"
+    attributes.write_text(f"{name} -check-data\n", "utf-8")
+
+    assert not edit(name, text)
+    attributes.unlink()
+    assert name in edit(name, text)
+
+
+def test_check_when_it_is_off_then_does_not_wait_for_the_schema(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".gitattributes").write_text("a.json -check-data\n", "utf-8")
+
+    with socket.create_server(("127.0.0.1", 0)) as slow:
+        url = f"http://127.0.0.1:{slow.getsockname()[1]}/a.schema.json"
+        assert not edit("a.json", json.dumps({"$schema": url}))
+        slow.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            slow.accept()
+
+
+@pytest.mark.parametrize("value", ["check-data", "check-data=no"])
+def test_check_when_it_is_off_for_a_folder_then_a_later_line_takes_a_file_back_in(
+    tmp_path: Path, edit: Callable[..., str], value: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    attributes = tmp_path / ".gitattributes"
+    folder = "chart/templates/** -check-data\n"
+    attributes.write_text(folder, "utf-8")
+
+    assert not edit("chart/templates/web.yaml", BROKEN)
+    assert not edit("chart/templates/sub/keep.yaml", BROKEN)
+    assert "cannot be parsed" in edit("chart/values.yaml", BROKEN)
+
+    attributes.write_text(f"{folder}chart/templates/sub/keep.yaml {value}\n", "utf-8")
+    found = edit("chart/templates/sub/keep.yaml", BROKEN)
+    assert "cannot be parsed" in found
+    assert ".gitattributes" not in found
+
+
+@pytest.mark.parametrize(
+    "name", ["meta.yaml", "recipe/meta.yaml", "my recipes/[a] meta.yaml"]
+)
+def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignored(
+    tmp_path: Path, edit: Callable[..., str], name: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    [(line, attributes)] = re.findall(
+        r" Adding `(.+)` to `(.+)` turns this check off for the file\.$",
+        edit(name, BROKEN),
+    )
+
+    Path(attributes).write_text(f"{line}\n", "utf-8")
+
+    assert not edit(name, REPEATED)
+    assert "cannot be parsed" in edit(f"other/{Path(name).name}", BROKEN)
+
+
+@pytest.mark.parametrize("name", ["a.yaml", "a.json"])
+def test_check_when_gitattributes_has_no_last_line_break_then_says_to_start_with_one(
+    tmp_path: Path, edit: Callable[..., str], name: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    attributes = tmp_path / ".gitattributes"
+    text = BROKEN if name == "a.yaml" else '{"a": 1} // why'
+    hint = f"`{attributes}` (start with a line break, because that file does not"
+
+    attributes.write_text("* text=auto", "utf-8")
+    assert hint in edit(name, text)
+    attributes.write_text("* text=auto\n", "utf-8")
+    assert hint not in edit(f"other/{name}", text)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+@pytest.mark.e2e
+def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    (tmp_path / ".gitattributes").symlink_to(pipe)
+    # An open writer that sends nothing: a reader waits until it closes
+    writer = os.open(pipe, os.O_RDWR)
+    closer = threading.Timer(2, os.close, [writer])
+    closer.start()
+
+    started = time.monotonic()
+
+    assert "cannot be parsed" in edit("a.yaml", BROKEN)
+    assert time.monotonic() - started < 2
+    closer.join()
+
+
+@pytest.mark.parametrize(
+    ("before", "named"),
+    [
+        pytest.param(NEW, True, id="new"),
+        pytest.param(BROKEN, True, id="broken-before"),
+        pytest.param(FINE, False, id="parsed-before"),
+        pytest.param(f'a: "{"x" * 1_000_000}"\n', False, id="too-large-before"),
+    ],
+)
+def test_check_when_a_file_is_broken_then_only_a_first_report_can_name_the_line(
+    tmp_path: Path, edit: Callable[..., str], before: str | None, named: bool
+) -> None:
+    (tmp_path / "other.txt").touch()
+    if before is not None:
+        (tmp_path / "a.yaml").write_text(before, "utf-8")
+    commit(tmp_path)
+
+    first = edit("a.yaml", f"{BROKEN}c: 1\n")
+    again = edit("a.yaml", f"{BROKEN}c: 2\n")
+
+    assert ("`/a.yaml -check-data`" in first) is named
+    assert "still cannot be parsed" in again
+    assert ".gitattributes" not in again
+
+
+def test_validate_when_the_check_after_edits_is_off_then_still_checks_the_file(
+    tmp_path: Path, config: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".gitattributes").write_text("* -check-data\n", "utf-8")
+
+    assert not edit(config.name, config.read_text("utf-8"))
+    assert data_schema("validate", str(config))["schema_check"] == "invalid"
 
 
 def test_check_when_a_repository_hides_another_with_a_program_then_does_not_run_it(

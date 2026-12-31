@@ -263,8 +263,8 @@ def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
 
     assert (
         "to record that the comments are intended, add "
-        "`web/app.json linguist-language=JSON-with-Comments` to `.gitattributes` "
-        "at the top of the repository, which turns this note off; or rename the file to `.jsonc`; "
+        "`web/app.json linguist-language=JSON-with-Comments` to "
+        f"`{tmp_path / '.gitattributes'}`, which turns this note off; or rename the file to `.jsonc`; "
         "or take the comments out." in note
     )
 

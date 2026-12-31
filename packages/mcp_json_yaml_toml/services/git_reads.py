@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 
-if TYPE_CHECKING:
-    from pathlib import Path
+__all__ = [
+    "EDIT_CHECK_ATTRIBUTE",
+    "REPOSITORY_VARIABLES",
+    "attribute_line",
+    "read_attribute",
+    "run_git",
+]
 
-__all__ = ["REPOSITORY_VARIABLES", "run_git"]
+EDIT_CHECK_ATTRIBUTE = "check-data"
 
 GIT_SECONDS = 5
 
@@ -58,3 +65,41 @@ def run_git(folder: Path, *args: str) -> bytes:
         except subprocess.CalledProcessError:
             env = named
     return run(*args)
+
+
+def read_attribute(path: Path, name: str) -> str | None:
+    """Get what Git says about an attribute of a file, or None without a repository."""
+    try:
+        printed = run_git(path.parent, "check-attr", "-z", name, "--", path.name)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return printed.decode(errors="replace").split("\0")[2]
+
+
+def attribute_line(path: Path, attribute: str) -> str | None:
+    """Name the line that gives one file an attribute, and where to add it."""
+    try:
+        printed = run_git(path.parent, "rev-parse", "--show-toplevel")
+        top = Path(printed.decode().strip())
+        relative = path.relative_to(top).as_posix()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    pattern = re.sub(r"([\\*?\[])", r"\\\1", relative)
+    if "/" not in pattern or pattern.startswith(("#", "!", '"')):
+        # A pattern without a slash names the files of that name in every folder, and
+        # Git takes each of these marks at the start for something else than a name
+        pattern = f"/{pattern}"
+    if re.search(r"\s", pattern):
+        pattern = json.dumps(pattern, ensure_ascii=False)
+    attributes = top / ".gitattributes"
+    # In full, because a submodule or a worktree has a file of its own
+    place = f"`{attributes}`"
+    try:
+        # A link to a device or a pipe would never end
+        content = attributes.read_bytes() if attributes.is_file() else b""
+    except OSError:
+        content = b""
+    if content and not content.endswith(b"\n"):
+        # Joined to the last line, the attribute goes to all files that this one names
+        place += " (start with a line break, because that file does not end with one)"
+    return f"`{pattern} {attribute}` to {place}"

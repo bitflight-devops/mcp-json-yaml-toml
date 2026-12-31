@@ -61,6 +61,25 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
 | No schema fits                                                                                                      | Nothing                                                                 |
 
+## Turn the check off for a file
+
+A line in `.gitattributes` turns the whole check off for the files that it names:
+
+| What to name                   | Line                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------- |
+| One file                       | `recipe/meta.yaml -check-data`                                                        |
+| A folder and the folders in it | `chart/templates/** -check-data`                                                      |
+| One file to check again        | `chart/templates/app.yaml check-data`, somewhere below the line that names the folder |
+
+The full report on a file that cannot be parsed names the line for that file, and the `.gitattributes` to add it to. The file has to be new, or broken in the last commit too. It must not have a `check-data` value in `.gitattributes` yet.
+
+- `chart/templates/` without `**` matches nothing.
+- Each pattern needs a line of its own. If `.gitattributes` does not end with a line break, the report says to start with one. Without it, the new text joins the last line, and can turn the check off for other files.
+- The line works before you commit it. Another worktree gets the line only from a commit.
+- The file has to be in a Git repository.
+- For a symbolic link, name the file that it leads to.
+- [`validate`](tools.md#validate) still checks the file.
+
 ## Repeated reports
 
 The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
@@ -77,7 +96,7 @@ The server process keeps what the check reported. A session that starts a new pr
 
 ## Limits of one check
 
-A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left. The names come on top of the 9,000 characters.
+A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters.
 
 Each client also stops a check that takes too long:
 

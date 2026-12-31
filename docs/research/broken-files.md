@@ -24,7 +24,13 @@ We chose rule D, with these additions:
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
 - Apply the rule to files without a schema too.
-- When a reported file has marks, add in a few words that it may be a template.
+- Do not say that a reported file may be a template. When the file is new or was already broken, name the line in `.gitattributes` that turns the check off for it.
+
+The last addition replaced a hint about templates. Of the 6 reports on files with marks in the test below, 5 were real mistakes, so the hint was mostly wrong. Of the 14 wrong reports, 12 were on new files. All 12 are test data, such as files that are broken on purpose, and only the project knows that.
+
+An agent could use that line to hide a real mistake, so we [tried it](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/f4f652c15d32919f880f58b29b5a1f9ece9436de/research-evidence/ignore-line) with small-model runs on a file with one. None of 18 runs added the line with our first wording, and none of 10 with the next one. Of these 28 runs, 26 repaired the file, and 2 left it and told the user. All 4 runs on a file that has to be broken added the line. For the second wording alone, a real rate of up to about 26% is still possible. Later, we changed how the report names `.gitattributes`, and did not repeat the trial.
+
+We also counted what happens without the rules about marks. Over the same 22,870 versions, the check would send 1,888 reports in place of 99. Of the 1,789 extra ones, 1,506 are on files in a folder named `templates`.
 
 ## The evidence
 

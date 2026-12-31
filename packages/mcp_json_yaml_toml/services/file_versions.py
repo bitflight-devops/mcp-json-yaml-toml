@@ -19,6 +19,11 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.findings import Finding
+from mcp_json_yaml_toml.services.git_reads import (
+    EDIT_CHECK_ATTRIBUTE,
+    attribute_line,
+    read_attribute,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -183,6 +188,15 @@ def new_faults(path: Path, now: Version, before: Version | None) -> list[Fault]:
     return found
 
 
+def way_to_ignore(path: Path) -> str:
+    path = path.resolve()
+    # A line at the top can lose against one that is there, such as in a subfolder
+    if read_attribute(path, EDIT_CHECK_ATTRIBUTE) != "unspecified":
+        return ""
+    line = attribute_line(path, f"-{EDIT_CHECK_ATTRIBUTE}")
+    return f" Adding {line} turns this check off for the file." if line else ""
+
+
 def find_break(path: Path, now: Version, before: Version | None) -> Finding | None:
     """Find what a change broke in a file. None if it can be parsed as before.
 
@@ -198,10 +212,10 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
         return None
     file_format = detect_file_format(path)
     name = "JSON Lines" if file_format == FormatType.JSONL else file_format.upper()
-    is_marked = any(fault.has_marks for fault in faults)
+    was_parsed = before is not None and not before.faults
     return Finding(
         path,
         f"cannot be parsed as {name}",
         problems=tuple(fault.why for fault in faults),
-        note=" It may be a template." if is_marked else "",
+        note="" if was_parsed else way_to_ignore(path),
     )
