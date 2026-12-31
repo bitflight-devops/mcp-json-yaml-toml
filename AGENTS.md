@@ -66,7 +66,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
 | A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
-| A schema that was guessed is marked as a guess       | The required field `SchemaInfo.guessed`                             |
+| A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 
 ## Agent skills
 

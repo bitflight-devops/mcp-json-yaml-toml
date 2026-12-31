@@ -298,14 +298,14 @@ def is_cache_valid(path: Path) -> bool:
 
 
 def catalog_schemas(
-    file_path: Path, catalog: SchemaCatalog, *, guessed: bool
+    file_path: Path, catalog: SchemaCatalog, *, implied: bool
 ) -> list[KnownSchema]:
     """Find the schemas of a catalog that fit a file by a pattern for any folder.
 
     A catalog can have thousands of entries, so only those that fit are described.
     """
     return [
-        KnownSchema(SchemaInfo(entry.name, entry.url, "catalog", guessed=guessed), fit)
+        KnownSchema(SchemaInfo(entry.name, entry.url, "catalog", implied=implied), fit)
         for entry in catalog.schemas
         if (fit := best_fit(file_path, entry.fileMatch, match_in_any_folder))
     ]
@@ -422,7 +422,7 @@ class SchemaManager:
                 "The user schema associations",
                 self.config_path.as_uri(),
                 "user",
-                guessed=False,
+                implied=False,
                 problem="this file holds the user schema associations and cannot be "
                 "read. Correct it, or delete it to start without them",
             )
@@ -430,7 +430,7 @@ class SchemaManager:
         if saved is None or not saved.schema_url:
             return None
         url = resolve_reference(saved.schema_url, file_path)
-        return SchemaInfo("User schema association", url, "user", guessed=False)
+        return SchemaInfo("User schema association", url, "user", implied=False)
 
     def find_schemas(
         self,
@@ -440,9 +440,9 @@ class SchemaManager:
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
-        A schema that somebody chose comes before any guess: in this call, in a user
-        schema association, in the file, in a project schema association, or in a
-        catalog that the user added.
+        An explicit schema comes before any implied one: in this call, in a user schema
+        association, in the file, in a project schema association, or in a catalog that
+        the user added.
 
         Args:
             file_path: File to find schemas for.
@@ -476,7 +476,7 @@ class SchemaManager:
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             yield named_step(
-                SchemaInfo("Chosen in this call", url, "call", guessed=False)
+                SchemaInfo("Chosen in this call", url, "call", implied=False)
             )
         if saved := self.user_association(file_path):
             yield named_step(saved)
@@ -486,14 +486,14 @@ class SchemaManager:
         elif in_file:
             url = resolve_reference(in_file, file_path)
             yield named_step(
-                SchemaInfo("In-file $schema", url, "content", guessed=False)
+                SchemaInfo("In-file $schema", url, "content", implied=False)
             )
 
         yield from project_steps(file_path, git_lookup)
         yield Step([
             known
             for catalog in self.load_custom_catalogs()
-            for known in catalog_schemas(file_path, catalog, guessed=False)
+            for known in catalog_schemas(file_path, catalog, implied=False)
         ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         yield Step([
@@ -502,7 +502,7 @@ class SchemaManager:
                 for schema, patterns in self.ide_provider.schemas()
                 if (fit := best_fit(file_path, patterns, match_in_any_folder))
             ),
-            *catalog_schemas(file_path, schema_store, guessed=True),
+            *catalog_schemas(file_path, schema_store, implied=True),
         ])
 
     def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:

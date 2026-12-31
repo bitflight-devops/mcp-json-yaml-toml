@@ -184,12 +184,12 @@ def missed_schema(unavailable: dict[str, str]) -> str:
     )
 
 
-def guess_note(schema: SchemaInfo) -> str:
-    """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
-    if not schema.guessed:
+def implied_note(schema: SchemaInfo) -> str:
+    """Say that a schema is implied and how to choose one. Empty if it is explicit."""
+    if not schema.implied:
         return ""
     return (
-        f" This schema, {schema.name}, is only a guess from the file's path, so it can "
+        f" This schema, {schema.name}, is only implied by the file's path, so it can "
         f"be the wrong one. {CHOOSE_SCHEMA}."
     )
 
@@ -670,7 +670,7 @@ __all__ = [
     "find_line_errors",
     "find_problems_and_gap",
     "format_errors",
-    "guess_note",
+    "implied_note",
     "missed_schema",
     "no_schema_message",
     "old_copies_note",

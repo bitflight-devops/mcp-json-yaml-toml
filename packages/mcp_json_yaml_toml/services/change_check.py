@@ -343,7 +343,7 @@ def check_schema(
         why = f"was not checked. {several_schemas_message(schemas)}"
         return [unchecked(path, why, about_old_copies)]
     [schema] = schemas
-    kind = "guessed schema" if schema.guessed else "schema"
+    kind = "implied schema" if schema.implied else "schema"
     name = f"{schema.name} ({address_of(schema)})"
     try:
         schema_path = schema_manager.get_schema_path(schema)
@@ -368,7 +368,7 @@ def check_schema(
                 problems,
                 # The finding about the gap has it already
                 about_old_copies="" if gap else about_old_copies,
-                is_repeated=not schema.guessed,
+                is_repeated=not schema.implied,
             )
         )
     return found

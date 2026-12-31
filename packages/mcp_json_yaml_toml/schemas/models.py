@@ -18,9 +18,9 @@ class SchemaInfo:
     """A schema that belongs to a file, and how it was found.
 
     Attributes:
-        guessed: Whether only the file's name links it to the schema, through Schema
-            Store or an editor extension. A guess can be wrong. Any other schema
-            was chosen by somebody.
+        implied: Whether only a pattern from a public list or an editor extension links
+            the file to it, so that it can be the wrong one. Any other schema is
+            explicit: somebody assigned it.
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
             name it. Empty if nothing is known against it, and then replies leave it
             out.
@@ -33,7 +33,7 @@ class SchemaInfo:
     name: str
     url: str
     source: str
-    guessed: bool
+    implied: bool
     problem: Annotated[str, Field(exclude_if=lambda problem: not problem)] = ""
     named_by: Annotated[str, Field(exclude_if=lambda named_by: not named_by)] = ""
 

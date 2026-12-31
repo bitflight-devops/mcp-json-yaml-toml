@@ -214,7 +214,7 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
         "name": "Order",
         "url": url,
         "source": "catalog",
-        "guessed": False,
+        "implied": False,
         "named_by": f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json",
     }
     assert exit_code == 1

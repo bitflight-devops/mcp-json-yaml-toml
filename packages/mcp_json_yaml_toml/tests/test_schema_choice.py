@@ -1,4 +1,4 @@
-"""Tests for which schema a file gets, and what a guessed one may do."""
+"""Tests for which schema a file gets, and what an implied one may do."""
 
 from __future__ import annotations
 
@@ -89,17 +89,17 @@ def hook_report(path: str) -> str:
     return result["hookSpecificOutput"]["additionalContext"] if result else ""
 
 
-def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
+def test_validate_and_hook_when_an_implied_schema_is_broken_then_call_it_implied(
     tmp_path: Path,
 ) -> None:
     path = write(tmp_path / "one.json", '{"v": 5}')
 
     validated = data_schema("validate", path)
 
-    assert validated["schema_info"]["guessed"]
-    assert "only a guess" in validated["schema_message"]
+    assert validated["schema_info"]["implied"]
+    assert "only implied" in validated["schema_message"]
     told = hook_report(path)
-    assert "one.json breaks its guessed schema" in told
+    assert "one.json breaks its implied schema" in told
     assert "action=" not in told
     for text in (validated["schema_message"], told):
         assert "5 is not of type 'string'" in text
@@ -120,7 +120,7 @@ def in_an_added_catalog(tmp_path: Path, _schema: str) -> None:
     data_schema("add_catalog", name="mine", uri=str(catalog))
 
 
-def test_validate_when_a_guessed_schema_checked_a_part_then_does_not_call_it_a_fit(
+def test_validate_when_an_implied_schema_checked_a_part_then_does_not_call_it_a_fit(
     tmp_path: Path, store: Path
 ) -> None:
     path = write(tmp_path / "one.yaml", "v: a\n---\nv: 1\n")
@@ -129,11 +129,11 @@ def test_validate_when_a_guessed_schema_checked_a_part_then_does_not_call_it_a_f
 
     assert validated["schema_check"] == "not checked"
     assert "Only document 0 was checked" in validated["schema_message"]
-    assert "only a guess" in validated["schema_message"]
+    assert "only implied" in validated["schema_message"]
     assert "fits" not in validated["schema_message"]
 
 
-def test_validate_when_a_file_fits_a_guessed_schema_then_still_calls_it_a_guess(
+def test_validate_when_a_file_fits_an_implied_schema_then_still_calls_it_implied(
     tmp_path: Path, store: Path
 ) -> None:
     path = write(tmp_path / "one.json", '{"v": "a"}')
@@ -141,14 +141,14 @@ def test_validate_when_a_file_fits_a_guessed_schema_then_still_calls_it_a_guess(
     validated = data_schema("validate", path)
 
     assert validated["schema_check"] == "valid"
-    assert "only a guess" in validated["schema_message"]
+    assert "only implied" in validated["schema_message"]
 
 
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
-def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
+def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
     tmp_path: Path, extensions: Path, store: Path, choose: Callable[[Path, str], None]
 ) -> None:
-    """The guesses for the same name, which want other types, do not count."""
+    """The implied schemas for the same name, which want other types, do not count."""
     install_extension(extensions, "1.0.0", "one.json")
     path = write(tmp_path / "one.json", '{"v": "a"}')
     choose(tmp_path, (store / "number.schema.json").as_uri())
@@ -156,8 +156,8 @@ def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
     validated = data_schema("validate", path)
 
     assert "'a' is not of type 'integer'" in validated["schema_message"]
-    assert "only a guess" not in validated["schema_message"]
-    assert not validated["schema_info"]["guessed"]
+    assert "only implied" not in validated["schema_message"]
+    assert not validated["schema_info"]["implied"]
 
 
 def test_schema_url_when_given_then_decides_for_that_call_only(

@@ -114,7 +114,7 @@ def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
     path = Path("/home/user/project/.github/workflows/test.yml")
 
     def match() -> list[str]:
-        step = Step(catalog_schemas(path, catalog, guessed=True))
+        step = Step(catalog_schemas(path, catalog, implied=True))
         return [schema.name for schema in decide([step])]
 
     # The server compiles each glob once and then keeps it

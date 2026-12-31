@@ -36,7 +36,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     check_document,
     check_documents,
     check_lines,
-    guess_note,
+    implied_note,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
@@ -190,14 +190,14 @@ def check_with_found_schema(
         check = check_data(data, file, document_index)
     if check.result == "not checked":
         check.message = unchecked_schema_message(schema, check.message)
-    elif schema.guessed and check.result == "invalid":
-        check.message += f".{guess_note(schema)}"
-    elif schema.guessed and check.valid_part:
+    elif schema.implied and check.result == "invalid":
+        check.message += f".{implied_note(schema)}"
+    elif schema.implied and check.valid_part:
         # Part of the content was left out, so it does not fit the schema yet
-        check.message = guess_note(schema).strip()
-    elif schema.guessed:
+        check.message = implied_note(schema).strip()
+    elif schema.implied:
         check.message = (
-            f"The content fits {schema.name}, but this schema is only a guess from the "
+            f"The content fits {schema.name}, but this schema is only implied by the "
             "file's path, so it can be the wrong one"
         )
     return check_fields(check) | found

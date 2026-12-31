@@ -145,7 +145,7 @@ def catalog_steps(
     """
     url = project_catalog.as_uri()
     catalogs = [
-        SchemaInfo("The project schema associations", url, "catalog", guessed=False)
+        SchemaInfo("The project schema associations", url, "catalog", implied=False)
     ]
     seen: set[str] = set()
     while catalogs:
