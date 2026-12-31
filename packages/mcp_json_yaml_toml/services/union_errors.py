@@ -9,9 +9,8 @@ Copyright (c) Red Hat, Inc. and Microsoft Corporation.
 from __future__ import annotations
 
 import re
-from collections import defaultdict, deque
+from collections import defaultdict
 from contextlib import suppress
-from copy import copy
 from functools import cache
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -185,7 +184,7 @@ def tell(cause: Cause, start: int) -> str:
     return f"{inside.removeprefix('.')}: {message}" if inside else message
 
 
-def choice(error: ValidationError, options: list[list[Cause]]) -> ValidationError:
+def choice(options: list[list[Cause]]) -> ValidationError:
     """Say what to correct for each of several forms that are equally close.
 
     Returns:
@@ -203,9 +202,9 @@ def choice(error: ValidationError, options: list[list[Cause]]) -> ValidationErro
         if len(", or ".join(shown)) > MAX_CHOICE_CHARS:
             shown[-1] = f"{len(texts) - len(shown) + 1} more"
             break
-    result = copy(error)
-    result.parent, result.relative_path = None, deque(path)
-    result.message, result.context = ", or ".join(shown), errors
+    result = ValidationError(", or ".join(shown), path=path)
+    # ValidationError(context=errors) would change the paths of these errors
+    result.context = errors
     return result
 
 
@@ -308,7 +307,7 @@ class UnionErrors:
                     number += causes[0].guessed_from - 1
                 else:
                     options.append(causes)
-            found.append(Cause(choice(error, options), options=tuple(options)))
+            found.append(Cause(choice(options), options=tuple(options)))
         return [
             cause._replace(guessed_from=cause.guessed_from or number) for cause in found
         ]
