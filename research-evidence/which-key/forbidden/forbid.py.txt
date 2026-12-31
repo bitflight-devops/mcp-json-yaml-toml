@@ -1,0 +1,51 @@
+"""Add a key that a form forbids with `false` to valid test files of SchemaStore. Usage: forbid.py"""
+import json,glob,os,sys,copy,tomllib
+from pathlib import Path
+from collections import Counter
+sys.path.insert(0,"/tmp/claude-0/s/912681108742/scratchpad/final251/m")
+from measure_rule import verdict
+from score2 import places
+from mcp_json_yaml_toml.services import schema_validation as V
+from mcp_json_yaml_toml.services.union_errors import UnionErrors
+import yaml
+R="/tmp/claude-0/s/912681108742/scratchpad/check251/ss/x/src/"
+from referencing import Resource
+from referencing.jsonschema import DRAFT7
+def local(u): return Resource.from_contents(json.load(open(R+"schemas/json/"+u.split("#")[0].split("/")[-1].removesuffix(".json")+".json")),default_specification=DRAFT7)
+V.retrieve_linked_schema=local
+def names(s):
+    if isinstance(s,dict):
+        for k,v in s.items():
+            if k=="properties" and isinstance(v,dict): yield from (n for n,x in v.items() if x is False)
+            yield from names(v)
+    elif isinstance(s,list):
+        for v in s: yield from names(v)
+def objs(d,p=()):
+    if isinstance(d,dict): yield p,d
+    for k,v in (d.items() if isinstance(d,dict) else enumerate(d) if isinstance(d,list) else ()): yield from objs(v,(*p,k))
+T=Counter(); O={}
+for n in "tox partial-poe hatch github-action bxci.schema-3.x aspire-8.0 github-discussion partial-pdm uxp-manifest-5 vector prek pre-commit-config pylock publiccode".split():
+    s=json.load(open(R+f"schemas/json/{n}.json")); N=sorted(set(names(s))); v=V.build_validator(s); L=Counter()
+    for f in sorted(glob.glob(R+f"test/{n}/*")):
+        t=open(f).read()
+        try: d=json.loads(t) if f.endswith("json") else tomllib.loads(t) if f.endswith("toml") else yaml.safe_load(t)
+        except Exception: continue
+        try:
+            if V.find_errors_with(v,d,Path("x")): continue
+        except Exception as e: L["skip "+type(e).__name__]+=1; continue
+        for p,o in list(objs(d))[:60]:
+            for k in N:
+                if k in o or not all(isinstance(x,str) for x in o): continue
+                c=copy.deepcopy(d); q=c
+                for a in p: q=q[a]
+                q[k]="x"
+                try: es=V.find_errors_with(v,c,Path("x"))
+                except Exception: continue
+                if not es: continue
+                texts=[V.describe_error(e) for e in UnionErrors(s).explain_all(es)]
+                full="False schema" in " ".join(texts)
+                r=verdict([z for t in texts for z in places(t,c)],[[*map(str,p),k]]); L[r]+=1; O[str((n,f,p,k))]=(r,texts)
+                if os.environ.get("SHOW") and r in os.environ["SHOW"].split(",") and L[r]<=2: print(n,p,k,r,texts)
+    print(n,len(N),dict(L)); T+=L
+print("ALL",dict(T))
+json.dump(O,open(os.environ["OUT"],"w"))

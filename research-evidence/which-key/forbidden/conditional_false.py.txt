@@ -1,0 +1,17 @@
+"""Schemas with a `then` or `else` that is `false`: where, and in a form or not."""
+import json,sys
+from pathlib import Path
+B=Path("/tmp/claude-0/s/912681108742/scratchpad/check251/ss/x/src/schemas/json"); n=0
+def walk(s,p=()):
+    if isinstance(s,dict):
+        for k in("then","else"):
+            if s.get(k) is False and "if" in s: yield p,k
+        for k,v in s.items(): yield from walk(v,(*p,k))
+    elif isinstance(s,list):
+        for i,v in enumerate(s): yield from walk(v,(*p,i))
+for f in sorted(B.glob("*.json")):
+    try: r=list(walk(json.load(open(f))))
+    except Exception: continue
+    n+=1
+    if r: print(f.name,len(r),[("/".join(map(str,p))[:110],k) for p,k in r[:4]])
+print(n,"schemas")

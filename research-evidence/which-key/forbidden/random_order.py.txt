@@ -1,0 +1,63 @@
+"""Random forms that forbid keys; one known mistake in a valid value; is it the one that the message names?"""
+import sys,random,re,json,hashlib
+from collections import Counter
+from pathlib import Path
+from jsonschema import Draft202012Validator as V
+from mcp_json_yaml_toml.services.schema_validation import build_validator, find_errors_with, format_errors
+seed,count,out=int(sys.argv[1]),int(sys.argv[2]),sys.argv[3]
+R=random.Random(seed); K="abcde"
+def leaf():
+    return R.choice([{"type":"string"},{"type":"integer"},{"type":"array","items":{"type":"integer"}},{"enum":["x","y"]},{"const":"z"},{}])
+def props(p_false):
+    return {k:(False if R.random()<p_false else leaf()) for k in R.sample(K,R.randint(1,3))}
+DEFS=[]
+def form(depth=0):
+    f={}
+    if DEFS and R.random()<.4: f["$ref"]="#/$defs/"+R.choice("pq")
+    if R.random()<.85: f["properties"]=props(.35)
+    ok=[k for k,v in f.get("properties",{}).items() if v is not False]
+    if ok and R.random()<.6: f["required"]=R.sample(ok,1)
+    x=R.random()
+    if x<.25: f["additionalProperties"]=False
+    elif x<.45: f["additionalProperties"]=R.choice([{"type":"string"},{"type":"integer"},{"type":"array","items":{"type":"string"}}])
+    if depth<1 and R.random()<.25: f["allOf"]=[form(1)]
+    if depth<1 and R.random()<.25: f[R.choice(["anyOf","oneOf"])]=[form(1), R.choice([form(1),{"type":"null"}])]
+    return f
+POOL=["s","x","z",1,2,[1],["s"],{}]
+def has_false(n): return any(v is False for v in n.get("properties",{}).values()) or any(has_false(q) for k in("allOf","anyOf","oneOf") for q in n.get(k,[]))
+T={"order matters":Counter(),"broken value":Counter(),"extra key":Counter()}; ans={}
+n=0
+while n<count:
+    DEFS.clear(); d={"p":form(1),"q":form(1)}; DEFS.append(d)
+    s={"$defs":d,"anyOf":[form() for _ in range(R.randint(2,3))]}
+    if not any(map(has_false,[*s["anyOf"],*d.values()])): continue
+    v=V(s)
+    for _ in range(12):
+        good={k:R.choice(POOL) for k in R.sample(K,R.randint(1,4))}
+        if v.is_valid(good): break
+    else: continue
+    k=R.choice(K); what="broken value" if k in good else "extra key"
+    for _ in range(6):
+        bad={**good,k:R.choice(POOL)}
+        if not v.is_valid(bad): break
+    else: continue
+    # skip values that a change of another key repairs too: then there is no one truth
+    others=[o for o in bad if o!=k]
+    if any(v.is_valid({**bad,o:x}) for o in others for x in POOL) or any(v.is_valid({a:b for a,b in bad.items() if a!=o}) for o in others) or any(v.is_valid({**bad,o:x}) for o in K if o not in bad for x in POOL): continue
+    n+=1
+    m=format_errors(find_errors_with(build_validator(s),bad,Path("x")),s) or ""
+    got=set()
+    for t in re.split(r"; (?=\$)",m):
+        p=re.match(r"\$\.(\w)",t); txt=t.split("allowed forms: ")[-1]
+        if p: got.add("good" if p[1]==k else "bad")
+        elif ", or " in txt: got.add("choice" if re.search(rf"\b{k}\b(\[\d\])?:|'{k}'",txt) else "bad")
+        elif re.search(r"unexpected|do not match",txt): got.add("good" if re.findall(r"'(\w)'",txt)==[k] else "part" if f"'{k}'" in txt else "bad")
+        else: got.add("bad")
+    g="right" if got=={"good"} else "choice" if "bad" not in got else "mixed" if got&{"good","choice","part"} else "wrong"
+    turned={**s,"anyOf":s["anyOf"][::-1]}
+    m2=format_errors(find_errors_with(build_validator(turned),bad,Path("x")),turned) or ""
+    bits=lambda t:sorted(re.split(r"; |, or | and ",re.sub(r"\$[^ ]*: closest match of \d+ allowed forms: ","",t)))
+    if bits(m)!=bits(m2): T["order matters"]["yes"]+=1; ans[-n]=(m,m2,json.dumps(s),json.dumps(bad))
+    T[what][g]+=1; ans[n]=(g,json.dumps(s),json.dumps(bad),k,m)
+json.dump(ans,open(out,"w"))
+for w,c in T.items(): print(w.ljust(13),dict(sorted(c.items())))

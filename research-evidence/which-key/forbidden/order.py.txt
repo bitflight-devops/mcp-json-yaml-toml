@@ -1,0 +1,37 @@
+"""How often the order of the forms changes a message, on broken test files of SchemaStore."""
+import json,random,re,sys,time,copy
+from pathlib import Path
+from collections import Counter
+from mcp_json_yaml_toml.services.schema_validation import build_validator,find_errors_with,format_errors
+B=Path("/tmp/claude-0/s/912681108742/scratchpad/check251/ss/x/src"); R=random.Random(5); T=Counter(); by=Counter(); ex=[]
+def turn(s):
+    if isinstance(s,dict): return {k:(turn(v)[::-1] if k in("anyOf","oneOf") and isinstance(v,list) else turn(v)) for k,v in s.items()}
+    return [turn(x) for x in s] if isinstance(s,list) else s
+def places(v,p=()):
+    if isinstance(v,(dict,list)):
+        for k,x in (v.items() if isinstance(v,dict) else enumerate(v)): yield v,k; yield from places(x)
+bits=lambda t:sorted(re.split(r"; |, or | and ",re.sub(r"\$[^ ]*: closest match of \d+ allowed forms: ","",t)))
+end=time.time()+float(sys.argv[2]); D=sorted((B/"test").iterdir()); R.shuffle(D)
+for d in D[int(sys.argv[1])::2]:
+    if time.time()>end: break
+    f=B/"schemas/json"/(d.name+".json")
+    if not f.exists(): continue
+    try: s=json.load(open(f)); a,b=build_validator(s),build_validator(turn(s))
+    except Exception: continue
+    t0=time.time(); T["schemas"]+=1
+    for x in sorted(d.glob("*.json"))[:4]:
+        try: v=json.load(open(x))
+        except Exception: continue
+        for _ in range(12):
+            if time.time()-t0>2: break
+            w=copy.deepcopy(v); P=list(places(w))
+            if not P: break
+            c,k=R.choice(P)
+            if isinstance(c,dict) and R.random()<.6 and len(k)>2: c[k[:-1]]=c.pop(k)
+            else: c[k]=R.choice([7,"zz",[],{"zz":1}])
+            try: m,n=(format_errors(find_errors_with(q,w,Path("x")),q.schema) or "" for q in(a,b))
+            except Exception: T["error"]+=1; continue
+            if "closest match" not in m+n: continue
+            T["guessed"]+=1
+            if bits(m)!=bits(n) and " more" not in m+n: T["order matters"]+=1; by[d.name]+=1; ex.append((d.name,m[:260],n[:260]))
+print(dict(T),dict(by)); [print("  ",*e,sep="\n     ") for e in ex[:int(sys.argv[3])]]
