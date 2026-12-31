@@ -8,7 +8,7 @@
 2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline goes first, then the schemas, then the server itself.
 3. **On a branch of its own.** The parts meet on the branch of [pull request 279](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/279). It goes to `main` when the program does all that `main` does, so nobody gets a release that is half one and half the other. That pull request lists the parts.
 4. **No system loses the server without a word.** Python goes only when the program works on Windows. Intel Macs may stay on the last Python version if Blood does not work there, and the documentation then says so.
-5. **`data_diff` does not move.** It is removed, because agents [compared as well without it](removed-tools.md).
+5. **`data_diff` does not move.** We removed it, because agents [compared as well without it](removed-tools.md).
 6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
 
