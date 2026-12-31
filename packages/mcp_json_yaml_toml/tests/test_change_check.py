@@ -394,6 +394,37 @@ def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
     assert report(result) == "1 file needs a look: a.yaml"
 
 
+def test_check_when_a_patch_names_more_than_it_changed_then_checks_each_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A moved file is gone from its old name."""
+    (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
+    (tmp_path / "folder.json").mkdir()
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+    names = ("moved.yaml", "folder.json", "a.yaml", "./a.yaml")
+
+    result = check_changed_files(str(tmp_path), command=patch(*names))
+
+    assert report(result) == "1 file needs a look: a.yaml"
+
+
+@pytest.mark.parametrize(
+    ("seconds_ago", "duration", "reported"),
+    [(5, "10000", True), (60, "10000", False), (60, "", True), (600, "", False)],
+)
+def test_check_when_a_patch_ends_then_checks_what_changed_since_it_began(
+    config: Path, seconds_ago: int, duration: str, reported: bool
+) -> None:
+    changed = config.stat().st_mtime - seconds_ago
+    os.utime(config, (changed, changed))
+
+    result = check_changed_files(
+        str(config.parent), command=patch(config.name), duration_ms=duration
+    )
+
+    assert ("turbo" in result) is reported
+
+
 def test_check_when_an_edit_broke_the_project_catalog_then_reports_it(
     tmp_path: Path,
 ) -> None:
@@ -1039,6 +1070,7 @@ def test_check_when_a_repository_hides_another_with_a_program_then_does_not_run_
     [
         "*** Add File: my app.json",
         "*** Update File: my app.json\r",
+        " \t*** Update File: my app.json",
         "*** Move to: my app.json",
         "@@:open my app.json",
         '@@:open "my app.json"',
@@ -1224,8 +1256,9 @@ needs_node = pytest.mark.skipif(
 def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     config: Path, schema_url: str, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
-    for name in ("b", "c"):
+    for name in ("b", "c", "d", "e", "unchanged"):
         save(config.with_name(f"{name}.json"), schema_url, mode="turbo")
+    os.utime(config.with_name("unchanged.json"), (0, 0))
 
     played = run_extension(
         WORKS,
@@ -1237,6 +1270,12 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
             "input": {"input": "*** Update File: c.json"},
             "run": "touch c.json",
         },
+        {
+            "toolName": "edit",
+            "input": {"input": "# d.json\n# e.json", "paths": ["d.json", "e.json"]},
+            "run": "touch d.json e.json",
+        },
+        {"toolName": "edit", "input": {"path": "unchanged.json"}},
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
         write("app.json"),
@@ -1246,13 +1285,9 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
 
     *checked, broken = played["texts"]
     assert "app.json cannot be parsed as JSON" in broken
-    names = [None, "app", "b", "c", None, "app"]
-    for text, name in zip(checked, names, strict=True):
-        if name:
-            assert text.startswith("old ")
-            assert f"{name}.json breaks its schema" in text
-        else:
-            assert not text
+    reported = [re.findall(r"(\w+)\.json breaks its schema", text) for text in checked]
+    assert reported == [[], ["app"], ["b"], ["c"], ["d", "e"], [], [], ["app"]]
+    assert all(text.startswith("old ") for text in checked if text)
 
 
 @needs_node
