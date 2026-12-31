@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import contextlib
-import itertools
 import os
 import re
+import shlex
+import stat
 import subprocess
 import time
 from collections import Counter
@@ -32,7 +33,7 @@ from mcp_json_yaml_toml.services.file_versions import (
     read_version,
 )
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
-from mcp_json_yaml_toml.services.git_reads import run_git
+from mcp_json_yaml_toml.services.git_reads import GIT_SECONDS, filters_off, run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
@@ -45,6 +46,8 @@ from mcp_json_yaml_toml.services.schema_validation import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from jsonschema.exceptions import ValidationError
 
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
@@ -52,14 +55,18 @@ if TYPE_CHECKING:
 
 __all__ = ["changed_files", "check_file", "start_time"]
 
-QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
+DATA_SUFFIXES = (*(".json", ".jsonc", ".jsonl", ".ndjson"), *(".yaml", ".yml", ".toml"))
 PATCHED = re.compile(
     r"^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )(.+)$", re.MULTILINE
 )
-# The arguments of cd, which decide what the names after it mean
-FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
-WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
-DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
+# Around a name in code that a command holds, such as open('app.json')
+SEPARATORS = str.maketrans(dict.fromkeys("'\"`=;|&<>(),", " "))
+
+# For all calls of Git that look for changed files. The check has 6 seconds in all
+SEARCH_SECONDS = 2.0
+
+# How git status marks a file that it does not track
+UNTRACKED = "??"
 
 # Covers the time between the end of the command and this check
 MTIME_MARGIN_SECONDS = 2.0
@@ -69,17 +76,6 @@ REGULAR_FILE = b"100"
 
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
-
-
-def data_paths(command: str) -> list[str]:
-    """Find the names of data files in a shell command or a patch."""
-    names = [
-        *(quoted for _, quoted in QUOTED.findall(command)),
-        *PATCHED.findall(command),
-        *WORD.findall(command),
-    ]
-    found = [match[0] for name in names if (match := DATA_PATH.match(name))]
-    return list(dict.fromkeys(found))
 
 
 def start_time(duration_ms: float | None) -> float:
@@ -93,14 +89,96 @@ def start_time(duration_ms: float | None) -> float:
     return time.time() - duration_ms / 1000 - MTIME_MARGIN_SECONDS
 
 
-def command_folders(cwd: Path, command: str) -> list[Path]:
-    """Get the folders that a shell command runs in, as far as ``cd`` names them."""
-    folders = [cwd]
-    for names in FOLDER.findall(command):
-        with contextlib.suppress(RuntimeError):  # No home folder
-            folder = folders[-1] / Path("".join(names)).expanduser()
-            folders.append(Path(os.path.normpath(folder)))
+def words_of(command: str) -> list[str]:
+    """Split a shell command or a patch into all that could be the name of a file.
+
+    A word that is no name does no harm, because the time of a file decides.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    found = PATCHED.findall(command)
+    with contextlib.suppress(ValueError):  # A quote that never closes
+        found.extend(lexer)
+    found += command.replace('"', "'").split("'")
+    found += command.translate(SEPARATORS).split()
+    return list(dict.fromkeys(map(os.path.expanduser, found)))
+
+
+def mode_and_time(path: Path) -> tuple[int, float]:
+    """Get what kind of file a path is, and when it was written. Zeros if none."""
+    try:
+        found = path.stat()
+    except (OSError, ValueError):  # Such as a name that is too long
+        return 0, 0
+    return found.st_mode, found.st_mtime
+
+
+def folders_of(cwd: Path, words: list[str], deadline: float) -> list[Path]:
+    """Get the folder of a call, and those that its words lead to from there."""
+    folders = [Path(os.path.normpath(cwd))]
+    for word in words:
+        inner = {Path(os.path.normpath(folder / word)): None for folder in folders}
+        folders += [
+            path
+            for path in inner
+            if path not in folders and stat.S_ISDIR(mode_and_time(path)[0])
+        ]
     return folders
+
+
+def repositories_around(folders: list[Path]) -> list[Path]:
+    """Get the top folder of each repository that holds one of the folders."""
+    found: dict[str, Path] = {}
+    for start in (*folders, *(folder.resolve() for folder in folders)):
+        for folder in (start, *start.parents):
+            if os.path.lexists(folder / ".git"):
+                found.setdefault(os.path.realpath(folder), folder)
+                break
+    return list(found.values())
+
+
+def is_changed(path: Path, started: float) -> bool:
+    """Tell whether a path is a data file that was written since a time."""
+    if not path.name.endswith(DATA_SUFFIXES):
+        return False
+    mode, written = mode_and_time(path)
+    return stat.S_ISREG(mode) and written >= started
+
+
+def changed_in(repository: Path, started: float, deadline: float) -> list[Path]:
+    """Find the files that changed since a time, among the data files that Git lists.
+
+    What others committed is left out, also while a merge waits for its commit.
+    """
+
+    def listed(*args: str) -> list[str] | None:
+        seconds = max(0, deadline - time.monotonic())
+        printed = read_git(repository, *args, seconds=seconds)
+        return None if printed is None else os.fsdecode(printed).split("\0")
+
+    def changed(names: Iterable[str]) -> list[str]:
+        return [name for name in names if is_changed(repository / name, started)]
+
+    try:
+        off = filters_off(repository, max(0, deadline - time.monotonic()))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    each_file = ("-z", "--ignore-submodules=all")
+    status = ("status", "--porcelain", "--no-renames", "--untracked-files=all")
+    states = {entry[3:]: entry[:2] for entry in listed(*off, *status, *each_file) or ()}
+    names = changed(states)
+    if names:
+        merged = listed(*off, "diff", "--name-only", *each_file, "MERGE_HEAD")
+        if merged is not None:
+            names = [n for n in names if n in merged or states[n] == UNTRACKED]
+    # The reflog tells the commits that were made here from those that were fetched. Of a
+    # merge, --cc names only what differs from both sides
+    commits = ("log", "--walk-reflogs", "--grep-reflog=^commit", "--cc")
+    since = ("--no-show-signature", f"--max-age={int(started)}")
+    committed = listed(*commits, *since, "--format=", "--name-only", "-z") or ()
+    names += changed(name.strip("\n") for name in committed)
+    return [repository / name for name in names]
 
 
 def changed_files(
@@ -108,7 +186,8 @@ def changed_files(
 ) -> list[Path]:
     """Find the data files that a tool call changed.
 
-    A file that a shell command changes without naming it is missed.
+    For a shell command, the time of a file decides. The words of the command and Git
+    only say where to look. A file that neither of them names is missed.
 
     Args:
         cwd: Folder that the tool ran in.
@@ -117,29 +196,33 @@ def changed_files(
         started: When the tool began.
     """
     if file_path:
-        if not DATA_PATH.fullmatch(file_path):
+        if not file_path.endswith(DATA_SUFFIXES):
             return []
         return [cwd / Path(file_path).expanduser()]
-    changed = []
-    folders = command_folders(cwd, command)
-    for name, folder in itertools.product(data_paths(command), folders):
-        try:
-            path = folder / Path(name).expanduser()
-            if (
-                path not in changed
-                and path.is_file()
-                and path.stat().st_mtime >= started
-            ):
-                changed.append(path)
-        except (OSError, RuntimeError):  # Such as a name that is too long
-            continue
-    return changed
+    deadline = time.monotonic() + SEARCH_SECONDS
+    words = words_of(command)
+    folders = folders_of(cwd, words, deadline)
+    # The first ones are checked first, and the time for the check is limited
+    paths: list[Path] = []
+    for folder in folders:
+        for word in words:
+            if word.endswith(DATA_SUFFIXES):
+                named = folder / word
+                plain = Path(os.path.normpath(named))
+                paths += [p for p in (plain, named) if is_changed(p, started)]
+        if time.monotonic() > deadline:
+            break
+    for repository in repositories_around(folders):
+        paths += changed_in(repository, started, deadline)
+    # Several words and folders can lead to one file
+    found = {(os.path.realpath(path.parent), path.name): path for path in paths[::-1]}
+    return list(found.values())[::-1]
 
 
-def read_git(folder: Path, *args: str) -> bytes | None:
+def read_git(folder: Path, *args: str, seconds: float = GIT_SECONDS) -> bytes | None:
     """Run a Git command that only reads, and return what it prints, or None."""
     try:
-        return run_git(folder, *args)
+        return run_git(folder, *args, seconds=seconds)
     except (OSError, subprocess.SubprocessError):
         return None
 

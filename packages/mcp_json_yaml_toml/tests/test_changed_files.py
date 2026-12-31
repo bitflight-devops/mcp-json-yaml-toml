@@ -91,6 +91,7 @@ def test_check_when_a_command_does_not_name_the_files_then_reports_them(
         ("cd out && echo '{' >ignored.json", ["out/ignored.json"]),
         ("echo '{' > ../plain/sub/app.json", ["../plain/sub/app.json"]),
         ("sh break.sh '../plain/sub/my app.json'", ["../plain/sub/my app.json"]),
+        ("echo '{' > ../plain/sub/my\\ app.json", ["../plain/sub/my app.json"]),
         ("(cd ../plain; cd sub; echo '{' > app.json)", ["../plain/sub/app.json"]),
         ("cd ../plain/sub; cat > app.json <<X\nit's {\nX", ["../plain/sub/app.json"]),
         (
@@ -172,16 +173,17 @@ def test_check_when_a_merge_stops_at_a_conflict_then_reports_only_that_file(
     assert broken_in(report, theirs) == ["app.json"]
 
 
+@pytest.mark.parametrize("then", ["", "; git add -A", f"; git add -A; {COMMIT} -m z"])
 def test_check_when_a_script_changes_files_during_a_merge_then_reports_them(
-    theirs: Path,
+    theirs: Path, then: str
 ) -> None:
     (theirs / "app.json").write_text('{"a": 3}\n', "utf-8")
     git(theirs, "commit", "-qam", "y", "--no-gpg-sign")
     subprocess.run(["git", "merge", "-q", "theirs"], cwd=theirs, check=False)
 
-    report = run(theirs, "sh script.sh; git add -A")
+    report = run(theirs, f"sh script.sh; sh break.sh new{{1,2}}.json{then}")
 
-    assert broken_in(report, theirs) == ["app.json"]
+    assert broken_in(report, theirs) == ["app.json", "new1.json", "new2.json"]
 
 
 @pytest.mark.parametrize("path", ["", "slow"])
@@ -258,7 +260,13 @@ def test_check_when_a_repository_names_a_program_then_git_does_not_run_it(
         (repository / "conf" / "a.json").write_text(BROKEN, "utf-8")
 
     touch()
-    subprocess.run(["git", *attack], cwd=repository, check=False, capture_output=True)
+    subprocess.run(
+        ["git", *attack],
+        cwd=repository,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+    )
     assert ran.exists()
     ran.unlink()
 
@@ -283,14 +291,54 @@ def test_check_when_a_command_ends_then_finds_files_by_git_and_by_name_on_any_sy
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("command", ["cd link; update app.json", "cd link; update"])
+@pytest.mark.parametrize(
+    "command", ["cd link; update a.json", "cd link; update", "update link/../app.json"]
+)
 def test_check_when_a_command_goes_through_a_link_then_reports_the_file_once(
     repository: Path, command: str
 ) -> None:
     other = repository.with_name("other")
-    (repository / "link").symlink_to(other, target_is_directory=True)
-    (other / "app.json").write_text(BROKEN, "utf-8")
+    (repository / "link").symlink_to(other / "conf", target_is_directory=True)
+    changed = other / ("app.json" if "app.json" in command else "conf/a.json")
+    changed.write_text(BROKEN, "utf-8")
 
     report = check(repository, command)
 
-    assert len(broken_in(report, repository)) == 1
+    assert report.count("cannot be parsed") == 1
+
+
+def test_check_when_a_command_names_many_folders_then_still_ends_in_time(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mcp_json_yaml_toml.services.change_check.SEARCH_SECONDS", 0.2)
+    names = [f"d{number}" for number in range(1500)]
+    for name in names:
+        (repository / name).mkdir()
+    (repository / "app.json").write_text(BROKEN, "utf-8")
+    files = " ".join(f"{name}/x.json" for name in names)
+    started = time.monotonic()
+
+    report = check(repository, f"mv {' '.join(names)} {files} app.json")
+
+    assert broken_in(report, repository) == ["app.json"]
+    assert time.monotonic() - started < 3
+
+
+def test_check_when_a_submodule_names_a_filter_then_git_does_not_run_it(
+    repository: Path, tmp_path: Path
+) -> None:
+    allow = ("-c", "protocol.file.allow=always")
+    git(repository, *allow, "submodule", "add", "-q", str(tmp_path / "other"), "sub")
+    git(repository, "commit", "-qm", "x", "--no-gpg-sign")
+    submodule = repository / "sub"
+    ran = tmp_path / "ran"
+    git(submodule, "config", "filter.x.clean", f"echo > {ran}; cat")
+    (submodule / ".gitattributes").write_text("*.json filter=x\n", "utf-8")
+    (submodule / "app.json").touch()
+    git(repository, "--no-optional-locks", "status")
+    assert ran.exists()
+    ran.unlink()
+
+    check(repository)
+
+    assert not ran.exists()
