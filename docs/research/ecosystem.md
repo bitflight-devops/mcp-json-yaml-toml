@@ -23,11 +23,12 @@ Agents also bring checks of their own. Aider lints every file that it edits, and
 
 Yes, but not everywhere. We put errors into a workflow, `pyproject.toml`, `package.json`, and `tsconfig.json`. In a Claude Code 2.1.358 terminal, 27 lines of settings for three language servers caught them. For a wrong value in a workflow, the YAML plugin's message had 180 characters and named the expected type. The message of this server's 2.1.2 release had 545 characters and did not name the cause.
 
-The server did three things that the language servers did not:
+The server did two things that the language servers did not:
 
-- **It checks files that a shell command changed.** The language servers, and a hook that listens only to edit tools, said nothing.
 - **It works where language servers do not start.** [Claude Code's docs](https://code.claude.com/docs/en/plugins/code-intelligence.md) say that cloud sessions do not start them, and our run in remote mode gave nothing.
 - **It names the candidates for an ambiguous file.** yaml-language-server mixed three schemas and demanded a key from the wrong one.
+
+Neither the language servers nor the check after each edit sees a file that a shell command changed. In the test, the check found such a file if the command named it. We removed that, because the server had to guess the names from the text of the command. The [check before a commit](../commit-hook.md) covers these files now.
 
 The test used a stand-in for the model's API. It shows which text reaches the agent. It does not show whether the agent acts on it.
 

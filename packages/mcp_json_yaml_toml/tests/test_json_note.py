@@ -535,20 +535,20 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
 
 
 @pytest.mark.e2e
-def test_check_when_a_command_names_a_file_and_a_link_to_it_then_reports_once(
+def test_check_when_a_patch_names_a_file_and_a_link_to_it_then_reports_once(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
     path = committed('{"mode": "fast"}\n')
     link = tmp_path / "link.json"
     link_to(link, path)
     path.write_text('{"mode": ', encoding="utf-8")
-    command = f"cat {path.name} {link.name}"
+    patch = f"*** Update File: {path.name}\n*** Update File: {link.name}"
 
-    first = report(check_changed_files(str(tmp_path), command=command))
+    first = report(check_changed_files(str(tmp_path), command=patch))
 
     assert path.name in first
     assert link.name in first
-    assert check_changed_files(str(tmp_path), command=command) == "{}"
+    assert check_changed_files(str(tmp_path), command=patch) == "{}"
 
 
 @pytest.mark.e2e

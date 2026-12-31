@@ -95,7 +95,7 @@ def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
     edited, findings = last
     if hash(checked.findings) != findings:
         return full_report(checked.findings)
-    # A command can name a file that it only reads
+    # An edit that failed leaves the file as it was
     return "" if checked.edited == edited else reminder(checked.findings)
 
 

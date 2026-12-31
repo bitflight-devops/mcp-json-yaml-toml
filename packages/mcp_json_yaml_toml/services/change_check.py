@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import itertools
-import os
 import re
 import subprocess
 import time
@@ -52,71 +50,45 @@ if TYPE_CHECKING:
 
 __all__ = ["changed_files", "check_file", "start_time"]
 
-QUOTED = re.compile(r"""(["'])([^"'\n]+)\1""")
 PATCHED = re.compile(
-    r"^(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )(.+)$", re.MULTILINE
+    r"""^[ \t]*(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )[ \t]*"?(.+?)"?\s*$""",
+    re.MULTILINE,
 )
-# The arguments of cd, which decide what the names after it mean
-FOLDER = re.compile(r"""(?:^|[\s;&|(])cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|)]+))""")
-WORD = re.compile(r"[^\s'\"`=;|&<>(),]+")
-DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)\b")
+DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)")
 
-# Covers the time between the end of the command and this check
-MTIME_MARGIN_SECONDS = 2.0
+# Covers the time between the end of the edit and this check
+MARGIN_SECONDS = 2.0
 
 # How the mode of a file starts that is no link, in what git ls-tree prints
 REGULAR_FILE = b"100"
 
-# For an agent that does not say how long a command ran
+# For an agent that does not say how long an edit took
 UNKNOWN_DURATION_MS = 120_000
 
 # The reason can hold a whole schema
 MAX_REASON_CHARS = 300
 
 
-def data_paths(command: str) -> list[str]:
-    """Find the names of data files in a shell command or a patch."""
-    names = [
-        *(quoted for _, quoted in QUOTED.findall(command)),
-        *PATCHED.findall(command),
-        *WORD.findall(command),
-    ]
-    found = [match[0] for name in names if (match := DATA_PATH.match(name))]
-    return list(dict.fromkeys(found))
-
-
 def start_time(duration_ms: float | None) -> float:
-    """Get the time when a tool call that just ended began, or a bit earlier.
+    """Get the time when an edit that just ended began, or a bit earlier.
 
     Args:
-        duration_ms: How long the tool ran, or None if it is not known.
+        duration_ms: How long the edit took, or None if it is not known.
     """
     if duration_ms is None:
         duration_ms = UNKNOWN_DURATION_MS
-    return time.time() - duration_ms / 1000 - MTIME_MARGIN_SECONDS
+    return time.time() - duration_ms / 1000 - MARGIN_SECONDS
 
 
-def command_folders(cwd: Path, command: str) -> list[Path]:
-    """Get the folders that a shell command runs in, as far as ``cd`` names them."""
-    folders = [cwd]
-    for names in FOLDER.findall(command):
-        with contextlib.suppress(RuntimeError):  # No home folder
-            folder = folders[-1] / Path("".join(names)).expanduser()
-            folders.append(Path(os.path.normpath(folder)))
-    return folders
-
-
-def changed_files(
-    cwd: Path, file_path: str, command: str, started: float
-) -> list[Path]:
-    """Find the data files that a tool call changed.
-
-    A file that a shell command changes without naming it is missed.
+def changed_files(cwd: Path, file_path: str, patch: str, started: float) -> list[Path]:
+    """Find the data files that an edit tool changed.
 
     Args:
         cwd: Folder that the tool ran in.
-        file_path: File that an edit tool changed, or empty.
-        command: Shell command or patch, or empty.
+        file_path: File that the tool changed, or empty.
+        patch: Text of a patch, or empty. It can name files that it did not change, for
+            example because it failed. An older plugin sends a shell command here, which
+            names no file in this form.
         started: When the tool began.
     """
     if file_path:
@@ -124,19 +96,12 @@ def changed_files(
             return []
         return [cwd / Path(file_path).expanduser()]
     changed = []
-    folders = command_folders(cwd, command)
-    for name, folder in itertools.product(data_paths(command), folders):
-        try:
-            path = folder / Path(name).expanduser()
-            if (
-                path not in changed
-                and path.is_file()
-                and path.stat().st_mtime >= started
-            ):
+    for name in filter(DATA_PATH.fullmatch, PATCHED.findall(patch)):
+        with contextlib.suppress(OSError, RuntimeError):  # Such as ~old.json
+            path = cwd / Path(name).expanduser()
+            if path.is_file() and path.stat().st_mtime >= started:
                 changed.append(path)
-        except (OSError, RuntimeError):  # Such as a name that is too long
-            continue
-    return changed
+    return list(dict.fromkeys(changed))
 
 
 def read_git(folder: Path, *args: str) -> bytes | None:
@@ -150,7 +115,8 @@ def read_git(folder: Path, *args: str) -> bytes | None:
 def committed_content(path: Path, before: float) -> bytes | None:
     """Read the version of a file in the last commit from before a time.
 
-    A command can change a file and commit it, so the last commit can be too new.
+    Another hook can commit the edit before this check reads it, so the last commit can
+    be too new.
 
     Returns:
         None if there is no such version, or if Git cannot read it.
