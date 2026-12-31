@@ -1,6 +1,6 @@
 # Check data files before each commit
 
-The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does. As a commit hook, it stops a commit that has a broken file or an error against a chosen schema. It needs no MCP client, so it covers each edit, whichever tool or person made it.
+The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does. As a commit hook, it stops a commit that has a broken file or an error against a chosen schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
 
 ## Set up the hook with prek or pre-commit
 
