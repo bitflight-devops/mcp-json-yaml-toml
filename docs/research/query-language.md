@@ -9,13 +9,13 @@
 
 ## The test
 
-138 new Claude Code sessions answered the same questions about the same files. Each session belonged to one of three groups:
+138 new Claude Code sessions answered questions about data files. Each session got one file and all its questions. It belonged to one of three groups, and every group got the same files and questions:
 
 - **yq**: the tools of this server at commit `71e5f2b`, and no shell.
 - **jq**: the same server, but `data_query` runs `jq` 1.7 and its texts say "jq". No shell.
 - **Shell**: no server. Only a shell, with `jq` 1.7, Python 3.13, and PyYAML.
 
-The prompt was the same in all groups and named no tool. The files were a JSON export of 2.7 MB, a YAML file of 249 kB, a TOML file of 578 kB, and one small YAML file as a control. Each large file had six questions: look up, filter and count, sum, group, join, and list.
+The prompt was the same in all groups and named no tool. The files were a JSON export of 2.7 MB, a YAML file of 249 kB, a TOML file of 578 kB, and one small YAML file as a control. Each large file had six questions: look up, filter and count, sum, group, join, and list. The control had four.
 
 We wrote down the questions, the scoring, and the rules for the decision before the first counted session, and saved their hashes.
 
@@ -42,9 +42,13 @@ The groups differ in the work they needed. The table covers the three large file
 
 - The language of `yq` is not a requirement for right answers. Something else can replace it.
 - No language suits both models. `jq` saves the smaller model many failed calls, and costs the larger one about one failure in every two sessions.
-- An agent with a shell gains nothing from `data_query` on questions like these. An agent without a shell answered all of them with it. We did not test an agent that has neither.
+- Agents with only a shell answered all these questions right, and so did agents with only the server. We did not test an agent that has both, or neither.
 
-No choice is made yet. The server still takes `yq` expressions.
+## The choice
+
+The maintainer decided on 31 December 2026 to remove `data_query`. Agents read, filter, and convert data with their own tools. The server keeps the two jobs that this test did not cover: it shows the structure of a file, and it checks a file against its schema.
+
+The cost falls on clients without a shell or another way to run a program. An agent there can no longer read values through the server.
 
 ## The limits
 
