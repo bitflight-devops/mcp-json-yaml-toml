@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
+from mcp_json_yaml_toml import downloads
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.backends.binary_manager import download_release
 from mcp_json_yaml_toml.schemas.manager import download_json
@@ -180,6 +182,39 @@ def test_schema_when_ssl_cert_file_holds_only_an_intermediate_ca_then_works(
     download_schema(tmp_path)
 
 
+def test_schema_when_a_private_certificate_is_valid_for_five_years_then_works(
+    company: trustme.CA,
+    start_proxy: Callable[[CertificateOf], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """macOS itself refuses it."""
+    start = datetime.now(UTC) - timedelta(days=30)
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
+    start_proxy(
+        lambda host: company.issue_cert(
+            host, not_before=start, not_after=start + timedelta(days=5 * 365)
+        )
+    )
+
+    download_schema(tmp_path)
+
+
+def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hide_it(
+    company: trustme.CA,
+    start_proxy: Callable[[CertificateOf], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
+    start_proxy(company.issue_cert)
+
+    download_schema(tmp_path)
+
+
 def test_schema_when_the_certificate_names_no_keys_then_works(
     company: trustme.CA,
     start_proxy: Callable[[CertificateOf], None],
@@ -234,24 +269,28 @@ def test_download_when_a_certificate_is_not_right_then_refuses_it_and_names_the_
         download(tmp_path)
 
     message = str(refused.value)
-    assert "the certificate of " in message
+    assert "a certificate on the way to " in message
     assert "to the certificates of the operating system" in message
     assert "SSL_CERT_FILE set to a PEM file" in message
 
 
-def test_schema_when_ssl_cert_file_is_missing_and_no_other_ca_fits_then_says_so(
+@pytest.mark.parametrize("content", [None, b"not in the PEM format"])
+def test_schema_when_ssl_cert_file_cannot_be_used_and_no_other_ca_fits_then_says_so(
     start_proxy: Callable[[CertificateOf], None],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    content: bytes | None,
 ) -> None:
-    missing = str(tmp_path / "missing.pem")
-    monkeypatch.setenv("SSL_CERT_FILE", missing)
+    file = tmp_path / "ca.cer"
+    if content:
+        file.write_bytes(content)
+    monkeypatch.setenv("SSL_CERT_FILE", str(file))
     start_proxy(trustme.CA().issue_cert)
 
     with pytest.raises(httpx.ConnectError) as refused:
         download_schema(tmp_path)
 
-    assert f"SSL_CERT_FILE names {missing}, which does not exist" in str(refused.value)
+    assert f"SSL_CERT_FILE names {file}, which cannot be used" in str(refused.value)
 
 
 def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(

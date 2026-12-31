@@ -1045,7 +1045,7 @@ dependencies = [
     { name = "portalocker" },
     { name = "tomli" },
     { name = "tomlkit" },
-    { name = "truststore" },
+    { name = "truststore", marker = "sys_platform == 'darwin'" },
 ]
 
 [package.optional-dependencies]
@@ -1095,7 +1095,7 @@ requires-dist = [
     { name = "portalocker", specifier = ">=3.2.0" },
     { name = "tomli", specifier = ">=2.5.0" },
     { name = "tomlkit", specifier = ">=0.14.0" },
-    { name = "truststore", specifier = ">=0.10.5" },
+    { name = "truststore", marker = "sys_platform == 'darwin'", specifier = ">=0.10.5" },
 ]
 provides-extras = ["telemetry"]
 
