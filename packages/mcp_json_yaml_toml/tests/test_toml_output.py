@@ -580,14 +580,16 @@ def test_query_when_toml_has_infinity_then_yaml_has_it_too(
         (".mode", "0o755"),
         (".size", "1_000"),
         (".mode + 1", "0o756"),
-        (".mode, .name, .size", "0o755\nx\n1_000"),
+        (".mode, .name, .size", "0o755\nx\n493\n1_000"),
     ],
 )
 def test_query_when_toml_has_a_number_then_keeps_its_notation(
     tmp_path: Path, expression: str, expected: str
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text('mode = 0o755\nsize = 1_000\nname = "x"\n', encoding="utf-8")
+    source.write_text(
+        'mode = 0o755\nsize = 1_000\nname = "x\\n493"\n', encoding="utf-8"
+    )
 
     result = data_query(str(source), expression).result
 

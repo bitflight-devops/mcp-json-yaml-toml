@@ -231,15 +231,22 @@ def with_toml_notation(
     A number stays as it is if yq reads another value from the file.
     """
     native = yq_reading(expression, toml_text).split("\n")
-    if len(lines) == len(values) + 1 == len(native):
+    numbers: list[float | None] = []
+    for value in values:
+        if isinstance(value, int | float):
+            numbers.append(value)
+        else:
+            numbers += [None] * len(str(value).split("\n"))
+    numbers.append(None)  # after the last line break
+    if len(lines) == len(numbers) == len(native):
         return [
             written
-            if isinstance(value, int | float)
+            if number is not None
             # Each run of an expression such as shuffle has another order
-            and is_toml_number(line, value)
-            and is_toml_number(written, value)
+            and is_toml_number(line, number)
+            and is_toml_number(written, number)
             else line
-            for line, value, written in zip(lines, [*values, None], native, strict=True)
+            for line, number, written in zip(lines, numbers, native, strict=True)
         ]
     return lines
 
