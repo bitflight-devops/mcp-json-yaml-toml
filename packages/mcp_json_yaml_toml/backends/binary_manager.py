@@ -1,7 +1,7 @@
 """Binary lifecycle management for yq.
 
 Handles platform-specific binary discovery, downloading, verification,
-version management, and caching. Decoupled from query execution (ARCH-03).
+version management, and caching.
 """
 
 from __future__ import annotations

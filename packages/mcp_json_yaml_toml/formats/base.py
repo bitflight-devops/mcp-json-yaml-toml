@@ -1,7 +1,6 @@
 """Format detection, and content parsing for validation.
 
 Pure utility functions that operate on format types and raw data.
-Extracted from server.py to complete ARCH-02.
 """
 
 from __future__ import annotations
