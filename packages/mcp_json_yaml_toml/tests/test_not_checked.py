@@ -205,6 +205,20 @@ def test_check_when_an_old_line_has_an_error_and_a_gap_then_still_checks_the_nex
     assert "line 2: $.mode: 'slowly' is not one of" in told
 
 
+def test_check_when_the_old_file_was_broken_then_reports_an_error_in_the_repaired_one(
+    tmp_path: Path, web: Web
+) -> None:
+    web.change(GUESSED, {"const": "ok"})
+    path = tmp_path / "app.json"
+    path.write_text('"bad', "utf-8")
+    commit(tmp_path)
+    path.write_text('"bad"', "utf-8")
+
+    told = hook.check_changed_files(str(tmp_path), "app.json")
+
+    assert "'ok' was expected" in told
+
+
 def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
     tmp_path: Path, web: Web
 ) -> None:

@@ -220,7 +220,8 @@ def version_errors(
         documents = enumerate(version.data)
         parts = {f"document {i}: ": part for i, part in documents if part is not None}
     else:
-        parts = {"": version.data}
+        # A version that cannot be parsed has no data
+        parts = {} if version.data is None else {"": version.data}
     validator, schema_path = schema
     for name, document in parts.items():
         errors, _, gap = find_problems_and_gap(validator, document, schema_path)
