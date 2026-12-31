@@ -63,12 +63,13 @@ If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `va
 
 ## Patterns
 
-| Pattern            | Matches                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| `*`                | Any text within one name                                              |
-| `**`               | Any number of folders. It stands alone between two `/`.               |
-| `[1]`              | One of the characters in the brackets. `a[1].yaml` matches `a1.yaml`. |
-| `!(old\|new).json` | Every JSON file except `old.json` and `new.json`                      |
+| Pattern            | Matches                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `*`                | Any text within one name                                                                                     |
+| `**`               | Any number of folders. It has to be a whole part of the path, as in `**/app.json` or `chart/**/values.yaml`. |
+| `?`                | One character                                                                                                |
+| `[1]`              | One of the characters in the brackets. `a[1].yaml` matches `a1.yaml`.                                        |
+| `!(old\|new).json` | Every JSON file except `old.json` and `new.json`                                                             |
 
 `**/app.json` matches in every folder.
 

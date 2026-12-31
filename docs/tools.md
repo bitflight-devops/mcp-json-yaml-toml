@@ -224,6 +224,7 @@ The reply keeps two results apart:
 | `schema_message`   | The errors, or why the file was not checked                                                                     |
 | `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                           |
 | `schema_file`      | The file with the schema                                                                                        |
+| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                      |
 | `document_results` | For a YAML file with several documents, the `schema_check` of each one                                          |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.

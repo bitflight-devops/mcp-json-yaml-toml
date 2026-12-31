@@ -23,10 +23,10 @@ AI agents working in this repository follow these instructions for consistency, 
 
 **Design Principles**:
 
-- 100% local processing (no API keys required)
+- Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs
 - No tool for edits: agents edit files with their own tools, and this server checks the result
 - Unified tools with parameters (avoid tool proliferation)
-- Cursor-based pagination (10KB chunks for large files)
+- Cursor-based pagination (pages of 10,000 characters)
 
 ---
 
@@ -140,7 +140,6 @@ uv run prek run --files <file_path1> <file_path2>
 **Scope Discipline**:
 
 - Feature work → Use `--files` with specific paths
-- Pre-release audit → Use `--all-files` (separate from feature commits)
 
 **Reason**: `--all-files` during feature work reformats unrelated files, creating noise in git history and obscuring actual changes.
 
@@ -161,7 +160,7 @@ uv run ty check packages/           # Type checking (ty)
 **Structured Data**:
 
 ```bash
-npx prettier --check                # YAML/JSON/MD formatting
+npx prettier --check "**/*.{md,json,yaml,yml}" --ignore-path .gitignore  # YAML/JSON/MD formatting
 npx markdownlint-cli2 "**/*.md"     # Markdown style
 ```
 
@@ -169,11 +168,11 @@ npx markdownlint-cli2 "**/*.md"     # Markdown style
 
 ```bash
 uv run pytest                       # Full test suite
-uv run pytest -k <pattern>          # Specific tests
-uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature verification
+uv run pytest --no-cov -k <pattern> # Specific tests, too few for the required coverage
+uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Checks only that a large result comes in pages
 ```
 
-**Coverage**: Minimum 60% required for new features (CI reports the current value). Configuration in `pyproject.toml` applies automatically.
+**Coverage**: A test run fails if it covers less than 60% of the package (CI reports the current value). Configuration in `pyproject.toml` applies automatically.
 
 **Test Location**: `packages/mcp_json_yaml_toml/tests/test_*.py` (use `conftest.py` for shared fixtures)
 
@@ -194,10 +193,10 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 **Format Libraries**:
 
 - YAML → `yq`; do not add a YAML library
-- TOML → `tomlkit` for writing
+- TOML → `tomlkit` to read and write, and the standard library's `tomllib` to find faults
 - JSON → Standard library
 
-**Pagination**: Cursor-based pagination with 10KB chunks for large file operations.
+**Pagination**: Cursor-based pagination with pages of 10,000 characters.
 
 </architecture_principles>
 
@@ -208,7 +207,7 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Manual feature ve
 ```text
 <type>(<scope>): <description>
 
-Types: feat, fix, chore, docs, test, refactor, perf, ci, style, build
+Types: feat, fix, chore, docs, test, refactor, perf, ci, style, build, revert
 Scope: Mandatory (component or area affected)
 ```
 
@@ -242,7 +241,7 @@ Use the specified tools and workflows. Alternative approaches bypass project aut
 **Verification**:
 
 - Run `prek run --files` before committing (catches issues locally)
-- Scoped verification during feature work (use `--all-files` only for pre-release audits)
+- Scoped verification during feature work
 
 </prohibited_actions>
 
@@ -256,8 +255,8 @@ Issues and specs live in this repo's GitHub Issues. See `docs/agents/issue-track
 
 ### Triage labels
 
-The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skills also name `needs-info` and `ready-for-human`, which the tracker does not have. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: the terms are in `CONTEXT.md` at the repo root, and the reasons for design choices are in `docs/research/`. The repo has no `docs/adr/`. See `docs/agents/domain.md`.
