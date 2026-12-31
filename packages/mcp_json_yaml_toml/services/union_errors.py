@@ -328,12 +328,13 @@ class UnionErrors:
 
     def explain_all(self, errors: list[ValidationError]) -> list[Cause]:
         """Find what to correct for each of several errors, each thing once."""
-        causes = (
-            cause
-            for error in without_side_effects(errors)
-            for cause in self.explain(error)
-        )
-        return list({cause.said: cause for cause in causes}.values())
+        found: dict[tuple[Path, str], Cause] = {}
+        for error in without_side_effects(errors):
+            for cause in self.explain(error):
+                # A form can repeat an error that is a fact
+                if cause.said not in found or not cause.guessed_from:
+                    found[cause.said] = cause
+        return list(found.values())
 
     def fits_of(self, error: ValidationError, forms: Forms) -> dict[int, Fit]:
         """Count what each form describes, or the same for all if that is not possible."""
