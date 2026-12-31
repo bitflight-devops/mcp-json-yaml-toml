@@ -66,6 +66,7 @@ class Cause:
         given: The key whose constant decided which form is meant.
         guessed_for: Where the value is whose closest form this is about, if no rule
             proves that this form is meant.
+        guessed_from: How many forms the closest one was chosen from.
         needed: The missing keys that the error is about. One of them is enough.
         unexpected: The unexpected key that the error is about, if it is about only one.
     """
@@ -75,6 +76,7 @@ class Cause:
     unexpected: tuple[str, ...] = ()
     given: tuple[Path, Any] | None = None
     guessed_for: Path | None = None
+    guessed_from: int = 0
 
     @property
     def path(self) -> Path:
@@ -87,7 +89,7 @@ class Cause:
         if self.guessed_for is not None:
             if len(self.needed) > 1:
                 message = one_of(self.needed, MAX_FORMS)
-            message = f"closest match of the allowed forms: {message}"
+            message = f"closest match of {self.guessed_from} allowed forms: {message}"
         if self.given:
             path, value = self.given
             message += f" (given {json_path(path)} = {value!r})"
@@ -443,7 +445,12 @@ class UnionErrors:
         else:
             found = shared(best, error) or [Cause(choice(error, best.values()))]
         path = tuple(error.absolute_path)
-        return [replace(cause, guessed_for=path) for cause in found]
+        return [
+            replace(
+                cause, guessed_for=path, guessed_from=cause.guessed_from or len(forms)
+            )
+            for cause in found
+        ]
 
     def fits_of(self, error: ValidationError, forms: Forms) -> dict[int, Fit]:
         """Count what each form describes, or the same for all if that is not possible."""

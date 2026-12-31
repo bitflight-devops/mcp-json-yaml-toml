@@ -1749,7 +1749,7 @@ def test_validate_when_a_misspelled_constant_fits_a_loose_option_then_names_it(
     ]
 
     assert message == (
-        "$.type: closest match of the allowed forms: 'command' was expected"
+        "$.type: closest match of 2 allowed forms: 'command' was expected"
     )
 
 
@@ -1872,7 +1872,7 @@ def test_validate_when_all_forms_complain_about_the_same_then_says_it_as_a_fact(
 
 
 TEXT = {"type": "string"}
-CLOSEST = "closest match of the allowed forms: "
+CLOSEST = "closest match of 2 allowed forms: "
 
 
 @pytest.mark.integration
@@ -1927,6 +1927,15 @@ CLOSEST = "closest match of the allowed forms: "
             {"x": {"p": "1", "q": "2"}},
             f"$.v: {CLOSEST}'a' is a required property",
             id="a union inside that fits",
+        ),
+        pytest.param(
+            [
+                needs(x={"anyOf": [needs("p"), needs("q", "r"), needs("s", "t")]}),
+                needs("a", "b"),
+            ],
+            {"x": {}},
+            "$.v.x: closest match of 3 allowed forms: 'p' is a required property",
+            id="a union inside with more forms",
         ),
         pytest.param(
             [needs("b", a={"enum": [1]}), needs("c", a={"type": "boolean"})],
@@ -1992,7 +2001,7 @@ def test_validate_when_forms_are_equally_close_then_shows_three_and_counts_the_r
     message = validate(tmp_path, {"v": value}, schema)["schema_message"]
 
     assert message == (
-        f"$.v: {CLOSEST}"
+        "$.v: closest match of 5 allowed forms: "
         "b: ['bbbbbbbb [...] bbbbbbbb'] is not of type 'string', "
         "or c: ['cccccccc [...] cccccccc'] is not of type 'string', "
         "or d: ['dddddddd [...] dddddddd'] is not of type 'string', or 2 more"

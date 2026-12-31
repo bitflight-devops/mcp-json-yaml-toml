@@ -374,7 +374,7 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
 
     assert message == (
         "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
-        "$: closest match of the allowed forms: a: 1 is not of type 'string', "
+        "$: closest match of 2 allowed forms: a: 1 is not of type 'string', "
         "or b: -1 is not of type 'string'"
     )
 
