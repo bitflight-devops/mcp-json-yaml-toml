@@ -36,7 +36,8 @@ push to main
     → release job: starts auto-publish.yml for the tested commit
       → build: git-cliff picks the version, by the rules in cliff.toml
                git-cliff writes the notes from the commits
-               uv build
+               uv build, for the source and for the wheel that runs everywhere
+      → wheels: a wheel with jyt-core for each system that has one
       → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
@@ -61,6 +62,8 @@ The tag is created after PyPI has the package. So the newest tag is the last ver
 
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
+`wheels` uses no cache, because a job that runs the newest dependencies could have written to it.
+
 Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
 
 ## Release Notes — `.github/workflows/pull-request.yml`
@@ -75,27 +78,30 @@ The repository allows only squash merges, and the squash commit gets the title a
 
 Jobs run on push to main and pull requests to main, unless the table names one of them.
 
-| Job                 | What it checks                                                               |
-| ------------------- | ---------------------------------------------------------------------------- |
-| `format`            | `ruff format --check`                                                        |
-| `lint`              | `ruff check`, and no new private Python names                                |
-| `typecheck`         | `ty check packages/`                                                         |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                    |
-| `validate-manifest` | `mcpb validate manifest.json`                                                |
-| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15 |
-| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)       |
-| `coverage-summary`  | PR comment with coverage % (PR only)                                         |
-| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)             |
+| Job                 | What it checks                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `format`            | `ruff format --check`                                                                               |
+| `lint`              | `ruff check`, and no new private Python names                                                       |
+| `typecheck`         | `ty check packages/`                                                                                |
+| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                           |
+| `validate-manifest` | `mcpb validate manifest.json`                                                                       |
+| `blood`             | On Linux, x86_64 and ARM: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
+| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                        |
+| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                              |
+| `coverage-summary`  | PR comment with coverage % (PR only)                                                                |
+| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)                                    |
 
 The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
 
 In both jobs the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
 
-A pull request skips `platform`, and GitHub reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
+The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `test`, `platform` on macOS, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down. Re-run the failed jobs later.
+
+A pull request skips `platform`, so a fault of `jyt-core` on macOS first shows on main. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build` and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
+Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build`, `wheels`, and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
 
 ## Dependency Updates — `.github/workflows/yq-update.yml`
 

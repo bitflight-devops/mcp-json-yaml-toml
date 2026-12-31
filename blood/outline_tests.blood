@@ -1,0 +1,36 @@
+namespace jyt.outline
+
+priv fn outline_of(text: str) -> Outline fails { jyt.table.Unreadable } {
+    outline(jyt.table.read(std.bytes.Bytes.from_vec(std.bytes.of_str(text)))?)
+}
+
+test "each path is described once" {
+    let found = outline_of(r#"[[{"items":[{"id":1,"on":true},{"id":2,"on":true}]}],[]]"#)?
+    assert found.text == std.text.join([
+        ".  object, 1x, 49 chars"
+        ".items  list, 1x, 39 chars"
+        ".items[]  object, 2x, 36 chars"
+        ".items[].id  number, 2x, 2 chars"
+        ".items[].on  boolean, 2x, 8 chars, values: true (2x)"
+    ], "\n")
+    assert found.deeper is .None
+}
+
+test "a path starts with the keys that lead to the data" {
+    let found = outline_of(r#"[[{"x":1}],["a","b c",-1,"é"]]"#)?
+    assert found.text.starts_with(r#".a["b c"][-1]["é"]  object"#)
+}
+
+test "a name is cut between characters, and an escape is one" {
+    let long = std.text.join(Vec.filled(61, "\\n"), "")
+    let entries = ["\"$long$i\":{\"n\":$i}" for i in 0..9]
+    let found = outline_of("[[{${std.text.join(entries, ",")}}],[]]")?
+    let shown = std.text.join(Vec.filled(60, "\\n"), "")
+    assert found.text.contains(", keys: $shown..., $shown..., ")
+}
+
+test "what is left out can be reached" {
+    let wide = std.text.join(["\"key_${i}_of_a_wide_record\":[$i]" for i in 0..200], ",")
+    let found = outline_of("[[{\"a\":1,\"b\":[{$wide}]}],[]]")?
+    assert found.deeper == .Some(".b[0]")
+}

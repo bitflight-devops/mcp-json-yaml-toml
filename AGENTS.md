@@ -13,6 +13,7 @@
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
+- Python reads the files and writes the messages. Work on large data that Python does too slowly goes into `jyt-core`, a program in Blood that comes with the package. Python must be able to do the same work, because not every system has the program.
 - YAML goes through `yq`; do not add a YAML library. TOML goes through `tomlkit` to read and write, and through `tomllib` to find faults and to read whole files for queries.
 
 ## Ownership
@@ -54,7 +55,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Run the tests with `uv run pytest`. For some of the tests, use `uv run pytest --no-cov -k <pattern>`, because a run fails below the required coverage.
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
-- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, and `.claude/rules/yq-wrapper.md` before you change how the server runs yq.
+- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
 ## When the maintainer corrects you
 

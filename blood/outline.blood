@@ -1,0 +1,363 @@
+/// Outline of a data structure: each path once, however large the data is.
+namespace jyt.outline
+
+/// An outline has to fit on one page of a response.
+priv const MAX_CHARS: u64 = 9500
+priv const MAX_TEXT_CHARS: u64 = 24
+priv const MAX_NAMES: u64 = 10
+priv const MAX_NAME_CHARS: u64 = 60
+priv const MAX_VALUES: u64 = 6
+/// An object with more keys than this can be a collection of entries.
+priv const MAX_SECTIONS: u64 = 8
+/// With more keys than this, it is a collection whatever it holds.
+priv const MAX_KEYS: u64 = 300
+
+/// The outline, and the path of a value to go on from if anything was left out.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Outline { pub text: str, pub deeper: Option<str> }
+
+/// The data, and the path that leads to it.
+priv struct Data { table: jyt.table.Table, documents: u32, start: str }
+
+/// The values below one key of the objects at a path. The key is as in the text, with its quotes.
+priv struct Field { key: jyt.table.Span, found: Vec<u32> }
+
+/// All values at one path, with the line that describes them.
+priv struct Entry {
+    path: str
+    /// The rows of the values.
+    found: Vec<u32>
+    /// What is one level below: the values of each key, and the items of lists.
+    fields: Vec<Field>
+    items: Vec<u32>
+    mixed: bool
+    line_start: str
+    /// The part of the line that lists the values, which can be left out.
+    values: str
+    /// Whether the keys are named in the line, and get no lines of their own.
+    folded: bool
+    max_names: u64
+    below: Vec<u64>
+}
+
+priv fn text_of(bytes: [u8]) -> str { std.bytes.to_str(bytes) ?? "" }
+
+/// Whether a bracket can follow the path directly.
+priv fn takes_bracket(path: str) -> bool { path.len() > 0 && !path.ends_with(" ") }
+
+/// Whether yq reads a key without quotes. Which other letters it takes depends on its version.
+priv fn is_plain(name: [u8]) -> bool {
+    if name.len == 0 || !(std.text.is_ascii_alpha(name[0]) || name[0] == '_') { return false }
+    for byte in name {
+        if !(std.text.is_ascii_alnum(byte) || byte == '_' || byte == '-') { return false }
+    }
+    true
+}
+
+/// Add a key with its quotes, or a list position, to a path.
+priv fn step(path: str, key: [u8]) -> str {
+    if key[0] == '"' {
+        let name = key[1..key.len - 1]
+        if is_plain(name) { return "$path.${text_of(name)}" }
+    }
+    let dot = if takes_bracket(path) { "" } else { "." }
+    "$path$dot[${text_of(key)}]"
+}
+
+/// Add all items or entries to a yq path.
+priv fn each(path: str) -> str { if takes_bracket(path) { "$path[]" } else { "$path.[]" } }
+
+/// Where the first characters of a string end. An escape stands for one character.
+priv fn cut(text: [u8], limit: u64) -> u64 {
+    let at: u64 = 0
+    let seen: u64 = 0
+    while at < text.len {
+        if seen == limit { break }
+        seen += 1
+        if text[at] == '\\' { at += if text[at + 1] == 'u' { 6 } else { 2 } }
+        else {
+            at += 1
+            while at < text.len && (text[at] & 0xc0) == 0x80 { at += 1 }
+        }
+    }
+    at
+}
+
+priv fn type_name(kind: jyt.table.Kind) -> str {
+    match kind {
+        .Object => "object"
+        .List => "list"
+        .String => "string"
+        .Boolean => "boolean"
+        .Number => "number"
+        .Null => "null"
+    }
+}
+
+/// List the distinct values at a path if there are only a few short ones.
+priv fn describe_values(t: jyt.table.Table, found: Vec<u32>) -> str {
+    let texts: Vec<jyt.table.Span> = []
+    let counts: Vec<u64> = []
+    let scalars: u64 = 0
+    for at in found {
+        let row = t.row(at)
+        if row.kind is .Object || row.kind is .List { continue }
+        scalars += 1
+        let text = t.slice(row.text)
+        if row.kind is .String && row.chars.to_u64() > MAX_TEXT_CHARS + 2 {
+            let inside = text[1..text.len - 1]
+            if cut(inside, MAX_TEXT_CHARS) < inside.len { return "" }
+        }
+        let place: u64 = 0
+        while place < texts.len() && !std.bytes.eq(t.slice(texts[place]), text) { place += 1 }
+        if place < texts.len() { counts[place] += 1 }
+        else if place == MAX_VALUES { return "" }
+        else {
+            texts.push(row.text)
+            counts.push(1)
+        }
+    }
+    if texts.is_empty() || (found.len() > 1 && texts.len() == scalars) { return "" }
+    let parts: Vec<str> = []
+    while parts.len() < texts.len() {
+        // The most frequent first, and of those with the same count the one that comes first
+        let best: u64 = 0
+        for i in 1..texts.len() { if counts[i] > counts[best] { best = i } }
+        let text = text_of(t.slice(texts[best]))
+        parts.push(if found.len() == 1 { text } else { "$text (${counts[best]}x)" })
+        counts[best] = 0
+    }
+    ", values: ${std.text.join(parts, ", ")}"
+}
+
+/// List the first keys of an object whose keys get no lines of their own.
+priv fn describe_names(t: jyt.table.Table, fields: Vec<Field>, limit: u64) -> str {
+    if fields.is_empty() { return "" }
+    let shown = std.num.min(limit, fields.len())
+    let names: Vec<str> = []
+    for i in 0..shown {
+        let key = t.slice(fields[i].key)
+        let name = key[1..key.len - 1]
+        let end = cut(name, MAX_NAME_CHARS)
+        let rest = if end < name.len { "..." } else { "" }
+        names.push("${text_of(name[0..end])}$rest")
+    }
+    let more = if fields.len() > shown { " and ${fields.len() - shown} more" } else { "" }
+    ", keys: ${std.text.join(names, ", ")}$more"
+}
+
+/// Sort the values in objects by key, in the order in which the keys first occur.
+priv fn fields_of(t: jyt.table.Table, found: Vec<u32>) -> Vec<Field> {
+    let fields: Vec<Field> = []
+    let places: Map<str, u64> = Map.new()
+    for at in found {
+        let holder = t.row(at)
+        if !(holder.kind is .Object) { continue }
+        let place: u64 = 0
+        let child = at + 1
+        for _ in 0..holder.count {
+            let row = t.row(child)
+            let key = t.slice(row.key)
+            // Records list their keys in the same order, which saves the lookup
+            if place >= fields.len() || !std.bytes.eq(t.slice(fields[place].key), key) {
+                place = places.lookup_bytes(key) ?? fields.len()
+                if place == fields.len() {
+                    places.insert(text_of(key), place)
+                    fields.push(Field { key: row.key, found: [] })
+                }
+            }
+            fields[place].found.push(child)
+            place += 1
+            child = row.next
+        }
+    }
+    fields
+}
+
+priv fn describe(t: jyt.table.Table, path: str, move found: Vec<u32>) -> Entry {
+    let kinds: Vec<jyt.table.Kind> = []
+    let items: Vec<u32> = []
+    let size: u64 = 0
+    for at in found {
+        let row = t.row(at)
+        if !kinds.contains(row.kind) { kinds.push(row.kind) }
+        size += row.chars.to_u64()
+        if row.kind is .List { items.append_copy(t.children(at)) }
+    }
+    let types = std.text.join([type_name(kind) for kind in kinds], " or ")
+    let shown = if path.is_empty() { "." } else { path.clone() }
+    Entry {
+        path: path.clone()
+        fields: fields_of(t, found)
+        items: move items
+        mixed: kinds.contains(.Object) && kinds.contains(.List)
+        line_start: "$shown  $types, ${found.len()}x, $size chars"
+        values: describe_values(t, found)
+        folded: true
+        max_names: MAX_NAMES
+        below: []
+        found: move found
+    }
+}
+
+/// The line that describes the values.
+priv fn line(t: jyt.table.Table, e: Entry) -> str {
+    let names = if e.folded { describe_names(t, e.fields, e.max_names) } else { "" }
+    "${e.line_start}${e.values}$names"
+}
+
+priv fn line_chars(t: jyt.table.Table, e: Entry) -> u64 { jyt.table.count_chars(line(t, e)) }
+
+/// Get the keys of an object, or of the objects in a list.
+priv fn inner_keys(t: jyt.table.Table, at: u32) -> Set<str> {
+    let keys: Set<str> = Set.new()
+    let holders: Vec<u32> = if t.row(at).kind is .List { t.children(at) } else { [at] }
+    for holder in holders {
+        if !(t.row(holder).kind is .Object) { continue }
+        for child in t.children(holder) { let _ = keys.insert(text_of(t.slice(t.row(child).key))) }
+    }
+    keys
+}
+
+/// Tell whether objects hold similar entries, and are not records.
+///
+/// The keys of a collection are names, such as the packages in a lock file. Its entries are
+/// described together. They are alike if most of the keys in them are keys that at least half of
+/// them have. Plain values have no keys. A few odd entries do not matter.
+priv fn is_collection(t: jyt.table.Table, fields: Vec<Field>) -> bool {
+    if fields.len() <= MAX_SECTIONS || fields.len() > MAX_KEYS { return fields.len() > MAX_KEYS }
+    let seen: Map<str, u64> = Map.new()
+    let filled: u64 = 0
+    let entries: u64 = 0
+    for f in fields {
+        for at in f.found {
+            let row = t.row(at)
+            let holds = row.kind is .Object || row.kind is .List
+            if row.kind is .Null || (holds && row.count == 0) { continue }
+            filled += 1
+            if !holds { continue }
+            let keys = inner_keys(t, at)
+            if keys.len() > 0 { entries += 1 }
+            for key in keys.items_view() { seen.insert(key.clone(), (seen.lookup(key) ?? 0) + 1) }
+        }
+    }
+    // Four in five of the entries have to be objects, or lists of objects
+    if entries == 0 || entries * 5 < filled * 4 { return false }
+    let common: u64 = 0
+    let total: u64 = 0
+    for times in seen.values_view() {
+        total += times
+        if times * 2 >= entries { common += times }
+    }
+    common * 2 > total
+}
+
+/// Get what is one level below an entry, which loses the rows of its fields.
+priv fn below(t: jyt.table.Table, mut e: Entry, folded: bool) -> Vec<Entry> {
+    // yq cannot take a key from a list, so a path into mixed values has to select
+    let shown = if e.path.is_empty() { "." } else { e.path.clone() }
+    let objects = if e.mixed { "$shown | select(kind == \"map\") | " } else { e.path.clone() }
+    let lists = if e.mixed { "$shown | select(kind == \"seq\") | " } else { e.path.clone() }
+    let entries: Vec<Entry> = []
+    if !e.items.is_empty() { entries.push(describe(t, each(lists), std.mem.take(mut e.items))) }
+    let together: Vec<u32> = []
+    for f in mut e.fields {
+        let found = std.mem.take(mut f.found)
+        if folded { together.append_copy(found) }
+        else { entries.push(describe(t, step(objects, t.slice(f.key)), move found)) }
+    }
+    if !together.is_empty() { entries.push(describe(t, each(objects), move together)) }
+    entries
+}
+
+/// Write the path that leads only to one value.
+priv fn path_of(d: Data, at: u32) -> str {
+    let row = d.table.row(at)
+    if row.parent == d.documents { return d.start.clone() }
+    let path = path_of(d, row.parent)
+    if row.key.end > 0 { return step(path, d.table.slice(row.key)) }
+    let place = d.table.children(row.parent).find_index({ child => child == at }) ?? 0
+    step(path, "$place")
+}
+
+/// The path of the first value whose own parts were left out.
+priv fn left_out(d: Data, e: Entry, is_root: bool) -> Option<str> {
+    let parts = [at for at in e.found if d.table.row(at).count > 0]
+    if !is_root { return .Some(path_of(d, parts[0])) }
+    // The root itself is what was asked for, so go on from what it holds
+    let children: Vec<u32> = []
+    for at in parts { children.append_copy(d.table.children(at)) }
+    for at in children { if d.table.row(at).count > 0 { return .Some(path_of(d, at)) } }
+    .Some(path_of(d, children[0]))
+}
+
+/// How many of the keys can be named in the room that is left.
+priv fn names_that_fit(t: jyt.table.Table, fields: Vec<Field>, room: u64) -> u64 {
+    let used: u64 = 0
+    let names: u64 = 0
+    for f in fields {
+        let key = t.slice(f.key)
+        let name = key[1..key.len - 1]
+        used += jyt.table.count_chars(name[0..cut(name, MAX_NAME_CHARS)]) + 5
+        if used > room { break }
+        names += 1
+    }
+    names
+}
+
+priv fn push_lines(t: jyt.table.Table, entries: Vec<Entry>, at: u64, mut out: str) {
+    if at > 0 { out.push("\n") }
+    out.push(line(t, entries[at]))
+    for i in entries[at].below { push_lines(t, entries, i, mut out) }
+}
+
+/// Describe JSON data with one line for each path.
+///
+/// A line has the path, its types, how often it occurs, its size as JSON, and its values if there
+/// are only a few. `[]` stands for all items of a list, and for all entries of an object whose
+/// entries are alike. The paths work in yq. What is deeper is left out if the outline would get
+/// longer than a page.
+///
+/// The table holds a list of two: the documents, and the keys that lead to the data in them.
+pub fn outline(move table: jyt.table.Table) -> Outline {
+    let parts = table.children(0)
+    let documents = parts[0]
+    let key_path = parts[1]
+    let start: str = ""
+    for part in table.children(key_path) { start = step(start, table.slice(table.row(part).text)) }
+    let d = Data { table: move table, documents, start: move start }
+
+    let entries: Vec<Entry> = [describe(d.table, d.start, d.table.children(documents))]
+    let room = MAX_CHARS.saturating_sub(line_chars(d.table, entries[0]))
+    let deeper: Option<str> = .None
+    // Each level comes before the next, so that the outline is as wide as possible
+    let at: u64 = 0
+    while at < entries.len() {
+        let folded = is_collection(d.table, entries[at].fields)
+        let level = below(d.table, mut entries[at], folded)
+        let size: u64 = 0
+        for e in level { size += line_chars(d.table, e) + 1 }
+        if size > room {
+            // A path is worth more than the values at it
+            size = 0
+            for e in mut level {
+                e.values = ""
+                size += line_chars(d.table, e) + 1
+            }
+        }
+        if size <= room {
+            room -= size
+            entries[at].folded = folded
+            for i in 0..level.len() { entries[at].below.push(entries.len() + i) }
+            entries.append_move(move level)
+        } else {
+            // The other keys of the root can be found nowhere else
+            if at == 0 { entries[0].max_names = names_that_fit(d.table, entries[0].fields, room) }
+            if deeper is .None { deeper = left_out(d, entries[at], at == 0) }
+        }
+        at += 1
+    }
+    let text: str = ""
+    push_lines(d.table, entries, 0, mut text)
+    Outline { text, deeper }
+}

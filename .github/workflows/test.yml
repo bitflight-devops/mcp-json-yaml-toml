@@ -128,6 +128,32 @@ jobs:
       - name: Validate manifest
         run: npx -y @anthropic-ai/mcpb validate manifest.json
 
+  blood:
+    name: Blood (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: "3.15"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Test jyt-core and build it into a wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Compare jyt-core with the Python that takes its place
+        timeout-minutes: 5
+        run: uv run pytest -k "test_core or test_outline" --no-cov
+
   test:
     name: Tests
     runs-on: ubuntu-latest
@@ -142,6 +168,10 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+
+      - name: Build the wheel, and jyt-core for the tests
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
 
       - name: Run all tests on the oldest supported Python
         timeout-minutes: 10
@@ -160,7 +190,6 @@ jobs:
         env:
           UV_PYTHON: "3.15"
         run: |
-          uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
 
@@ -198,10 +227,18 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Build the wheel with jyt-core
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Build the wheel without jyt-core
+        if: runner.os == 'Windows'
+        run: uv build --wheel
+
       - name: Install the server from its wheel, as users get it
         shell: bash
         run: |
-          uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
 
@@ -262,7 +299,14 @@ jobs:
   release:
     name: Start the Release
     needs:
-      [format, lint, typecheck, lint-extra, test, platform, validate-manifest]
+      - format
+      - lint
+      - typecheck
+      - lint-extra
+      - blood
+      - test
+      - platform
+      - validate-manifest
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,18 @@
+/// `jyt-core outline` reads `[documents, key_path]` as compact JSON from standard input, and
+/// writes `{"text": ..., "deeper": ...}`.
+///
+/// It fails without an answer if anything is wrong, and Python then answers instead.
+namespace jyt
+
+@derive(Copy)
+priv struct Usage {}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, jyt.table.Unreadable, Usage } {
+    let args = std.os.args()
+    if args.len() != 1 || args[0] != "outline" {
+        std.sys.Stdio.eprintln("usage: jyt-core outline < [documents, key_path]")
+        fail Usage {}
+    }
+    let table = jyt.table.read(std.sys.Stdio.read_all_bytes(std.u64.MAX)?)?
+    std.sys.Stdio.write_out(std.json.encode(jyt.outline.outline(move table)))?
+}

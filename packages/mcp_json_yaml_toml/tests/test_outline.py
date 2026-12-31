@@ -7,12 +7,24 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.query import data_query
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+@pytest.fixture(autouse=True, params=["blood", "python"])
+def language(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run each test with the program, and with the Python that takes its place."""
+    if request.param == "python":
+        monkeypatch.setattr(core, "CORE_PATH", tmp_path / "no program")
+    elif not core.CORE_PATH.is_file():
+        pytest.skip("scripts/build_core.sh did not build jyt-core")
 
 
 def outline(path: Path, content: Any, key_path: str | None = None) -> list[str]:

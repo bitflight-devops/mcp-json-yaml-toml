@@ -97,6 +97,8 @@ include = [
 [tool.hatch.build.targets.wheel]
 include = ["packages/mcp_json_yaml_toml"]
 
+[tool.hatch.build.targets.wheel.hooks.custom]
+
 [tool.hatch.build.targets.wheel.sources]
 "packages/mcp_json_yaml_toml" = "mcp_json_yaml_toml"
 

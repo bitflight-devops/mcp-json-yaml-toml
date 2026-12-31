@@ -102,6 +102,49 @@ jobs:
           path: notes.md
           if-no-files-found: error
 
+  wheels:
+    name: Build the wheel with jyt-core (${{ matrix.os }})
+    needs: build
+    if: needs.build.outputs.tag
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Tag locally, so that hatch-vcs builds this version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: git tag "$TAG"
+
+      - name: Build the wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Refuse a wheel of another version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: test -f dist/mcp_json_yaml_toml-"${TAG#v}"-py3-none-m*.whl
+
+      - name: Keep the wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
   bundle:
     name: Build the bundle, away from the package
     needs: build
@@ -139,15 +182,16 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build, bundle]
+    needs: [build, wheels, bundle]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
     steps:
-      - name: Download the package
+      - name: Download the package for every system
         uses: actions/download-artifact@v8
         with:
-          name: package
+          pattern: package*
+          merge-multiple: true
           path: dist
 
       - name: Install uv

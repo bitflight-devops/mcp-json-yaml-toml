@@ -8,14 +8,16 @@ from dataclasses import dataclass, field
 from itertools import accumulate, starmap
 from typing import Any
 
+from mcp_json_yaml_toml.backends.core import run_core
 from mcp_json_yaml_toml.json_utils import dump_json
 
-__all__ = ["outline"]
+__all__ = ["outline", "outline_in_python"]
 
 # An outline has to fit on one page of a response
 MAX_CHARS = 9500
 
-PLAIN_KEY = re.compile(r"[A-Za-z_][\w-]*")
+# Which other letters count as letters depends on the version of Python
+PLAIN_KEY = re.compile(r"[A-Za-z_][\w-]*", re.ASCII)
 
 MAX_TEXT_CHARS = 24
 
@@ -225,6 +227,19 @@ def outline(
 
     Returns:
         The outline, and the path of a value to go on from if anything was left out.
+    """
+    answer = run_core("outline", [documents, key_path])
+    if answer is None:
+        return outline_in_python(documents, key_path)
+    return answer["text"], answer["deeper"]
+
+
+def outline_in_python(
+    documents: list[Any], key_path: tuple[str | int, ...] = ()
+) -> tuple[str, str | None]:
+    """Do what ``blood/outline.blood`` does, for a system without that program.
+
+    Both have to give the same answer, so change them together.
     """
     values = [Found(document, "") for document in documents]
     for key in key_path:

@@ -1,0 +1,7 @@
+/// The parts of the server that read large data. Python starts this program: see `backends/core.py`.
+Package {
+    name: "jyt"
+    entry: "jyt.main"
+    toolchain: "0.0.28"
+    caps: [.Env, .Stdio]
+}
