@@ -1,0 +1,38 @@
+name: Windows Trial
+
+on:
+  push:
+    branches:
+      - claude/windows-trial
+
+permissions:
+  contents: read
+
+jobs:
+  planted-program:
+    name: Planted program, Python ${{ matrix.python }}
+    runs-on: windows-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.15"]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install the server from its wheel, as users get it
+        shell: bash
+        run: |
+          uv build --wheel
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+
+      - name: Check whether a program in the project is started
+        timeout-minutes: 10
+        run: uv run pytest packages/mcp_json_yaml_toml/tests/test_e2e_check.py -k never_runs_it -m e2e --no-cov -n 0 -rA
