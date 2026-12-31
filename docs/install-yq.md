@@ -21,7 +21,7 @@ By default, the server downloads yq from GitHub when a call first needs it. Inst
 
 3. Compare the version with [the one that the server needs](yq-wrapper.md#version). The server uses your yq and downloads nothing if all of these are true:
 
-   - Your version is the same or newer.
+   - Your version is the same or newer. If `YQ_VERSION` is set, only that exact version counts.
    - Your client starts the server with a `PATH` that has `yq`.
    - The computer runs Linux, macOS, or Windows on an x86-64 or ARM64 processor. On any other computer, the server does not look at its `PATH`.
    - The server has not already downloaded the version that it needs. That copy comes first.
