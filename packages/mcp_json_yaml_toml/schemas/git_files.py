@@ -29,7 +29,6 @@ import portalocker
 
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES, find_program
 from mcp_json_yaml_toml.schemas.config_file import (
-    LOCK_SECONDS,
     add_file,
     file_exists,
     replace_file,
@@ -100,11 +99,13 @@ NO_FILES = {
 }
 
 # A path can start with a mark that means something to Git. Its cleanup deletes what no
-# branch leads to, and the commits here have no branch. On Windows, Git refuses a path of
-# more than 260 characters unless a setting allows it
+# branch leads to, and the commits here have no branch. Before version 2.29, Git knows
+# only the first of the two settings for that. On Windows, Git refuses a path of more than
+# 260 characters unless a setting allows it
 GIT_ARGS = (
     "--literal-pathspecs",
     *("-c", "gc.auto=0"),
+    *("-c", "maintenance.auto=false"),
     *("-c", "http.lowSpeedLimit=1"),
     *("-c", "core.longPaths=true"),
 )
@@ -396,8 +397,10 @@ class GitFiles:
                 commit = fetch(base, address, deadline)
                 replace_file(unfinished, f"{commit} {asked}".encode())
             keep_files_of(base, known, commit, deadline)
-            # Last, so that the known commit counts until then
-            replace_file(pointer, f"{commit} {asked}".encode())
+            # Last, so that the known commit counts until then. Another process can have
+            # asked later and finished earlier
+            if read_pointer(pointer)[1] < asked:
+                replace_file(pointer, f"{commit} {asked}".encode())
             return commit
 
         return self.unless_failed(address.source, refresh)
@@ -605,11 +608,12 @@ def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None
         OSError: If it cannot be replaced.
     """
     place = git_folder(base, commit)
-    lock = portalocker.Lock(place.with_suffix(".lock"), timeout=LOCK_SECONDS)
-    try:
+    lock = portalocker.Lock(
+        place.with_suffix(".lock"), timeout=deadline - time.monotonic()
+    )
+    # Some network drives have no locks. Two processes that do this at once are rare
+    with contextlib.suppress(OSError, portalocker.LockException):
         lock.acquire()
-    except portalocker.LockException as e:
-        raise OSError(f"{place} lost a part, and cannot be locked: {e}") from e
     try:
         if is_whole(base, commit, deadline):
             return

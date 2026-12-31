@@ -19,12 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import portalocker
 import pytest
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import SchemaManager, git_files
 from mcp_json_yaml_toml.schemas.git_files import GitFiles, replace_damaged
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
@@ -51,6 +52,8 @@ name = t
 email = t@example.org
 [commit]
 gpgsign = false
+[maintenance]
+auto = false
 [init]
 defaultBranch = main
 [uploadpack]
@@ -1177,6 +1180,70 @@ def test_replacement_when_another_process_was_faster_then_its_folder_stays(
     replace_damaged(whole.parent, commit, shop / "mine/new.git", time.monotonic() + 60)
 
     assert (whole / "HEAD").read_text("utf-8") != "mine"
+
+
+def test_copy_when_a_part_of_it_is_gone_on_a_drive_without_locks_then_it_is_replaced(
+    host: GitHost, shop: Path, manager: SchemaManager, mocker: MockerFixture
+) -> None:
+    host.publish("orders", TWO_SCHEMAS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    validate(shop)
+    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    damaged.unlink()
+    no_locks = portalocker.LockException("No locks available")
+    mocker.patch("portalocker.Lock.acquire", side_effect=no_locks)
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+
+
+def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
+    host: GitHost,
+    shop: Path,
+    manager: SchemaManager,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
+    wait(HOUR)
+    get_files = git_files.keep_files_of
+    messages = []
+
+    def get_files_slowly(*args: Any) -> None:
+        monkeypatch.setattr(git_files, "keep_files_of", get_files)
+        host.publish("orders", {"contracts/order.schema.json": id_is("null")})
+        # The other one asked before this one wrote down its answer
+        [unfinished] = manager.git_files.cache.glob("*/*.next")
+        unfinished.unlink()
+        messages.append(validate(shop)["schema_message"])
+        get_files(*args)
+
+    monkeypatch.setattr(git_files, "keep_files_of", get_files_slowly)
+
+    messages += [validate(shop)["schema_message"] for _ in range(2)]
+
+    assert messages == [
+        f"$.id: 7 is not of type '{wanted}'" for wanted in ("null", "boolean", "null")
+    ]
+
+
+def test_cache_when_git_fetched_into_it_then_no_cleanup_of_git_runs_there(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    write(host.settings, f"{SETTINGS}\n[maintenance]\nauto = true\n")
+
+    validate(shop)
+
+    log = host.log.read_text("utf-8")
+    assert "fetch --quiet" in log
+    assert "git maintenance" not in log
 
 
 def test_file_when_an_address_has_the_id_of_a_tag_then_it_is_fetched_once(
