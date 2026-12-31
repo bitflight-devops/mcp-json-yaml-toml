@@ -32,4 +32,4 @@ Python reads the file and hands over compact JSON, so numbers are written once, 
 
 ## A new version of Blood
 
-Change `toolchain` in `blood/package.blood`, and the three lines in `blood/toolchain.sha256`. The digests are in `https://anoma.ly/release/blood/cli/stable.json`. Compare them with `.github/release/seed.json` on the main branch of `anomalyco/blood`, which comes from another host.
+Change `toolchain` in `blood/package.blood`, and the lines in `blood/toolchain.sha256`. The digests are in `https://anoma.ly/release/blood/cli/stable.json`. Compare them with `.github/release/seed.json` on the main branch of `anomalyco/blood`, which comes from another host.

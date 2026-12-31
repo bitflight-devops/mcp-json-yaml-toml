@@ -78,26 +78,29 @@ The repository allows only squash merges, and the squash commit gets the title a
 
 Jobs run on push to main and on every pull request, also one that is stacked on another branch, unless the table names one of them.
 
-| Job                 | What it checks                                                                                      |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `format`            | `ruff format --check`                                                                               |
-| `lint`              | `ruff check`, and no new private Python names                                                       |
-| `typecheck`         | `ty check packages/`                                                                                |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                           |
-| `validate-manifest` | `mcpb validate manifest.json`                                                                       |
-| `blood`             | On Linux, x86_64 and ARM: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
-| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                        |
-| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                              |
-| `coverage-summary`  | PR comment with coverage % (PR only)                                                                |
-| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)                                    |
+| Job                 | What it checks                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `format`            | `ruff format --check`                                                                                                    |
+| `lint`              | `ruff check`, and no new private Python names                                                                            |
+| `typecheck`         | `ty check packages/`                                                                                                     |
+| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                                                |
+| `validate-manifest` | `mcpb validate manifest.json`                                                                                            |
+| `blood`             | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
+| `intel-mac`         | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                               |
+| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                                             |
+| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                                   |
+| `coverage-summary`  | PR comment with coverage % (PR only)                                                                                     |
+| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)                                                         |
 
 The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
 
 In both jobs the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
 
-The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `test`, `platform` on macOS, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down, and GitHub cancels a macOS job that gets no runner in 15 minutes. If that stops `wheels`, nothing is on PyPI yet. Re-run the failed jobs of that run.
+The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `intel-mac-wheel`, `test`, `platform`, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down, and GitHub cancels a macOS job that gets no runner in 15 minutes. If that stops `wheels`, nothing is on PyPI yet. Re-run the failed jobs of that run.
 
-A pull request skips `platform`, so a fault of `jyt-core` on macOS first shows on main. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
+Blood has no compiler that runs on an Intel Mac, so a Mac with Apple silicon builds that wheel, with the target `x86_64-apple-darwin`.
+
+A pull request skips `platform`, so a fault of the server on macOS or Windows can first show on main. `blood` runs only the tests of `jyt-core` there. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 

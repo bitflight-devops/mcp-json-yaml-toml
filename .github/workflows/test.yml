@@ -131,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -147,7 +147,71 @@ jobs:
 
       - name: Compare jyt-core with the Python that takes its place
         timeout-minutes: 5
-        run: uv run pytest -k "test_core or test_outline" --no-cov
+        run: uv run pytest packages/mcp_json_yaml_toml/tests/test_core.py packages/mcp_json_yaml_toml/tests/test_outline.py --no-cov
+
+  # Blood has no compiler that runs on an Intel Mac, so another Mac builds for it.
+  intel-mac-wheel:
+    name: Blood (build for Intel Macs)
+    runs-on: macos-latest
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Build jyt-core into a wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+        with:
+          target: x86_64-apple-darwin
+
+      - name: Hand the wheel to an Intel Mac
+        uses: actions/upload-artifact@v7
+        with:
+          name: intel-mac-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  intel-mac:
+    name: Blood (macos-15-intel)
+    needs: intel-mac-wheel
+    runs-on: macos-15-intel
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Get the wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: intel-mac-wheel
+          path: dist
+
+      - name: Install the server from its wheel, as users get it
+        run: |
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+          unzip -j dist/*.whl '*/binaries/jyt-core' -d packages/mcp_json_yaml_toml/binaries
+
+      # Python compiles the server then. On a slow Mac that takes longer than a test waits
+      - name: Start the server for the first time
+        timeout-minutes: 5
+        run: '"$MCP_SERVER_DIR/mcp-json-yaml-toml" </dev/null'
+
+      - name: Run end-to-end tests
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
 
   test:
     name: Tests
@@ -223,13 +287,8 @@ jobs:
           enable-cache: true
 
       - name: Build the wheel with jyt-core
-        if: runner.os == 'macOS'
         timeout-minutes: 10
         uses: ./.github/actions/build-wheel
-
-      - name: Build the wheel without jyt-core
-        if: runner.os == 'Windows'
-        run: uv build --wheel
 
       - name: Install the server from its wheel, as users get it
         shell: bash
@@ -299,6 +358,7 @@ jobs:
       - typecheck
       - lint-extra
       - blood
+      - intel-mac
       - test
       - platform
       - validate-manifest

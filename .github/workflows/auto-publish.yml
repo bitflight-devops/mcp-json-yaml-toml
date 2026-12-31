@@ -103,7 +103,7 @@ jobs:
           if-no-files-found: error
 
   wheels:
-    name: Build the wheel with jyt-core (${{ matrix.os }})
+    name: Build the wheel with jyt-core (${{ matrix.target || matrix.os }})
     needs: build
     if: needs.build.outputs.tag
     runs-on: ${{ matrix.os }}
@@ -115,7 +115,14 @@ jobs:
       # GitHub is often short of macOS runners. A re-run then builds only the missing wheel.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        # With a list under os, GitHub would add the target to the other Mac and build no wheel for it
+        include:
+          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
+          - os: windows-latest
+          - os: macos-latest
+          - os: macos-latest
+            target: x86_64-apple-darwin
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -129,6 +136,7 @@ jobs:
           enable-cache: false
 
       - name: Tag locally, so that hatch-vcs builds this version
+        shell: bash
         env:
           TAG: ${{ needs.build.outputs.tag }}
         run: git tag "$TAG"
@@ -136,16 +144,25 @@ jobs:
       - name: Build the wheel
         timeout-minutes: 10
         uses: ./.github/actions/build-wheel
+        with:
+          target: ${{ matrix.target }}
 
       - name: Refuse a wheel of another version
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: test -f dist/mcp_json_yaml_toml-"${TAG#v}"-py3-none-m*.whl
+        shell: bash
+        run: |
+          ls dist
+          case "$(basename dist/*.whl)" in
+            *-any.whl) exit 1 ;;
+            mcp_json_yaml_toml-"${TAG#v}"-py3-none-*) ;;
+            *) exit 1 ;;
+          esac
 
       - name: Keep the wheel
         uses: actions/upload-artifact@v7
         with:
-          name: package-${{ matrix.os }}
+          name: package-${{ matrix.target || matrix.os }}
           path: dist/*.whl
           if-no-files-found: error
 
