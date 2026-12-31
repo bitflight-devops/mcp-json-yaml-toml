@@ -1,0 +1,55 @@
+# Thrown away again before the merge: it tries the steps of the README on a real Intel Mac.
+name: Try the installation on an Intel Mac
+on:
+  push:
+    branches: [claude/intel-mac-install]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [flag, variable, variable-only-crypto, no-rust]
+    steps:
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Take Rust away, as on most computers
+        run: |
+          for tool in cargo rustc rustup maturin; do
+            while found=$(command -v "$tool"); do echo "remove $found"; sudo rm -f "$found"; hash -r; done
+          done
+          rm -rf ~/.cargo ~/.rustup
+          uname -m; uv --version; command -v cargo rustc || echo "no Rust"
+      - name: Start the server and ask it something
+        env:
+          HOW: ${{ matrix.how }}
+        run: |
+          case "$HOW" in
+            flag) set -- --no-build ;;
+            variable) export UV_NO_BUILD=1; set -- ;;
+            variable-only-crypto) export UV_NO_BUILD_PACKAGE="cryptography caio"; set -- ;;
+            no-rust) set -- ;;
+          esac
+          printf '{"port": 80}\n' > a.json
+          cat > ask.py <<'PY'
+          import json, subprocess, sys, time
+          start = time.time()
+          server = subprocess.Popen(["uvx", *sys.argv[1:], "mcp-json-yaml-toml"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+          def send(**message):
+              server.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n"); server.stdin.flush()
+          send(id=1, method="initialize", params={"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "try", "version": "1"}})
+          first = server.stdout.readline()
+          print("first answer after", round(time.time() - start, 1), "s:", first[:200] or "none")
+          if not first:
+              sys.exit(f"the server ended with {server.wait()}")
+          send(method="notifications/initialized")
+          send(id=2, method="tools/call", params={"name": "data", "arguments": {"file_path": sys.argv[0].replace("ask.py", "a.json")}})
+          print("outline:", server.stdout.readline()[:400])
+          server.kill()
+          PY
+          python3 "$PWD/ask.py" "$@"
+          echo "second start:"; python3 "$PWD/ask.py" "$@"
