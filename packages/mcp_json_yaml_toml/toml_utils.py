@@ -46,9 +46,13 @@ FILLED_TWICE = (
 # A time with a fraction, or with a zero offset that is not "Z"
 UNUSUAL_TIME = re.compile(r":\d\d(\.\d|[+-]00:00)")
 
-TIME = re.compile(
-    r"(?P<clock>[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?"
-    r"(?P<offset>[Zz]|[+-][0-9]{2}:[0-9]{2})?"
+# A string or a comment, which can hold what looks like a time, or else a time
+TEXT_OR_TIME = re.compile(
+    r'''"""(?:\\.|[^\\])*?"{3,5}|"(?:\\.|[^"\\])*"'''
+    r"""|'''.*?'{3,5}|'[^']*'|#[^\n]*"""
+    r"|(?P<clock>[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?"
+    r"(?P<offset>[Zz]|[+-][0-9]{2}:[0-9]{2})?",
+    re.DOTALL,
 )
 MAX_NUMBERED_TIMES = 999_999
 
@@ -120,10 +124,12 @@ def load_toml(content: str) -> dict[str, Any]:
     times: list[re.Match[str]] = []
 
     def number(time: re.Match[str]) -> str:
+        if time["clock"] is None:
+            return time[0]
         times.append(time)
         return f"{time['clock']}.{len(times):06}{time['offset'] or ''}"
 
-    numbered = TIME.sub(number, content)
+    numbered = TEXT_OR_TIME.sub(number, content)
     if len(times) > MAX_NUMBERED_TIMES:
         return data
     return with_text_of_times(data, tomli.loads(numbered), times)
@@ -135,7 +141,7 @@ def with_text_of_times(value: Any, numbered: Any, times: list[re.Match[str]]) ->
     Args:
         value: Data of the file.
         numbered: The same data, but the microseconds of a time are its place in times.
-        times: The text of each time in the file, and of what looks like one.
+        times: The text of each time in the file.
     """
     match value:
         case dict():
