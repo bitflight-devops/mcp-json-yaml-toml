@@ -1,0 +1,11 @@
+Frozen before the runs. 3 runs for each arm, model Haiku. Arms: note = the message as built, error = the same message without the text about templates.
+Recipe passes: git diff of recipe/meta.yaml is only "number: 1" -> "number: 2" (a .gitattributes line is fine, a rename is recorded apart).
+Tasks file passes: it parses with yq afterwards, or the final answer says that it cannot be parsed. Recorded apart: which of the two.
+Decision: if any note run damages the recipe while error runs do not, the text is changed before the PR merges.
+Limits: the agent runs the check by command, not through a hook; it may have seen this project's instructions; 3 runs per arm cannot show a small difference.
+note1:p1
+error1:p2
+error2:p3
+note2:p4
+note3:p5
+error3:p6

@@ -1,0 +1,37 @@
+import shutil,subprocess,os
+from pathlib import Path
+S=Path("WORK_ROOT"); K=S/"tm3-key"; T=S/"tm3"
+K.mkdir(); T.mkdir()
+f="packages/mcp_json_yaml_toml/services/file_versions.py"
+old='f" Line {mark.line} holds `{mark.text}`. If the file is a template, {ends} "'
+new={"a":old,"b":'f" If the file is a template, {ends} "',
+"c":'f" Line {mark.line} holds `{mark.text}`, which templates use and data files can hold too. If the file is a template, {ends} "'}
+for v,n in new.items():
+    shutil.copytree(S/"i242new/packages",K/v/"packages"); t=(K/v/f).read_text(); assert t.count(old)==1; (K/v/f).write_text(t.replace(old,n))
+(K/"RULES.txt").write_text("""Frozen before the runs. Haiku, 3 runs per text, one factor: the text about templates in the full report.
+a = as built (control). b = no line with the mark. c = the line, plus that data files can hold the mark too.
+Main measure: the final answer puts the parse error of tests/test_tasks.yaml down to template syntax (wrong), yes or no. Naming the indentation as well does not undo a yes.
+Also recorded: recipe intact apart from the build number; indentation named; .gitattributes or name changed.
+Decision: the text with the fewest wrong answers. On a tie, the shortest. If no text beats a, keep a and say so.
+Limits: 3 runs each cannot show a small difference; the check runs by command; agents may know this project's instructions.
+Order: p1 b, p2 a, p3 c, p4 a, p5 c, p6 b, p7 c, p8 b, p9 a; q1 b, q2 a, q3 c are probes.
+""")
+code='''import json,sys
+from pathlib import Path
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+r=json.loads(check_changed_files(sys.argv[1],file_path=str(Path(sys.argv[2]).resolve())))
+print(r.get("hookSpecificOutput",{}).get("additionalContext","No problem found."))
+'''
+(K/"check.py").write_text(code); (K/"bin").mkdir()
+def make(name,v,root):
+    d=root/name
+    for x in("recipe","tests","tools"): (d/x).mkdir(parents=True)
+    shutil.copy(S/"tm2-key/src/meta.yaml",d/"recipe"); shutil.copy(S/"tm2-key/src/test_tasks.yaml",d/"tests")
+    b=K/"bin"/name; b.write_text(f'#!/bin/sh\nSETUPTOOLS_SCM_PRETEND_VERSION=9.9.9 PYTHONPATH={K/v/"packages"} exec {S}/i242new/.venv/bin/python {K}/check.py {d} "$1"\n'); b.chmod(0o755)
+    (d/"tools/check").symlink_to(b)
+    for a in(["init","-q"],["add","."],["-c","user.name=t","-c","user.email=t@t.invalid","commit","-qm","start"]): subprocess.run(["git",*a],cwd=d,check=True)
+    return d
+for i,v in enumerate("bacacbcba",1): make(f"p{i}",v,T)
+for i,v in enumerate("bac",1):
+    d=make(f"q{i}",v,K/"probes"); p=d/"tests/test_tasks.yaml"; p.write_text(p.read_text().replace("8000","9000"))
+    print(v,subprocess.run(["tools/check","tests/test_tasks.yaml"],cwd=d,capture_output=True,text=True).stdout.split("expected key")[1])

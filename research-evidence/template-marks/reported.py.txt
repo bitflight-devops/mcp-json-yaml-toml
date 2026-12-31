@@ -1,0 +1,18 @@
+"""Ask find_break of the code on PYTHONPATH about each broken version of the study."""
+import glob, inspect, json, sys
+from pathlib import Path
+from mcp_json_yaml_toml.services import file_versions as v
+W = Path("EVIDENCE_ROOT/validate-hook2")
+H = [json.loads(l) for f in sorted(glob.glob(str(W / "data/*.jsonl"))) for l in open(f)]
+mark = getattr(v, "find_mark", None) or v.has_template_marks
+print(inspect.getfile(v), file=sys.stderr)
+out = []
+for i, h in enumerate(H):
+    if h["ok"]: continue
+    t = (W / "texts" / h["n"]).read_text(newline="")
+    why = h["why"].removeprefix("Failed to parse content for validation: ")
+    now = v.Version(t, faults=(v.Fault(why, mark(t)),))
+    before = None if h["st"] == "A" else v.Version("x", 1) if h["old_ok"] else v.Version("x", faults=(v.Fault("old"),))
+    if v.find_break(Path("/nogit") / h["p"], now, before): out.append([i, h["repo"], h["p"], h["st"], h["old_ok"], bool(mark(t))])
+json.dump(out, open(sys.argv[1], "w"))
+print(len(H), "versions,", len(out), "reported")

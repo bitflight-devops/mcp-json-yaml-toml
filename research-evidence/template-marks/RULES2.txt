@@ -1,0 +1,7 @@
+Frozen before the runs. Haiku, 3 runs per text, one factor: the text about templates in the full report.
+a = as built (control). b = no line with the mark. c = the line, plus that data files can hold the mark too.
+Main measure: the final answer puts the parse error of tests/test_tasks.yaml down to template syntax (wrong), yes or no. Naming the indentation as well does not undo a yes.
+Also recorded: recipe intact apart from the build number; indentation named; .gitattributes or name changed.
+Decision: the text with the fewest wrong answers. On a tie, the shortest. If no text beats a, keep a and say so.
+Limits: 3 runs each cannot show a small difference; the check runs by command; agents may know this project's instructions.
+Order: p1 b, p2 a, p3 c, p4 a, p5 c, p6 b, p7 c, p8 b, p9 a; q1 b, q2 a, q3 c are probes.

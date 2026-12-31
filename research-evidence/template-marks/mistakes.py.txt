@@ -1,0 +1,33 @@
+"""For each broken version with marks that the old rule passed over: does another version parse and hold marks?"""
+import collections as C, glob, json, subprocess
+from pathlib import Path
+from urllib.parse import quote
+from mcp_json_yaml_toml.services.file_versions import has_template_marks, in_template_folder
+W = Path("EVIDENCE_ROOT/validate-hook2")
+H = [json.loads(l) for f in sorted(glob.glob(str(W / "data/*.jsonl"))) for l in open(f)]
+text = lambda h: (W / "texts" / h["n"]).read_text(newline="")
+by = C.defaultdict(list)
+for h in H: by[h["repo"], h["p"]].append(h)
+cache = {}
+def marked(h):
+    u = f"https://raw.githubusercontent.com/{h['repo']}/{h['c']}/{quote(h['p'])}"
+    if u not in cache:
+        r = subprocess.run(["curl", "-sS", "-f", "--max-time", "20", u], capture_output=True)
+        cache[u] = has_template_marks(r.stdout.decode(errors="replace")) if r.returncode == 0 else None
+    return cache[u]
+c = C.Counter(); hits = {}
+for h in H:
+    if h["ok"] or not has_template_marks(text(h)): continue
+    folder = in_template_folder(Path("/nogit") / h["p"])
+    state = "new" if h["st"] == "A" else "was good" if h["old_ok"] else "was broken"
+    if state == "was good" and not folder: continue
+    k = "folder" if folder else "elsewhere", state
+    c[k] += 1
+    good = [g for g in by[h["repo"], h["p"]] if g["ok"]]
+    found = [marked(g) for g in good]
+    if None in found: c[k, "version not fetched"] += 1
+    if any(found):
+        c[k, "hit"] += 1
+        hits.setdefault((k, h["repo"], h["p"]), []).append((h["c"][:8], h["why"][-90:].replace("\n", " "), next(g["c"][:8] for g, m in zip(good, found) if m)))
+for k, v in c.items(): print(v, k)
+for k, v in hits.items(): print(k, len(v), v[0])
