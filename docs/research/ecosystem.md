@@ -56,6 +56,12 @@ yaml-language-server looks first for a schema that the file names, and then at t
 
 We picked the 99 repositories by hand, so the counts show that a problem exists and not how common it is.
 
+### Catalogs that several repositories share
+
+A project can need the schemas of its department beside its own. We tried two designs: a key in the project's catalog that lists the shared ones, and a fixed place for them, `.schemas/*/catalog.json`. We chose the place. An older release refuses a catalog with an unknown key, and then checks none of its files. The price is that nothing says when a shared copy is missing. [Issue #264](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/264) has the comparison.
+
+If two shared catalogs in the same `.schemas` fit a file, the first by the name of its folder counts. The maintainer set that rule. We measured nothing for it.
+
 ## What a value means
 
 Tools also disagree about the values in a file. These pages have the details:

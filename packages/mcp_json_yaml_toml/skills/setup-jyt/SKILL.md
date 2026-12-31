@@ -17,7 +17,7 @@ The user opts in to each part. Data files are all `.json`, `.jsonc`, `.jsonl`, `
   ```
 
 - Read each file that cannot be parsed. It is broken by mistake, broken on purpose as test data, or a template that another tool fills in, such as a Helm chart.
-- Look for schema associations at `.schemas/catalog.json`, for a commit hook (`.pre-commit-config.yaml`, `prek.toml`, `.husky/`, or another runner), and for the CI of the project.
+- Look for schema associations at `.schemas/catalog.json` and `.schemas/*/catalog.json`, for a commit hook (`.pre-commit-config.yaml`, `prek.toml`, `.husky/`, or another runner), and for the CI of the project.
 
 ## 2. Ask, then write
 

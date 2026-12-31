@@ -14,9 +14,12 @@ A rule that says which schema a data file has.
 _Avoid_: schema map, map, assignment, saved choice
 
 **Project schema association**:
-An entry in the project's `.schemas/catalog.json`, which everyone who works on the
-project shares.
+An entry in the project's `.schemas/catalog.json` or in a shared catalog, which everyone who works on the project shares.
 _Avoid_: the project's map, schema map
+
+**Shared catalog**:
+A `catalog.json` in a folder of the project's `.schemas`, copied from a repository whose schemas several projects use.
+_Avoid_: department map, global catalog
 
 **User schema association**:
 A schema association that is saved on one machine, with the `data_schema` action
