@@ -104,13 +104,30 @@ The same rules apply to JSON, YAML, and TOML:
 
 ### Reply
 
-| Field               | Meaning                                                                                                                                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `result`            | The outline, or `null` if there is nothing to describe                                                                                                                                                                                                                                           |
-| `structure_summary` | Why `result` is `null`                                                                                                                                                                                                                                                                           |
-| `file`              | The absolute path of the file                                                                                                                                                                                                                                                                    |
-| `advisory`          | What to know about the outline, such as parts or lines that were left out                                                                                                                                                                                                                        |
-| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is only [implied](schema-choice.md#the-order). `problem` says why it cannot be used, if the server knows that already. `named_by` is the catalog in another repository that names the schema, if one does. |
+| Field               | Meaning                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `result`            | The outline, or `null` if there is nothing to describe                    |
+| `structure_summary` | Why `result` is `null`                                                    |
+| `file`              | The absolute path of the file                                             |
+| `advisory`          | What to know about the outline, such as parts or lines that were left out |
+| `schema_info`       | The [schema that the file has](#schema_info)                              |
+
+### `schema_info`
+
+The replies of `data` and `validate` name the schema of the file, and where the link between the two is written:
+
+| Field         | Meaning                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `url` | The schema. For one in a Git repository, the URL has the full commit                                                                        |
+| `source`      | [What links the file to it](schema-choice.md#where-the-link-to-a-schema-is-written), such as `project` or `schemastore`                     |
+| `implied`     | `true` if only a pattern from a public list or an extension links the two, so that it can be [the wrong schema](schema-choice.md#the-order) |
+| `named_by`    | The place to correct: the path of a file, the address of a catalog, or the ID of an extension                                               |
+| `pattern`     | The pattern that fits the file                                                                                                              |
+| `description` | What the catalog says about the schema                                                                                                      |
+| `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                         |
+| `problem`     | Why the schema cannot be used, if the server knows that already                                                                             |
+
+A field that has no value is left out.
 
 ## `data_schema`
 
@@ -155,19 +172,19 @@ Without a schema in the call, the server [finds the schema of the file](schema-c
 
 The reply keeps two results apart:
 
-| Field              | Meaning                                                                                                                                                                              |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `parses`           | `true` or `false`                                                                                                                                                                    |
-| `parse_error`      | Why the file does not parse                                                                                                                                                          |
-| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                                 |
-| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                                      |
-| `schema_message`   | The errors, or why the file was not checked                                                                                                                                          |
-| `schema_info`      | Which schema was used, where it comes from, and whether it is only [implied](schema-choice.md#the-order). `named_by` is the catalog in another repository that names it, if one does |
-| `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one        |
-| `schema_file`      | The file with the schema                                                                                                                                                             |
-| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                           |
-| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                                                               |
-| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                                                     |
+| Field              | Meaning                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parses`           | `true` or `false`                                                                                                                                                             |
+| `parse_error`      | Why the file does not parse                                                                                                                                                   |
+| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                          |
+| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                               |
+| `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
+| `schema_info`      | The [schema that was used](#schema_info)                                                                                                                                      |
+| `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
+| `schema_file`      | The file with the schema                                                                                                                                                      |
+| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                    |
+| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                                                        |
+| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                                              |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.

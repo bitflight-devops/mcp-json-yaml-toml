@@ -213,9 +213,11 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
     assert validated["schema_info"] == {
         "name": "Order",
         "url": url,
-        "source": "catalog",
+        "source": "shared",
         "implied": False,
         "named_by": f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json",
+        "pattern": "data/orders/*",
+        "follows": "v1",
     }
     assert exit_code == 1
     for text in (hook_report(shop), capsys.readouterr().out):
@@ -255,7 +257,24 @@ def test_schema_when_a_git_address_names_it_anywhere_then_the_url_has_the_commit
     result = choose(shop, f"git+{HOST}/orders.git#main:{path}")
 
     assert result["schema_info"]["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert result["schema_info"]["follows"] == "main"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+@pytest.mark.parametrize(
+    ("version", "follows"), [("#v1", "v1"), ("", "HEAD"), ("#ID", None)]
+)
+def test_schema_info_when_a_shared_catalog_has_the_schema_then_says_what_it_follows(
+    host: GitHost, shop: Path, version: str, follows: str | None
+) -> None:
+    commit = host.publish("orders", ORDERS, "v1")
+    address = f"git+{HOST}/orders.git{version.replace('ID', commit)}"
+    associate(shop, entry("Orders", address, "**"))
+
+    info = validate(shop)["schema_info"]
+
+    assert f"#{commit}:" in info["url"]
+    assert info.get("follows") == follows
 
 
 def test_schema_when_names_have_marks_of_an_address_then_escapes_lead_to_it(
@@ -541,7 +560,7 @@ def test_file_when_an_address_has_another_scheme_then_the_way_to_write_it_is_nam
     result = validate(shop)
 
     assert result["schema_check"] == "not checked"
-    assert f"(git+{address})" in result["schema_message"]
+    assert f"(git+{address}, " in result["schema_message"]
     assert "ssh://git@host/team/repository.git" in result["schema_message"]
 
 
@@ -1520,16 +1539,18 @@ def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choos
 
 @pytest.mark.usefixtures("offline")
 @pytest.mark.parametrize("url", [WEB_ADDRESS, f"git+{HOST}/none.git#v1"])
-def test_entry_when_it_is_in_the_projects_own_catalog_then_no_catalog_is_named(
+def test_entry_when_it_is_in_the_projects_own_catalog_then_its_path_is_named(
     shop: Path, url: str
 ) -> None:
     associate(shop, entry("Order", url, "**"))
 
     validated = validate(shop)
 
+    own_catalog = str(shop / ".schemas/catalog.json")
     assert f"({url}" in validated["schema_message"]
-    assert "named by" not in validated["schema_message"]
-    assert "named_by" not in validated["schema_info"]
+    assert f", named by {own_catalog})" in validated["schema_message"]
+    assert validated["schema_info"]["source"] == "project"
+    assert validated["schema_info"]["named_by"] == own_catalog
 
 
 def test_lookup_when_each_repository_is_slow_then_all_share_the_time(

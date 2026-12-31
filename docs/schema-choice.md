@@ -19,6 +19,23 @@ An explicit schema is one that somebody assigned to the file. An implied schema 
 
 A comment in row 3 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
 
+### Where the link to a schema is written
+
+Each reply that names a schema says in `source` what links the file to it, and in `named_by` where that is written:
+
+| `source`      | `named_by`                                                                       | To give the file another schema                                                                       |
+| ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `call`        | Nothing                                                                          | Leave `schema_url` out, or name another one                                                           |
+| `user`        | Nothing                                                                          | `associate` it again, or `disassociate` it. The association counts on this computer only              |
+| `content`     | The path of the data file                                                        | Edit the comment or the `$schema` key                                                                 |
+| `project`     | The path of the project's catalog                                                | Edit the entry                                                                                        |
+| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
+| `added`       | The path or web address of the catalog                                           | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
+| `schemastore` | The web address of the list                                                      | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
+| `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
+
+An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
+
 ### Turn the schema of a YAML file off
 
 With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, the server does not use rows 4 to 6, and the file is `not checked`.
@@ -127,7 +144,7 @@ If two schemas fit at the same step, the [rules for several schemas](#several-sc
 
 If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason. No catalog further away takes its place.
 
-If a shared catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names the shared catalog and its commit, so that somebody can correct the entry there.
+If a catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names that catalog, so that somebody can correct the entry there. For a shared catalog, it has the commit too.
 
 #### Versions
 

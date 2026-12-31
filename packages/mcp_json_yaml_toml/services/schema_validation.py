@@ -108,7 +108,7 @@ SCHEMA_ERRORS = (
 
 
 def address_of(schema: SchemaInfo) -> str:
-    """Get the address of a schema, and of the shared catalog to correct, if any."""
+    """Get the address of a schema, and the place that names it for the file, if any."""
     if not schema.named_by:
         return schema.url
     return f"{schema.url}, named by {schema.named_by}"

@@ -476,7 +476,10 @@ class GitLookup:
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
-        return replace(schema, url=str(copy.address))
+        # The ID of a commit follows nothing, but the catalog can have followed a name
+        is_id = COMMIT_ID.fullmatch(address.ref)
+        follows = schema.follows if is_id else address.ref
+        return replace(schema, url=str(copy.address), follows=follows)
 
 
 def copy_name(path: str) -> str:

@@ -492,7 +492,7 @@ def test_check_when_an_editor_brings_a_broken_schema_then_says_so(
 ) -> None:
     schema = tmp_path / "s.json"
     schema.write_text("[]", "utf-8")
-    implied = SchemaInfo("widget", schema.as_uri(), "catalog", implied=True)
+    implied = SchemaInfo("widget", schema.as_uri(), "schemastore", implied=True)
     monkeypatch.setattr(
         runtime.schema_manager.ide_provider,
         "schemas",
@@ -857,7 +857,7 @@ def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
     edit: Callable[..., str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    implied = SchemaInfo("widget", schema_url, "catalog", implied=True)
+    implied = SchemaInfo("widget", schema_url, "schemastore", implied=True)
     monkeypatch.setattr(
         runtime.schema_manager.ide_provider,
         "schemas",

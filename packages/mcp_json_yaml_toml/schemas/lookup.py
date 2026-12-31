@@ -101,14 +101,14 @@ def named_step(schema: SchemaInfo) -> Step:
 
 def best_fit(
     file: Path, patterns: Iterable[str], fits: Callable[[Path, str], bool]
-) -> Fit:
-    """Find how closely the patterns of a schema name a file."""
-    found = Fit.NONE
+) -> tuple[Fit, str]:
+    """Find the pattern that names a file most closely, or empty text if none fits."""
+    found = Fit.NONE, ""
     for pattern in patterns:
         if fits(file, pattern):
             if names_folder(pattern):
-                return Fit.FOLDER
-            found = Fit.NAME
+                return Fit.FOLDER, pattern
+            found = found if found[1] else (Fit.NAME, pattern)
     return found
 
 
@@ -145,7 +145,7 @@ def catalog_steps(
     """
     url = project_catalog.as_uri()
     catalogs = [
-        SchemaInfo("The project schema associations", url, "catalog", implied=False)
+        SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
     seen: set[str] = set()
     while catalogs:
@@ -169,12 +169,17 @@ def catalog_steps(
                 step.unread.append(replace(catalog, problem=str(e)))
                 continue
             for entry in entries:
-                if leads_to_catalog(entry.url):
-                    if route := next_catalog(entry, catalog, name):
-                        further.setdefault(route.url, route)
-                elif fit := best_fit(name, entry.fileMatch, match_from_top):
-                    schema = named_schema(entry, catalog, project_catalog)
-                    step.known.append(KnownSchema(schema, fit))
+                fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
+                if not leads_to_catalog(entry.url):
+                    if fit:
+                        named = named_in(catalog, entry, project_catalog)
+                        schema = replace(named, pattern=pattern)
+                        step.known.append(KnownSchema(schema, fit))
+                elif not entry.fileMatch:
+                    further.setdefault(catalog.url, without_files(catalog, entry))
+                elif fit:
+                    route = named_in(catalog, entry, project_catalog)
+                    further.setdefault(route.url, route)
         yield step
         catalogs = git_lookup.at_commits(list(further.values()))
 
@@ -194,40 +199,39 @@ def read_project_catalog(file: Path) -> list[SchemaEntry]:
     return catalog.schemas
 
 
-def named_schema(
-    entry: SchemaEntry, catalog: SchemaInfo, project_catalog: Path
+def named_in(
+    catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
 ) -> SchemaInfo:
-    """Get the schema that an entry of a project's or a shared catalog names."""
+    """Get what an entry of a project's or a shared catalog names."""
     address = parse_git_address(catalog.url)
     if not address:
-        url = resolve_reference(entry.url, project_catalog)
-        return replace(catalog, name=entry.name, url=url)
+        return SchemaInfo(
+            entry.name,
+            resolve_reference(entry.url, project_catalog),
+            "project",
+            implied=False,
+            named_by=str(project_catalog),
+            description=entry.description,
+        )
     url = address.beside(entry.url)
-    return replace(
-        catalog,
-        name=entry.name,
-        url=url,
+    return SchemaInfo(
+        entry.name,
+        url,
+        "shared",
+        implied=False,
         problem=ON_THIS_COMPUTER if url.lower().startswith("file:") else "",
         named_by=catalog.url,
+        description=entry.description,
+        # A path stays in the commit that the catalog was read from
+        follows="" if url == entry.url else catalog.follows,
     )
 
 
-def next_catalog(
-    entry: SchemaEntry, catalog: SchemaInfo, name: Path
-) -> SchemaInfo | None:
-    """Get the catalog that an entry of another one leads to for a file, if it does.
-
-    Without patterns, nobody knows for which files it was meant. Then the catalog with
-    the entry is returned with that problem.
-    """
-    if not entry.fileMatch:
-        entry_name = entry.name or without_login(entry.url)
-        problem = (
-            f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
-            'which says for which files. "**" stands for all files'
-        )
-        return replace(catalog, problem=problem)
-    if not best_fit(name, entry.fileMatch, match_from_top):
-        return None
-    named_by = catalog.url if parse_git_address(catalog.url) else ""
-    return replace(catalog, name=entry.name, url=entry.url, named_by=named_by)
+def without_files(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
+    """Say of a catalog that an entry leads to another one, but not for which files."""
+    entry_name = entry.name or without_login(entry.url)
+    problem = (
+        f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
+        'which says for which files. "**" stands for all files'
+    )
+    return replace(catalog, problem=problem)

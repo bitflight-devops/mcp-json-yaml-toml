@@ -29,6 +29,9 @@ STORE = {
 }
 
 
+OWN_CATALOG_URL = "https://acme.example/catalog.json"
+
+
 def write_catalog(folder: Path, schemas: dict[str, tuple[list[str], str]]) -> Path:
     entries = []
     for name, (patterns, value_type) in schemas.items():
@@ -48,7 +51,17 @@ def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
     folder = tmp_path / "store"
     folder.mkdir()
     catalog = write_catalog(folder, STORE)
-    served = {SCHEMA_STORE_CATALOG_URL: catalog.read_bytes()}
+    own = {
+        "name": "own",
+        "url": "https://acme.example/own.json",
+        "description": "Files of acme",
+        "fileMatch": ["one.json", "**/data/one.json"],
+    }
+    served = {
+        SCHEMA_STORE_CATALOG_URL: catalog.read_bytes(),
+        OWN_CATALOG_URL: json.dumps({"schemas": [own]}).encode(),
+        own["url"]: b"{}",
+    }
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
         side_effect=lambda request: httpx.Response(
@@ -160,6 +173,96 @@ def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
     assert not validated["schema_info"]["implied"]
 
 
+def in_the_call(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
+    result: dict[str, Any] = data_schema("validate", str(path), schema_url=own["url"])
+    return result
+
+
+def by_the_user(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
+    data_schema("associate", str(path), schema_url=own["url"])
+    return data_schema("validate", str(path))
+
+
+def in_the_file(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
+    write(path, json.dumps({"$schema": own["url"]}))
+    return data_schema("validate", str(path))
+
+
+def in_the_project(
+    path: Path, own: dict[str, Any], _extensions: Path
+) -> dict[str, Any]:
+    write(path.parents[1] / ".schemas/catalog.json", json.dumps({"schemas": [own]}))
+    return data_schema("validate", str(path))
+
+
+def in_an_added_file(
+    path: Path, own: dict[str, Any], _extensions: Path
+) -> dict[str, Any]:
+    added = write(path.parents[1] / "added.json", json.dumps({"schemas": [own]}))
+    data_schema("add_catalog", name="own", uri=Path(added).as_uri())
+    return data_schema("validate", str(path))
+
+
+def in_an_added_list(
+    path: Path, _own: dict[str, Any], _extensions: Path
+) -> dict[str, Any]:
+    data_schema("add_catalog", name="own", uri=OWN_CATALOG_URL)
+    return data_schema("validate", str(path))
+
+
+def in_the_store(path: Path, _own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
+    return data_schema("validate", str(path))
+
+
+def in_an_extension(
+    path: Path, _own: dict[str, Any], extensions: Path
+) -> dict[str, Any]:
+    install_extension(extensions, "1.0.0", "**/data/one.json")
+    return data_schema("validate", str(path))
+
+
+@pytest.mark.parametrize(
+    ("assign", "source", "place", "pattern"),
+    [
+        (in_the_call, "call", None, None),
+        (by_the_user, "user", None, None),
+        (in_the_file, "content", Path("data/one.json"), None),
+        (in_the_project, "project", Path(".schemas/catalog.json"), "**/data/one.json"),
+        (in_an_added_file, "added", Path("added.json"), "**/data/one.json"),
+        (in_an_added_list, "added", OWN_CATALOG_URL, "**/data/one.json"),
+        (in_the_store, "schemastore", SCHEMA_STORE_CATALOG_URL, "one.json"),
+        (in_an_extension, "ide", "acme.tool", "**/data/one.json"),
+    ],
+)
+def test_schema_info_when_a_schema_is_assigned_then_says_where_that_is_written(
+    tmp_path: Path,
+    extensions: Path,
+    assign: Callable[[Path, dict[str, Any], Path], dict[str, Any]],
+    source: str,
+    place: Path | str | None,
+    pattern: str | None,
+) -> None:
+    folder = tmp_path / "project"
+    path = folder / "data/one.json"
+    write(path, "{}")
+    own = {
+        "name": "own",
+        "url": Path(write(folder / "own.schema.json", "{}")).as_uri(),
+        "description": "Files of acme",
+        "fileMatch": ["one.json", "**/data/one.json"],
+    }
+
+    info = assign(path, own, extensions)["schema_info"]
+
+    assert info["source"] == source
+    assert info["implied"] == (source in {"schemastore", "ide"})
+    named_by = str(folder / place) if isinstance(place, Path) else place
+    assert info.get("named_by") == named_by
+    assert info.get("pattern") == pattern
+    described = "Files of acme" if source in {"project", "added"} else None
+    assert info.get("description") == described
+
+
 def test_schema_url_when_given_then_decides_for_that_call_only(
     tmp_path: Path, store: Path
 ) -> None:
@@ -199,7 +302,8 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
     assert not schema["success"]
     for text in (validated["schema_message"], schema["message"], hook_report(path)):
         for name in ("text", "number"):
-            assert f"{name} ({(store / f'{name}.schema.json').as_uri()})" in text
+            address = (store / f"{name}.schema.json").as_uri()
+            assert f"{name} ({address}, named by {SCHEMA_STORE_CATALOG_URL})" in text
         assert "schema_url" in text
         assert 'action="associate"' in text
 

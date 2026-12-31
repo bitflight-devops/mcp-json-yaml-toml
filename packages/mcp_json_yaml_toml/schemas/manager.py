@@ -12,6 +12,7 @@ import os
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -76,6 +77,8 @@ if TYPE_CHECKING:
 
     from strong_typing.core import Schema
 
+    from mcp_json_yaml_toml.schemas.models import Source
+
 logger = logging.getLogger(__name__)
 
 # Names that many unrelated schemas use, so a match on the name alone proves nothing.
@@ -96,6 +99,8 @@ DOWNLOAD_SECONDS = 10.0
 FETCH_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
+
+CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -121,6 +126,11 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
         hashlib.md5(encoded, usedforsecurity=False).hexdigest(),
         f"{hashlib.sha256(encoded).hexdigest()}.schema.json",
     )
+
+
+def is_web_address(uri: str) -> bool:
+    """Tell whether a catalog has to be downloaded."""
+    return uri.startswith(("http://", "https://"))
 
 
 def declared_id(schema: Schema) -> str:
@@ -298,17 +308,27 @@ def is_cache_valid(path: Path) -> bool:
 
 
 def catalog_schemas(
-    file_path: Path, catalog: SchemaCatalog, *, implied: bool
+    file_path: Path, catalog: SchemaCatalog, source: Source, named_by: str
 ) -> list[KnownSchema]:
     """Find the schemas of a catalog that fit a file by a pattern for any folder.
 
     A catalog can have thousands of entries, so only those that fit are described.
     """
-    return [
-        KnownSchema(SchemaInfo(entry.name, entry.url, "catalog", implied=implied), fit)
-        for entry in catalog.schemas
-        if (fit := best_fit(file_path, entry.fileMatch, match_in_any_folder))
-    ]
+    found = []
+    for entry in catalog.schemas:
+        fit, pattern = best_fit(file_path, entry.fileMatch, match_in_any_folder)
+        if fit:
+            schema = SchemaInfo(
+                entry.name,
+                entry.url,
+                source,
+                implied=source == "schemastore",
+                named_by=named_by,
+                pattern=pattern,
+                description=entry.description,
+            )
+            found.append(KnownSchema(schema, fit))
+    return found
 
 
 class SchemaManager:
@@ -351,23 +371,31 @@ class SchemaManager:
             self.catalog_problems.pop(uri, None)
         return catalog
 
-    def load_custom_catalogs(self) -> list[SchemaCatalog]:
-        """Load the custom catalogs at the same time, without the unavailable ones."""
+    def load_custom_catalogs(self) -> dict[str, SchemaCatalog]:
+        """Load the custom catalogs at the same time, without the unavailable ones.
+
+        Returns:
+            Each catalog by its URL, or by its path if it is a file.
+        """
         config_uri = self.config_path.as_uri()
         try:
             config = load_config(self.config_path)
         except UnusableSchemaError as e:
             self.catalog_problems[config_uri] = str(e)
-            return []
+            return {}
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
         for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
             self.catalog_problems.pop(uri, None)
         if not uris:
-            return []
+            return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
-            catalogs = executor.map(self.load_catalog, uris)
-            return [catalog for catalog in catalogs if catalog]
+            catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
+            return {
+                uri if is_web_address(uri) else str(local_path(uri)): catalog
+                for uri, catalog in catalogs
+                if catalog
+            }
 
     def catalog_entries(self) -> Iterator[SchemaEntry]:
         """List the schemas in every catalog, the custom ones first.
@@ -375,7 +403,7 @@ class SchemaManager:
         Yields:
             Each schema of the custom catalogs, then each schema of Schema Store.
         """
-        for catalog in self.load_custom_catalogs():
+        for catalog in self.load_custom_catalogs().values():
             yield from catalog.schemas
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)
         if schema_store:
@@ -401,7 +429,7 @@ class SchemaManager:
             raise UnusableSchemaError(NAMES_A_PART)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source == "catalog" and not file_exists(path):
+            if schema.source in CATALOG_SOURCES and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
@@ -486,24 +514,31 @@ class SchemaManager:
         elif in_file:
             url = resolve_reference(in_file, file_path)
             yield named_step(
-                SchemaInfo("In-file $schema", url, "content", implied=False)
+                SchemaInfo(
+                    "In-file $schema",
+                    url,
+                    "content",
+                    implied=False,
+                    named_by=str(file_path),
+                )
             )
 
         yield from project_steps(file_path, git_lookup)
         yield Step([
             known
-            for catalog in self.load_custom_catalogs()
-            for known in catalog_schemas(file_path, catalog, implied=False)
+            for place, catalog in self.load_custom_catalogs().items()
+            for known in catalog_schemas(file_path, catalog, "added", place)
         ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
-        yield Step([
-            *(
-                KnownSchema(schema, fit)
-                for schema, patterns in self.ide_provider.schemas()
-                if (fit := best_fit(file_path, patterns, match_in_any_folder))
-            ),
-            *catalog_schemas(file_path, schema_store, implied=True),
-        ])
+        extensions = []
+        for schema, patterns in self.ide_provider.schemas():
+            fit, pattern = best_fit(file_path, patterns, match_in_any_folder)
+            if fit:
+                extensions.append(KnownSchema(replace(schema, pattern=pattern), fit))
+        public = catalog_schemas(
+            file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
+        )
+        yield Step([*extensions, *public])
 
     def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
         """Get the schema of a file, or None if it has none or several fit equally."""
@@ -549,7 +584,7 @@ class SchemaManager:
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
         """
-        if not uri.startswith(("http://", "https://")):
+        if not is_web_address(uri):
             return try_load_local_schema(local_path(uri))
 
         catalog_path = self.catalog_cache_path(uri)
