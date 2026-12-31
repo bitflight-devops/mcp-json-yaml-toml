@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: [flag, variable, variable-only-crypto, no-rust]
+        how: [no-openssl, no-openssl-with-variable]
     steps:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -23,6 +23,8 @@ jobs:
             while found=$(command -v "$tool"); do echo "remove $found"; sudo rm -f "$found"; hash -r; done
           done
           rm -rf ~/.cargo ~/.rustup
+          if [ -n "$(ls -d /usr/local/opt/openssl* 2>/dev/null)" ]; then ls -d /usr/local/opt/openssl* /usr/local/Cellar/openssl*; sudo rm -rf /usr/local/opt/openssl* /usr/local/Cellar/openssl* /usr/local/opt/pkg*config* /usr/local/bin/pkg-config /usr/local/bin/pkgconf; fi
+          env | grep -i ssl || echo "no variable for OpenSSL"
           uname -m; uv --version; command -v cargo rustc || echo "no Rust"
       - name: Start the server and ask it something
         env:
@@ -32,7 +34,8 @@ jobs:
             flag) set -- --no-build ;;
             variable) export UV_NO_BUILD=1; set -- ;;
             variable-only-crypto) export UV_NO_BUILD_PACKAGE="cryptography caio"; set -- ;;
-            no-rust) set -- ;;
+            no-openssl) set -- ;;
+            no-openssl-with-variable) export UV_NO_BUILD_PACKAGE="cryptography caio"; set -- ;;
           esac
           printf '{"port": 80}\n' > a.json
           cat > ask.py <<'PY'
