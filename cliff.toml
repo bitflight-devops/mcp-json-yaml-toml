@@ -1,25 +1,30 @@
 [changelog]
-body = """
+body = '''
 {% set repo = "https://github.com/bitflight-devops/mcp-json-yaml-toml" -%}
-## [{{ version }}]({{ repo }}/compare/{{ previous.version }}...{{ version }}) ({{ timestamp | date(format="%Y-%m-%d") }})
+{% set link = " \(\[#\d+\]\([^)]*\)\)$" -%}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags }}
 {% for commit in commits %}
-#### {% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }} \
-([{{ commit.id | truncate(length=7, end="") }}]({{ repo }}/commit/{{ commit.id }}))
-{% set body = commit.raw_message | split(pat="\\n") | slice(start=1) | join(sep="\\n") | trim -%}
-{% set text = commit.extra.why | default(value=body) -%}
-{% if text %}
-{{ text }}
+#### {{ commit.message | replace_regex(from=link, to="") | upper_first }}
+{% set body = commit.raw_message | split(pat="\n") | slice(start=1) | join(sep="\n") | trim -%}
+{% set parts = body | split_regex(pat="(?m)^## Why *$") -%}
+{% set why = parts | slice(start=1) | join(sep="") | split_regex(pat="(?m)^## ") | first | replace_regex(from="(?ms)^ {0,3}<!--.*?-->( *<!--.*?-->)* *", to="") | trim -%}
+{% if why or body %}
+{% if why %}{{ why }}{% else %}{{ body }}{% endif %}
 {% endif -%}
-{% if commit.extra.why -%}
+{% if why -%}
 {% for footer in commit.footers | filter(attribute="breaking", value=true) %}
 {{ footer.value }}
 {% endfor -%}
-{% endif -%}
+{% endif %}
+{% set pull = commit.message | find_regex(pat=link) | join(sep="") | trim -%}
+{% if pull %}{{ pull }}{% else %}([{{ commit.id | truncate(length=7, end="") }}]({{ repo }}/commit/{{ commit.id }})){% endif %}
 {% endfor -%}
-{% endfor %}
-"""
+{% endfor -%}
+{% if previous.version %}
+[Every change since {{ previous.version }}]({{ repo }}/compare/{{ previous.version }}...{{ version }})
+{% endif -%}
+'''
 
 [git]
 tag_pattern = '^v\d+\.\d+\.\d+$'
