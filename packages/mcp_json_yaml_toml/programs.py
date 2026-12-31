@@ -6,6 +6,9 @@ import os
 import shutil
 from pathlib import Path
 
+# These name the repository that Git uses, whatever the folder. Git sets them for its hooks
+REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+
 
 def find_program(name: str) -> str | None:
     """Find a program in the absolute folders of PATH.

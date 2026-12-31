@@ -241,16 +241,9 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
 
 @pytest.mark.integration
 def test_ide_index_when_extension_installed_later_then_finds_its_schema(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path, extensions: Path
 ) -> None:
     """The saved index is rebuilt after an extension is installed."""
-    extensions = tmp_path / "extensions"
-    extensions.mkdir()
-    module = "mcp_json_yaml_toml.schemas.ide_cache"
-    mocker.patch(f"{module}.expand_ide_patterns", return_value=[extensions])
-    mocker.patch(
-        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
-    )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
     assert list(before.schemas()) == []

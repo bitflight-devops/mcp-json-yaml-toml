@@ -16,8 +16,8 @@ from loguru import logger
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
+from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.services.git_reads import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from _pytest.logging import LogCaptureFixture
+    from pytest_mock import MockerFixture
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -386,6 +387,19 @@ def mcp_client_module() -> Generator[MCPClient, None, None]:
     client.start()
     yield client
     client.stop()
+
+
+@pytest.fixture
+def extensions(tmp_path: Path, mocker: MockerFixture) -> Path:
+    """Make a folder that stands for all folders with editor extensions."""
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    module = "mcp_json_yaml_toml.schemas.ide_cache"
+    mocker.patch(f"{module}.expand_ide_patterns", return_value=[folder])
+    mocker.patch(
+        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
+    )
+    return folder
 
 
 @pytest.fixture

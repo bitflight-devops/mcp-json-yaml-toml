@@ -42,18 +42,6 @@ def write_catalog(folder: Path, schemas: dict[str, tuple[list[str], str]]) -> Pa
     return catalog
 
 
-@pytest.fixture
-def extensions(tmp_path: Path, mocker: MockerFixture) -> Path:
-    folder = tmp_path / "extensions"
-    folder.mkdir()
-    module = "mcp_json_yaml_toml.schemas.ide_cache"
-    mocker.patch(f"{module}.expand_ide_patterns", return_value=[folder])
-    mocker.patch(
-        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
-    )
-    return folder
-
-
 @pytest.fixture(autouse=True)
 def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
     """Serve STORE as Schema Store, and return the folder of its schemas."""
