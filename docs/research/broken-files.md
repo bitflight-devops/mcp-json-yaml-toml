@@ -19,20 +19,30 @@ We froze four rules before we fetched the test repositories. "Marks" are `{{`, `
 
 ## The choice
 
-We chose rule D, with these additions:
+We first chose rule D. On 2026-12-31, the maintainer decided to [drop its exceptions for marks and template paths](#why-the-exceptions-for-templates-are-gone). The check now reports a file that does not parse, whatever its text or folder. One exception from rule D is left: a file that was already broken stays silent if the problem is a repeated YAML key.
+
+These additions to rule D still hold:
 
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
-- Apply the rule to files without a schema too.
+- Check files without a schema too.
 - Do not say that a reported file may be a template. When the file is new or was already broken, name the line in `.gitattributes` that turns the check off for it.
 
 The last addition replaced a hint about templates. Of the 6 reports on files with marks in the test below, 5 were real mistakes, so the hint was mostly wrong. Of the 14 wrong reports, 12 were on new files. All 12 are test data, such as files that are broken on purpose, and only the project knows that.
 
 An agent could use that line to hide a real mistake, so we [tried it](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/f4f652c15d32919f880f58b29b5a1f9ece9436de/research-evidence/ignore-line) with small-model runs on a file with one. None of 18 runs added the line with our first wording, and none of 10 with the next one. Of these 28 runs, 26 repaired the file, and 2 left it and told the user. All 4 runs on a file that has to be broken added the line. For the second wording alone, a real rate of up to about 26% is still possible. Later, we changed how the report names `.gitattributes`, and did not repeat the trial.
 
-We also counted what happens without the rules about marks. Over the same 22,870 versions, the check would send 1,888 reports in place of 99. Of the 1,789 extra ones, 1,506 are on files in a folder named `templates`.
+## Why the exceptions for templates are gone
+
+The maintainer decided it on 2026-12-31, in these words: "don't bother doing it programmatically. leave it to the agent using the mcp to set exceptions. and in our docs we just say helm templates need close checking." An agent turns the check off for a file or a folder with a [`-check-data` line in `.gitattributes`](../after-edit-check.md#turn-the-check-off-for-a-file).
+
+The reason is mistakes that rule D did not report. We read the history of 14 Ansible projects, which we picked by hand. In it, 16 new files with `{{ }}` outside template folders did not parse, and 14 of them were mistakes. Rule D stays silent on all 16. Three of the 14 are one example file that was moved twice.
+
+The cost is more reports. Over the 22,870 versions of the test below, the check without the exceptions sends 1,888 reports in place of 99. Of the 1,789 extra ones, 1,506 are on files in a folder named `templates`.
 
 ## The evidence
+
+This test compared the four rules as they were frozen, with the exceptions for templates.
 
 The test used 67 repositories that no earlier study had used, with 22,870 versions of files. 1,992 versions did not parse, and at least one rule reported 117 of them. The first 33 repositories gave only 27 reports, so we added 34 more before anybody read a report. The order of the rules is the same in both groups. A reader labeled those 117 from the path, the diff, and the parser error.
 
@@ -83,7 +93,7 @@ The trial is small, and it covers one project and one client. The rules, the pro
 
 ## Comments and trailing commas
 
-The JSON standard allows neither. Rule D still accepts them in a `.json` file, because some programs do. In a test, the server's parser objected to 0 of 108 files with an added trailing comma, and a strict parser objected to all 108.
+The JSON standard allows neither. The check still accepts them in a `.json` file, because some programs do. In a test, the server's parser objected to 0 of 108 files with an added trailing comma, and a strict parser objected to all 108.
 
 We chose a note in place of an error. It names the line of the first comment or trailing comma, and three ways to make the choice explicit. A line in `.gitattributes` turns the note off. The other two are the name `.jsonc` and a file without them. It does not say which way is right, because only the project knows which program reads the file.
 
@@ -98,7 +108,7 @@ We chose a note in place of an error. It names the line of the first comment or 
 ## What stays open
 
 - **Test data.** All 14 wrong reports of rule D are in folders named `test`, `tests`, `testdata`, or `fixtures`. So are 7 of its real ones. A softer message there is an idea from after the test.
-- **Harm to templates.** Nobody has measured whether an agent "repairs" a correct template after a report.
+- **Harm to templates.** Nobody has measured whether an agent "repairs" a correct template after a report. Without the exceptions, agents get many more such reports.
 
 ## What would change the choice
 

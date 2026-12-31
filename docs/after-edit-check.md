@@ -26,19 +26,18 @@ Outside a Git repository, every file counts as new.
 
 A broken file cannot be parsed. The check needs no schema for it:
 
-| In the last commit       | When the check reports the file                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| The file could be parsed | It is broken now. A template in a template folder is left out.                                                |
-| The file did not exist   | It is broken. A template is left out.                                                                         |
-| The file was broken      | It is still broken. A template is left out, and so is a YAML file in which a repeated key is the first fault. |
-| The file had content     | It is empty now.                                                                                              |
+| In the last commit       | When the check reports the file                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| The file could be parsed | It is broken now.                                                                       |
+| The file did not exist   | It is broken.                                                                           |
+| The file was broken      | It is still broken. A YAML file in which a repeated key is the first fault is left out. |
+| The file had content     | It is empty now.                                                                        |
 
 These rules complete the table:
 
-- A template has `{{`, `{%`, `<%`, or `<$` in its text. `${{ }}`, which GitHub uses, does not count.
-- A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
+- The text and the folder of a file make no difference. A template that does not parse is broken too.
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
-- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
+- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too. The check reports it only if the last commit had UTF-8 text or no such file.
 
 Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
 
@@ -79,6 +78,18 @@ The full report on a file that cannot be parsed names the line for that file, an
 - The file has to be in a Git repository.
 - For a symbolic link, name the file that it leads to.
 - [`validate`](tools.md#validate) still checks the file.
+
+### Helm templates need a close look
+
+A Helm template can be correct and still not parse, because it becomes YAML only when Helm fills it in. A report on one does not have to mean a mistake.
+
+This line turns the check off for all templates of a chart in the folder `chart`:
+
+```text
+chart/templates/** -check-data
+```
+
+With this line, the check reports no real mistake in that folder either.
 
 ## Repeated reports
 
