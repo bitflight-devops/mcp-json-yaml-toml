@@ -295,8 +295,10 @@ class UnionErrors:
                 values += best.values
                 keys += best.keys
         for key, item, inner in inner_rules:
+            if key in forbidden:
+                continue
             found = self.fit(inner, item, inside[key])
-            keys += key not in forbidden
+            keys += 1
             values += found.is_listed or bool(found.keys and not inside[key])
         return Fit(is_listed, values, keys)
 

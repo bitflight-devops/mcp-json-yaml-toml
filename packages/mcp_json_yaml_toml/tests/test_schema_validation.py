@@ -2464,6 +2464,21 @@ def test_validate_when_a_form_names_a_key_that_it_forbids_then_does_not_count_th
 
 
 @pytest.mark.integration
+def test_validate_when_a_form_lists_the_value_of_a_key_that_it_forbids_then_does_not_count_it(
+    tmp_path: Path,
+) -> None:
+    kinds = {"properties": {"kind": {"enum": ["a", "b"]}}}
+    image = {"allOf": [kinds], "properties": {"kind": False}, "required": ["image"]}
+    port = needs("port", kind=TEXT, port={"type": "integer"})
+
+    message = validate(tmp_path, {"kind": "a", "port": "x"}, {"anyOf": [image, port]})[
+        "schema_message"
+    ]
+
+    assert message == f"$.port: {CLOSEST}'x' is not of type 'integer'"
+
+
+@pytest.mark.integration
 def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
     tmp_path: Path,
 ) -> None:
