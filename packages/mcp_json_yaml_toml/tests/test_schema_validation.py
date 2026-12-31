@@ -2019,13 +2019,6 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
             id="a key deep in a union inside",
         ),
         pytest.param(
-            {"anyOf": [{"const": number} for number in range(12)]},
-            "x",
-            ": closest match of 12 allowed forms: "
-            "0 was expected, or 1 was expected, or 2 was expected, or 9 more",
-            id="one of many constants",
-        ),
-        pytest.param(
             {"anyOf": [{"pattern": f"^{key * 40}$"} for key in "abcde"]},
             "x",
             ": closest match of 5 allowed forms: "
@@ -2131,7 +2124,8 @@ def test_validate_when_forms_are_equally_close_then_shows_some_and_counts_the_re
         "$.v: closest match of 5 allowed forms: "
         "b: ['bbbbbbbb [...] bbbbbbbb'] is not of type 'string', "
         "or c: ['cccccccc [...] cccccccc'] is not of type 'string', "
-        "or d: ['dddddddd [...] dddddddd'] is not of type 'string', or 2 more"
+        "or d: ['dddddddd [...] dddddddd'] is not of type 'string', "
+        "or e: ['eeeeeeee [...] eeeeeeee'] is not of type 'string', or 1 more"
     )
 
 

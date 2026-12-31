@@ -44,9 +44,9 @@ PARTS = {
     "else",
     "then",
 }
-# All options of a list fit in MAX_CHOICE_CHARS, with their marks for a cut and "or"
+# A list of forms has room for at least MIN_FORMS, with their marks for a cut and "or"
 MAX_CHOICE_CHARS = 240
-MAX_OPTIONS = 3
+MIN_FORMS = 3
 MARK_CHARS = 12
 MAX_FORM_VALUE_CHARS = 20
 
@@ -205,10 +205,13 @@ def choice(options: list[list[Cause]]) -> ValidationError:
     path = [first for first, *_ in takewhile(lambda same: len({*same}) == 1, names)]
     told = (" and ".join(tell(cause, len(path)) for cause in one) for one in options)
     texts = list(dict.fromkeys(told))
-    size = MAX_CHOICE_CHARS // min(len(texts), MAX_OPTIONS) - MARK_CHARS
-    shown = [cut_middle(text, size) for text in texts[:MAX_OPTIONS]]
-    if len(texts) > MAX_OPTIONS:
-        shown.append(f"{len(texts) - MAX_OPTIONS} more")
+    size = MAX_CHOICE_CHARS // min(len(texts), MIN_FORMS) - MARK_CHARS
+    shown: list[str] = []
+    for text in texts:
+        shown.append(cut_middle(text, size))
+        if len(", or ".join(shown)) > MAX_CHOICE_CHARS:
+            shown[-1] = f"{len(texts) - len(shown) + 1} more"
+            break
     result = ValidationError(", or ".join(shown), path=path)
     # ValidationError(context=errors) would change the paths of these errors
     result.context = errors

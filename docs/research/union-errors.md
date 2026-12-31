@@ -20,7 +20,7 @@ The server chooses the closest form, reports its errors as jsonschema words them
 1. Leave out the forms that do not take the value's type. If no form takes it, keep them all, each with the types or values that it wants.
 2. Take the form that describes most of the value. These counts decide, in this order: whether the form lists the value itself, the keys whose value fits, and the keys that the form names. A key that only `additionalProperties` allows does not count, and neither does a key that the form forbids with `false`.
 3. If forms are equal, take those with the fewest errors.
-4. If forms are still equal, report the errors that they share. Then list the other errors by form, for at most 3 forms and in about 240 characters. A longer list ends with "or 9 more".
+4. If forms are still equal, report the errors that they share. Then list the other errors by form, in about 240 characters. A list that is cut ends with "or 5 more".
 5. Start each of these messages with `closest match of 3 allowed forms:`. The number counts all forms, also those that step 1 left out. If the closest form has forms of its own, the number is about the inner ones.
 
 An error outside `anyOf` and `oneOf` is a fact and has no such start, also if a form repeats it.
@@ -48,7 +48,7 @@ We broke valid test files by script and checked which place each message names. 
 | Without this rule            | 1,709     | 0       | 21     | 1,303 | 10     |
 | yaml-language-server 2.0.0   | 2,866     | 0       | 58     | 5     | 114    |
 | With combined errors         | 2,815     | 156     | 23     | 8     | 41     |
-| **The closest form**         | **2,805** | **162** | **28** | **8** | **40** |
+| **The closest form**         | **2,805** | **167** | **26** | **8** | **37** |
 
 | The 339 files              | Right   | Choice | Mixed | Vague | Wrong |
 | -------------------------- | ------- | ------ | ----- | ----- | ----- |
@@ -57,7 +57,7 @@ We broke valid test files by script and checked which place each message names. 
 | With combined errors       | 319     | 15     | 0     | 4     | 1     |
 | **The closest form**       | **312** | **22** | **0** | **4** | **1** |
 
-This rule names the right key alone in fewer files than yaml-language-server does: 2,805 against 2,866, and 312 against 320. It also names only a wrong key in fewer files: 40 against 114, and 1 against 8. In 162 and 22 files it lists the right place among others, where yaml-language-server always chooses one form.
+This rule names the right key alone in fewer files than yaml-language-server does: 2,805 against 2,866, and 312 against 320. It also names only a wrong key in fewer files: 37 against 114, and 1 against 8. In 167 and 22 files it lists the right place among others, where yaml-language-server always chooses one form.
 
 The rows for yaml-language-server are its saved answers, and a script read the places from its data instead of from a text.
 
@@ -71,7 +71,7 @@ Then we broke one more key beside the first mistake, which was possible in 2,441
 
 The combined errors have fewer choices because they left the other forms out. For a job with a misspelled `runs-on`, they named only the unknown key. Now the message also names the key that is missing.
 
-The limit of 3 forms cost no right answer. Without it, 7 more messages about one mistake named the right key in a list, out of all 4,515 files. Now that key is only counted, as in "or 3 more". The tables count 3 of them as wrong and 2 as mixed. The other 2 are among the 1,133 files below.
+We also tried to list at most 3 forms. In 8 files, the right key was then only counted, as in "or 3 more", and no message became right. So only the length of the text is limited.
 
 SchemaStore also has schemas that forbid a key with `false`. We added such a key to valid test files for 11 of them, 3,039 times in all. jsonschema leaves out the place of a forbidden key, and an earlier version of this rule took its form for one that fits no value of this type:
 
@@ -87,9 +87,9 @@ Only the closest forms are explained, which keeps the check fast. A CloudFormati
 ## The limits
 
 - **The closest form is a guess.** The server does not look into `if`, `then`, and `else` when it counts, so it can name the wrong key in schemas that use them.
-- **A correct `type` can be blamed.** A constant counts as much as any other value. If `type` fits one form, but more of the other values fit another form, the message says that `type` is wrong. We tried to count constants first. In the 1,133 and the 3,043 files, that named the right key in 10 files fewer and only a wrong one in 6 more, because the constant can be the mistake. That test ran before the limit of 3 forms.
+- **A correct `type` can be blamed.** A constant counts as much as any other value. If `type` fits one form, but more of the other values fit another form, the message says that `type` is wrong. We tried to count constants first. In the 1,133 and the 3,043 files, that named the right key in 10 files fewer and only a wrong one in 6 more, because the constant can be the mistake.
 - **Rules for single positions of a list do not count.** This is about `prefixItems`, and about `items` with a list. If another form has one rule for all items, the message can blame the item that only the first form allows. 21 of the 1,086 schema files of SchemaStore have such rules in one of several forms for a list, for example those for Babel and commitlint. Counting the positions named the right key in 1 file more from SchemaStore, but in 10 fewer of the others, all from CycloneDX.
-- **A long list of constants is cut.** For a wrong `retry` reason in a GitLab file, the message names 3 of the 22 allowed values and says that there are 19 more.
+- **A long list of constants is cut.** For a wrong `retry` reason in a GitLab file, the message names 6 of the 22 allowed values and says that there are 16 more.
 - **A key that is forbidden under a condition is not named.** For `"dependentSchemas": {"build": false}`, the message shows the object and says that the schema `false` does not allow it.
 - **Sure errors also get the mark of a guess.** If a value can be an object or null, an error in the object starts with `closest match of 2 allowed forms:`.
 - **Forms in another file are not compared.** If one form is a link to another file, all count as equal in step 2. A link inside a linked file, or inside a part with its own `$id`, is looked up in the main schema, so it can lead to another definition with the same name. The server then compares the value with the wrong definition, and can blame a correct value or ask for a key that is not needed. No schema of SchemaStore has such a part with a link of the form `#/...`. [Issue 276](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/276) has an example.
