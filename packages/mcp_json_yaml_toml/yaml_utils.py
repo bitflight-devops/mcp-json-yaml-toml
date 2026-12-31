@@ -612,7 +612,10 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
     """
     if output_format == FormatType.YAML:
         prefix, form = "", ".${1}"
-        untag = ' | (.. | select(tag == "!!float" and style == "tagged")) style=""'
+        untag = (
+            ' | (.. | select(tag == "!!float" and style == "tagged"'
+            ' and (to_string | test("^-?[.](inf|nan)$")))) style=""'
+        )
     else:
         prefix, form = "!!float ", "${1}"
         untag = ""

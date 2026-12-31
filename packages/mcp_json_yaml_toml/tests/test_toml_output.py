@@ -696,3 +696,19 @@ def test_query_when_yq_takes_too_long_for_the_comments_then_says_so(
 
     with pytest.raises(ToolError, match="timed out"):
         data_query(str(source), ".t")
+
+
+@pytest.mark.integration
+def test_query_when_a_yaml_file_it_loads_has_a_tagged_float_then_yaml_keeps_the_tag(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("a = 1\n", encoding="utf-8")
+    other = tmp_path / "other.yaml"
+    other.write_text("x: !!float 1\n", encoding="utf-8")
+
+    result = data_query(
+        str(source), f'load("{other.as_posix()}")', output_format=FormatType.YAML
+    ).result
+
+    assert result == "x: !!float 1\n"
