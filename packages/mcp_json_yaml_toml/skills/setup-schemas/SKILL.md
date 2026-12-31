@@ -1,16 +1,18 @@
 ---
-name: set-up-schemas
+name: setup-schemas
 description: Give each data file of this project its schema. Run it once per project, and again after you add data files.
 disable-model-invocation: true
 ---
 
-# Set up schemas
+# Playbook `setup-schemas`: give each data file its schema
 
 Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
 
+From `setup-jyt`, start only after the user said yes to exploring the schemas.
+
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the schema associations that work.
 
-2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`. A format of the project itself can have none.
+2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`, as a web address or an absolute path. A format of the project itself can have none.
 
 3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where it would go, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
 

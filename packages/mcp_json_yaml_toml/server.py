@@ -26,7 +26,7 @@ from mcp_json_yaml_toml.tools.prompts import (
     suggest_improvements,
 )
 from mcp_json_yaml_toml.tools.query import data_query
-from mcp_json_yaml_toml.tools.schema import data_schema, set_up_schemas
+from mcp_json_yaml_toml.tools.schema import data_schema, setup_jyt, setup_schemas
 from mcp_json_yaml_toml.version import __version__
 
 mcp = FastMCP(
@@ -49,7 +49,13 @@ mcp = FastMCP(
     mask_error_details=False,
     tools=[data, data_diff, data_query, data_schema],
 )
-for prompt in (explain_config, suggest_improvements, convert_to_schema, set_up_schemas):
+for prompt in (
+    explain_config,
+    suggest_improvements,
+    convert_to_schema,
+    setup_jyt,
+    setup_schemas,
+):
     mcp.add_prompt(prompt)
 mcp.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "skills"))
 
@@ -64,7 +70,8 @@ __all__ = [
     "main",
     "mcp",
     "schema_manager",
-    "set_up_schemas",
+    "setup_jyt",
+    "setup_schemas",
     "suggest_improvements",
 ]
 
