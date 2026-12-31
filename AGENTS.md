@@ -6,6 +6,8 @@ AI agents working in this repository follow these instructions for consistency, 
 
 ## Project Context
 
+**Goals**: `GOALS.md` says what this project is for. In every review of a pull request, check the change against each goal. Before you ask the maintainer a question, try to answer it from the goals.
+
 **Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
 
 **Stack**: Python 3.11-3.15, FastMCP, uv, hatchling
