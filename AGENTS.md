@@ -4,7 +4,7 @@
 
 **Goals**: `GOALS.md` says what this project is for. In every review of a pull request, check the change against each goal. Before you ask the maintainer a question, try to answer it from the goals.
 
-**Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
+**Purpose**: MCP server that shows the structure of JSON/YAML/TOML files and checks them against their schemas. Agents read and convert values with their own tools
 
 **Design Principles**:
 
@@ -14,7 +14,7 @@
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. Until the program does all that `main` does, such pull requests go to the branch of #279 and not to `main`. See `docs/research/blood.md`.
-- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` to read files for queries, through `tomlkit` to write and to read for the schema check, and through `tomllib` to find faults there.
+- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for the outline and `data_diff`, through `tomlkit` for the schema check, and through `tomllib` to find faults there.
 
 ## Ownership
 

@@ -20,6 +20,7 @@ MAX_CHARS = 9500
 PLAIN_KEY = re.compile(r"[A-Za-z_][\w-]*", re.ASCII)
 
 MAX_TEXT_CHARS = 24
+MAX_NUMBER_CHARS = 100
 
 MAX_NAMES = 10
 MAX_NAME_CHARS = 60
@@ -89,6 +90,8 @@ def describe_values(found: list[Found]) -> str:
     if any(isinstance(v, str) and len(v) > MAX_TEXT_CHARS for v in scalars):
         return ""
     counts = Counter(dump_json(v) for v in scalars)
+    if any(len(text) > MAX_NUMBER_CHARS for text in counts if text[0] != '"'):
+        return ""
     repeats = len(found) == 1 or len(counts) < len(scalars)
     if not repeats or not 0 < len(counts) <= MAX_VALUES:
         return ""

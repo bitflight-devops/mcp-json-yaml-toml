@@ -58,7 +58,7 @@ The server never deletes an old version, because another server may still use it
 
 ## Time limit
 
-The server stops each run of yq after 30 seconds, and the call ends in the error `yq command timed out after 30 seconds`. yq reads the whole file for every expression, so a large file can reach the limit with a short expression too. One call can run yq more than once.
+The server stops each run of yq after 30 seconds, and the call ends in the error `yq command timed out after 30 seconds`. yq reads the whole file each time, so a large file can reach the limit with a short `key_path` too. One call can run yq more than once.
 
 ## Systems
 

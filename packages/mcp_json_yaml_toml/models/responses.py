@@ -73,12 +73,10 @@ class ToolResponse(DictAccessMixin, BaseModel):
 
 
 class DataResponse(ToolResponse):
-    """Response for data GET and data_query returns."""
+    """The outline that ``data`` returns."""
 
     result: Any = None
     format: str = ""
-    paginated: bool = False
-    nextCursor: str | None = None
     advisory: str | None = None
     schema_info: SchemaInfo | None = None
     structure_summary: str | None = None

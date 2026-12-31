@@ -44,14 +44,6 @@ class YQExecutionError(YQError):
         self.returncode = returncode
 
 
-class TOMLOutputError(YQExecutionError):
-    """Raised when a query succeeds but TOML cannot represent its result."""
-
-    def __init__(self, message: str) -> None:
-        """Initialize with the reason the result cannot be written as TOML."""
-        super().__init__(message, stderr="", returncode=0)
-
-
 class YQResult(BaseModel):
     """Result of a yq execution."""
 
@@ -72,14 +64,10 @@ class FormatType(StrEnum):
     YAML = "yaml"
     TOML = "toml"
     XML = "xml"
-    CSV = "csv"
-    TSV = "tsv"
-    PROPS = "props"
 
 
 __all__ = [
     "FormatType",
-    "TOMLOutputError",
     "YQBinaryNotFoundError",
     "YQError",
     "YQExecutionError",

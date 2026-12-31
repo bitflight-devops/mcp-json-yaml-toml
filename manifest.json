@@ -3,8 +3,8 @@
   "name": "mcp-json-yaml-toml",
   "display_name": "Structured Data Tools (JSON/YAML/TOML)",
   "version": "0.0.0",
-  "description": "Check JSON, YAML, and TOML files against their schemas, and query and convert them with jq-style expressions",
-  "long_description": "Provides AI agents with powerful tools to work with structured data files. Use jq/yq expressions to extract and transform data, validate files against JSON schemas from SchemaStore.org, convert between formats, and compare files. All processing happens locally; see PRIVACY.md for details.",
+  "description": "Show the structure of JSON, YAML, and TOML files, and check them against their schemas",
+  "long_description": "Tells AI agents what a data file holds before they read from it, checks files against JSON schemas, such as those from SchemaStore.org, and compares files. All processing happens locally; see PRIVACY.md for details.",
   "author": {
     "name": "Jamie Nelson",
     "email": "jamie@bitflight.io",
@@ -34,12 +34,8 @@
   },
   "tools": [
     {
-      "name": "data_query",
-      "description": "Extract and transform data using jq/yq expressions without modifying files"
-    },
-    {
       "name": "data",
-      "description": "Get one value, an outline of a large file, or the schema of a file"
+      "description": "Show the structure of a file, or the schema that it has"
     },
     {
       "name": "data_schema",
@@ -55,12 +51,9 @@
     "json",
     "yaml",
     "toml",
-    "jq",
-    "yq",
     "schema",
     "validation",
-    "query",
-    "transform",
+    "structure",
     "config"
   ],
   "license": "MIT"

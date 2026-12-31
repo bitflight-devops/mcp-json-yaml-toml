@@ -4,6 +4,7 @@ namespace jyt.outline
 /// An outline has to fit on one page of a response.
 priv const MAX_CHARS: u64 = 9500
 priv const MAX_TEXT_CHARS: u64 = 24
+priv const MAX_NUMBER_CHARS: u64 = 100
 priv const MAX_NAMES: u64 = 10
 priv const MAX_NAME_CHARS: u64 = 60
 priv const MAX_VALUES: u64 = 6
@@ -108,6 +109,7 @@ priv fn describe_values(t: jyt.table.Table, found: Vec<u32>) -> str {
             let inside = text[1..text.len - 1]
             if cut(inside, MAX_TEXT_CHARS) < inside.len { return "" }
         }
+        if row.kind is .Number && text.len > MAX_NUMBER_CHARS { return "" }
         let place: u64 = 0
         while place < texts.len() && !std.bytes.eq(t.slice(texts[place]), text) { place += 1 }
         if place < texts.len() { counts[place] += 1 }
