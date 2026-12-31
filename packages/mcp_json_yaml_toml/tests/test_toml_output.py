@@ -659,11 +659,11 @@ def test_query_when_each_run_has_another_order_then_no_number_is_lost(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text("l = [1, 2, 3]\n", encoding="utf-8")
+    source.write_text('l = [1, 2, "2 # keep"]\n', encoding="utf-8")
 
-    for _ in range(12):
+    for _ in range(20):
         result = data_query(str(source), ".l | shuffle | .[]").result
-        assert sorted(str(result).split()) == ["1", "2", "3"]
+        assert sorted(str(result).splitlines()) == ["1", "2", "2 # keep"]
 
 
 @pytest.mark.integration
@@ -688,7 +688,7 @@ def test_query_when_yq_takes_too_long_for_the_comments_then_says_so(
     run = subprocess.run
 
     def run_too_long_on_toml(cmd: list[str], **options: Any) -> Any:
-        if b"# note" in (options["input"] or b""):
+        if b"# note" in (options.get("input") or b""):
             raise subprocess.TimeoutExpired(cmd, 30)
         return run(cmd, **options)
 

@@ -245,6 +245,9 @@ def with_toml_notation(
 
 
 def is_toml_number(text: str, number: float) -> bool:
+    """Tell whether text is this number and nothing else, such as a comment."""
+    if "#" in text:
+        return False
     try:
         return is_same_toml(tomllib.loads(f"number = {text}")["number"], number)
     except tomllib.TOMLDecodeError:
