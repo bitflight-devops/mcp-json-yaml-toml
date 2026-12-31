@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
     Path = tuple[str | int, ...]
-    # The errors of each form, by its position in the schema
     Forms = dict[int, list[ValidationError]]
 
 UNIONS = ("anyOf", "oneOf")
@@ -201,7 +200,6 @@ def distinct(values: Iterable[Any]) -> list[Any]:
 
 def merged(causes: list[Cause], path: Path) -> Cause:
     """Say in one cause what each form has against the same key or value."""
-    # A form that allows the key says more than one that does not know it
     causes = [cause for cause in causes if cause.path == path] or causes
     errors = [cause.error for cause in causes]
     first = errors[0]
@@ -373,7 +371,6 @@ class UnionErrors:
     ) -> list[Cause]:
         """Find what to correct for the form that describes most of the value."""
         fits = self.fits_of(error, forms)
-        # Of two that describe the same, the one with fewer things to correct is closer
         ranks = {index: (fit, -len(causes[index])) for index, fit in fits.items()}
         closest = max(ranks.values())
         best = {index: causes[index] for index in forms if ranks[index] == closest}
@@ -432,7 +429,7 @@ def with_paths(errors: Iterable[ValidationError]) -> list[tuple[Path, Validation
 
 
 def shared(causes: dict[int, list[Cause]], error: ValidationError) -> list[Cause]:
-    """Find what every form complains about. That is wrong whichever form is meant."""
+    """Find what every form complains about."""
     places = [
         {path: part for cause in found for path, part in by_place(cause).items()}
         for found in causes.values()

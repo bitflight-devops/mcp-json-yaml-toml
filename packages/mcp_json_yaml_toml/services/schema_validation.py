@@ -482,7 +482,6 @@ def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
     said = [
         cause.as_error()
         for cause in causes
-        # A guess about a value says less than a fact about the same value
         if (guess := cause.guessed_for) is None
         or not any(path[: len(guess)] == guess for path in facts)
     ]

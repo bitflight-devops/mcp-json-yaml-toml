@@ -1718,7 +1718,6 @@ def test_validate_when_every_form_refuses_a_value_then_states_it_as_a_fact(
 def test_validate_when_a_constant_tells_which_option_is_meant_then_names_both(
     tmp_path: Path,
 ) -> None:
-    """The constant can be the mistake, so the message says that it decided."""
     content = [{"kind": "circle", "size": "big"}]
 
     message = validate(tmp_path, content, SHAPES)["schema_message"]
@@ -1778,7 +1777,6 @@ def test_validate_when_the_options_are_links_then_follows_them_to_the_constant(
 
 
 def needs(*keys: str, **rules: Any) -> dict[str, Any]:
-    """Make a form of an object that needs some keys."""
     return {"type": "object", "properties": rules, "required": list(keys)}
 
 
@@ -1954,7 +1952,7 @@ def test_validate_when_a_form_cannot_be_compared_then_names_what_each_one_wants(
     )
     schema = {
         "$defs": {
-            # The first of the two fits, so nothing looks at the second one
+            # jsonschema stops at the first, which fits
             "loose": needs(
                 "b", a={"anyOf": [{"type": "object"}, {"$ref": "#/x-parts/broken"}]}
             )
