@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
+
+from mcp_json_yaml_toml.programs import find_program
 
 __all__ = [
     "EDIT_CHECK_ATTRIBUTE",
@@ -40,7 +41,7 @@ def run_git(folder: Path, *args: str) -> bytes:
         OSError: If there is no Git.
         subprocess.SubprocessError: If Git fails or takes too long.
     """
-    git = shutil.which("git")
+    git = find_program("git")
     if git is None:
         raise FileNotFoundError("git")
     named = os.environ | GIT_ENV
