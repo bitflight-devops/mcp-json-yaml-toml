@@ -592,6 +592,10 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
             problem = f"Invalid schema: unknown type {error.type!r}"
         case re.error():
             problem = f"Invalid schema: bad regex: {error}"
+        case Unresolvable(resource=Resource(contents=contents)):
+            # The error names the link and then shows all of the document it leads to
+            reason = str(error).replace(repr(contents), "the linked schema")
+            problem = f"Cannot resolve schema reference: {reason}"
         case Unresolvable():
             problem = f"Cannot resolve schema reference: {error}"
         case RecursionError():
@@ -600,7 +604,7 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
             problem = f"Failed to load schema: {error}"
         case _:
             problem = f"Schema validation error: {error}"
-    return problem
+    return cut_middle(problem, MAX_LINE_CHARS)
 
 
 def read_schema(schema_path: Path) -> dict[str, Any]:
