@@ -28,16 +28,19 @@ A broken file cannot be parsed. The check needs no schema for it:
 
 | In the last commit       | When the check reports the file                                                                               |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| The file could be parsed | It is broken now. A template in a template folder is left out.                                                |
+| The file could be parsed | It is broken now. A template is left out.                                                                     |
 | The file did not exist   | It is broken. A template is left out.                                                                         |
 | The file was broken      | It is still broken. A template is left out, and so is a YAML file in which a repeated key is the first fault. |
 | The file had content     | It is empty now.                                                                                              |
 
 These rules complete the table:
 
-- A template has `{{`, `{%`, `<%`, or `<$` in its text. `${{ }}`, which GitHub uses, does not count.
+- The template marks are `{{`, `{%`, `<%`, and `<$`. `${{ }}`, which GitHub uses, does not count. A data file can hold a mark too, so a mark alone does not make a template.
+- A template is a file with a mark that is in a template folder, or that `.gitattributes` records as a template.
 - A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
-- In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
+- To record a file as a template, name the language of the template in `.gitattributes`, such as `recipe/meta.yaml linguist-language=Jinja`. Any language counts except JSON, JSON with Comments, YAML, and TOML. You do not have to commit `.gitattributes` first. GitHub reads the same attribute to tell the language of a file.
+- The report on any other broken file with a mark gives the error first. Then it names the line of the first mark and two ways to end the reports if the file is a template. One is a line for `.gitattributes`, and the other is a name with another ending. Outside a Git repository, the report names only the second way.
+- In JSON Lines, each line counts on its own, also for the marks. The check leaves out a broken line that stands unchanged in the last commit.
 - A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
 
 Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
