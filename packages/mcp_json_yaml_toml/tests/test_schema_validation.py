@@ -2272,6 +2272,30 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
             )
         ),
         pytest.param(
+            PART
+            | {
+                "$schema": "https://json-schema.org/draft/2019-09/schema",
+                "$recursiveAnchor": True,
+                "properties": {
+                    "b": {},
+                    "c": {"$recursiveRef": "#", "unevaluatedProperties": False},
+                },
+            },
+            {"b": 1, "c": {"a": 1}},
+            "$.c: 'b' is a required property",
+            id="a correct one, after a mistake in a part behind a recursive link",
+        ),
+        pytest.param(
+            {
+                "$defs": {"part": {"$dynamicAnchor": "part", **needs(a=TEXT)}},
+                "$dynamicRef": "#part",
+            },
+            {"a": 1, "extra": 2},
+            "$: Unevaluated properties are not allowed ('extra' was unexpected); "
+            "$.a: 1 is not of type 'string'",
+            id="an unknown one beside a mistake behind a link",
+        ),
+        pytest.param(
             {"contains": INFO, "unevaluatedItems": False},
             ["inf"],
             "$: ['inf'] does not contain items matching the given schema",
