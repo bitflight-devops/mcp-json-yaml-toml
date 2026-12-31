@@ -214,6 +214,7 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
         "url": url,
         "source": "catalog",
         "guessed": False,
+        "named_by": f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json",
     }
     assert exit_code == 1
     for text in (hook_report(shop), capsys.readouterr().out):
@@ -1374,7 +1375,117 @@ def test_catalog_when_it_is_shared_then_it_cannot_lead_to_a_file_on_this_compute
 
     message = validate(shop)["schema_message"]
 
-    assert f"({own}): a catalog in another repository names a file on this" in message
+    assert f"({own}, named by git+{HOST}/orders.git#" in message
+    assert "): a catalog in another repository names a file on this" in message
+
+
+WEB_ADDRESS = "https://schemas.example.com/order.json"
+
+
+@pytest.fixture
+def offline(mocker: MockerFixture) -> None:
+    """Let each download fail."""
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("gone")
+    )
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize(
+    "url",
+    [
+        WEB_ADDRESS,
+        "file:///home/me/order.json",
+        "git+http://git.example.com/orders.git#v1:order.json",
+        f"git+{HOST}/none.git#v1:order.json",
+        f"git+{HOST}/none.git#v1",
+    ],
+)
+def test_entry_when_its_address_cannot_be_used_then_each_check_names_its_catalog(
+    host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    order = catalog(entry("Order", url, "**"))
+    commit = host.publish("product", {".schemas/catalog.json": order})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+    path = str(shop / "data/orders/a.json")
+
+    validated = validate(shop)
+    check_files([path])
+
+    named_by = f"git+{HOST}/product.git#{commit}:.schemas/catalog.json"
+    read = to_jsonable_python(data(path, "id"))
+    for schema_info in (validated["schema_info"], read["schema_info"]):
+        assert schema_info["named_by"] == named_by
+    for text in (
+        validated["schema_message"],
+        data(path, data_type="schema")["message"],
+        capsys.readouterr().out,
+        hook_report(shop),
+    ):
+        assert f"({url}" in text
+        assert f", named by {named_by})" in text
+
+
+@pytest.mark.usefixtures("offline")
+def test_entry_when_its_catalog_is_two_repositories_away_then_only_it_is_named(
+    host: GitHost, shop: Path
+) -> None:
+    order = catalog(entry("Order", WEB_ADDRESS, "**"))
+    commit = host.publish("orders", {".schemas/catalog.json": order})
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git", "**"))
+    host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    named_by = f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json"
+    assert f"({WEB_ADDRESS}, named by {named_by})" in message
+
+
+@pytest.mark.parametrize(
+    "faulty", ['{"schemas": [', catalog(entry("Billing", f"git+{HOST}/billing.git"))]
+)
+def test_catalog_when_the_fault_is_its_own_then_the_one_that_led_to_it_is_named_too(
+    host: GitHost, shop: Path, faulty: str
+) -> None:
+    faulty_commit = host.publish("orders", {".schemas/catalog.json": faulty})
+    product = catalog(entry("Orders", f"git+{HOST}/orders.git", "**"))
+    commit = host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    url = f"git+{HOST}/orders.git#{faulty_commit}:.schemas/catalog.json"
+    named_by = f"git+{HOST}/product.git#{commit}:.schemas/catalog.json"
+    assert f"({url}, named by {named_by})" in message
+
+
+def test_file_when_a_shared_catalog_names_two_schemas_for_it_then_it_is_named(
+    host: GitHost, shop: Path
+) -> None:
+    urls = [WEB_ADDRESS, "https://schemas.example.com/bill.json"]
+    product = catalog(*(entry("Order", url, "**") for url in urls))
+    commit = host.publish("product", {".schemas/catalog.json": product})
+    associate(shop, entry("Product", f"git+{HOST}/product.git", "**"))
+
+    named_by = f"git+{HOST}/product.git#{commit}:.schemas/catalog.json"
+    for text in (validate(shop)["schema_message"], hook_report(shop)):
+        for url in urls:
+            assert f"({url}, named by {named_by})" in text
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize("url", [WEB_ADDRESS, f"git+{HOST}/none.git#v1"])
+def test_entry_when_it_is_in_the_projects_own_catalog_then_no_catalog_is_named(
+    shop: Path, url: str
+) -> None:
+    associate(shop, entry("Order", url, "**"))
+
+    validated = validate(shop)
+
+    assert f"({url}" in validated["schema_message"]
+    assert "named by" not in validated["schema_message"]
+    assert "named_by" not in validated["schema_info"]
 
 
 def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
