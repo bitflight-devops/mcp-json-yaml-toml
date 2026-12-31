@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import time
 import tracemalloc
@@ -964,6 +965,34 @@ def test_check_when_gitattributes_turns_it_off_then_is_silent_until_the_line_is_
     assert not edit(name, text)
     attributes.unlink()
     assert name in edit(name, text)
+
+
+def test_check_when_it_is_off_then_does_not_wait_for_the_schema(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".gitattributes").write_text("a.json -check-data\n", "utf-8")
+
+    with socket.create_server(("127.0.0.1", 0)) as slow:
+        url = f"http://127.0.0.1:{slow.getsockname()[1]}/a.schema.json"
+        assert not edit("a.json", json.dumps({"$schema": url}))
+        slow.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            slow.accept()
+
+
+def test_check_when_there_is_no_time_left_then_does_not_name_a_file_with_the_check_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / ".gitattributes").write_text("a.yaml -check-data\n", "utf-8")
+    for name in ("a.yaml", "b.yaml"):
+        (tmp_path / name).write_text(BROKEN, "utf-8")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+
+    result = check_changed_files(str(tmp_path), command="touch a.yaml b.yaml")
+
+    assert report(result) == "1 file needs a look: b.yaml"
 
 
 @pytest.mark.parametrize("value", ["check-data", "check-data=no"])
