@@ -11,6 +11,7 @@ import logging
 import math
 import operator
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -275,8 +276,10 @@ def has_id(path: Path, url: str) -> bool:
     """Tell whether a schema file declares a normalized URL as its $id."""
     try:
         content = path.read_bytes()
-        # Much faster than parsing, and a folder can hold all of SchemaStore
-        if url.rpartition("/")[2].encode() not in content:
+        # Much faster than parsing, and a folder can hold all of SchemaStore. JSON can
+        # escape the other characters, such as \u0026 for an ampersand.
+        words = re.findall(rb"[\w.-]+", url.split("/", 3)[-1].encode())
+        if not all(word in content for word in words):
             return False
         schema = load_json_with_comments(content)
     except (OSError, ValueError, RecursionError):

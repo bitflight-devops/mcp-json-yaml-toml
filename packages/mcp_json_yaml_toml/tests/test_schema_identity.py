@@ -183,6 +183,17 @@ def test_schema_when_a_copy_with_another_extension_holds_json_then_is_read_as_js
     assert schema_for(home, URL) == {"$id": URL, "title": "ours"}
 
 
+def test_schema_when_a_copy_escapes_its_address_then_is_found(home: Path) -> None:
+    url = "https://acme.example/café?a=1&b=2"
+    text = json.dumps({"$id": url}).replace("&", r"\u0026").replace("/", r"\/")
+    folder = home / "added"
+    folder.mkdir()
+    (folder / "copy.json").write_text(text)
+    SchemaManager().add_custom_dir(folder)
+
+    assert schema_for(home, url) == {"$id": url}
+
+
 def test_schema_when_a_file_names_no_address_then_uses_no_copy(home: Path) -> None:
     folder = save(home / "added" / "a.json", LOCAL).parent
     SchemaManager().add_custom_dir(folder)
@@ -199,6 +210,20 @@ def test_validate_when_a_copy_is_in_an_added_folder_then_names_its_file(
     manager = SchemaManager()
     manager.add_custom_dir(used.parent)
     config = save(home / "project" / "settings.json", {"$schema": URL})
+    [schema] = manager.find_schemas(config)
+
+    assert manager.get_schema_path(schema) == used
+
+
+def test_validate_when_the_added_folder_is_relative_then_names_the_whole_path(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent can work in another folder than the server."""
+    used = save(home / "added" / "copy.json", {"$id": URL})
+    monkeypatch.chdir(home)
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", "added")
+    config = save(home / "project" / "settings.json", {"$schema": URL})
+    manager = SchemaManager()
     [schema] = manager.find_schemas(config)
 
     assert manager.get_schema_path(schema) == used

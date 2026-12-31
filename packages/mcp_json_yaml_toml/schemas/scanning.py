@@ -106,7 +106,7 @@ def get_user_schema_dirs() -> list[Path]:
         for dir_str in env_dirs.split(os.pathsep):
             dir_path = Path(dir_str.strip()).expanduser()
             if dir_path.exists() and dir_path.is_dir():
-                locations.append(dir_path)
+                locations.append(dir_path.absolute())
     return locations
 
 
