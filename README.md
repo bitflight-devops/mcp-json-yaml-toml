@@ -24,7 +24,7 @@
 
 ---
 
-AI agents edit data files well with their own tools. They are worse at finding out what a large file holds, and at noticing that an edit broke a file or its schema. This server does those two things.
+AI agents edit data files well with their own tools. They are worse at finding out what a large file holds, and at noticing that an edit broke a file or its schema. This server does those two things. [The goals](GOALS.md) say what the project is meant to achieve, and every pull request is checked against them.
 
 ## What the server does
 

@@ -38,7 +38,7 @@ We take the Python reader for plain lookups, as [long numbers](long-numbers.md) 
 ## What we leave
 
 - **A tagged value read as its text.** yaml-schema blames `!Ref name` where text is wanted. asdf checks the text after the tag. In CloudFormation that text is a name and not the value. We skip the value, as [YAML tags](yaml-tags.md) explains.
-- **One line for a value that fits no option.** yaml-schema and TOML Schema say only that nothing matched. We name what the remaining options complain about, as [union errors](union-errors.md) explains.
+- **One line for a value that fits no option.** yaml-schema and TOML Schema say only that nothing matched. We name the errors of the closest option, as [union errors](union-errors.md) explains.
 - **The first document only.** yaml-schema checks the first document of a YAML file and passes the rest. We check each one.
 - **A `$schema` key that the schema does not allow.** yaml-schema skips that key in every mapping. Ajv, `jsonschema-rs`, the Python library, and VS Code treat it as data and report it. The specification of TOML Schema asks a validator to ignore its own `[toml-schema]` table. A strict program would refuse the key, so we report it.
 - **TOML Schema beside JSON Schema.** Outside its own repository, a code search found its files or its table in 14 public repositories. The SchemaStore catalog has 142 schemas for TOML files. Its Python version is not on PyPI ([#176](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/176)).

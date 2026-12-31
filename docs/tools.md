@@ -112,7 +112,7 @@ The reply has these fields:
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                              |
 | `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                  |
-| `file`        | The full path of the file                                                                                                                                                  |
+| `file`        | The absolute path of the file                                                                                                                                              |
 | `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                  |
 | `nextCursor`  | The value for the next page                                                                                                                                                |
 | `advisory`    | What to know about the result, such as lines that were left out                                                                                                            |
@@ -235,6 +235,7 @@ The reply keeps two results apart:
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
+- If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
 - The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
 
 Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.

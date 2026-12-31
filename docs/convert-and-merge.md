@@ -47,7 +47,7 @@ yq's `load` reads the second file, and `*c` merges it into the first one. Values
    }
    ```
 
-   - Use the full path, because a relative one starts in the working directory of the server.
+   - Use the absolute path, because a relative one starts in the working directory of the server.
    - The second file can be YAML or JSON, but not TOML. If it is TOML, [convert it](#convert-a-file) to YAML first. A time without a date, such as `03:04:05`, then becomes text. `inf` and `nan` become text too, unless you write them as `.inf` and `.nan` in the YAML file before the merge.
    - The second file cannot be JSON with comments. `load` can put the text of a comment into a key or a value, without an error. Make a copy without the comments first.
    - `load` refuses JSON that writes an emoji as `\ud83d\ude00`.

@@ -31,6 +31,7 @@ from mcp_json_yaml_toml.yaml_utils import (
     check_aliases,
     dump_yaml,
     load_yaml_documents,
+    rewrite_not_finite,
     write_flow,
 )
 
@@ -213,6 +214,7 @@ def query_as_toml(
         YQExecutionError: If yq fails.
     """
     toml_text = None
+    yaml_expression = expression
     if input_format == FormatType.TOML:
         toml_text = read_input(input_data, input_file, input_format)
         if expression == ".":
@@ -221,10 +223,11 @@ def query_as_toml(
         # load_yaml_documents loses dates in the one-line text of write_flow (issue 275)
         tags = Tags(times=True, not_finite=True)
         input_data = toml_as_yaml(toml_text, dump_yaml, tags)
+        yaml_expression = rewrite_not_finite(expression, FormatType.TOML)
         input_file, input_format = None, FormatType.YAML
 
     values, rounded = evaluate_to_python(
-        expression,
+        yaml_expression,
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
@@ -237,7 +240,7 @@ def query_as_toml(
                 if notation is not None:
                     return notation
         return run_yq(
-            expression,
+            yaml_expression,
             input_data=input_data,
             input_file=input_file,
             input_format=input_format,
@@ -318,11 +321,10 @@ def execute_yq(
         )
     if input_format == FormatType.TOML and not null_input:
         text = read_input(input_data, input_file, input_format)
-        # YAML output would show the tags
-        tags = Tags(not_finite=output_format != FormatType.YAML)
+        tags = Tags(not_finite=True)
         input_data, input_file = toml_as_yaml(text, write_flow, tags), None
-        # The line breaks end a comment in the expression
-        expression = f"{TIDY_STYLE} | (\n{expression or '.'}\n)"
+        expression = rewrite_not_finite(expression, output_format)
+        expression = f"{TIDY_STYLE} | {expression}"
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:
         check_small_input_aliases(input_data, input_file)

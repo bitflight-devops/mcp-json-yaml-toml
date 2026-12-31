@@ -589,6 +589,27 @@ class Tags:
 NO_TAGS = Tags()
 
 
+def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
+    """Make an expression return infinity and NaN in a form that the output allows.
+
+    yq writes a result that it calculated as ``+Inf``, which is a string in YAML and an
+    error in TOML. YAML output would also show the tag of ``!!float inf``.
+    """
+    if output_format == FormatType.YAML:
+        prefix, form = "", ".${1}"
+        untag = ' | (.. | select(tag == "!!float" and style == "tagged")) style=""'
+    else:
+        prefix, form = "!!float ", "${1}"
+        untag = ""
+    # The line breaks end a comment in the expression
+    return (
+        f"(\n{expression or '.'}\n)"
+        ' | (.. | select(tag == "!!float" and (to_string | test("(?i)^[+-]?(inf|nan)$"))))'
+        ' |= (to_string | downcase | sub("^[+]", "")'
+        f' | sub("(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){untag}'
+    )
+
+
 def write_float(value: float, tags: Tags) -> str:
     if tags.not_finite and not math.isfinite(value):
         return f"!!float {float(value)}"
@@ -685,6 +706,7 @@ __all__ = [
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
+    "rewrite_not_finite",
     "select_document",
     "write_flow",
 ]

@@ -469,20 +469,26 @@ def test_query_when_toml_cannot_be_read_then_says_why(
         data_query(str(source), ".b", output_format=FormatType.JSON)
 
 
-def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_date_then_reads_it() -> None:
-    content = "[[a.b]]\n[c]\nday = 2024-01-02\n[[a.b.d]]\nn = 1\n"
+def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_time_then_reads_it() -> None:
+    content = "[[a.b]]\n[c]\ntime = 01:02:03.5\n[[a.b.d]]\nn = 1\n"
 
     assert load_toml(content) == {
         "a": {"b": [{"d": [{"n": 1}]}]},
-        "c": {"day": datetime.date(2024, 1, 2)},
+        "c": {"time": datetime.time(1, 2, 3, 500000)},
     }
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("expression", "expected"),
-    [(".a", "inf\n"), (".b[]", "1.0\n-inf\nnan\n"), (".a > 1", "true\n")],
-    ids=["one", "several", "compare"],
+    [
+        (".a", "inf\n"),
+        (".b[]", "1.0\n-inf\nnan\n"),
+        (".a > 1", "true\n"),
+        (".a * 2", "inf\n"),
+        ('{"x": -1 * .a}', "x = -inf\n"),
+    ],
+    ids=["one", "several", "compare", "calculate", "table"],
 )
 def test_query_when_toml_has_infinity_then_result_is_as_in_toml(
     tmp_path: Path, expression: str, expected: str
@@ -494,13 +500,24 @@ def test_query_when_toml_has_infinity_then_result_is_as_in_toml(
 
 
 @pytest.mark.integration
-def test_convert_when_toml_has_infinity_then_yaml_has_it_too(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        (".", "a: .inf\nb:\n  - 1.0\n  - -.inf\n  - .nan\ns: inf\n"),
+        ("[.b[] | select(. < 0)]", "- -.inf\n"),
+        (".a * 2", ".inf\n"),
+    ],
+    ids=["convert", "compare", "calculate"],
+)
+def test_query_when_toml_has_infinity_then_yaml_has_it_too(
+    tmp_path: Path, expression: str, expected: str
+) -> None:
     source = tmp_path / "source.toml"
-    source.write_text("a = inf\n", encoding="utf-8")
+    source.write_text('a = inf\nb = [1.0, -inf, nan]\ns = "inf"\n', encoding="utf-8")
 
-    result = data_query(str(source), ".", output_format=FormatType.YAML).result
+    result = data_query(str(source), expression, output_format=FormatType.YAML).result
 
-    assert result == "a: .inf\n"
+    assert result == expected
 
 
 @pytest.mark.integration
