@@ -14,7 +14,10 @@ The check runs after these edit tools:
 
 It does not see a file that a shell command or another program changes. The [check before a commit](commit-hook.md) covers such a file if you set it up and the file is part of the commit.
 
-It also does not see the new file when an edit moves a file in OMP and the setting `edit.mode` is `hashline` or `patch`.
+In OMP, the setting `edit.mode` has two gaps:
+
+- With `hashline` or `patch`, the check does not see the new file when an edit moves a file.
+- With `magic`, the check needs OMP 19.9.1 or newer. An older version does not say which files an edit changed.
 
 A file that Git ignores, or that is outside a repository, is not part of a commit. If a shell command changes it, neither of the two checks reads it. The agent can still check it with [`validate`](tools.md#validate).
 

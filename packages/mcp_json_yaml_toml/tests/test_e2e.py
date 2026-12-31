@@ -209,15 +209,22 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
     return response["result"]["contents"][0]["text"]
 
 
-def test_set_up_prompt_when_requested_then_gives_the_steps_of_the_skill(
-    mcp_client_module: MCPClient,
+@pytest.mark.parametrize(
+    ("name", "skills"),
+    [
+        ("setup_jyt", ["setup-jyt", "setup-schemas"]),
+        ("setup_schemas", ["setup-schemas"]),
+    ],
+)
+def test_setup_prompt_when_requested_then_gives_the_steps_of_its_skills(
+    mcp_client_module: MCPClient, name: str, skills: list[str]
 ) -> None:
-    """The skill's file must reach users in the installed package."""
-    skill = read_skill_file(mcp_client_module, "skill://set-up-schemas/SKILL.md")
-
-    response = mcp_client_module.send_request("prompts/get", {"name": "set_up_schemas"})
+    """The skills must reach users in the installed package."""
+    response = mcp_client_module.send_request("prompts/get", {"name": name})
 
     text = response["result"]["messages"][0]["content"]["text"]
-    assert text.startswith("# Set up schemas")
-    # Git can check the file out with Windows line endings
-    assert text in skill.replace("\r\n", "\n")
+    for skill in skills:
+        content = read_skill_file(mcp_client_module, f"skill://{skill}/SKILL.md")
+        # Git can check the file out with Windows line endings
+        steps = content.replace("\r\n", "\n").split("---\n", 2)[2].strip()
+        assert steps in text
