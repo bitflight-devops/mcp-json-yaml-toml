@@ -47,18 +47,22 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 
 If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
 
-| What the server knows about the schema                                                                              | What the check reports                                                  |
-| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| It is chosen for the file                                                                                           | The errors                                                              |
-| It is a guess                                                                                                       | The errors, with the words "guessed schema"                             |
-| Several schemas fit equally                                                                                         | The list of schemas. The file is not checked.                           |
-| A chosen schema is a file on this machine that is missing or not a valid schema                                     | The reason. The file is not checked.                                    |
-| `.schemas/catalog.json` is broken                                                                                   | The reason. The file is not checked, unless it names its schema itself. |
-| The file with the user schema associations is broken                                                                | The reason. The file is not checked.                                    |
-| A schema cannot be downloaded, or the download is not a valid schema                                                | Nothing                                                                 |
-| The check needs a link in the schema that cannot be resolved                                                        | Nothing                                                                 |
-| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
-| No schema fits                                                                                                      | Nothing                                                                 |
+| What the server knows about the schema                                                                              | What the check reports                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| It is chosen for the file                                                                                           | The errors                                                                                               |
+| It is a guess                                                                                                       | The errors, with the words "guessed schema"                                                              |
+| Several schemas fit equally                                                                                         | The list of schemas. The file is not checked.                                                            |
+| A chosen schema is a file on this machine that is missing or not a valid schema                                     | The reason. The file is not checked.                                                                     |
+| `.schemas/catalog.json` is broken                                                                                   | The reason. The file is not checked, unless it names its schema itself or has a user schema association. |
+| The file with the user schema associations is broken                                                                | The reason. The file is not checked.                                                                     |
+| A guessed schema, or one from the web, cannot be downloaded or is not a valid schema                                | The reason. The file is not checked.                                                                     |
+| The schema cannot check a part of the file, for example because a link in the schema cannot be resolved             | The reason. The file is not fully checked.                                                               |
+| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                                                 |
+| No schema fits, but a list of schemas could not be loaded, such as the one of SchemaStore                           | The reason. The file is not checked.                                                                     |
+| No schema fits, and every list was searched                                                                         | Nothing                                                                                                  |
+| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and nobody chose another one  | Nothing                                                                                                  |
+
+A JSON, JSON Lines, or YAML file without data has nothing to compare with a schema, so the check reports nothing from this table for it. An example is a YAML file that holds only comments. A new TOML file that is empty counts as an empty table and is compared.
 
 ## Turn the check off for a file
 

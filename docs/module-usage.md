@@ -1,19 +1,20 @@
 # Why the server has each dependency
 
-Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [How the server uses yq](yq-wrapper.md) has the version of yq.
+Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [The yq program that the server runs](yq-wrapper.md) has the version of yq.
 
-| Dependency           | Why the server has it                                                                                                                                                                              |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `yq`                 | Runs the expressions of `data_query`, converts between formats, and reads and writes all YAML. It is a program and not a Python package.                                                           |
-| `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                 |
-| `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                   |
-| `jsonschema-rs`      | Checks data against a JSON schema first, because it is much faster than `jsonschema`.                                                                                                              |
-| `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                        |
-| `tomlkit`            | Reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`. |
-| `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                |
-| `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                            |
-| `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                  |
-| `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                |
+| Dependency           | Why the server has it                                                                                                                                                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `yq`                 | Runs the expressions of `data_query`, converts between formats, and reads and writes all YAML. It is a program and not a Python package.                                                                                               |
+| `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                                                     |
+| `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                                                       |
+| `attrs`              | Reads the fields of a `jsonschema` validator, so that the server can copy it with rules that can also answer "it depends on the value". The check of [dates in TOML and tags in YAML](research/uncertain-values.md) needs these rules. |
+| `jsonschema-rs`      | Checks data against a JSON schema first, because it is much faster than `jsonschema`.                                                                                                                                                  |
+| `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
+| `tomlkit`            | Reads TOML for the schema check, because it knows TOML 1.1 and the `tomllib` module of Python before 3.15 does not. It also writes TOML, so the server needs no second library, such as `tomli-w`.                                     |
+| `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                                                    |
+| `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
+| `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
+| `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                                                    |
 
 ## Why two libraries check schemas
 
@@ -33,6 +34,7 @@ yq can change data when it writes TOML:
 - It drops a null, or writes it as `""` in a list.
 - It writes `1.0` as `1` when the data comes from JSON.
 - It writes most control characters in a form such as `\x01`, which TOML has allowed only since version 1.1.
+- It can write a new key into the wrong table. After a list such as `authors = [{ name = "A" }]`, a new top-level key `license` becomes a key of the author.
 
 The expression `.` returns a TOML file unchanged. For any other result that is a table, the server also writes it with `tomlkit`. If the file is TOML and Python's `tomllib` reads the same data from both outputs, the server returns the one from yq, because it keeps the comments. Otherwise it returns the one from `tomlkit`. From Python 3.15 on, `tomllib` reads `\x01` too, so the output from yq can contain it.
 

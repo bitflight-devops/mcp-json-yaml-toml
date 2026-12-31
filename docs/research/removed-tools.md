@@ -1,6 +1,6 @@
-# Tools that we remove
+# Why we removed four tools
 
-This page explains why `data_merge`, `data_convert`, `constraint_validate`, and `constraint_list` go, and why `data_diff` stays.
+The server no longer has `data_merge`, `data_convert`, `constraint_validate`, and `constraint_list`. This page explains why we removed them, and why we kept `data_diff`.
 
 ## The question
 
@@ -19,7 +19,7 @@ Keep a tool as it is, repair it, or remove it. We wrote the jobs and the rules f
 | `data_convert`                                                    | Remove. `data_query` with the expression `.` and `output_format` converts | Medium                       |
 | `data_diff`                                                       | Keep and repair                                                           | Low to medium                |
 
-Removal is a breaking change.
+The removal was a breaking change.
 
 ## The evidence
 
@@ -38,18 +38,20 @@ The table counts final results. Agents often noticed a wrong answer from the ser
 The score for JSON to YAML is strict. It counts the git hash `12e4567` as wrong without quotes, because YAML 1.2 reads it as a number and PyYAML does not.
 
 - **Agents did not choose merge or the constraint tools.** With a free choice, they used `data_merge` in 0 of 20 jobs and the constraint tools in 0 of 8. They used `data_convert` in 0 of 16 and `data_diff` in 5 of 16.
-- **The constraint check gives wrong answers.** `yq`'s own documentation has 349 expressions that run without an input file. The check accepts 38 of them. It also accepts 9 of 15 that we broke on purpose. To run the expression gives the real answer.
-- **`data_diff` was wrong in two of the four comparison jobs.** In all 4 runs with 19-digit ids it missed 2 of 3 changes. In all 4 runs that ignored the order of a list, it said "Files are identical" for files that differ. The agents caught all 8 wrong answers with their own Python. These are the two faults to repair.
+- **The constraint check gives wrong answers.** `yq`'s own documentation has 349 expressions that run without an input file. The check accepts 38 of them. It also accepts 9 of 15 that we broke on purpose. Only a run of the expression gives the real answer.
+- **`data_diff` was wrong in two of the four comparison jobs.** In all 4 runs with 19-digit ids it missed 2 of 3 changes. In all 4 runs that ignored the order of a list, it said "Files are identical" for files that differ. The agents caught all 8 wrong answers with their own Python. `data_diff` now finds all changes in long ids. `ignore_order` still ignores how often an item occurs, and [the tools page](../tools.md#data_diff) says so.
 - **Merge loses comments.** `yq` keeps them. The server's tool was better in one job. It kept 19-digit ids in JSON, which `yq` rounds and `jq` 1.7 does not.
 - **The tools cost text.** The five are 4,111 of the 10,001 characters in all tool definitions.
 
 ## What to use instead
 
-| Job                | Command                                                           |
-| ------------------ | ----------------------------------------------------------------- |
-| Merge YAML or TOML | `yq eval-all '. as $i ireduce ({}; . * $i)' a b`                  |
-| Merge JSON         | `jq -s '.[0] * .[1]' a b`                                         |
-| Convert            | `data_query` with `.` and `output_format`, or `yq -o=json . file` |
+| Job                | Command                                                                        |
+| ------------------ | ------------------------------------------------------------------------------ |
+| Merge YAML or TOML | `data_query`, as in [Merge two files](../convert-and-merge.md#merge-two-files) |
+| Merge JSON         | `jq -s '.[0] * .[1]' a b`                                                      |
+| Convert            | `data_query` with `.` and `output_format`, or `yq -o=json . file`              |
+
+The plain `yq eval-all '. as $i ireduce ({}; . * $i)' a b` is not in the table. It can [lose data in YAML](../convert-and-merge.md#merge-two-files), and it can write a [new TOML key into the wrong table](../module-usage.md#why-the-server-checks-the-toml-that-yq-writes).
 
 ## The limits
 

@@ -26,6 +26,7 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "cache" / "schema_config.json"
     path.parent.mkdir()
     monkeypatch.setattr(schema_manager, "config_path", path)
+    monkeypatch.setattr(schema_manager, "catalog_problems", {})
     return path
 
 
