@@ -131,6 +131,10 @@ def refuses_type(error: ValidationError) -> bool:
         return kind(error.instance) not in kinds
     if error.validator in UNIONS and error.context:
         return not taking_type(errors_by_form(error))
+    if error.validator is None:
+        # The schema `false` can apply only under a condition, as in dependentSchemas
+        rules = {rule for rule in error.schema_path if isinstance(rule, str)}
+        return rules <= {*LINKS, "allOf"}
     return error.validator == "type"
 
 

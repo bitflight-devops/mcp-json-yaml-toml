@@ -2466,6 +2466,22 @@ def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_othe
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "nothing", [{"$ref": "#/$defs/nothing"}, {"allOf": [False]}], ids=["link", "allOf"]
+)
+def test_validate_when_an_option_leads_to_nothing_then_still_names_the_other(
+    tmp_path: Path, nothing: dict[str, Any]
+) -> None:
+    schema = {"$defs": {"nothing": False}, "anyOf": [nothing, TEXT]}
+
+    message = validate(tmp_path, 1, schema)["schema_message"]
+
+    assert message == (
+        f"$: {CLOSEST}False schema does not allow 1, or 1 is not of type 'string'"
+    )
+
+
+@pytest.mark.integration
 def test_validate_when_no_option_allows_anything_then_names_the_value(
     tmp_path: Path,
 ) -> None:
