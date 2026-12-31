@@ -418,15 +418,13 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
     assert "80 is not of type 'string'" in check()
 
 
-def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templates(
+def test_hook_when_an_edit_breaks_a_committed_file_then_says_so(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    folder = home / "templates" / "shop"
+    folder = home / "shop"
     config = folder / "app.yaml"
-    template = folder / "chart" / "templates" / "web.yaml"
-    template.parent.mkdir(parents=True)
-    for file in (config, template):
-        file.write_bytes(b"web:\r\n  port: 80\r\n")
+    folder.mkdir()
+    config.write_bytes(b"web:\r\n  port: 80\r\n")
     for args in (
         ["init", "-q"],
         ["add", "-A"],
@@ -440,19 +438,16 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templ
         )
     server = start_server("--hook")
 
-    def check(file: Path, content: bytes) -> str:
-        file.write_bytes(content)
-        arguments = {"cwd": str(folder), "file_path": str(file)}
+    def check(content: bytes) -> str:
+        config.write_bytes(content)
+        arguments = {"cwd": str(folder), "file_path": str(config)}
         answer = server.call_tool("check_changed_files", arguments)
-        return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
+        return answer["hookSpecificOutput"]["additionalContext"]
 
-    broken = check(config, b"web:\r\n  port: 80\r\n   host: a\r\n")
+    broken = check(b"web:\r\n  port: 80\r\n   host: a\r\n")
     assert broken.startswith(f"{config} cannot be parsed as YAML: ")
     assert "L3.C" in broken
-    assert "is empty," in check(config, b"")
-    marked = b"web:\r\n{{ if .Values.x }}\r\n  port: 80\r\n{{ end }}\r\n"
-    assert not check(template, marked)
-    assert "It may be a template." in check(config, marked)
+    assert "is empty," in check(b"")
 
 
 def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
@@ -487,6 +482,15 @@ def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
     assert "add `/app.json linguist-language=" in check(link, commented)
     assert not check(config, commented)
     assert "is empty, and the last commit had content" in check(link, "")
+
+    recipe = folder / "my recipes" / "meta.json"
+    recipe.parent.mkdir()
+    link = home / "meta.json"
+    link.symlink_to(recipe)
+    [line] = re.findall(r"Adding `(.+)` to `", check(link, "{"))
+    (folder / ".gitattributes").write_text(f"{line}\n", encoding="utf-8")
+    assert not check(link, "[")
+    assert not check(recipe, "{")
 
 
 def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(

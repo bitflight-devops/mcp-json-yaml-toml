@@ -26,19 +26,18 @@ Outside a Git repository, every file counts as new.
 
 A broken file cannot be parsed. The check needs no schema for it:
 
-| In the last commit       | When the check reports the file                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| The file could be parsed | It is broken now. A template in a template folder is left out.                                                |
-| The file did not exist   | It is broken. A template is left out.                                                                         |
-| The file was broken      | It is still broken. A template is left out, and so is a YAML file in which a repeated key is the first fault. |
-| The file had content     | It is empty now.                                                                                              |
+| In the last commit       | When the check reports the file                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| The file could be parsed | It is broken now.                                                                       |
+| The file did not exist   | It is broken.                                                                           |
+| The file was broken      | It is still broken. A YAML file in which a repeated key is the first fault is left out. |
+| The file had content     | It is empty now.                                                                        |
 
 These rules complete the table:
 
-- A template has `{{`, `{%`, `<%`, or `<$` in its text. `${{ }}`, which GitHub uses, does not count.
-- A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
+- The text and the folder of a file make no difference. A template that does not parse is broken too.
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
-- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
+- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too. The check reports it only if the last commit had UTF-8 text or no such file.
 
 Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
 
@@ -61,6 +60,37 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
 | No schema fits                                                                                                      | Nothing                                                                 |
 
+## Turn the check off for a file
+
+A line in `.gitattributes` turns the whole check off for the files that it names:
+
+| What to name                   | Line                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------- |
+| One file                       | `recipe/meta.yaml -check-data`                                                        |
+| A folder and the folders in it | `chart/templates/** -check-data`                                                      |
+| One file to check again        | `chart/templates/app.yaml check-data`, somewhere below the line that names the folder |
+
+The full report on a file that cannot be parsed names the line for that file, and the `.gitattributes` to add it to. It leaves the line out if the file already has a `check-data` value in `.gitattributes`.
+
+- `chart/templates/` without `**` matches nothing.
+- Each pattern needs a line of its own. If `.gitattributes` does not end with a line break, the report says to start with one. Without it, the new text joins the last line, and can turn the check off for other files.
+- The line works before you commit it. Another worktree gets the line only from a commit.
+- The file has to be in a Git repository.
+- For a symbolic link, name the file that it leads to.
+- [`validate`](tools.md#validate) still checks the file.
+
+### Helm templates need a close look
+
+A Helm template can be correct and still not parse, because it becomes YAML only when Helm fills it in. A report on one does not have to mean a mistake.
+
+To turn the check off for all templates of a chart in the folder `chart`, add this line to the `.gitattributes` in the top folder of the repository:
+
+```text
+chart/templates/** -check-data
+```
+
+With this line, the check reports no real mistake in that folder either.
+
 ## Repeated reports
 
 The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
@@ -77,7 +107,7 @@ The server process keeps what the check reported. A session that starts a new pr
 
 ## Limits of one check
 
-A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left. The names come on top of the 9,000 characters.
+A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters.
 
 Each client also stops a check that takes too long:
 
