@@ -147,14 +147,18 @@ export default function (agent) {
     const start = began.get(event.toolCallId) ?? Date.now();
     began.delete(event.toolCallId);
     if (!["edit", "write"].includes(event.toolName)) return undefined;
-    // The edit tool of OMP takes a script that names the files
-    const { path = "", input: command = "" } = event.input;
-    if (!DATA_FILE.test(`${path}\n${command}`)) return undefined;
+    const { path, paths = [], input = "" } = event.input;
+    const names = path ? [path] : paths;
+    // An older OMP names the files only in the script of the edit.
+    // In the form of a patch, the server leaves out a file that did not change.
+    const command =
+      names.map((name) => `*** Update File: ${name}`).join("\n") || input;
+    if (!DATA_FILE.test(command)) return undefined;
 
     const server = getServer();
     if (!server) return undefined;
     const report = await server.check(
-      { cwd: context.cwd, file_path: path, command },
+      { cwd: context.cwd, command },
       start,
       context.signal,
     );
