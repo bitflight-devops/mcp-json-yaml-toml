@@ -56,7 +56,7 @@ class Fit(NamedTuple):
     Attributes:
         is_listed: Whether the value is one that the schema lists.
         values: How many keys or items have a value that fits and says something.
-        keys: How many keys or items the schema describes.
+        keys: How many keys or items the schema describes, without those it forbids.
     """
 
     is_listed: bool = False
@@ -288,7 +288,7 @@ class UnionErrors:
                 keys += best.keys
             for key, item, inner in children(part, value):
                 found = self.fit(inner, item, inside[key])
-                keys += 1
+                keys += inner is not False
                 values += found.is_listed or bool(found.keys and not inside[key])
         return Fit(is_listed, values, keys)
 
