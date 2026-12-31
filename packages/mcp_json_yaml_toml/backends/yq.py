@@ -199,28 +199,36 @@ def is_same_toml(one: Any, other: Any) -> bool:
             return one == other
 
 
-def numbers_in_toml(
-    expression: str, toml_text: str, numbers: list[Any]
-) -> YQResult | None:
-    """Return numbers as the TOML file writes them, such as ``0o755``.
+def with_toml_notation(
+    lines: list[str], values: list[Any], expression: str, toml_text: str
+) -> list[str]:
+    """Write each number in the results as the TOML file does, such as ``0o755``.
 
-    The result is None if yq reads other values from the file.
+    A number stays as it is if yq reads another value from the file.
     """
-    with contextlib.suppress(YQExecutionError, tomllib.TOMLDecodeError):
+    with contextlib.suppress(YQExecutionError):
         native = run_yq(
             expression,
             input_data=toml_text,
             input_file=None,
             input_format=FormatType.TOML,
             output_format=FormatType.TOML,
-        )
-        found = [
-            tomllib.loads(f"number = {line}")["number"]
-            for line in native.stdout.splitlines()
-        ]
-        if is_same_toml(found, numbers):
-            return native
-    return None
+        ).stdout.splitlines()
+        if len(lines) == len(values) == len(native):
+            return [
+                written
+                if isinstance(value, int | float) and is_toml_number(written, value)
+                else line
+                for line, value, written in zip(lines, values, native, strict=True)
+            ]
+    return lines
+
+
+def is_toml_number(text: str, number: float) -> bool:
+    try:
+        return is_same_toml(tomllib.loads(f"number = {text}")["number"], number)
+    except tomllib.TOMLDecodeError:
+        return False
 
 
 def query_as_toml(
@@ -260,18 +268,19 @@ def query_as_toml(
     )
     table = single_table(values)
     if table is None:
-        is_numbers = all(isinstance(value, int | float) for value in values)
-        if toml_text is not None and is_numbers:
-            notation = numbers_in_toml(expression, toml_text, values)
-            if notation is not None:
-                return notation
-        return run_yq(
+        result = run_yq(
             yaml_expression,
             input_data=input_data,
             input_file=input_file,
             input_format=input_format,
             output_format=FormatType.TOML,
         )
+        if toml_text is None or not any(isinstance(v, int | float) for v in values):
+            return result
+        lines = with_toml_notation(
+            result.stdout.splitlines(), values, expression, toml_text
+        )
+        return YQResult(stdout="\n".join(lines) + "\n")
     try:
         content = dump_toml(table)
     except (TypeError, ValueError) as e:

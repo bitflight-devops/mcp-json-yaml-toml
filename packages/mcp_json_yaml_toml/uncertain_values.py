@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -39,6 +39,18 @@ class UnquotedDate(UncertainValue):
         if isinstance(self.value, datetime.datetime):
             return "date-time"
         return "date" if isinstance(self.value, datetime.date) else "time"
+
+
+class WrittenFloat(float):
+    """A float that keeps the text of the file, such as ``3.10`` for a version."""
+
+    def __new__(cls, text: str) -> Self:
+        """Read the text as a float."""
+        number = super().__new__(cls, text)
+        number.text = text.replace("_", "").removeprefix("+")
+        return number
+
+    text: str
 
 
 @dataclass(frozen=True, eq=False, repr=False)

@@ -527,14 +527,14 @@ def test_query_when_toml_has_infinity_then_yaml_has_it_too(
         (".mode", "0o755"),
         (".size", "1_000"),
         (".mode + 1", "0o756"),
-        (".mode, .size", "0o755\n1_000"),
+        (".mode, .name, .size", "0o755\nx\n1_000"),
     ],
 )
 def test_query_when_toml_has_a_number_then_keeps_its_notation(
     tmp_path: Path, expression: str, expected: str
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text("mode = 0o755\nsize = 1_000\n", encoding="utf-8")
+    source.write_text('mode = 0o755\nsize = 1_000\nname = "x"\n', encoding="utf-8")
 
     result = data_query(str(source), expression).result
 
@@ -623,3 +623,20 @@ def test_query_when_a_bracket_is_in_text_or_a_comment_then_it_does_not_count(
     ).result
 
     assert str(result).strip('"\n') == "x)"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("extra", ["", "t = 01:02:03.5\n"], ids=["plain", "time"])
+def test_query_when_a_toml_float_is_a_version_then_text_and_yaml_keep_its_digits(
+    tmp_path: Path, extra: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f"python = 3.10\n{extra}", encoding="utf-8")
+
+    text = data_query(str(source), '"python" + .python').result
+    as_yaml = data_query(
+        str(source), '{"v": .python}', output_format=FormatType.YAML
+    ).result
+
+    assert text == "python3.10\n"
+    assert as_yaml == "v: 3.10\n"

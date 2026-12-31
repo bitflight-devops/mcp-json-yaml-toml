@@ -21,9 +21,9 @@ from typing import Any
 import tomli
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
-from tomlkit.items import Date, DateTime, Item, Time
+from tomlkit.items import Date, DateTime, Float, Item, Time
 
-from mcp_json_yaml_toml.uncertain_values import UnquotedDate
+from mcp_json_yaml_toml.uncertain_values import UnquotedDate, WrittenFloat
 
 MIN_INTEGER = -(2**63)
 MAX_INTEGER = 2**63 - 1
@@ -82,6 +82,8 @@ def with_unquoted_dates(value: Any) -> Any:
             return [with_unquoted_dates(item) for item in value]
         case Date() | DateTime() | Time():
             return UnquotedDate(value.as_string(), value.unwrap())
+        case Float():
+            return WrittenFloat(value.as_string())
         case Item():
             return value.unwrap()
         case _:
@@ -109,7 +111,7 @@ def load_toml(content: str) -> dict[str, Any]:
     Raises:
         ValueError: If the text is not TOML.
     """
-    data = tomli.loads(content)
+    data = tomli.loads(content, parse_float=WrittenFloat)
     if has_times(data) and UNUSUAL_TIME.search(content):
         with contextlib.suppress(TOMLKitError):
             # tomli reads a line break in a string as a line feed, and tomlkit does not

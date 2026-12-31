@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import run_yq
 from mcp_json_yaml_toml.json_text import decode_json_values
-from mcp_json_yaml_toml.uncertain_values import TaggedValue, UnquotedDate
+from mcp_json_yaml_toml.uncertain_values import TaggedValue, UnquotedDate, WrittenFloat
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -633,7 +633,7 @@ def write_float(value: float, tags: Tags) -> str:
         return ".nan"
     if math.isinf(value):
         return ".inf" if value > 0 else "-.inf"
-    return repr(float(value))
+    return value.text if isinstance(value, WrittenFloat) else repr(float(value))
 
 
 def date_text(value: datetime.date | datetime.time | UnquotedDate) -> str:
