@@ -50,6 +50,16 @@ def no_other_repository() -> Generator[None]:
         yield
 
 
+@pytest.fixture
+def empty_schema_store(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep a copy of a list without schemas, so that a test does not depend on the network."""
+    copy = tmp_path_factory.mktemp("store") / "catalog.json"
+    copy.write_text('{"schemas": []}', "utf-8")
+    monkeypatch.setattr(schema_manager, "catalog_path", copy)
+
+
 @pytest.fixture(autouse=True)
 def fakes_must_run(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch

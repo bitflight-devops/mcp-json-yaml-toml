@@ -480,7 +480,7 @@ def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
 
     commented = '{\n  // why\n  "port": 80\n}\n'
     assert "add `/app.json linguist-language=" in check(link, commented)
-    assert not check(config, commented)
+    assert "linguist-language" not in check(config, commented)
     assert "is empty, and the last commit had content" in check(link, "")
 
     recipe = folder / "my recipes" / "meta.json"

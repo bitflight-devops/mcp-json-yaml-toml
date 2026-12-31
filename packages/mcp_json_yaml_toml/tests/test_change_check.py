@@ -28,6 +28,8 @@ from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
+pytestmark = pytest.mark.usefixtures("empty_schema_store")
+
 PLUGIN = Path(__file__).parents[3] / "plugins/json-yaml-toml"
 SCHEMA = {
     "type": "object",
@@ -37,16 +39,6 @@ SCHEMA = {
         "target": {"anyOf": [{"required": ["host"]}, {"required": ["path"]}]},
     },
 }
-
-
-@pytest.fixture(autouse=True)
-def empty_schema_store(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep a copy of a list without schemas, so that no test depends on the network."""
-    copy = tmp_path_factory.mktemp("store") / "catalog.json"
-    copy.write_text('{"schemas": []}', "utf-8")
-    monkeypatch.setattr(runtime.schema_manager, "catalog_path", copy)
 
 
 @pytest.fixture
