@@ -124,9 +124,7 @@ def replace_file(path: Path, content: bytes) -> None:
     Raises:
         OSError: If the file cannot be written.
     """
-    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
-    try:
-        part.write_bytes(content)
+    with written_beside(path, content) as part:
         if path.exists():
             shutil.copymode(path, part)
         try:
@@ -136,9 +134,38 @@ def replace_file(path: Path, content: bytes) -> None:
                 raise
             # A file that is a mount by itself, as in a container, cannot be replaced
             path.write_bytes(content)
+
+
+def add_file(path: Path, content: bytes) -> None:
+    """Write a file whose content never changes, unless another process was faster."""
+    path.parent.mkdir(exist_ok=True)
+    # Windows refuses to replace a file, which a reader can have open
+    with written_beside(path, content) as part, contextlib.suppress(FileExistsError):
+        retry_while_in_use(lambda: part.rename(path))
+
+
+@contextlib.contextmanager
+def written_beside(path: Path, content: bytes) -> Generator[Path]:
+    """Write content to a file next to a path, so that it can move there in one step.
+
+    Yields:
+        The file. Its content is on the disk, because the path could otherwise lead to an
+        empty file after a power cut.
+    """
+    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        part.write_bytes(content)
+        write_to_disk(part)
+        yield part
     finally:
         with contextlib.suppress(OSError):
             part.unlink()
+
+
+def write_to_disk(path: Path) -> None:
+    """Wait until the content of a file is on the disk, and not only in memory."""
+    with path.open("r+b") as file:
+        os.fsync(file)
 
 
 def retry_while_in_use(action: Callable[[], T]) -> T:

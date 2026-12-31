@@ -19,24 +19,28 @@ import subprocess
 import tempfile
 import threading
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import quote, unquote, urlsplit
 
+import portalocker
+
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES, find_program
 from mcp_json_yaml_toml.schemas.config_file import (
+    LOCK_SECONDS,
+    add_file,
     file_exists,
     replace_file,
     retry_while_in_use,
+    write_to_disk,
 )
 from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
@@ -282,7 +286,8 @@ class GitFiles:
     A folder for each repository holds a Git folder for each commit, the files that were
     read from it, their contents by the id that Git gives them, and a file for each tag
     or branch with the commit that it led to. Each of them appears in one step, with its
-    content on the disk, so processes that share the cache need no lock.
+    content on the disk, so processes that share the cache need a lock only to replace a
+    Git folder that lost a part.
     """
 
     def __init__(self, cache: Path) -> None:
@@ -354,10 +359,11 @@ class GitFiles:
         Returns:
             The commit, and why it is an old one or empty text.
         """
+        known, asked = read_pointer(base / digest(address.ref))
         if COMMIT_ID.fullmatch(address.ref):
-            return address.ref, ""
-        known, age = read_pointer(base / digest(address.ref))
-        if known and age < MAX_AGE_SECONDS:
+            # The id can be the one of a tag, which leads to a commit with another id
+            return known or address.ref, ""
+        if known and time.time() - asked < MAX_AGE_SECONDS:
             return known, ""
         try:
             return self.refresh(base, address, known, deadline), ""
@@ -383,16 +389,15 @@ class GitFiles:
         unfinished = pointer.with_suffix(".next")
 
         def refresh() -> str:
-            commit, age = read_pointer(unfinished)
-            can_go_on = commit not in {"", known} and age < MAX_AGE_SECONDS
-            if not (can_go_on and is_whole(base, commit, deadline)):
+            commit, asked = read_pointer(unfinished)
+            is_old = time.time() - asked >= MAX_AGE_SECONDS
+            if is_old or not is_whole(base, commit, deadline):
+                asked = time.time()
                 commit = fetch(base, address, deadline)
-                replace_file(unfinished, commit.encode())
+                replace_file(unfinished, f"{commit} {asked}".encode())
             keep_files_of(base, known, commit, deadline)
-            # Last, so that the known commit counts until then. The file keeps the time
-            # at which the server was asked. Another process can have been faster
-            with contextlib.suppress(FileNotFoundError):
-                retry_while_in_use(lambda: unfinished.replace(pointer))
+            # Last, so that the known commit counts until then
+            replace_file(pointer, f"{commit} {asked}".encode())
             return commit
 
         return self.unless_failed(address.source, refresh)
@@ -491,33 +496,6 @@ def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -
     add_file(file, retry_while_in_use(content.read_bytes))
 
 
-def add_file(file: Path, content: bytes) -> None:
-    """Write a file whose content never changes, unless another process was faster."""
-    file.parent.mkdir(exist_ok=True)
-    part = file.with_name(f"{file.name}.{uuid.uuid4().hex}.part")
-    try:
-        part.write_bytes(content)
-        write_to_disk([part])
-        # Windows refuses to replace a file, which a reader can have open
-        with contextlib.suppress(FileExistsError):
-            retry_while_in_use(lambda: part.rename(file))
-    finally:
-        with contextlib.suppress(OSError):
-            part.unlink()
-
-
-def write_to_disk(paths: Iterable[Path]) -> None:
-    """Make sure that files have their content after a power cut.
-
-    Without this, a file that got its name just before can be empty then.
-    """
-    for path in paths:
-        # Git does it for its pack files, and makes them read-only
-        if path.is_file() and os.access(path, os.W_OK):
-            with path.open("r+b") as file:
-                os.fsync(file)
-
-
 def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
     """Fetch the files that were read from an old commit as they are in a new one."""
     if not old or old == new or not (base / old).is_dir():
@@ -565,17 +543,16 @@ def is_whole(base: Path, commit: str, deadline: float) -> bool:
 
 
 def read_pointer(pointer: Path) -> tuple[str, float]:
-    """Read which commit a ref led to, and how many seconds ago that was.
+    """Read which commit a ref led to, and when the server was asked for it.
 
     Returns:
-        Empty text if the ref was never fetched.
+        Empty text and 0 if the ref was never fetched.
     """
     try:
-        age = time.time() - pointer.stat().st_mtime
-        commit = retry_while_in_use(pointer.read_bytes).decode()
+        commit, asked = retry_while_in_use(pointer.read_bytes).decode().split()
+        return commit, float(asked)
     except (OSError, ValueError):
         return "", 0.0
-    return (commit if COMMIT_ID.fullmatch(commit) else ""), age
 
 
 def fetch(base: Path, address: GitAddress, deadline: float) -> str:
@@ -608,24 +585,43 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
         smallest = ("--depth", "1", "--filter=blob:none")
         run("fetch", *options, *smallest, "--", "origin", address.ref)
         commit = run("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
-        write_to_disk(new.rglob("*"))
+        for file in new.rglob("*"):
+            # Git does it for its pack files, and makes them read-only
+            if file.is_file() and file.parent.name != "pack":
+                write_to_disk(file)
         try:
             retry_while_in_use(lambda: new.rename(git_folder(base, commit)))
         except OSError:
             # It is there if another process was faster, or if nothing changed
             if not is_whole(base, commit, deadline):
-                put_in_place_of(git_folder(base, commit), new)
-                if not is_whole(base, commit, deadline):
-                    raise
+                replace_damaged(base, commit, new, deadline)
     return commit
 
 
-def put_in_place_of(damaged: Path, new: Path) -> None:
-    """Replace a folder that lost a part, unless another process does it as well."""
-    with contextlib.suppress(OSError):
-        retry_while_in_use(lambda: damaged.rename(new.with_name("old.git")))
-    with contextlib.suppress(OSError):
-        retry_while_in_use(lambda: new.rename(damaged))
+def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None:
+    """Replace a Git folder that lost a part, unless another process has done it.
+
+    Raises:
+        OSError: If it cannot be replaced.
+    """
+    place = git_folder(base, commit)
+    lock = portalocker.Lock(place.with_suffix(".lock"), timeout=LOCK_SECONDS)
+    try:
+        lock.acquire()
+    except portalocker.LockException as e:
+        raise OSError(f"{place} lost a part, and cannot be locked: {e}") from e
+    try:
+        if is_whole(base, commit, deadline):
+            return
+        if place.exists():
+            retry_while_in_use(lambda: place.rename(new.with_name("old.git")))
+        retry_while_in_use(lambda: new.rename(place))
+    except OSError:
+        # One that has just fetched the commit does not see that it was there
+        if not is_whole(base, commit, deadline):
+            raise
+    finally:
+        lock.release()
 
 
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:

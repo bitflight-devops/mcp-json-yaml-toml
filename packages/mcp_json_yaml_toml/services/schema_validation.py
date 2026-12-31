@@ -74,6 +74,11 @@ MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
+# The check after an edit cuts its report on a file at 3,000 characters, and these come
+# before the errors
+MAX_OLD_COPIES = 3
+MAX_OLD_COPY_CHARS = 500
+
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
 MAX_LINE_CHARS = 1000
@@ -180,8 +185,13 @@ def old_copies_note(old_copies: dict[str, str]) -> str:
     """
     if not old_copies:
         return ""
-    listed = "; ".join(f"{address}: {why}" for address, why in old_copies.items())
-    return f"An old copy was used, because a refresh failed: {listed}."
+    listed = [
+        cut_middle(f"{address}: {why}", MAX_OLD_COPY_CHARS)
+        for address, why in list(old_copies.items())[:MAX_OLD_COPIES]
+    ]
+    if len(old_copies) > MAX_OLD_COPIES:
+        listed.append(f"and {len(old_copies) - MAX_OLD_COPIES} more")
+    return f"An old copy was used, because a refresh failed: {'; '.join(listed)}."
 
 
 SchemaResult = Literal["valid", "invalid", "not checked"]

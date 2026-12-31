@@ -25,7 +25,7 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.schemas.git_files import GitFiles, put_in_place_of
+from mcp_json_yaml_toml.schemas.git_files import GitFiles, replace_damaged
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
@@ -988,20 +988,12 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert new in validate(shop)["schema_info"]["url"]
 
 
-def make_older(manager: SchemaManager, minutes: int) -> None:
-    """Let the times in the cache say that the server was asked earlier."""
-    for file in manager.git_files.cache.glob("*/*"):
-        if file.is_file():
-            asked = file.stat().st_mtime - minutes * 60
-            os.utime(file, (asked, asked))
-
-
 @pytest.mark.parametrize(("minutes", "then"), [(50, "boolean"), (60, "string")])
 def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
     host: GitHost,
     shop: Path,
-    manager: SchemaManager,
     monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
     minutes: int,
     then: str,
 ) -> None:
@@ -1009,17 +1001,17 @@ def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
-    make_older(manager, 60)
+    wait(HOUR)
     # Time for one of the two answers that a new commit takes
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
 
     first = validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
-    make_older(manager, minutes)
+    wait(minutes * 60)
     second = validate(shop)
     write(host.settings, SETTINGS)
-    make_older(manager, 11)
+    wait(11 * 60)
     third = validate(shop)
 
     for result, wanted in ((first, "string"), (second, then), (third, "null")):
@@ -1059,13 +1051,17 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
 
 
 def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
-    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    host: GitHost,
+    shop: Path,
+    manager: SchemaManager,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
 ) -> None:
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
     validate(shop)
     new = host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
-    make_older(manager, 60)
+    wait(HOUR)
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     with monkeypatch.context() as patch:
         patch.setattr("mcp_json_yaml_toml.schemas.manager.GIT_SECONDS", 2)
@@ -1097,9 +1093,9 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
     validate(shop)
 
     [folder] = manager.git_files.cache.glob("*")
-    in_folders = [path for path in folder.glob("*/**/*") if path.is_file()]
+    files = [path for path in folder.rglob("*") if path.is_file()]
     # Git writes the files in objects/pack to the disk by itself
-    ours = {path for path in in_folders if path.parent.name != "pack"}
+    ours = {path for path in files if path.parent.name != "pack"}
     assert {"HEAD", "config"} < {path.name for path in ours}
     assert {path for path in ours if path.stat().st_ino not in on_the_disk} == set()
 
@@ -1169,18 +1165,58 @@ def test_find_when_an_added_catalog_names_an_address_with_a_login_then_it_is_hid
     assert found["url"] == "git+https://...@git.example.com/orders.git#v1:order.json"
 
 
-@pytest.mark.parametrize("already_there", [False, True])
-def test_replacement_when_another_process_does_it_too_then_a_whole_folder_is_there(
-    tmp_path: Path, already_there: bool
+def test_replacement_when_another_process_was_faster_then_its_folder_stays(
+    host: GitHost, shop: Path, manager: SchemaManager
 ) -> None:
-    place = tmp_path / "commit.git"
-    if already_there:
-        write(place / "HEAD", "of the other process")
-    write(tmp_path / "mine/new.git/HEAD", "mine")
+    commit = host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    validate(shop)
+    [whole] = manager.git_files.cache.glob("*/*.git")
+    write(shop / "mine/new.git/HEAD", "mine")
 
-    put_in_place_of(place, tmp_path / "mine/new.git")
+    replace_damaged(whole.parent, commit, shop / "mine/new.git", time.monotonic() + 60)
 
-    assert (place / "HEAD").read_text("utf-8") == "mine"
+    assert (whole / "HEAD").read_text("utf-8") != "mine"
+
+
+def test_file_when_an_address_has_the_id_of_a_tag_then_it_is_fetched_once(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    place = f"--git-dir={host.repositories / 'orders.git'}"
+    git(shop, place, "tag", "-am", "x", "v1")
+    tag = git(shop, place, "rev-parse", "v1")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#{tag}", "**"))
+    first = validate(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    later = validate(shop)
+
+    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert later == first
+
+
+def test_refresh_when_many_repositories_fail_then_the_error_is_not_cut(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    names = [f"component-{n:02}" for n in range(12)]
+    for name in names:
+        host.publish(name, {".schemas/catalog.json": catalog()})
+    host.publish("orders", ORDERS)
+    associate(
+        shop,
+        *(entry(name, f"git+{HOST}/{name}.git", "**") for name in [*names, "orders"]),
+    )
+    validate(shop)
+    for name in [*names, "orders"]:
+        host.rename(name, f"gone-{name}")
+    wait(HOUR)
+
+    told = hook_report(shop)
+
+    assert "; and 10 more." in told
+    assert "$.id: 7 is not of type 'string'" in told
 
 
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
