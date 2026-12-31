@@ -2,6 +2,8 @@
 
 Each client below starts the server with `uvx`, which downloads it on the first start. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first.
 
+The [check after each edit](after-edit-check.md) runs only after the edit tools of the agent. To check files that a shell command changes, set up the [check before a commit](commit-hook.md).
+
 ## Claude Code
 
 Run these commands in Claude Code:
@@ -13,7 +15,7 @@ Run these commands in Claude Code:
 
 If Claude Code asks you to run `/reload-plugins`, run it.
 
-The plugin adds the tools of the server and a [check after each edit](after-edit-check.md).
+The plugin adds the tools of the server and the check after each edit.
 
 ## Codex
 

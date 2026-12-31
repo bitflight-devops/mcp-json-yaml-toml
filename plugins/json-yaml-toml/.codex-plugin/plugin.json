@@ -1,6 +1,6 @@
 {
   "name": "json-yaml-toml",
-  "description": "Check JSON, YAML and TOML files against their schemas after every change, and query, convert and compare them",
+  "description": "Check JSON, YAML and TOML files against their schemas after each use of an edit tool, and query, convert and compare them",
   "author": {
     "name": "Bitflight",
     "url": "https://github.com/bitflight-devops"

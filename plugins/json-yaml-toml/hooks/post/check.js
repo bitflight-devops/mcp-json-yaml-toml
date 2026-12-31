@@ -3,10 +3,11 @@
 // An event handler cannot call the MCP servers of the agent, so this starts its own.
 
 import { spawn } from "node:child_process";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const COMMAND = "uvx";
+const COMMAND = process.platform === "win32" ? "uvx.exe" : "uvx";
 const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 // OMP does not say when the user cancels, so these limits are also the longest wait
 const START_MS = 8_000;
@@ -36,12 +37,17 @@ function waitFor(answer, limitMs, cancelled) {
   return Promise.race([answer, stopped]);
 }
 
-function startServer() {
-  const child = spawn(COMMAND, ARGS, {
-    // Windows looks for uvx in this folder first, so it must not be the project
-    cwd: homedir(),
-    stdio: ["pipe", "pipe", "ignore"],
-  });
+// Windows looks in the current folder first, where a project can have a uvx of its own
+function findCommand() {
+  return (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter(isAbsolute)
+    .map((folder) => join(folder, COMMAND))
+    .find(existsSync);
+}
+
+function startServer(command) {
+  const child = spawn(command, ARGS, { stdio: ["pipe", "pipe", "ignore"] });
   const waiting = new Map();
   const server = {
     running: true,
@@ -122,7 +128,8 @@ function startServer() {
 function getServer() {
   const { server } = shared;
   if (!server || (!server.running && server.answered && !server.late)) {
-    shared.server = startServer();
+    const command = findCommand();
+    shared.server = command && startServer(command);
     return shared.server;
   }
   return server.running && (server.answered || !server.late)
@@ -151,15 +158,19 @@ export default function (agent) {
   agent.on("tool_result", async (event, context) => {
     const start = began.get(event.toolCallId) ?? Date.now();
     began.delete(event.toolCallId);
-    if (!["bash", "edit", "write"].includes(event.toolName)) return undefined;
-    // The edit tool of OMP takes a script that names the files
-    const { path = "", input = "", command = input } = event.input;
-    if (!DATA_FILE.test(`${path}\n${command}`)) return undefined;
+    if (!["edit", "write"].includes(event.toolName)) return undefined;
+    const { path, paths = [], input = "" } = event.input;
+    const names = path ? [path] : paths;
+    // In the form of a patch, the server leaves out a file that did not change.
+    // Only the script of the edit surely names the files in an OMP before 19.9.1.
+    const headers = names.map((name) => `*** Update File: ${name}`);
+    const command = [...headers, input].join("\n");
+    if (!DATA_FILE.test(command)) return undefined;
 
     const server = getServer();
     if (!server) return undefined;
     const report = await server.check(
-      { cwd: context.cwd, file_path: path, command },
+      { cwd: context.cwd, command },
       start,
       context.signal,
     );
