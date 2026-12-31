@@ -1691,7 +1691,10 @@ def test_validate_when_a_nested_value_fits_no_option_then_names_that_value(
 
     message = validate(tmp_path, content, schema)["schema_message"]
 
-    assert "$.lint.fix: 'yes' is not of type 'boolean'" in message
+    assert (
+        "$.lint.fix: closest match of 2 allowed forms: 'yes' is not of type 'boolean'"
+        in message
+    )
     assert "rule" not in message
 
 
@@ -1706,25 +1709,23 @@ SHAPES = {
 
 
 @pytest.mark.integration
-def test_validate_when_every_form_refuses_a_value_then_states_it_as_a_fact(
+def test_validate_when_every_form_refuses_a_value_then_names_it_once(
     tmp_path: Path,
 ) -> None:
     message = validate(tmp_path, [{"size": "big"}], SHAPES)["schema_message"]
 
-    assert message == "$[0].size: 'big' is not of type 'integer'"
+    assert message == f"$[0].size: {CLOSEST}'big' is not of type 'integer'"
 
 
 @pytest.mark.integration
-def test_validate_when_a_constant_tells_which_option_is_meant_then_names_both(
+def test_validate_when_a_constant_tells_which_option_is_meant_then_names_its_error(
     tmp_path: Path,
 ) -> None:
     content = [{"kind": "circle", "size": "big"}]
 
     message = validate(tmp_path, content, SHAPES)["schema_message"]
 
-    assert message == (
-        "$[0].size: 'big' is not of type 'integer' (given $[0].kind = 'circle')"
-    )
+    assert message == f"$[0].size: {CLOSEST}'big' is not of type 'integer'"
 
 
 @pytest.mark.integration
@@ -1771,104 +1772,11 @@ def test_validate_when_the_options_are_links_then_follows_them_to_the_constant(
         "schema_message"
     ]
 
-    assert message == (
-        "$[0].size: 'big' is not of type 'integer' (given $[0].kind = 'square')"
-    )
+    assert message == f"$[0].size: {CLOSEST}'big' is not of type 'integer'"
 
 
 def needs(*keys: str, **rules: Any) -> dict[str, Any]:
     return {"type": "object", "properties": rules, "required": list(keys)}
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("forms", "value", "problem"),
-    [
-        pytest.param(
-            [{"enum": ["a", "b"]}, {"const": "c"}],
-            "x",
-            ": 'x' is not one of ['a', 'b', 'c']",
-            id="constants",
-        ),
-        pytest.param(
-            [{"type": "string"}, {"type": ["integer", "null"]}],
-            [1],
-            ": [1] is not of type 'string', 'integer', 'null'",
-            id="types",
-        ),
-        pytest.param(
-            [{"type": "string", "maxLength": 1}, {"type": "string", "pattern": "^a"}],
-            "xy",
-            ": fits no allowed form: 'xy' is too long, or 'xy' does not match '^a'",
-            id="different rules",
-        ),
-        pytest.param(
-            [needs("run"), needs("uses"), needs("wait"), needs("cancel")],
-            {},
-            ": one of these keys is required: 'run', 'uses', 'wait', 'cancel'",
-            id="one key each",
-        ),
-        pytest.param(
-            [needs("run"), {"oneOf": [needs("uses"), needs("wait")]}],
-            {},
-            ": one of these keys is required: 'run', 'uses', 'wait'",
-            id="one key each, with a union inside",
-        ),
-        pytest.param(
-            [
-                needs("run") | {"additionalProperties": False},
-                needs("uses") | {"additionalProperties": False},
-            ],
-            {"extra": 1, "other": 2},
-            ": Additional properties are not allowed ('extra' was unexpected); "
-            "$.v: Additional properties are not allowed ('other' was unexpected)",
-            id="unknown keys",
-        ),
-        pytest.param(
-            [
-                needs(key, **{key: {}, "^x-": {}})
-                | {"patternProperties": {"^x-": {}}, "additionalProperties": False}
-                for key in ("run", "uses")
-            ],
-            {"^x-": 1, "extra": 2},
-            ": Additional properties are not allowed ('extra' was unexpected)",
-            id="an unknown key beside one that is spelled like a pattern",
-        ),
-        pytest.param(
-            [
-                needs(key, **{key: {}}) | {"unevaluatedProperties": {"type": "string"}}
-                for key in ("run", "uses")
-            ],
-            {"extra": 1},
-            ": Unevaluated properties are not valid under the given schema "
-            "('extra' was unevaluated and invalid)",
-            id="a value that no rule for the key itself refuses",
-        ),
-        pytest.param(
-            [
-                needs(key, **{key: {}})
-                | {
-                    "allOf": [
-                        {"properties": {"name": {}, "port": {"type": "integer"}}}
-                    ],
-                    "unevaluatedProperties": False,
-                }
-                for key in ("run", "uses")
-            ],
-            {"name": "x", "port": "bad"},
-            ".port: 'bad' is not of type 'integer'",
-            id="a value in a part of each form",
-        ),
-    ],
-)
-def test_validate_when_all_forms_complain_about_the_same_then_says_it_as_a_fact(
-    tmp_path: Path, forms: list[Any], value: Any, problem: str
-) -> None:
-    schema = {"properties": {"v": {"anyOf": forms}}}
-
-    message = validate(tmp_path, {"v": value}, schema)["schema_message"]
-
-    assert message == f"$.v{problem}"
 
 
 TEXT = {"type": "string"}
@@ -2006,11 +1914,12 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
             id="text, in a form that a number breaks twice",
         ),
         pytest.param(
-            {"anyOf": [{"pattern": f"^{key * 50}$"} for key in "abcde"]},
+            {"anyOf": [{"pattern": f"^{key * 40}$"} for key in "abcde"]},
             "x",
-            f": closest match of 5 allowed forms: 'x' does not match '^{'a' * 50}$', "
-            f"or 'x' does not match '^{'b' * 50}$', "
-            f"or 'x' does not match '^{'c' * 50}$', or 2 more",
+            ": closest match of 5 allowed forms: "
+            f"'x' does not match '^{'a' * 40}$', "
+            f"or 'x' does not match '^{'b' * 40}$', "
+            f"or 'x' does not match '^{'c' * 40}$', or 2 more",
             id="one of a list that is too long to show",
         ),
     ],
@@ -2026,6 +1935,41 @@ def test_validate_when_a_value_fits_no_form_then_leaves_out_no_form_silently(
     message = validate(tmp_path, {"v": value}, schema)["schema_message"]
 
     assert message == f"$.v{problem}"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rules", "value", "problem"),
+    [
+        pytest.param(
+            {"additionalProperties": False},
+            {"extra": 1, "other": 2},
+            f"$: {CLOSEST}Additional properties are not allowed "
+            "('extra', 'other' were unexpected)",
+            id="unknown keys",
+        ),
+        pytest.param(
+            {
+                "allOf": [{"properties": {"name": {}, "port": {"type": "integer"}}}],
+                "unevaluatedProperties": False,
+            },
+            {"name": "x", "port": "bad"},
+            f"$.port: {CLOSEST}'bad' is not of type 'integer'",
+            id="a value in a part of each form",
+        ),
+    ],
+)
+def test_validate_when_close_forms_share_an_error_then_says_it_once_before_the_others(
+    tmp_path: Path, rules: dict[str, Any], value: Any, problem: str
+) -> None:
+    forms = [needs(key, **{key: {}}) | rules for key in ("run", "uses")]
+
+    message = validate(tmp_path, value, {"anyOf": forms})["schema_message"]
+
+    assert message == (
+        f"{problem}; "
+        f"$: {CLOSEST}'run' is a required property, or 'uses' is a required property"
+    )
 
 
 @pytest.mark.integration
@@ -2081,7 +2025,7 @@ def test_validate_when_draft_7_ignores_a_constant_beside_a_link_then_only_guesse
 
 
 @pytest.mark.integration
-def test_validate_when_forms_are_equally_close_then_shows_three_and_counts_the_rest(
+def test_validate_when_forms_are_equally_close_then_shows_some_and_counts_the_rest(
     tmp_path: Path,
 ) -> None:
     forms = [needs(**{key: TEXT}) for key in "bcdef"]
@@ -2094,7 +2038,8 @@ def test_validate_when_forms_are_equally_close_then_shows_three_and_counts_the_r
         "$.v: closest match of 5 allowed forms: "
         "b: ['bbbbbbbb [...] bbbbbbbb'] is not of type 'string', "
         "or c: ['cccccccc [...] cccccccc'] is not of type 'string', "
-        "or d: ['dddddddd [...] dddddddd'] is not of type 'string', or 2 more"
+        "or d: ['dddddddd [...] dddddddd'] is not of type 'string', "
+        "or e: ['eeeeeeee [...] eeeeeeee'] is not of type 'string', or 1 more"
     )
 
 
@@ -2179,22 +2124,6 @@ def test_validate_when_a_form_links_to_itself_then_still_names_what_is_missing(
 
 
 @pytest.mark.integration
-def test_validate_when_a_fact_is_known_then_leaves_out_a_guess_about_that_value(
-    tmp_path: Path,
-) -> None:
-    form = {
-        "properties": {"port": {"type": "integer"}},
-        "anyOf": [needs("a", "b"), needs("c")],
-    }
-
-    message = validate(tmp_path, {"v": {"port": "x"}}, {"properties": {"v": form}})[
-        "schema_message"
-    ]
-
-    assert message == "$.v.port: 'x' is not of type 'integer'"
-
-
-@pytest.mark.integration
 def test_validate_when_two_rules_find_the_same_error_then_says_it_once(
     tmp_path: Path,
 ) -> None:
@@ -2218,21 +2147,25 @@ def test_validate_when_one_option_has_several_errors_then_names_each(
         "schema_message"
     ]
 
-    assert "$.limits.cpu: 'a' is not of type 'integer'" in message
-    assert "$.limits.ram: 'b' is not of type 'integer'" in message
+    assert f"$.limits.cpu: {CLOSEST}'a' is not of type 'integer'" in message
+    assert f"$.limits.ram: {CLOSEST}'b' is not of type 'integer'" in message
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("optional", [True, False])
 @pytest.mark.parametrize(
-    ("port", "problem"),
+    ("port", "place", "problem"),
     [
-        ("80", "$.app.port: '80' is not of type 'integer'"),
-        (80, "$.app: Unevaluated properties are not allowed ('extra' was unexpected)"),
+        ("80", "$.app.port", "'80' is not of type 'integer'"),
+        (
+            80,
+            "$.app",
+            "Unevaluated properties are not allowed ('extra' was unexpected)",
+        ),
     ],
 )
 def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
-    tmp_path: Path, port: object, problem: str, optional: bool
+    tmp_path: Path, port: object, place: str, problem: str, optional: bool
 ) -> None:
     app: dict[str, Any] = {
         "type": "object",
@@ -2249,7 +2182,7 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
         "schema_message"
     ]
 
-    assert message == problem
+    assert message == f"{place}: {CLOSEST if optional else ''}{problem}"
 
 
 @pytest.mark.integration

@@ -48,12 +48,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
     UndecidedError,
     describe_undecided,
 )
-from mcp_json_yaml_toml.services.union_errors import (
-    UnionErrors,
-    cut_middle,
-    short_message,
-    with_parents,
-)
+from mcp_json_yaml_toml.services.union_errors import blamed, cut_middle, short_message
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
@@ -462,22 +457,12 @@ def describe_error(error: ValidationError) -> str:
     return f"{error.json_path}: {cut_middle(message, MAX_ERROR_CHARS)}"
 
 
-def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
-    """Find the errors that say what to correct, each one once."""
-    causes = UnionErrors(schema).explain_all(errors)
-    facts = with_parents(cause.path for cause in causes if cause.guessed_for is None)
-    said = [cause.as_error() for cause in causes if cause.guessed_for not in facts]
-    return list({(error.json_path, error.message): error for error in said}.values())
-
-
 def kind_of(error: ValidationError) -> tuple[Any, ...]:
     """Describe an error without the value and the list positions that it is about."""
+    path = LIST_INDEX.sub("[]", error.json_path)
     if error.context:
-        path = LIST_INDEX.sub("[]", error.json_path)
         return path, *map(kind_of, error.context)
-    message = error.message.replace(repr(error.instance), "")
-    # A message can also have the path of the constant that decided about the form
-    return (LIST_INDEX.sub("[]", f"{error.json_path}: {message}"),)
+    return path, error.message.replace(repr(error.instance), "")
 
 
 def format_errors(errors: list[ValidationError], schema: Any) -> str:

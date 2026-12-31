@@ -190,8 +190,8 @@ def test_validate_when_lines_are_wrong_then_names_their_line_and_value(
     assert result["schema_check"] == "invalid"
     assert result["schema_message"] == (
         "2 of 4 lines do not fit the schema. "
-        "Line 3: $.ms: 'x' is not of type 'integer' (given $.type = 'tool'); "
-        "Line 4: $: 'text' is a required property (given $.type = 'user')"
+        "Line 3: $.ms: closest match of 2 allowed forms: 'x' is not of type 'integer'; "
+        "Line 4: $: closest match of 2 allowed forms: 'text' is a required property"
     )
 
 
@@ -242,8 +242,14 @@ def test_validate_when_one_error_is_in_most_lines_then_still_shows_a_rare_one(
 
     message = validate(log, *frequent, '{"type": "user", "text": 1}')["schema_message"]
 
-    assert "Line 1 and 499 more like it: $.ms: '0' is not" in message
-    assert "Line 501: $.text: 1 is not of type 'string'" in message
+    assert (
+        "Line 1 and 499 more like it: "
+        "$.ms: closest match of 2 allowed forms: '0' is not of type 'integer'"
+    ) in message
+    assert (
+        "Line 501: $.text: closest match of 2 allowed forms: 1 is not of type 'string'"
+        in message
+    )
 
 
 def test_validate_when_every_line_is_wrong_in_its_own_way_then_fits_on_a_page(
@@ -334,7 +340,8 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(
         str(log.parents[1]), "" if command else str(log), command
     )
 
-    assert "line 4: $.ms: 'x' is not of type 'integer'" in result
+    assert "line 4: $.ms: " in result
+    assert "'x' is not of type 'integer'" in result
 
 
 @pytest.mark.e2e
@@ -356,7 +363,8 @@ def test_server_when_a_log_has_windows_line_ends_then_checks_and_queries_it(
     )
 
     assert found["result"].splitlines() == ['"user"', '"tool"']
-    assert "Line 3: $.ms: 'x'" in checked["schema_message"]
+    assert "Line 3: $.ms: " in checked["schema_message"]
+    assert "'x' is not of type 'integer'" in checked["schema_message"]
 
 
 def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
@@ -395,8 +403,8 @@ def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_count
 
     assert message == (
         "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
-        "$: closest match of 2 allowed forms: v: (a: 1 is not of type 'string', "
-        "or b: -1 is not of type 'string'), or w: 1 is not of type 'string'"
+        "$: closest match of 3 allowed forms: v.a: 1 is not of type 'string', "
+        "or v.b: -1 is not of type 'string', or w: 1 is not of type 'string'"
     )
 
 
@@ -414,5 +422,5 @@ def test_validate_when_the_same_error_is_at_other_places_of_a_list_then_counts_i
 
     assert message == (
         "2 of 2 lines do not fit the schema. Line 1 and 1 more like it: "
-        "$.a[0].ms: 'x' is not of type 'integer' (given $.a[0].type = 'tool')"
+        "$.a[0].ms: closest match of 2 allowed forms: 'x' is not of type 'integer'"
     )

@@ -1,19 +1,19 @@
 """Say what is wrong with a value that fits none of the forms that a schema allows.
 
-What every form that the data allows complains about is a fact. Where there is no fact,
-the closest form is chosen as yaml-language-server 2.0.0 does it, in the methods
-``genericComparison`` and ``mergeValidationMatches`` of its ``baseValidator``. That
-project has the MIT License, Copyright (c) Red Hat, Inc. and Microsoft Corporation.
+The errors of the closest form are reported as jsonschema words them. Which form is the
+closest is found as yaml-language-server 2.0.0 does it, in the method
+``genericComparison`` of its ``baseValidator``. That project has the MIT License,
+Copyright (c) Red Hat, Inc. and Microsoft Corporation.
 """
 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from copy import copy
 from functools import cache
-from itertools import chain
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from jsonschema.exceptions import ValidationError
@@ -25,19 +25,29 @@ from referencing.jsonschema import DRAFT202012
 from mcp_json_yaml_toml.uncertain_values import can_be_equal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Iterator
 
     Path = tuple[str | int, ...]
     Forms = dict[int, list[ValidationError]]
 
 UNIONS = ("anyOf", "oneOf")
 FIXED = ("const", "enum")
-UNEXPECTED = ("additionalProperties", "unevaluatedProperties")
 UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
-# Rules that hold schemas for the same value
-PARTS = {*UNIONS, "$dynamicRef", "allOf", "dependentSchemas", "else", "then"}
-MAX_FORMS = 3
+# Rules whose keys or items jsonschema counts as checked only if the value fits them
+PARTS = {
+    *UNIONS,
+    "$dynamicRef",
+    "additionalProperties",
+    "allOf",
+    "contains",
+    "dependentSchemas",
+    "else",
+    "then",
+}
+# A list of forms has room for at least MIN_FORMS, with their marks for a cut and "or"
 MAX_CHOICE_CHARS = 240
+MIN_FORMS = 3
+MARK_CHARS = 12
 MAX_FORM_VALUE_CHARS = 20
 
 
@@ -47,73 +57,31 @@ class Fit(NamedTuple):
     Attributes:
         is_listed: Whether the value is one that the schema lists.
         values: How many keys or items have a value that fits and says something.
-        listed: How many keys or items have a value that the schema lists.
         keys: How many keys or items the schema describes.
     """
 
     is_listed: bool = False
     values: int = 0
-    listed: int = 0
     keys: int = 0
 
 
-@dataclass(frozen=True)
-class Cause:
+class Cause(NamedTuple):
     """Something to correct.
 
     Attributes:
         error: What is wrong.
-        given: The key whose constant decided which form is meant.
-        guessed_for: Where the value is whose closest form this is about, if no rule
-            proves that this form is meant.
-        guessed_from: How many forms the closest one was chosen from.
-        needed: The missing keys that the error is about. One of them is enough.
-        unexpected: The unexpected key that the error is about, if it is about only one.
+        guessed_from: How many forms the closest one was chosen from. 0 for a fact.
+        options: What to correct for each form, if several are equally close.
     """
 
     error: ValidationError
-    needed: tuple[str, ...] = ()
-    unexpected: tuple[str, ...] = ()
-    given: tuple[Path, Any] | None = None
-    guessed_for: Path | None = None
     guessed_from: int = 0
+    options: tuple[list[Cause], ...] = ()
 
     @property
-    def path(self) -> Path:
-        """Where the wrong value is."""
-        return tuple(self.error.absolute_path)
-
-    def as_error(self) -> ValidationError:
-        """Get the error, with what it depends on in its message."""
-        message = self.error.message
-        if self.guessed_for is not None:
-            if len(self.needed) > 1:
-                message = one_of(self.needed, MAX_FORMS)
-            message = f"closest match of {self.guessed_from} allowed forms: {message}"
-        if self.given:
-            path, value = self.given
-            message += f" (given {json_path(path)} = {value!r})"
-        return restated(self.error, message, context=self.error.context)
-
-
-def restated(
-    error: ValidationError,
-    message: str,
-    path: Path | None = None,
-    *,
-    context: Sequence[ValidationError] = (),
-    value: Any = None,
-) -> ValidationError:
-    """Copy an error with another message, and maybe for another place or value."""
-    return ValidationError(
-        message,
-        validator=error.validator,
-        path=error.absolute_path if path is None else path,
-        context=context,
-        validator_value=error.validator_value,
-        instance=error.instance if value is None else value,
-        schema=error.schema,
-    )
+    def said(self) -> tuple[Path, str]:
+        """Where the error is and its message."""
+        return tuple(self.error.absolute_path), self.error.message
 
 
 def cut_middle(text: str, limit: int) -> str:
@@ -128,11 +96,6 @@ def short_message(error: ValidationError, value_chars: int) -> str:
     return error.message.replace(value, cut_middle(value, value_chars))
 
 
-def json_path(path: Path) -> str:
-    """Write a path as errors do."""
-    return ValidationError("", path=path).json_path
-
-
 def allowed_values(rule: Any) -> list[Any]:
     """Get the values that a schema lists."""
     if not isinstance(rule, dict):
@@ -140,11 +103,6 @@ def allowed_values(rule: Any) -> list[Any]:
     if "const" in rule:
         return [rule["const"]]
     return rule["enum"] if isinstance(rule.get("enum"), list) else []
-
-
-def is_listed_in(rule: Any, value: Any) -> bool:
-    """Tell whether a schema lists a value, where true is not 1."""
-    return any(can_be_equal(value, one) for one in allowed_values(rule))
 
 
 def kind(value: Any) -> str:
@@ -185,9 +143,12 @@ def taking_type(forms: Forms) -> Forms:
     }
 
 
-def with_parents(paths: Iterable[Path]) -> set[Path]:
-    """Get these paths and the paths of all that they are inside of."""
-    return {path[:length] for path in paths for length in range(len(path) + 1)}
+def about_type(forms: Forms) -> Forms:
+    """Keep one error of each form that says which types or values it takes."""
+    return {
+        index: [max(filter(refuses_type, errors), key=lambda e: e.validator != "type")]
+        for index, errors in forms.items()
+    }
 
 
 def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]:
@@ -198,92 +159,55 @@ def without_side_effects(errors: list[ValidationError]) -> list[ValidationError]
     """
     if not any(error.validator in UNEVALUATED for error in errors):
         return errors
-    with_failed_part = {
-        (tuple(error.schema_path)[:length], place)
+    failed_parts = {
+        (tuple(error.schema_path)[:length], place[:depth])
         for error in errors
+        for place in [tuple(error.absolute_path)]
         for length, rule in enumerate(error.schema_path)
         if rule in PARTS
-        for place in with_parents([tuple(error.absolute_path)])
+        for depth in range(len(place) + 1)
     }
     return [
         error
         for error in errors
         if error.validator not in UNEVALUATED
         or (tuple(error.schema_path)[:-1], tuple(error.absolute_path))
-        not in with_failed_part
+        not in failed_parts
     ]
 
 
-def missing_keys(error: ValidationError) -> tuple[str, ...]:
-    """Get the key that an error says is missing, if it says that."""
-    if error.validator != "required" or not isinstance(error.validator_value, list):
-        return ()
-    keys = [key for key in error.validator_value if error.message.startswith(repr(key))]
-    return tuple(keys[:1])
+def tell(cause: Cause, start: int) -> str:
+    """Say what is wrong in a part of a value, after the path to that part."""
+    message = short_message(cause.error, MAX_FORM_VALUE_CHARS)
+    if cause.options:
+        message = f"({message})"
+    path = list(cause.error.absolute_path)[start:]
+    inside = ValidationError("", path=path).json_path.removeprefix("$")
+    return f"{inside.removeprefix('.')}: {message}" if inside else message
 
 
-def unexpected_keys(error: ValidationError) -> list[str]:
-    """Get the keys that an error calls unexpected, if it does that."""
-    rule, value = error.schema, error.instance
-    if error.validator not in UNEXPECTED or error.validator_value is not False:
-        return []
-    if not isinstance(rule, dict) or not isinstance(value, dict):
-        return []
-    described = {key for key, *_ in children(rule, value)}
-    return [
-        key
-        for key in value
-        if key not in described
-        # Only the message says which keys the other parts of the schema describe
-        and (error.validator not in UNEVALUATED or repr(key) in error.message)
-    ]
+def choice(error: ValidationError, options: list[list[Cause]]) -> ValidationError:
+    """Say what to correct for each of several forms that are equally close.
 
-
-def by_place(cause: Cause) -> dict[Path, Cause]:
-    """Split a cause into one for each key or value that is wrong for sure."""
-    error, value = cause.error, cause.error.instance
-    if cause.guessed_for is not None or len(cause.needed) > 1:
-        return {}
-    keys = [] if cause.unexpected else unexpected_keys(error)
-    if not keys or not isinstance(value, dict):
-        return {(*cause.path, *cause.needed, *cause.unexpected): cause}
-    message = "Additional properties are not allowed ({!r} was unexpected)"
-    return {
-        (*cause.path, key): replace(
-            cause,
-            error=restated(error, message.format(key), value=value[key]),
-            unexpected=(key,),
-        )
-        for key in keys
-    }
-
-
-def distinct(values: Iterable[Any]) -> list[Any]:
-    """Leave out repeated values, also of a type that a set cannot hold."""
-    return list({repr(value): value for value in values}.values())
-
-
-def merged(causes: list[Cause], path: Path) -> Cause:
-    """Say in one cause what each form has against the same key or value."""
-    # A form that allows the key says more than one that does not know it
-    causes = [cause for cause in causes if cause.path == path] or causes
-    errors = [cause.error for cause in causes]
-    first = errors[0]
-    messages = distinct(error.message for error in errors)
-    message = f"fits no allowed form: {', or '.join(messages[:MAX_FORMS])}"
-    if len(messages) == 1:
-        message = first.message
-    elif all(error.validator in FIXED for error in errors):
-        values = [allowed_values(error.schema) for error in errors]
-        allowed = distinct(value for listed in values for value in listed)
-        message = f"{first.instance!r} is not one of {allowed!r}"
-    elif all(error.validator == "type" for error in errors):
-        types = [error.validator_value for error in errors]
-        names = [held if isinstance(held, list) else [held] for held in types]
-        named = ", ".join(map(repr, distinct(name for held in names for name in held)))
-        message = f"{first.instance!r} is not of type {named}"
-    given = next((cause.given for cause in causes if cause.given), None)
-    return replace(causes[0], error=restated(first, message), given=given)
+    Returns:
+        An error at the place that all of them are about, with their errors as context.
+    """
+    errors = [cause.error for causes in options for cause in causes]
+    names = zip(*(each.absolute_path for each in errors), strict=False)
+    path = [first for first, *_ in takewhile(lambda same: len({*same}) == 1, names)]
+    told = (" and ".join(tell(cause, len(path)) for cause in one) for one in options)
+    texts = list(dict.fromkeys(told))
+    size = MAX_CHOICE_CHARS // min(len(texts), MIN_FORMS) - MARK_CHARS
+    shown: list[str] = []
+    for text in texts:
+        shown.append(cut_middle(text, size))
+        if len(", or ".join(shown)) > MAX_CHOICE_CHARS:
+            shown[-1] = f"{len(texts) - len(shown) + 1} more"
+            break
+    result = copy(error)
+    result.parent, result.relative_path = None, deque(path)
+    result.message, result.context = ", or ".join(shown), errors
+    return result
 
 
 class UnionErrors:
@@ -330,7 +254,7 @@ class UnionErrors:
                 if "$ref" in part:
                     waiting.append(self.target(part["$ref"]))
 
-    def fit(self, rule: Any, value: Any, errors: list[tuple[Path, Any]]) -> Fit:
+    def fit(self, rule: Any, value: Any, errors: Iterable[tuple[Path, Any]]) -> Fit:
         """Count what a schema describes in a value.
 
         Args:
@@ -345,112 +269,79 @@ class UnionErrors:
             self.fits[known] = self.count(rule, value, errors)
         return self.fits[known]
 
-    def count(self, rule: Any, value: Any, errors: list[tuple[Path, Any]]) -> Fit:
+    def count(self, rule: Any, value: Any, errors: Iterable[tuple[Path, Any]]) -> Fit:
         """Count for ``fit``."""
-        is_listed, values, listed, keys = Fit()
-        here = [error for path, error in errors if not path]
+        is_listed, values, keys = Fit()
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
         for path, error in errors:
-            if path:
-                inside[path[0]].append((path[1:], error))
+            inside[path[0] if path else None].append((path[1:], error))
         for part in self.parts(rule):
-            is_listed |= is_listed_in(part, value)
+            is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
             for options in (part[name] for name in UNIONS if name in part):
-                failed = next((e for e in here if e.validator_value is options), None)
-                forms = errors_by_form(failed) if failed else {}
-                fits = (
-                    self.fit(option, value, with_paths(forms.get(index, ())))
-                    for index, option in enumerate(options)
+                failed = (e for _, e in inside[None] if e.validator_value is options)
+                forms = {i: es for e in failed for i, es in errors_by_form(e).items()}
+                best = max(
+                    (
+                        self.fit(option, value, with_paths(forms.get(index, ())))
+                        for index, option in enumerate(options)
+                    ),
+                    default=Fit(),
                 )
-                best = max(fits, default=Fit())
                 is_listed |= best.is_listed
                 values += best.values
                 keys += best.keys
             for key, item, inner in children(part, value):
-                below = inside.get(key, [])
-                found = self.fit(inner, item, below)
+                found = self.fit(inner, item, inside[key])
                 keys += 1
-                listed += found.is_listed
-                values += found.is_listed or bool(found.keys and not below)
-        return Fit(is_listed, values, listed, keys)
-
-    def with_constant(
-        self, error: ValidationError, forms: Forms
-    ) -> tuple[Forms, tuple[Path, Any] | None]:
-        """Keep the forms that list the value of a key, if all others refuse it.
-
-        Returns:
-            The forms, and where the key is and its value if there is one.
-        """
-        value, options = error.instance, error.validator_value
-        if not isinstance(value, dict) or not isinstance(options, list):
-            return forms, None
-        refused = {
-            index: dict.fromkeys(
-                e.path[0] for e in errors if e.validator in FIXED and len(e.path) == 1
-            )
-            for index, errors in forms.items()
-        }
-        left, given = forms, None
-        for key in dict.fromkeys(key for keys in refused.values() for key in keys):
-            some = {i: errors for i, errors in forms.items() if key not in refused[i]}
-            if 0 < len(some) < len(left) and all(
-                self.lists(options[index], key, value[key]) for index in some
-            ):
-                left, given = some, ((*error.absolute_path, key), value[key])
-        return left, given
-
-    def lists(self, form: Any, key: str | int, value: Any) -> bool:
-        """Tell whether a form lists a value for a key."""
-        rules = [
-            part["properties"].get(key)
-            for part in self.parts(form)
-            if isinstance(part.get("properties"), dict)
-        ]
-        return any(
-            is_listed_in(part, value) for rule in rules for part in self.parts(rule)
-        )
+                values += found.is_listed or bool(found.keys and not inside[key])
+        return Fit(is_listed, values, keys)
 
     def explain(self, error: ValidationError) -> list[Cause]:
-        """Find what to correct, as facts if that is possible."""
+        """Find what to correct in a value, by the form that it is closest to."""
         forms = errors_by_form(error) if error.validator in UNIONS else {}
         if not forms:
-            return [Cause(error, missing_keys(error))]
-        left, given = self.with_constant(error, taking_type(forms) or forms)
-        causes = {i: self.explain_all(errors) for i, errors in left.items()}
-        if len(causes) == 1:
-            [found] = causes.values()
-        else:
-            found = shared(causes, error) or self.closest(error, left, causes)
-        return [replace(cause, given=cause.given or given) for cause in found]
+            return [Cause(error)]
+        close = self.closest(error, taking_type(forms) or about_type(forms))
+        if len(forms) == 1:
+            return close[0]
+        number = len(forms)
+        same = set.intersection(*({cause.said for cause in one} for one in close))
+        found = [cause for cause in close[0] if cause.said in same]
+        others = [[cause for cause in one if cause.said not in same] for one in close]
+        if others[0]:
+            options: list[list[Cause]] = []
+            for causes in others:
+                if len(causes) == 1 and causes[0].options:
+                    options += causes[0].options
+                    number += causes[0].guessed_from - 1
+                else:
+                    options.append(causes)
+            found.append(Cause(choice(error, options), options=tuple(options)))
+        return [
+            cause._replace(guessed_from=cause.guessed_from or number) for cause in found
+        ]
+
+    def closest(self, error: ValidationError, forms: Forms) -> list[list[Cause]]:
+        """Find what to correct for each form that describes most of the value.
+
+        If several do, only those count that have the fewest things to correct.
+        """
+        fits = self.fits_of(error, forms)
+        best = max(fits.values())
+        found = [
+            self.explain_all(forms[index]) for index in forms if fits[index] == best
+        ]
+        fewest = min(map(len, found))
+        return [causes for causes in found if len(causes) == fewest]
 
     def explain_all(self, errors: list[ValidationError]) -> list[Cause]:
-        """Find what to correct for each of several errors."""
-        return [
+        """Find what to correct for each of several errors, each thing once."""
+        causes = (
             cause
             for error in without_side_effects(errors)
             for cause in self.explain(error)
-        ]
-
-    def closest(
-        self, error: ValidationError, forms: Forms, causes: dict[int, list[Cause]]
-    ) -> list[Cause]:
-        """Find what to correct for the form that describes most of the value."""
-        fits = self.fits_of(error, forms)
-        ranks = {index: (fit, -len(causes[index])) for index, fit in fits.items()}
-        closest = max(ranks.values())
-        best = {index: causes[index] for index in forms if ranks[index] == closest}
-        if len(best) == 1:
-            [found] = best.values()
-        else:
-            found = shared(best, error) or [Cause(choice(error, best.values()))]
-        path = tuple(error.absolute_path)
-        return [
-            replace(
-                cause, guessed_for=path, guessed_from=cause.guessed_from or len(forms)
-            )
-            for cause in found
-        ]
+        )
+        return list({cause.said: cause for cause in causes}.values())
 
     def fits_of(self, error: ValidationError, forms: Forms) -> dict[int, Fit]:
         """Count what each form describes, or the same for all if that is not possible."""
@@ -498,61 +389,18 @@ def children(rule: dict[str, Any], value: Any) -> Iterator[tuple[Any, Any, Any]]
                 yield index, item, inner
 
 
-def with_paths(errors: Iterable[ValidationError]) -> list[tuple[Path, ValidationError]]:
+def with_paths(errors: Iterable[ValidationError]) -> Iterator[tuple[Path, Any]]:
     """Put its path in front of each error."""
-    return [(tuple(error.path), error) for error in errors]
+    return ((tuple(error.path), error) for error in errors)
 
 
-def shared(causes: dict[int, list[Cause]], error: ValidationError) -> list[Cause]:
-    """Find what every form complains about."""
-    places = [
-        {path: part for cause in found for path, part in by_place(cause).items()}
-        for found in causes.values()
-    ]
-    common = [path for path in places[0] if all(path in place for place in places)]
-    whole = tuple(error.absolute_path)
-    if len(common) > 1 and whole in common:
-        common.remove(whole)
-    if common:
-        return [merged([place[path] for place in places], path) for path in common]
-    alone = [found[0] for found in causes.values() if len(found) == 1]
-    parents = {cause.path for cause in alone}
-    if len(alone) < len(causes) or len(parents) > 1:
-        return []
-    if not all(cause.needed and cause.guessed_for is None for cause in alone):
-        return []
-    needed = tuple(distinct(key for cause in alone for key in cause.needed))
-    return [Cause(restated(error, one_of(needed), *parents), needed)]
-
-
-def one_of(keys: tuple[str, ...], limit: int | None = None) -> str:
-    """Say that one of these keys is missing, and maybe name only the first ones."""
-    more = f", or {len(keys) - limit} more" if limit and len(keys) > limit else ""
-    return f"one of these keys is required: {', '.join(map(repr, keys[:limit]))}{more}"
-
-
-def choice(error: ValidationError, options: Iterable[list[Cause]]) -> ValidationError:
-    """Say what to correct for each of several forms that are equally close.
-
-    Returns:
-        An error with the errors of the forms in its context, by paths from the value.
-    """
-    start = len(error.absolute_path)
-    forms = [
-        [restated(c.error, c.error.message, c.path[start:]) for c in found]
-        for found in options
-    ]
-    texts = distinct(" and ".join(map(tell, errors)) for errors in forms)
-    shown = texts[:MAX_FORMS]
-    room = MAX_CHOICE_CHARS // len(shown)
-    message = ", or ".join(cut_middle(text, room) for text in shown)
-    if len(texts) > MAX_FORMS:
-        message += f", or {len(texts) - MAX_FORMS} more"
-    return restated(error, message, context=list(chain.from_iterable(forms)))
-
-
-def tell(error: ValidationError) -> str:
-    """Say what is wrong in a part of a value, after the path to that part."""
-    message = short_message(error, MAX_FORM_VALUE_CHARS)
-    inside = error.json_path.removeprefix("$").removeprefix(".")
-    return f"{inside}: {message}" if inside else message
+def blamed(errors: list[ValidationError], schema: Any) -> list[ValidationError]:
+    """Find the errors that say what to correct, each one once."""
+    said = []
+    for error, number, _ in UnionErrors(schema).explain_all(errors):
+        said.append(copy(error))
+        if number:
+            said[
+                -1
+            ].message = f"closest match of {number} allowed forms: {error.message}"
+    return said
