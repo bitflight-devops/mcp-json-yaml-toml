@@ -6,19 +6,19 @@ AI agents working in this repository follow these instructions for consistency, 
 
 ## Project Context
 
-**Purpose**: People can hand their JSON, YAML, and TOML data to AI agents, also to small models, and trust the state in which the agents leave it. Agents change such data well. They miss what a large file holds, and that a change has made it wrong.
+**Purpose**: People can hand their JSON, JSON Lines, YAML, and TOML data to AI agents, also to small models, and trust the state in which the agents leave it. Agents change such data well, but miss what a large file holds, and that a change has made it wrong. This project closes those two gaps.
 
-**Goals**: Each one names a result, and stays true if every part of this project is built in another way. If 1, 2, and 3 pull apart, the earlier one wins.
+**Goals**: Each one names a result, and stays true however this project is built. If goals conflict, 1 wins over all others, then 2, then 3.
 
-1. **An answer can be taken at its word.** It claims no more than is known. The reader sees what was checked, against which schema, whether someone chose that schema, and what was not checked.
-2. **Those who know the data decide about it.** They choose its schema, its exceptions, and what happens after a finding. A choice made once holds for everyone who works on that data.
-3. **Mistakes come to light while they can still be put right.** When a change leaves data that cannot be read or that breaks its schema, whoever can repair it learns what is wrong before others rely on it. This is for most mistakes, not for every one.
+1. **What this project says can be taken at its word.** It claims no more than is known. The reader can tell what was checked, against which schema, whether someone chose it, and what was left out or not checked.
+2. **The people and agents who work on the data decide about it.** They choose its schema, its exceptions, and what happens after a finding. No guess settles what they left open. A choice made once holds for everyone who works on that data.
+3. **Mistakes come to light while they can still be put right.** When a change leaves data that cannot be read or that breaks its schema, whoever can repair it learns what is wrong before others rely on it. This is for most mistakes that people really meet, not for every possible one.
 4. **Large data can be understood without reading all of it.** An agent learns what is in it, and gets the part that it needs.
 5. **The benefit comes without a reminder.** Agents get it in their ordinary work, and nobody has to remember that this project exists.
-6. **It does not matter who works, or on what.** The same data and schema give the same answer for every agent, model, and operating system. Settings are one kind of data among many.
+6. **It does not matter who works, or what the data is for.** The same data and schema give the same answer and the same help for every agent, model, and operating system. Settings are only one use.
 7. **Agents do better with it than without it.** In each job that it takes on, they get more right, or need less effort for the same result. A part that does not show this does not belong here.
 
-`PRIVACY.md` holds what users were promised about their data.
+No goal outweighs what `PRIVACY.md` promises users about their data.
 
 **Product**: MCP server, command, and hooks that check, query, and convert these files with `yq`
 
