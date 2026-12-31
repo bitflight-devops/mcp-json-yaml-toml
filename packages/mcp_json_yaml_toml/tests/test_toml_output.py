@@ -13,7 +13,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.server import data, data_diff, data_query
-from mcp_json_yaml_toml.toml_utils import load_toml, reads_toml_1_1
+from mcp_json_yaml_toml.toml_utils import load_toml
 from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 if TYPE_CHECKING:
@@ -154,13 +154,14 @@ def test_data_query_when_toml_string_has_control_character_then_output_is_valid(
     tmp_path: Path,
 ) -> None:
     """yq writes an invalid escape for control characters."""
-    content = '[server]\nbell = "a\\u0007b"\n'
+    content = '[server]\nmark = "a\\u0001b"\n'
     source = tmp_path / "source.toml"
     source.write_text(content, encoding="utf-8")
 
-    result = data_query(str(source), ".").result
+    result = data_query(str(source), ".server").result
 
-    assert tomllib.loads(str(result)) == tomllib.loads(content)
+    assert "\\x01" not in str(result)
+    assert tomllib.loads(str(result)) == {"mark": "a\u0001b"}
 
 
 @pytest.mark.integration
@@ -357,8 +358,12 @@ def test_query_when_toml_table_name_matches_a_value_then_reads_file(
         ("a = 0b1011\n", {"a": 11}),
         ("# only a comment\n", {}),
         ('a = {\n  b = "\\e",\n}\n', {"a": {"b": "\x1b"}}),
+        (
+            "z = {q = 1,}\n[[a.b]]\n[c]\n[[a.b.d]]\nn = 1\n",
+            {"z": {"q": 1}, "a": {"b": [{"d": [{"n": 1}]}]}, "c": {}},
+        ),
     ],
-    ids=["dotted-inline", "merge-key", "binary", "no-keys", "toml-1.1"],
+    ids=["dotted-inline", "merge-key", "binary", "no-keys", "toml-1.1", "split-list"],
 )
 def test_query_when_toml_is_valid_then_returns_every_value(
     tmp_path: Path, content: str, expected: dict[str, Any], output_format: FormatType
@@ -465,19 +470,6 @@ def test_query_when_toml_cannot_be_read_then_says_why(
         data_query(str(source), ".b", output_format=FormatType.JSON)
 
 
-@pytest.mark.integration
-@pytest.mark.skipif(reads_toml_1_1(), reason="This Python reads TOML 1.1 itself")
-def test_query_when_no_library_reads_the_toml_then_says_why(tmp_path: Path) -> None:
-    """tomlkit alone knows TOML 1.1 here, and it refuses this order of tables."""
-    source = tmp_path / "source.toml"
-    source.write_text(
-        "z = {q = 1,}\n[[a.b]]\n[c]\n[[a.b.d]]\nn = 1\n", encoding="utf-8"
-    )
-
-    with pytest.raises(ToolError, match="Invalid TOML"):
-        data_query(str(source), ".z", output_format=FormatType.JSON)
-
-
 def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_date_then_reads_it() -> None:
     content = "[[a.b]]\n[c]\nday = 2024-01-02\n[[a.b.d]]\nn = 1\n"
 
@@ -488,11 +480,25 @@ def test_load_toml_when_only_tomlkit_refuses_a_file_with_a_date_then_reads_it() 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
-def test_get_when_toml_value_is_not_finite_then_returns_valid_toml(
-    tmp_path: Path, value: str
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [(".a", "inf\n"), (".b[]", "1.0\n-inf\nnan\n"), (".a > 1", "true\n")],
+    ids=["one", "several", "compare"],
+)
+def test_query_when_toml_has_infinity_then_result_is_as_in_toml(
+    tmp_path: Path, expression: str, expected: str
 ) -> None:
     source = tmp_path / "source.toml"
-    source.write_text(f"a = {value}\n", encoding="utf-8")
+    source.write_text("a = inf\nb = [1.0, -inf, nan]\n", encoding="utf-8")
 
-    assert data(str(source), key_path="a")["result"] == f"{value}\n"
+    assert data_query(str(source), expression).result == expected
+
+
+@pytest.mark.integration
+def test_convert_when_toml_has_infinity_then_yaml_has_it_too(tmp_path: Path) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("a = inf\n", encoding="utf-8")
+
+    result = data_query(str(source), ".", output_format=FormatType.YAML).result
+
+    assert result == "a: .inf\n"

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import tomllib
-from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +25,12 @@ from mcp_json_yaml_toml.backends.yq_process import (
 )
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.toml_utils import dump_toml, load_toml, to_toml_value
-from mcp_json_yaml_toml.yaml_utils import check_aliases, dump_yaml, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import (
+    Tags,
+    check_aliases,
+    dump_yaml,
+    load_yaml_documents,
+)
 
 # The check is a second yq pass over the whole file, and its cost grows faster than that of a query.
 # Measured for a query of one key, without and with the check: 0.1 s and 1.8 s for
@@ -102,7 +106,7 @@ def nested_too_deeply(input_format: FormatType) -> YQExecutionError:
     return YQExecutionError(message, stderr=message, returncode=1)
 
 
-def toml_as_yaml(text: str, *, tag_times: bool) -> str:
+def toml_as_yaml(text: str, tags: Tags) -> str:
     """Rewrite TOML as YAML, because yq loses values when it reads TOML.
 
     A key with ``*`` or ``?`` replaces the values of the keys that it matches, and of the
@@ -113,7 +117,7 @@ def toml_as_yaml(text: str, *, tag_times: bool) -> str:
     """
     [data] = parse_whole_input(text, FormatType.TOML)
     try:
-        return dump_yaml(to_toml_value(data), tag_times=tag_times)
+        return dump_yaml(to_toml_value(data), tags)
     except RecursionError as e:
         raise nested_too_deeply(FormatType.TOML) from e
     except ValueError as e:
@@ -190,7 +194,7 @@ def query_as_toml(
         if expression == ".":
             parse_whole_input(toml_text, input_format)
             return YQResult(stdout=toml_text)
-        input_data = toml_as_yaml(toml_text, tag_times=True)
+        input_data = toml_as_yaml(toml_text, Tags(times=True, not_finite=True))
         input_file, input_format = None, FormatType.YAML
 
     values, rounded = evaluate_to_python(
@@ -201,10 +205,6 @@ def query_as_toml(
     )
     table = single_table(values)
     if table is None:
-        match values:
-            case [float() as value] if toml_text is not None and not isfinite(value):
-                # YAML and yq write .inf, which TOML does not allow
-                return YQResult(stdout=f"{value}\n")
         return run_yq(
             expression,
             input_data=input_data,
@@ -287,7 +287,9 @@ def execute_yq(
         )
     if input_format == FormatType.TOML and not null_input:
         text = read_input(input_data, input_file, input_format)
-        input_data, input_file = toml_as_yaml(text, tag_times=False), None
+        # YAML output would show the tag
+        tags = Tags(not_finite=output_format != FormatType.YAML)
+        input_data, input_file = toml_as_yaml(text, tags), None
         input_format = FormatType.YAML
     elif input_format == FormatType.YAML and not null_input:
         check_small_input_aliases(input_data, input_file)

@@ -194,7 +194,7 @@ uv run packages/mcp_json_yaml_toml/tests/verify_features.py  # Checks only that 
 **Format Libraries**:
 
 - YAML → `yq`; do not add a YAML library
-- TOML → `tomlkit` to read and write, and the standard library's `tomllib` to find faults and to read whole files for queries
+- TOML → `tomli` to read files for queries, `tomlkit` to write and to read for the schema check, and the standard library's `tomllib` to find faults there
 - JSON → Standard library
 
 **Pagination**: Cursor-based pagination with pages of 10,000 characters.

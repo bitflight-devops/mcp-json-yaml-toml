@@ -10,6 +10,7 @@ The standard library's ``tomllib`` says what is TOML, so it judges the text.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import re
 import tomllib
@@ -17,6 +18,7 @@ from collections.abc import Mapping
 from functools import cache
 from typing import Any
 
+import tomli
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import Date, DateTime, Item, Time
@@ -94,29 +96,20 @@ def has_times(value: Any) -> bool:
 
 
 def load_toml(content: str) -> dict[str, Any]:
-    """Read TOML text, also TOML 1.1 that this Python's tomllib refuses.
+    """Read TOML text.
 
-    tomllib cuts a fraction of a second to six digits. So if the file has a time, each
+    tomli cuts a fraction of a second to six digits. So if the file has a time, each
     date and time is an ``UnquotedDate`` with its text, unless tomlkit refuses the file.
 
     Raises:
-        ValueError: If the text is not TOML, or only tomlkit could read it and fails.
+        ValueError: If the text is not TOML.
     """
-    data = None
-    try:
-        data = tomllib.loads(content)
-    except tomllib.TOMLDecodeError as e:
-        if judges_toml(e, content):
-            raise
-    if data is not None and not has_times(data):
-        return data
-    try:
-        # tomllib reads a line break in a string as a line feed, and tomlkit does not
-        return with_unquoted_dates(tomlkit.parse(content.replace("\r\n", "\n")))
-    except TOMLKitError as e:
-        if data is not None:
-            return data
-        raise ValueError(str(e)) from e
+    data = tomli.loads(content)
+    if has_times(data):
+        with contextlib.suppress(TOMLKitError):
+            # tomli reads a line break in a string as a line feed, and tomlkit does not
+            return with_unquoted_dates(tomlkit.parse(content.replace("\r\n", "\n")))
+    return data
 
 
 def check_toml(content: str) -> None:
