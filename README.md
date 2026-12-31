@@ -135,9 +135,9 @@ Without the program `jyt-core`, this skips the tests that need it.
 
 ### Build jyt-core
 
-The outline of a large file comes from `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux and for Macs with Apple silicon contain it. Without it, the server does the same work in Python, which takes longer.
+The outline of a large file comes from `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, the server does the same work in Python, which takes longer.
 
-You can build it on those systems. On Debian and Ubuntu, install `musl-dev` first.
+You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 
 ```bash
 scripts/install_blood.sh  # Puts the Blood compiler into ~/.blood

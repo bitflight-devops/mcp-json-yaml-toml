@@ -1,6 +1,11 @@
 name: Build the wheel with jyt-core
 description: Installs Blood, tests and builds jyt-core, and leaves a wheel for this system in dist. Needs uv.
 
+inputs:
+  target:
+    description: The system that the program is for, if it is not this one
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -23,12 +28,15 @@ runs:
 
     - name: Build jyt-core and the wheel
       shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
       run: |
-        scripts/build_core.sh
+        scripts/build_core.sh "$TARGET"
         uv build --wheel
 
     # Without its dependencies, because a release publishes the wheel after this step.
     - name: Run jyt-core from the wheel
+      if: "!inputs.target"
       shell: bash
       run: |
         uv pip install --system --no-deps --target "$RUNNER_TEMP/wheel" dist/*.whl

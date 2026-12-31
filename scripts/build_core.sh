@@ -30,3 +30,10 @@ outline=$(echo '[[{"a":1}],[]]' | "${program}" outline)
     echo "jyt-core gave a wrong outline: ${outline}" >&2
     exit 1
 }
+
+# The machine that builds has the Visual C++ runtime. Not every computer with Windows does
+runtime=$(grep -aoiE 'vcruntime[0-9_]*\.dll|ucrtbase\.dll|api-ms-win-crt-[a-z0-9-]*' "${program}" | sort -u)
+[ -z "${runtime}" ] || {
+    echo "jyt-core does not start without: ${runtime}" >&2
+    exit 1
+}
