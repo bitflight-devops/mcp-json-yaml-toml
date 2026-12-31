@@ -2449,6 +2449,21 @@ def test_validate_when_forms_forbid_the_keys_of_each_other_then_names_the_extra_
 
 
 @pytest.mark.integration
+def test_validate_when_a_form_names_a_key_that_it_forbids_then_does_not_count_the_key(
+    tmp_path: Path,
+) -> None:
+    replacement = needs("replace", replace=TEXT, marker=TEXT)
+    link = {"allOf": [replacement], "properties": {"marker": False}}
+    labels = {"additionalProperties": {"items": TEXT}}
+
+    message = validate(tmp_path, {"marker": [3]}, {"anyOf": [link, labels]})[
+        "schema_message"
+    ]
+
+    assert message == f"$.marker[0]: {CLOSEST}3 is not of type 'string'"
+
+
+@pytest.mark.integration
 def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
     tmp_path: Path,
 ) -> None:
