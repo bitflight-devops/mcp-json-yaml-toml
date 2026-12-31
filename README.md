@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="#install-the-server">Install the server</a> •
-  <a href="#set-up-your-schemas">Set up your schemas</a> •
+  <a href="#set-up-your-project">Set up your project</a> •
   <a href="#tools">Tools</a> •
   <a href="#development">Development</a>
 </p>
@@ -30,7 +30,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when an edit broke a file, and what breaks its schema. See [the check after each edit](docs/after-edit-check.md).
-- **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md).
+- **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
 - **Shows what a large file holds.** An outline shows paths, types, and counts on one page, and says if it leaves out the deepest ones.
 - **Returns only what you ask for.** A yq expression gets one value out of a file, so the agent does not read the rest.
 
@@ -70,14 +70,23 @@ Only the plugin checks each edit. With this JSON, the agent has to ask for the c
 
 ---
 
-## Set up your schemas
+## Set up your project
 
-If each file has a schema, every edit can be checked. The server finds the schemas of many files by their names. For the others, run the prompt `set_up_schemas` of the server once for each project, and again after you add data files:
+Run the prompt `setup_jyt` of the server once for each project, and answer its questions:
 
-- With the plugin in Claude Code: `/mcp__plugin_json-yaml-toml_json-yaml-toml__set_up_schemas`
-- After `claude mcp add json-yaml-toml -- uvx mcp-json-yaml-toml`: `/mcp__json-yaml-toml__set_up_schemas`
+- With the plugin in Claude Code: `/mcp__plugin_json-yaml-toml_json-yaml-toml__setup_jyt`
+- After `claude mcp add json-yaml-toml -- uvx mcp-json-yaml-toml`: `/mcp__json-yaml-toml__setup_jyt`
+- In another client: its command for MCP prompts. If it has none, ask the agent to follow the skill [`setup-jyt`](packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md), which uses the playbook [`setup-schemas`](packages/mcp_json_yaml_toml/skills/setup-schemas/SKILL.md).
 
-The agent finds the files without a schema, and shows you the schema that it recommends for each one. After your yes, it names the schemas in the files or in the schema catalog of the project. Commit the changes, so that everyone who works on the project gets the same schemas.
+The agent looks at your data files, shows you what it recommends, and sets up only the parts that you choose:
+
+- **Schemas** for the files that the server cannot match by their names. After you add data files, run only this part with the prompt `setup_schemas`.
+- **Files to leave out** of the automatic checks, such as Helm templates.
+- **The [check before a commit](docs/commit-hook.md)**, in prek, pre-commit, or husky.
+- **The [check in CI](docs/ci-check.md)**, on GitHub Actions or GitLab CI/CD.
+- **The [check after each edit](docs/after-edit-check.md)**, which comes with the plugin.
+
+Commit the changes, so that everyone who works on the project gets the same checks.
 
 The server uses the first schema that it finds:
 
