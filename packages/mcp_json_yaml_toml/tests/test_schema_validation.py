@@ -2490,10 +2490,18 @@ def test_validate_when_forms_share_a_part_then_their_order_changes_nothing(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "nothing",
+    [False, {"$ref": "#/$defs/nothing", "items": {"items": TEXT}}],
+    ids=["itself", "by a link"],
+)
 def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
-    tmp_path: Path,
+    tmp_path: Path, nothing: Any
 ) -> None:
-    schema = {"items": {"anyOf": [False, {"items": {"type": "string"}}]}}
+    schema = {
+        "$defs": {"nothing": False},
+        "items": {"anyOf": [nothing, {"items": {"type": "string"}}]},
+    }
 
     message = validate(tmp_path, [[42]], schema)["schema_message"]
 

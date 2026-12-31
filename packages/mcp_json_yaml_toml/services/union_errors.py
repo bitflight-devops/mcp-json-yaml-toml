@@ -125,10 +125,13 @@ def errors_by_form(error: ValidationError) -> Forms:
     """Group the errors of a value by the form that they are from."""
     forms: defaultdict[int, list[ValidationError]] = defaultdict(list)
     for inner in error.context:
-        # A form that is `false` allows nothing, so there is nothing to correct for it
-        if inner.schema is not False or len(inner.schema_path) > 1:
-            forms[int(inner.schema_path[0])].append(inner)
-    return forms
+        forms[int(inner.schema_path[0])].append(inner)
+    # A form that is `false` allows nothing, so there is nothing to correct for it
+    return {
+        index: errors
+        for index, errors in forms.items()
+        if not any(e.schema is False and len(e.schema_path) == 1 for e in errors)
+    }
 
 
 def refuses_type(error: ValidationError) -> bool:
