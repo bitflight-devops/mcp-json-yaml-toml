@@ -46,7 +46,7 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 
 ## Schema errors
 
-If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](tools.md#how-a-schema-is-chosen) describes how the server finds the schema.
+If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
 
 | What the server knows about the schema                                                                              | What the check reports                                                  |
 | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |

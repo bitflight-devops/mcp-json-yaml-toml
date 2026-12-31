@@ -631,7 +631,7 @@ TAGGED_OVERLAY = "policy:\n  retain: false\nname: other-bucket\n"
 def test_merge_when_both_files_have_tags_then_one_file_wins_everywhere(
     tmp_path: Path, operator: str, expected: str
 ) -> None:
-    """Neither operator is right for both shapes, so docs/tools.md says what each does.
+    """Neither operator is right for both shapes, so docs/convert-and-merge.md says what each does.
 
     ``*c`` takes the tags of the second file, and drops ``!Policy`` from a mapping
     that the second file only adds a key to. ``*`` keeps the tags of the first file,
