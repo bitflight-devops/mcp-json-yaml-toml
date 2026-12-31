@@ -315,7 +315,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory.
+[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy there that you add or edit counts at the next check. One that you delete or break can count for up to 24 hours more.
 
 ### `scan`
 

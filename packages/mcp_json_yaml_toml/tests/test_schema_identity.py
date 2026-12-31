@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,6 @@ from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
-from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -104,7 +102,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     for folder in folders:
         winners.append(schema_for(home, URL)["title"])
         (folder / "copy.json").unlink()
-        manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
+        manager.get_cache_path_for_url(URL).unlink()
 
     assert winners == [str(folder) for folder in folders]
 
@@ -117,88 +115,36 @@ def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return save(home / "project" / "settings.json", {"$schema": URL})
 
 
-def check(config: Path) -> tuple[str, str]:
-    checked = data_schema("validate", str(config))
-    return checked["schema_check"], checked.get("schema_message", "")
-
-
-REFUSING = {"$id": URL, "type": "array"}
-
-
-def test_validate_when_a_copy_is_added_after_a_download_then_uses_it(
+def test_validate_when_a_copy_is_added_after_a_download_then_uses_the_copy(
     home: Path, config: Path
 ) -> None:
-    before, _ = check(config)
-    save(home / "added" / "copy.json", REFUSING)
-    after, _ = check(config)
+    before = data_schema("validate", str(config))
+    save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    after = data_schema("validate", str(config))
 
-    assert (before, after) == ("valid", "invalid")
+    assert (before["schema_check"], after["schema_check"]) == ("valid", "invalid")
 
 
 def test_validate_when_a_copy_is_edited_then_uses_the_new_text(
     home: Path, config: Path
 ) -> None:
-    copy = save(home / "added" / "copy.json", REFUSING)
-    before, _ = check(config)
+    copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
     save(copy, {"$id": URL, "type": "object"})
-    after, _ = check(config)
+    after = data_schema("validate", str(config))
 
-    assert (before, after) == ("invalid", "valid")
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
 
 
-def test_validate_when_a_copy_is_deleted_then_uses_the_published_schema(
+def test_validate_when_a_copy_breaks_then_uses_its_last_good_text(
     home: Path, config: Path
 ) -> None:
-    copy = save(home / "added" / "copy.json", REFUSING)
-    before, _ = check(config)
-    copy.unlink()
-    after, _ = check(config)
+    copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
+    save(copy, copy.read_text(encoding="utf-8")[:-1])
+    after = data_schema("validate", str(config))
 
-    assert (before, after) == ("invalid", "valid")
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["config.schema.json", f"{hashlib.sha256(URL.encode()).hexdigest()}.schema.json"],
-    ids=["name-in-the-address", "name-from-vs-code"],
-)
-@pytest.mark.parametrize("text", ["", '{"$id": "https://acme.exa'])
-def test_validate_when_a_copy_breaks_then_names_it_and_does_not_check(
-    home: Path, config: Path, name: str, text: str
-) -> None:
-    copy = save(home / "added" / name, REFUSING)
-    before, _ = check(config)
-    save(copy, text)
-    after, message = check(config)
-
-    assert (before, after) == ("invalid", "not checked")
-    assert str(copy) in message
-    assert str(copy) in check_changed_files(str(home), file_path=str(config))
-
-
-def test_validate_when_a_broken_copy_has_a_good_one_beside_it_then_uses_that(
-    home: Path, config: Path
-) -> None:
-    copy = save(home / "added" / "config.schema.json", REFUSING)
-    save(home / "added" / "z.json", {"$id": URL, "type": "object"})
-    before, _ = check(config)
-    save(copy, "{")
-    after, _ = check(config)
-
-    assert (before, after) == ("invalid", "valid")
-
-
-@pytest.mark.parametrize("reference", [URL, "config.schema.json"])
-def test_validate_when_the_folder_is_relative_then_names_the_whole_path_of_the_copy(
-    home: Path, monkeypatch: pytest.MonkeyPatch, reference: str
-) -> None:
-    """An agent can work in another folder than the server."""
-    copy = save(home / "shared" / "config.schema.json", REFUSING)
-    monkeypatch.chdir(home)
-    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", "shared")
-    config = save(home / "project" / "settings.json", {"$schema": reference})
-
-    assert data_schema("validate", str(config))["schema_file"] == str(copy)
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "invalid")
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
@@ -410,6 +356,7 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
             {"$id": "https://acme.example/config.json"},
         ),
         (URL, "config.schema.json", ["not a schema"]),
+        (URL, "config.schema.json", "{ not JSON"),
         # Such as a data file, or the schema of another product
         (URL, "config.schema.json", LOCAL),
         (URL, "config.schema.json", {**LOCAL, "$id": "urn:acme:config"}),
@@ -420,6 +367,7 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
         "other-id-elsewhere",
         "id-with-suffix",
         "list",
+        "broken",
         "no-id",
         "urn-id",
     ],

@@ -100,9 +100,9 @@ If several directories have a copy, the server chooses in this order:
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
 2. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
 
-The server reads the directories that you named at every check, so a copy that you add, change, or delete counts at once. It uses any other copy, or a schema that it downloaded, for 24 hours before it looks again.
+The server reads the directories that you named at every check, so a copy that you add or edit there counts at once. It uses any other copy, and a schema that it downloaded, for 24 hours before it looks again.
 
-A copy can be broken, for example while a program saves it. If a directory that you named has no other copy, and the file with the name from the URL is not JSON, the server does not check your file. The message gives the path of the broken copy and the reason. The server skips a broken file with another name, because it cannot read the `$id`.
+If you delete or break a copy, the version that the server read last still counts for up to 24 hours, unless the directories that you named have another copy. The server does not report a broken copy ([#236](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/236)). An `associate` with the `file://` URL of the copy has no such delay.
 
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy.
 

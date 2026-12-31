@@ -25,7 +25,6 @@ from mcp_json_yaml_toml.json_text import (
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.manager import is_url
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.schemas.scanning import get_user_schema_dirs
 from mcp_json_yaml_toml.services.file_versions import (
     Version,
     find_break,
@@ -272,7 +271,6 @@ def open_schema(
     local = schema.url.startswith("file://") or not is_url(schema.url)
     try:
         schema_path = schema_manager.get_schema_path(schema)
-        local = local or schema_path.parent in get_user_schema_dirs()
         return read_validator(schema_path), schema_path
     except (OSError, YQBinaryNotFoundError):
         return None

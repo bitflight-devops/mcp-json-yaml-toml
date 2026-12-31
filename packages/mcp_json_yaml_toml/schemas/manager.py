@@ -301,33 +301,24 @@ def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
     return None
 
 
+def find_user_copy(schema_url: str) -> Schema | None:
+    """Find a schema in the folders that the user named."""
+    for folder in get_user_schema_dirs():
+        copy = find_copy(folder, schema_url)
+        if copy is not None:
+            return copy[1]
+    return None
+
+
 def fetch_from_ide_cache(schema_url: str) -> Schema | None:
-    """Find a schema that an editor or a scanned folder has on this machine."""
+    """Find a schema that an editor or the user already has on this machine."""
     # An old version of an extension or a project can stay on the disk
     copies = [find_copy(folder, schema_url) for folder in get_ide_schema_locations()]
     found = max(
         filter(None, copies), key=lambda copy: last_change(copy[0]), default=None
     )
-    return found[1] if found is not None else None
-
-
-def find_user_copy(schema_url: str) -> Path | None:
-    """Find the file of a schema in the folders that the user named.
-
-    Returns:
-        The file. One that is named like the URL and is not JSON is returned too, if its
-        folder has no other copy. It is perhaps half saved, and its error tells the user.
-    """
-    for folder in get_user_schema_dirs():
-        copy = find_copy(folder, schema_url)
-        if copy is not None:
-            return copy[0]
-        for name in (*editor_cache_filenames(schema_url), schema_filename(schema_url)):
-            if file_exists(folder / name):
-                try:
-                    load_json_with_comments((folder / name).read_bytes())
-                except (OSError, ValueError):
-                    return folder / name
+    if found is not None:
+        return found[1]
 
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.
@@ -338,8 +329,9 @@ def find_user_copy(schema_url: str) -> Path | None:
         return None
     for user_dir in get_user_schema_dirs():
         for filename in (name, f"{name}.json"):
-            if try_load_local_schema(user_dir / filename) is not None:
-                return user_dir / filename
+            schema = try_load_local_schema(user_dir / filename)
+            if schema is not None:
+                return schema
     return None
 
 
@@ -495,8 +487,7 @@ class SchemaManager:
                 raise UnusableSchemaError("the file does not exist")
             return path
 
-        # Not from the cache, because the user can change the file at any time
-        return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+        return self.fetch_schema_to_cache(schema.url)
 
     def user_association(self, file_path: Path) -> tuple[str, str | None, str]:
         """Get the name, URL and source of the schema that is saved for a file.
@@ -697,6 +688,11 @@ class SchemaManager:
         if linked:
             # The other file can hold a local copy
             cache_path = cache_path.with_name(f"linked-{cache_path.name}")
+        # The user can change a file in a folder that they named at any time
+        user_copy = None if linked else find_user_copy(url)
+        if user_copy is not None:
+            self.write_cache(cache_path, user_copy)
+            return user_copy
         # What a path or a name finds on this machine can change at any time
         if is_url(url) and is_cache_valid(cache_path):
             try:
