@@ -10,6 +10,8 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
+import threading
 import time
 import tracemalloc
 from pathlib import Path
@@ -1031,6 +1033,27 @@ def test_check_when_gitattributes_has_no_last_line_break_then_says_to_start_with
     assert hint in edit(name, text)
     attributes.write_text("* text=auto\n", "utf-8")
     assert hint not in edit(f"other/{name}", text)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+@pytest.mark.e2e
+def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    git(tmp_path, "init", "-q")
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    (tmp_path / ".gitattributes").symlink_to(pipe)
+    # An open writer that sends nothing: a reader waits until it closes
+    writer = os.open(pipe, os.O_RDWR)
+    closer = threading.Timer(2, os.close, [writer])
+    closer.start()
+
+    started = time.monotonic()
+
+    assert "cannot be parsed" in edit("a.yaml", BROKEN)
+    assert time.monotonic() - started < 2
+    closer.join()
 
 
 @pytest.mark.parametrize(

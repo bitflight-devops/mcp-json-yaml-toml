@@ -95,7 +95,8 @@ def attribute_line(path: Path, attribute: str) -> str | None:
     # In full, because a submodule or a worktree has a file of its own
     place = f"`{attributes}`"
     try:
-        content = attributes.read_bytes()
+        # A link to a device or a pipe would never end
+        content = attributes.read_bytes() if attributes.is_file() else b""
     except OSError:
         content = b""
     if content and not content.endswith(b"\n"):
