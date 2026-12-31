@@ -70,7 +70,7 @@ A line in `.gitattributes` turns the whole check off for the files that it names
 | A folder and the folders in it | `chart/templates/** -check-data`                                                      |
 | One file to check again        | `chart/templates/app.yaml check-data`, somewhere below the line that names the folder |
 
-The full report on a file that cannot be parsed names the line for that file, and the `.gitattributes` to add it to. The file has to be new, or broken in the last commit too. It must not have a `check-data` value in `.gitattributes` yet.
+The full report on a file that cannot be parsed names the line for that file, and the `.gitattributes` to add it to. It leaves the line out if the file already has a `check-data` value in `.gitattributes`.
 
 - `chart/templates/` without `**` matches nothing.
 - Each pattern needs a line of its own. If `.gitattributes` does not end with a line break, the report says to start with one. Without it, the new text joins the last line, and can turn the check off for other files.

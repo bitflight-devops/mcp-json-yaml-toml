@@ -26,7 +26,7 @@ These additions to rule D still hold:
 - Report a file that was emptied, or that is no longer UTF-8, when the commit had content.
 - In JSON Lines, report the bad lines that the commit did not have, up to the existing 1 MB limit.
 - Check files without a schema too.
-- Do not say that a reported file may be a template. When the file is new or was already broken, name the line in `.gitattributes` that turns the check off for it.
+- Do not say that a reported file may be a template. Name the line in `.gitattributes` that turns the check off for the file.
 
 The last addition replaced a hint about templates. Of the 6 reports on files with marks in the test below, 5 were real mistakes, so the hint was mostly wrong. Of the 14 wrong reports, 12 were on new files. All 12 are test data, such as files that are broken on purpose, and only the project knows that.
 

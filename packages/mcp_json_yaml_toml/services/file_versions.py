@@ -190,10 +190,9 @@ def find_break(path: Path, now: Version, before: Version | None) -> Finding | No
         return None
     file_format = detect_file_format(path)
     name = "JSON Lines" if file_format == FormatType.JSONL else file_format.upper()
-    was_parsed = before is not None and not before.faults
     return Finding(
         path,
         f"cannot be parsed as {name}",
         problems=tuple(fault.why for fault in faults),
-        note="" if was_parsed else way_to_ignore(path),
+        note=way_to_ignore(path),
     )
