@@ -13,6 +13,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
+    detect_file_format,
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
@@ -33,6 +34,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     unchecked_schema_message,
 )
 from mcp_json_yaml_toml.version import __version__
+from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -129,6 +131,23 @@ def read_documents(
     return [value for [in_document] in found for value in in_document], left_out
 
 
+# The check is a second yq pass over the whole file. Measured: 13 ms for 6 KB, 96 ms for
+# 100 KB, 1.0 s for 1 MB, and 13 s for 16 MB. A larger file is not checked.
+MAX_KEY_CHECK_BYTES = 100_000
+
+
+def yaml_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say which key of a YAML file the outline does not show as it is, if any."""
+    if detect_file_format(path) != FormatType.YAML:
+        return None
+    try:
+        if path.stat().st_size > MAX_KEY_CHECK_BYTES:
+            return None
+        return describe_key_faults(path, document_index)
+    except (YQExecutionError, OSError) as e:
+        return f"The keys of the file could not be checked: {e}"
+
+
 def get_structure(
     path: Path,
     key_path: str | None,
@@ -142,19 +161,23 @@ def get_structure(
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)
+    notes = [note for note in (yaml_key_faults(path, document_index), left_out) if note]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
             result=None,
             format=FormatType.JSON,
             file=str(path),
-            structure_summary="Empty or invalid data",
-            advisory=left_out or None,
+            structure_summary=(
+                "Nothing is at this key_path, or only null"
+                if key.parts
+                else "The file is empty, or holds only null"
+            ),
+            advisory=" ".join(notes) or None,
             schema_info=schema_manager.get_schema_info_for_file(path),
         )
 
     text, deeper = outline(documents, key.parts)
-    notes = [left_out] if left_out else []
     if deeper:
         notes.append(
             "The deepest parts are left out. To see more, pass the key_path of one "

@@ -2,7 +2,7 @@
 
 The server has three tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. None of them returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
 
-To read values, use `jq` or Python for JSON, yq for YAML, and `tomllib` of Python for TOML. yq 4.55.1 rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
+To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and `yq --yaml-fix-merge-anchor-to-spec` for YAML. Without that flag, yq 4.55.1 lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
 
 | Tool                          | What it does                                                          |
 | ----------------------------- | --------------------------------------------------------------------- |
@@ -79,7 +79,9 @@ The `result` is text with one line for each path:
 .projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
 ```
 
-`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths are in the language of yq. But yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. In `jq`, a key with a hyphen needs quotes, as in `.["api-key"]`.
+`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths are in the language of yq. But yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. In `jq`, a key with a hyphen needs quotes, as in `.["api-key"]`, and `kind`, which stands in some paths of a list with mixed items, does not exist.
+
+JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has one, the `advisory` names it.
 
 An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
 
@@ -105,7 +107,7 @@ The same rules apply to JSON, YAML, and TOML:
 | Field               | Meaning                                                                                                              |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `result`            | The outline, or `null` if there is nothing to describe                                                               |
-| `structure_summary` | `Empty or invalid data` if `result` is `null`                                                                        |
+| `structure_summary` | Why `result` is `null`                                                                                               |
 | `file`              | The absolute path of the file                                                                                        |
 | `advisory`          | What to know about the outline, such as parts or lines that were left out                                            |
 | `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md) |

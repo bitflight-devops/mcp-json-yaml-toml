@@ -10,6 +10,7 @@ import pytest
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
+from mcp_json_yaml_toml.services.get_operations import MAX_KEY_CHECK_BYTES
 from mcp_json_yaml_toml.tools.data import data
 
 if TYPE_CHECKING:
@@ -336,3 +337,142 @@ def test_outline_when_the_key_path_is_almost_a_page_then_describes_the_value(
     assert outline(tmp_path / "a.json", {key: 1}, key) == [
         f".{key}  number, 1x, 1 chars, values: 1"
     ]
+
+
+BAD_KEYS = {
+    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in the top level"),
+    "repeated-in-a-merged-mapping": (
+        "base: &b\n  x: 1\n  x: 2\nm:\n  <<: *b\nok: 9\n",
+        "The key 'x' is twice in '.base'",
+    ),
+    "two-merge-keys": (
+        "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
+        "There are two merge keys in '.m'",
+    ),
+    "a-repeated-key-that-looks-like-a-merge-key": (
+        'a:\n  "<<": 1\n  "<<": 2\nok: 9\n',
+        "The key '<<' is twice in '.a'",
+    ),
+    "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
+    "a-list-with-infinity-as-a-key": (
+        "? [1, .inf]\n: value\nok: 9\n",
+        "A list or mapping is a key",
+    ),
+    "an-alias-to-a-list-as-a-key": (
+        "base: &b [1]\nm:\n  *b : 1\nok: 9\n",
+        "A list or mapping is a key in '.m'",
+    ),
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("content", "problem"), BAD_KEYS.values(), ids=BAD_KEYS)
+def test_outline_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
+    tmp_path: Path, content: str, problem: str
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    whole = data(str(source))
+    one_value = data(str(source), "ok")
+
+    assert problem in str(whole["advisory"])
+    assert problem in str(one_value["advisory"])
+    assert "values: 9" in one_value["result"]
+
+
+@pytest.mark.integration
+def test_outline_when_an_alias_to_text_is_a_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("base: &b name\nmap:\n  *b : 1\n", encoding="utf-8")
+
+    result = data(str(source))
+
+    assert ".map.name" in result["result"]
+    assert result["advisory"] is None
+
+
+@pytest.mark.integration
+def test_outline_when_another_document_has_the_repeated_key_then_the_advisory_is_quiet(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text("ok: 9\n---\ndup: 1\ndup: 2\n", encoding="utf-8")
+
+    sound = data(str(source), document_index=0)
+    faulty = data(str(source), document_index=1)
+
+    assert sound["advisory"] is None
+    assert "The key 'dup' is twice" in str(faulty["advisory"])
+
+
+@pytest.mark.integration
+def test_outline_when_the_keys_fail_in_two_ways_then_the_advisory_describes_one(
+    tmp_path: Path,
+) -> None:
+    """A list key and two repeated keys are three faults, and no two are alike."""
+    source = tmp_path / "source.yaml"
+    source.write_text(
+        "? [a, b]\n: v\nfirst:\n  k: 1\n  k: 2\nsecond:\n  j: 1\n  j: 2\n",
+        encoding="utf-8",
+    )
+
+    result = data(str(source))
+
+    assert result["advisory"] == (
+        'A list or mapping is a key in the top level, and the outline has "" for it.'
+    )
+
+
+@pytest.mark.integration
+def test_outline_when_a_key_holds_a_tab_then_the_advisory_names_the_key(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text('outer:\n  "a\\tb":\n    k: 1\n    k: 2\n', encoding="utf-8")
+
+    result = data(str(source))
+
+    assert result["advisory"] == (
+        "The key 'k' is twice in '.outer[\"a\\tb\"]'. "
+        "The outline shows only the last one."
+    )
+
+
+@pytest.mark.integration
+def test_outline_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
+    tmp_path: Path,
+) -> None:
+    """The check is a second pass over the whole file, so a large file is skipped."""
+    repeated = "dup: 1\ndup: 2\n"
+    small = tmp_path / "small.yaml"
+    small.write_text(repeated, encoding="utf-8")
+    large = tmp_path / "large.yaml"
+    filler = "".join(f"key_{n}: value {n}\n" for n in range(MAX_KEY_CHECK_BYTES // 10))
+    large.write_text(repeated + filler, encoding="utf-8")
+
+    assert large.stat().st_size > MAX_KEY_CHECK_BYTES
+    assert "The key 'dup' is twice" in str(data(str(small), "dup")["advisory"])
+    assert data(str(large), "dup")["advisory"] is None
+
+
+@pytest.mark.parametrize(
+    ("content", "key_path", "reason"),
+    [
+        ('{"a": 1}', "b", "Nothing is at this key_path"),
+        ('{"a": {"b": null}}', "a.b", "Nothing is at this key_path"),
+        ("null", None, "The file is empty"),
+    ],
+)
+def test_outline_when_there_is_nothing_to_show_then_says_why(
+    tmp_path: Path, content: str, key_path: str | None, reason: str
+) -> None:
+    source = tmp_path / "source.json"
+    source.write_text(content, encoding="utf-8")
+
+    reply = data(str(source), key_path)
+
+    assert reply["result"] is None
+    assert reply["structure_summary"].startswith(reason)

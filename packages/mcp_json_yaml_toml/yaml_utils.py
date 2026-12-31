@@ -226,6 +226,68 @@ def check_merge_keys(text: str) -> None:
         raise invalid_yaml("duplicate key '<<'")
 
 
+LIST_KEY = "list-key"
+MERGE_KEY = "merge-key"
+REPEATED_KEY = "repeated-key"
+
+# Each result is the kind, the path of the mapping that holds the key, and the key,
+# as a list, so that a tab or a dot in a key keeps its place.
+KEY_FAULTS = (
+    '[(... | select(is_key and ([.] | explode(.) | .[0] | kind) != "scalar")'
+    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
+    f' (.. | select(kind == "map" and {HAS_MERGE_KEYS})'
+    f' | ["{MERGE_KEY}", (path | map(to_string)), ""]),'
+    ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
+    f' | ["{REPEATED_KEY}", (path | map(to_string)),'
+    " (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)])]"
+)
+
+PLAIN_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def key_path_text(parts: list[str]) -> str:
+    """Write a path as a key path, with quotes around a part that needs them."""
+    return "".join(
+        f".{part}" if PLAIN_KEY_RE.fullmatch(part) else f"[{json.dumps(part)}]"
+        for part in parts
+    )
+
+
+def key_fault_message(kind: str, parts: list[str], key: str) -> str:
+    """Say what the outline of a document shows for a key that JSON cannot keep."""
+    where = f"'{key_path_text(parts)}'" if parts else "the top level"
+    if kind == LIST_KEY:
+        return f'A list or mapping is a key in {where}, and the outline has "" for it.'
+    if kind == MERGE_KEY:
+        return f"There are two merge keys in {where}, and yq merges both."
+    return f"The key '{key}' is twice in {where}. The outline shows only the last one."
+
+
+def describe_key_faults(path: Path, document_index: int | None) -> str | None:
+    """Say which key of a YAML file is missing or changed in its outline.
+
+    yq reads a repeated key, or a list or mapping as a key, without an error, but
+    JSON cannot hold both of a repeated key or a key that is not text.
+
+    Args:
+        path: The YAML file.
+        document_index: The document to look at, or None for every document.
+
+    Returns:
+        A description of the first such key, or None if the keys are sound.
+
+    Raises:
+        YQExecutionError: If the file is not valid YAML.
+    """
+    faults = [
+        fault
+        for document in query_json(path, select_document(KEY_FAULTS, document_index))
+        # yq writes an empty selection as one empty item
+        for fault in filter(None, document)
+    ]
+    return key_fault_message(*faults[0]) if faults else None
+
+
 def with_ascii_anchor_names(text: str) -> str:
     """Rename anchors that have non-ASCII letters, which yq rejects.
 
@@ -462,6 +524,7 @@ __all__ = [
     "AnchorUse",
     "check_aliases",
     "count_yaml_documents",
+    "describe_key_faults",
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
