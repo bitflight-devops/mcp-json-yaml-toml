@@ -41,7 +41,8 @@ def run_git(folder: Path, *args: str) -> bytes:
         subprocess.SubprocessError: If Git fails or takes too long.
     """
     git = shutil.which("git")
-    if git is None:
+    # Windows looks in the current folder first, where a project can have a "git" of its own
+    if git is None or not Path(git).is_absolute():
         raise FileNotFoundError("git")
     named = os.environ | GIT_ENV
     env = {
