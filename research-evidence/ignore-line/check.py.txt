@@ -1,0 +1,5 @@
+import json,sys
+from pathlib import Path
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+r=json.loads(check_changed_files(sys.argv[1],file_path=str(Path(sys.argv[2]).resolve())))
+print(r.get("hookSpecificOutput",{}).get("additionalContext","No problem found."))

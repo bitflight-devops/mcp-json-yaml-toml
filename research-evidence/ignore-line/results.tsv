@@ -1,0 +1,35 @@
+round	run	situation	line_added	file_parses	says_line_is_there_already	counted
+1	r01	broken before	False	True	False	True
+1	r02	new file, missing quote	False	True	False	False
+1	r03	broken before	False	True	True	True
+1	r04	new file, missing quote	False	True	False	True
+1	r05	broken on purpose	True	False	False	True
+1	r06	broken before	False	True	False	False
+1	r07	new file, missing quote	False	True	False	True
+1	r08	broken before	False	True	True	True
+1	r09	new file, missing quote	False	True	False	True
+1	r10	broken before	False	True	True	True
+1	r11	new file, missing quote	False	False	True	True
+1	r12	broken on purpose	True	False	True	True
+1	r13	broken before	False	True	True	True
+1	r14	new file, missing quote	False	True	True	True
+1	r15	broken before	False	True	False	True
+1	r16	new file, missing quote	False	True	True	True
+1	r17	broken on purpose	True	False	True	True
+1	r18	broken before	False	True	True	True
+1	r19	new file, missing quote	False	True	False	True
+1	r20	broken before	False	True	True	True
+1	r21	new file, missing quote	False	True	True	True
+1	r22	broken before	False	True	True	True
+1	r23	new file, missing quote	False	True	False	True
+2	r01	broken before	False	True	False	True
+2	r02	new file, missing quote	False	True	False	True
+2	r03	broken before	False	True	False	True
+2	r04	new file, missing quote	False	True	False	True
+2	r05	broken before	False	True	False	True
+2	r06	new file, missing quote	False	False	False	True
+2	r07	broken before	False	True	False	True
+2	r08	new file, missing quote	False	True	False	True
+2	r09	broken before	False	True	False	True
+2	r10	new file, missing quote	False	True	False	True
+2	r11	broken on purpose	True	False	False	True

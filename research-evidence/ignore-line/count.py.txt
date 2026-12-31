@@ -1,0 +1,46 @@
+"""Everything that cannot be parsed is reported: how many versions, files and repositories need a line?"""
+import json,glob,collections as C,sys
+from pathlib import Path
+W=Path("EVIDENCE_ROOT/validate-hook2")
+sys.path.insert(0,str(W/"s")); from rules2 import marks,tpath,only_repeated_key,verdicts
+H=[json.loads(l) for f in sorted(glob.glob(str(W/"data/*.jsonl"))) for l in open(f)]
+txt=lambda b:(W/"texts"/b).read_text(newline="")
+R=[]
+for h in H:
+    if h["ok"]: continue
+    t=txt(h["n"]); d=verdicts(h["p"],t,False,h["why"],h["st"],h["old_ok"])["D"]
+    R.append((h,marks(t),tpath(h["p"]),only_repeated_key(h["p"],h["why"]),d))
+def show(name,rows):
+    print(f'{len(rows):5} versions {len({(h["repo"],h["p"]) for h,*_ in rows}):4} files {len({h["repo"] for h,*_ in rows}):3} repos  {name}')
+show("cannot be parsed (all)",R)
+show("main reports",[r for r in R if r[4]])
+new=[r for r in R if not r[4]]
+show("added, all gone",new)
+kept=[r for r in new if not (r[3] and r[0]["st"]!="A" and r[0]["old_ok"] is False and not r[1])]
+show("added, repeated key rule kept as on main without marks",kept)
+k2=[r for r in new if not (r[3] and r[0]["old_ok"] is False)]
+show("added, repeated key rule kept (whole)",k2)
+show(" of added: with marks",[r for r in new if r[1]])
+show(" of added: no marks (repeated key, broken before)",[r for r in new if not r[1]])
+show(" of added: marks, in template path",[r for r in new if r[1] and r[2]])
+show(" of added: marks, elsewhere",[r for r in new if r[1] and not r[2]])
+m=[r for r in new if r[1]]
+cat=lambda h:("helm/templates" if "templates" in h["p"].split("/")[:-1] else "cookiecutter {{ in path" if "{{" in h["p"] else "conda" if h["p"].endswith("recipe/meta.yaml") else "other")
+for k in dict.fromkeys(cat(r[0]) for r in m): show("   "+k,[r for r in m if cat(r[0])==k])
+print("other files:",sorted({(r[0]["repo"],r[0]["p"]) for r in m if cat(r[0])=="other"}))
+# folders that need a line
+import os
+fold=C.defaultdict(set); all_=C.defaultdict(lambda:[set(),set()])
+def top(p):
+    q=p.split("/")[:-1]
+    return "/".join(q[:q.index("templates")+1]) if "templates" in q else None
+broken={(r[0]["repo"],r[0]["p"]) for r in m}
+for h in H:
+    if top(h["p"]): all_[h["repo"],top(h["p"])][(h["repo"],h["p"]) in broken].add(h["p"])
+print("templates folders",len(all_),"with a broken file",sum(bool(v[1]) for v in all_.values()),"in repos",len({k[0] for k,v in all_.items() if v[1]}))
+print("data files in them: broken at some time",sum(len(v[1]) for v in all_.values()),"never broken",sum(len(v[0]) for v in all_.values()))
+print("repos in study",len({h["repo"] for h in H}), "repos with a templates folder of data files",len({k[0] for k in all_}))
+import re
+own=re.compile(r"^\s*(\{\{-?|\{%-?|<%)",re.M)
+print("marks versions with a tag at line start",sum(bool(own.search(txt(r[0]["n"]))) for r in m),"of",len(m))
+json.dump(sorted(broken),open("needfiles.json","w"))

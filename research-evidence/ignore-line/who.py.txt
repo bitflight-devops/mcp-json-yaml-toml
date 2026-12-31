@@ -1,0 +1,8 @@
+import sys; sys.path[:0]=["EVIDENCE_ROOT/validate-hook2","EVIDENCE_ROOT/validate-hook2/s"]
+from final2 import *
+D=[h for h in rep if h["v"]["D"]]
+c=C.Counter((h["case"],"marks" if h["m"] else "no marks","real" if h["lab"]=="real" else "wrong") for h in D)
+for k,n in sorted(c.items()): print(n,k)
+print("wrong ones:");
+for h in D:
+    if h["lab"]!="real": print(h["case"],"marks" if h["m"] else "-",h["repo"],h["p"],"|",h["note"])
