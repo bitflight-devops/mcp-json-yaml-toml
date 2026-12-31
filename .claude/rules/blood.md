@@ -30,7 +30,7 @@ The Python version can go when every system that `manifest.json` names has a whe
 
 ## What crosses the boundary
 
-Python reads the file and hands over compact JSON, so numbers are written once, by Python. The Blood code compares and measures slices of that text, and never parses a number. Keep it that way: Python writes `1e-07` where Blood writes `0.0000001`.
+Python reads the file and hands over compact JSON, so numbers are written once, by Python. The Blood code compares and measures slices of that text, and never parses a number. Keep it that way: Python writes `1e-07` where Blood writes `1e-7`.
 
 ## A new version of Blood
 
