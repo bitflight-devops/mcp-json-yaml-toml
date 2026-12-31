@@ -1,7 +1,7 @@
 <!--
 Title: `type(scope): what changes`. The types `feat`, `fix`, `perf`, and `revert`, and any type with `!`, go in the release.
 
-The sections from Why to Verification are for a reviewer who has the diff, and take one minute to read. Say what the diff does not show. Remove a section that has nothing to say.
+The sections from Why to Verification are for a reviewer who has the diff, and take one minute to read, so keep them under 40 lines. Say what the diff does not show. Remove a section that has nothing to say.
 -->
 
 ## Why
@@ -22,11 +22,11 @@ The sections from Why to Verification are for a reviewer who has the diff, and t
 
 ## Blast Radius
 
-<!-- Who or what this could break, and why it is safe or risky. -->
+<!-- One or two sentences: who or what this could break, and why it is safe or risky. -->
 
 ## Verification
 
-<!-- What you ran, and what it showed. -->
+<!-- One to three points: what you ran, and what it showed. -->
 
 ## Release note
 
