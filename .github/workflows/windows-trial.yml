@@ -1,0 +1,48 @@
+name: CI check trial
+
+on:
+  push:
+    branches: [claude/windows-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: |
+          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' |
+            xargs -0 uvx mcp-json-yaml-toml@latest check --
+  github-broken-file:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir trial && printf '{"port": 1,}' > trial/bad.json && git add -f trial/bad.json
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: |
+          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' |
+            xargs -0 uvx mcp-json-yaml-toml@latest check --
+  gitlab-script:
+    runs-on: ubuntu-latest
+    container: python:3.13
+    steps:
+      - uses: actions/checkout@v7
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: |
+          pip install mcp-json-yaml-toml
+          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 mcp-json-yaml-toml check --
+  gitlab-script-broken-file:
+    runs-on: ubuntu-latest
+    container: python:3.13
+    steps:
+      - uses: actions/checkout@v7
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: |
+          mkdir trial && printf '{"port": 1,}' > trial/bad.json && git add -f trial/bad.json
+      - run: |
+          pip install mcp-json-yaml-toml
+          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 mcp-json-yaml-toml check --
