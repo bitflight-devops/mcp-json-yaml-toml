@@ -77,14 +77,13 @@ Triggers: a pull request to main that is opened or reopened, gets a commit, or h
 | -------------------------------------------------- | -------------- | --------------- |
 | `feat`, `fix`, `perf`, or `revert`                 | Required       | Must be empty   |
 | Any type with `!`                                  | Required       | Required        |
-| No `!`, but a commit has a breaking change         | Refused        | Refused         |
 | Any other type                                     | Must be empty  | Must be empty   |
 | No type, such as `Merge …` or `fixup! …`           | Refused        | Refused         |
 | In the release only when its type is in lower case | Refused        | Refused         |
 
 `cliff.toml` decides which titles are in the release, and `release_note.py` asks git-cliff.
 
-A squash commit can take its title from the only commit of a pull request, and the check does not see that title. Give the squash commit the title of the pull request.
+The check reads the title and the body of the pull request, and not its commits. Squash the pull request, and give the squash commit the title of the pull request.
 
 ## Quality Gates — `.github/workflows/test.yml`
 

@@ -1,8 +1,8 @@
 """Take the release note of a change from the body of its pull request.
 
 Usage:
-    release_note.py check <commits>
-        Compare the blocks of the pull request in $GITHUB_EVENT_PATH with its title and commits.
+    release_note.py check
+        Compare the blocks of the pull request in $GITHUB_EVENT_PATH with its title.
     release_note.py notes < context.json > context-with-notes.json
         Add the blocks of each pull request to the context that git-cliff prints.
 """
@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -67,7 +68,10 @@ def read_blocks(body: str | None) -> dict[str, str]:
                 f"The `{name}` block, or a code block inside it, has no closing line."
                 " End each one with as many backticks as it starts with."
             )
-        if any(t.type == "html_block" for t in inside):
+        if any(
+            t.type.startswith("html")
+            for t in chain(inside, *(t.children or () for t in inside))
+        ):
             raise ValueError(
                 f"The `{name}` block has HTML in it, which can hide the rest of the release. Write it in Markdown."
             )
@@ -85,54 +89,37 @@ def run(program: str, *args: str) -> str:
     return result.stdout
 
 
-def classify(*messages: str) -> list[dict[str, Any]]:
-    """Return what git-cliff knows about the commit messages that cliff.toml keeps."""
+def classify(title: str) -> dict[str, Any] | None:
+    """Return the commit that git-cliff makes of a title, or None if cliff.toml leaves it out."""
     releases = json.loads(
         run(
             "git-cliff",
             f"--config={CONFIG}",
             "--offline",
             "--context",
-            *(f"--with-commit={message}" for message in messages),
+            f"--with-commit={title}",
             "HEAD..HEAD",
         )
     )
-    return [commit for release in releases for commit in release["commits"]]
+    return next((commit for release in releases for commit in release["commits"]), None)
 
 
-def find_problems(title: str, body: str | None, commits: str) -> list[str]:
-    """Compare the blocks with what the release does with a commit of this title.
-
-    A breaking change in the range `commits` starts a major release too, whether its
-    message lands by itself or in the squash commit.
-    """
+def find_problems(title: str, body: str | None) -> list[str]:
+    """Compare the blocks with what the release does with a commit of this title."""
     try:
         blocks = read_blocks(body)
     except ValueError as error:
         return [str(error)]
     problems = []
-    kept = classify(title)
-    if not kept and (kept := classify(title.lower())):
+    commit = classify(title)
+    if commit is None and (commit := classify(title.lower())):
         problems.append(
             "The type in the title has a capital letter, so git-cliff would leave this change out of the release. Write the type in lower case."
         )
-    commit = next(iter(kept), None)
     # git-cliff keeps every type with `!`, so it leaves this out only when it finds no type
-    if commit is None and not classify(title.replace(":", "!:", 1)):
+    if commit is None and not classify(title.replace(": ", "!: ", 1)):
         return [
             "The title does not start with a type, so git-cliff would leave this change out of the release. Start with the type, such as `fix(yaml): `."
-        ]
-    messages = run("git", "log", "-z", "--format=%B", commits).split("\0")
-    landed = [*messages, *(f"{title}\n\n* {message}" for message in messages)]
-    if not (commit and commit["breaking"]) and any(
-        change["breaking"] for change in classify(*landed)
-    ):
-        return [
-            *problems,
-            (
-                "A commit of this pull request has a breaking change, and the title has no `!`."
-                " Write `!` before the colon in the title and fill in the `upgrade-steps` block, or correct the commit."
-            ),
         ]
     if commit is None:
         return [
@@ -200,7 +187,7 @@ def main() -> int:
         return 0
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text("utf-8"))
     pull = event["pull_request"]
-    problems = find_problems(pull["title"], pull["body"], sys.argv[2])
+    problems = find_problems(pull["title"], pull["body"])
     for problem in problems:
         print(f"::error::{problem}")
     return bool(problems)

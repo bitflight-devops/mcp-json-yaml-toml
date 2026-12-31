@@ -93,22 +93,15 @@ def repository(tmp_path: Path) -> Repository:
     return Repository(tmp_path)
 
 
-def check(
-    tmp_path: Path,
-    title: str,
-    body: str | None,
-    *,
-    repository: Path = ROOT,
-    commits: str = "HEAD..HEAD",
-) -> str:
+def check(tmp_path: Path, title: str, body: str | None) -> str:
     event = tmp_path / "event.json"
     event.write_text(
         json.dumps({"pull_request": {"title": title, "body": body}}), encoding="utf-8"
     )
     path = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
     result = subprocess.run(
-        [sys.executable, SCRIPT, "check", commits],
-        cwd=repository,
+        [sys.executable, SCRIPT, "check"],
+        cwd=ROOT,
         env={**os.environ, "PATH": path, "GITHUB_EVENT_PATH": str(event)},
         check=False,
         capture_output=True,
@@ -205,8 +198,8 @@ BARE_FENCE = "Run:\n\n```\nyq a.yml\n```\n\nThen look."
             f"> ```release-note\n> Quoted\n> ```\n\n{fill(NOTE)}", NOTE, id="quote"
         ),
         pytest.param(
-            fill("{{ version }} {% raw %} {# x #} <b>&amp;"),
-            "{{ version }} {% raw %} {# x #} <b>&amp;",
+            fill("{{ version }} {% raw %} {# x #} &amp;"),
+            "{{ version }} {% raw %} {# x #} &amp;",
             id="template syntax",
         ),
         pytest.param(fill(), "Body of the commit.", id="empty template"),
@@ -316,6 +309,7 @@ def test_release_note_when_a_block_is_not_certain_then_the_release_stops(
         ("docs(a)!: b", fill(NOTE, STEPS)),
         ("ci(a): b", TEMPLATE),
         ("ci(a): b", None),
+        ("ci(a:b): c", None),
         ("chore(deps): bump a", "Bumps a.\n\n```\nBREAKING CHANGE: b\n```"),
     ],
 )
@@ -381,6 +375,7 @@ THREE_BACKTICKS = "`release-note` block with four backticks"
         pytest.param(fill("<!-- Say who.\nIt broke."), HTML, id="open comment"),
         pytest.param(fill("<!-- todo -->"), HTML, id="only a comment"),
         pytest.param(fill("<details>\n\nIt broke."), HTML, id="open tag"),
+        pytest.param(fill("It broke. <details> More."), HTML, id="tag in a line"),
         pytest.param(
             f"```release-note\n{NOTE}\n```", THREE_BACKTICKS, id="three backticks"
         ),
@@ -398,36 +393,6 @@ def test_check_when_the_end_of_a_block_is_not_certain_then_it_refuses_the_block(
     assert problem in check(tmp_path, "fix(a): b", body)
 
 
-@pytest.mark.parametrize(
-    "first",
-    [
-        "fix(a): one\n\nBREAKING CHANGE: Use c.",
-        "Update stuff\n\nBREAKING CHANGE: Use c.",
-        "feat(a)!: one",
-    ],
-)
-@pytest.mark.parametrize(
-    ("title", "body", "problem"),
-    [
-        ("ci(a): b", TEMPLATE, "the title has no `!`"),
-        ("fix(a): b", fill(NOTE), "the title has no `!`"),
-        ("fix(a)!: b", fill(NOTE, STEPS), ""),
-    ],
-)
-def test_check_when_a_commit_of_the_pull_request_breaks_then_the_title_must_say_so(
-    repository: Repository, title: str, body: str, problem: str, first: str
-) -> None:
-    repository.commit(first)
-    repository.commit("fix(a): two")
-
-    errors = check(
-        repository.path, title, body, repository=repository.path, commits="v1.2.3..HEAD"
-    )
-
-    assert problem in errors
-    assert bool(errors) == bool(problem)
-
-
 def test_check_when_the_title_and_body_hold_commands_then_it_neither_runs_nor_prints_them(
     tmp_path: Path,
 ) -> None:
@@ -439,18 +404,3 @@ def test_check_when_the_title_and_body_hold_commands_then_it_neither_runs_nor_pr
     assert NOT_IN_RELEASE in errors
     assert str(made) not in errors
     assert not made.exists()
-
-
-def test_check_when_the_commits_have_long_messages_then_it_still_answers(
-    repository: Repository,
-) -> None:
-    for _ in range(3):
-        repository.commit(f"fix(a): b\n\n{'Long. ' * 10_000}")
-
-    assert not check(
-        repository.path,
-        "fix(a): b",
-        fill(NOTE),
-        repository=repository.path,
-        commits="v1.2.3..HEAD",
-    )
