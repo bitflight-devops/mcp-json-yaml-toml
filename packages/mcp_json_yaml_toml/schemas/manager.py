@@ -9,9 +9,7 @@ import itertools
 import json
 import logging
 import math
-import operator
 import os
-import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -272,31 +270,12 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
     return None
 
 
-def has_id(path: Path, url: str) -> bool:
-    """Tell whether a schema file declares a normalized URL as its $id."""
-    try:
-        content = path.read_bytes()
-        # Much faster than parsing, and a folder can hold all of SchemaStore. JSON can
-        # escape the other characters, such as \u0026 for an ampersand.
-        words = re.findall(rb"[\w.-]+", url.split("/", 3)[-1].encode())
-        if not all(word in content for word in words):
-            return False
-        schema = load_json_with_comments(content)
-    except (OSError, ValueError, RecursionError):
-        return False
-    own_id = declared_id(schema) if isinstance(schema, dict) else ""
-    return bool(own_id) and normalize_schema_url(own_id) == url
-
-
-def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
-    """Find the files in a folder that hold the schema of a URL.
-
-    Yields:
-        The path of each file, the best one first.
-    """
+def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
+    """Find the file in a folder that holds the schema of a URL, and load it."""
     for name in editor_cache_filenames(schema_url):
-        if try_load_local_schema(folder / name) is not None:
-            yield folder / name
+        schema = try_load_local_schema(folder / name)
+        if schema is not None:
+            return folder / name, schema
 
     wanted = normalize_schema_url(schema_url)
     filename = schema_filename(schema_url)
@@ -306,35 +285,49 @@ def find_copies(folder: Path, schema_url: str) -> Iterator[Path]:
             folder.iterdir(), key=lambda path: (path.name != filename, path.name)
         )
     except OSError:
-        return
+        return None
     for entry in entries:
-        if (
-            entry.suffix not in RECORD_SUFFIXES
-            and file_exists(entry)
-            and has_id(entry, wanted)
-        ):
-            yield entry
+        try:
+            if not entry.is_file() or entry.suffix in RECORD_SUFFIXES:
+                continue
+        except OSError:
+            continue
+        schema = try_load_local_schema(entry)
+        if not schema:
+            continue
+        own_id = declared_id(schema)
+        if own_id and normalize_schema_url(own_id) == wanted:
+            return entry, schema
+    return None
 
 
 def fetch_from_ide_cache(schema_url: str) -> Schema | None:
     """Find a schema that an editor or a scanned folder has on this machine."""
-    copies = []
-    for folder in get_ide_schema_locations():
-        for path in find_copies(folder, schema_url):
-            schema = try_load_local_schema(path)
-            if schema is not None:
-                copies.append((last_change(path), schema))
-                break
     # An old version of an extension or a project can stay on the disk
-    return max(copies, key=operator.itemgetter(0))[1] if copies else None
+    copies = [find_copy(folder, schema_url) for folder in get_ide_schema_locations()]
+    found = max(
+        filter(None, copies), key=lambda copy: last_change(copy[0]), default=None
+    )
+    return found[1] if found is not None else None
 
 
 def find_user_copy(schema_url: str) -> Path | None:
-    """Find the file of a schema in the folders that the user named."""
-    folders = get_user_schema_dirs()
-    for folder in folders:
-        for path in find_copies(folder, schema_url):
-            return path
+    """Find the file of a schema in the folders that the user named.
+
+    Returns:
+        The file. One that is named like the URL and is not JSON is returned too, if its
+        folder has no other copy. It is perhaps half saved, and its error tells the user.
+    """
+    for folder in get_user_schema_dirs():
+        copy = find_copy(folder, schema_url)
+        if copy is not None:
+            return copy[0]
+        for name in (*editor_cache_filenames(schema_url), schema_filename(schema_url)):
+            if file_exists(folder / name):
+                try:
+                    load_json_with_comments((folder / name).read_bytes())
+                except (OSError, ValueError):
+                    return folder / name
 
     # Files of the same name can have nothing to do with a URL, or with a path that has
     # a folder. Only a bare name asks for any file of that name.
@@ -343,10 +336,10 @@ def find_user_copy(schema_url: str) -> Path | None:
     name = schema_url.partition("#")[0]
     if name in GENERIC_SCHEMA_NAMES:
         return None
-    for folder in folders:
+    for user_dir in get_user_schema_dirs():
         for filename in (name, f"{name}.json"):
-            if try_load_local_schema(folder / filename) is not None:
-                return folder / filename
+            if try_load_local_schema(user_dir / filename) is not None:
+                return user_dir / filename
     return None
 
 
@@ -691,8 +684,8 @@ class SchemaManager:
         Args:
             url: Address of the schema.
             linked: Whether another schema links to it. Then the local copies of
-                editors are not used: they can belong to another project, and nothing
-                would tell the user.
+                editors and of the user are not used: they can belong to another
+                project, and nothing would tell the user.
 
         Returns:
             Parsed schema dict.

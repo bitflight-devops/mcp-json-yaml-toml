@@ -102,6 +102,8 @@ If several directories have a copy, the server chooses in this order:
 
 The server reads the directories that you named at every check, so a copy that you add, change, or delete counts at once. It uses any other copy, or a schema that it downloaded, for 24 hours before it looks again.
 
+A copy can be broken, for example while a program saves it. If a directory that you named has no other copy, and the file with the name from the URL is not JSON, the server does not check your file. The message gives the path of the broken copy and the reason. The server skips a broken file with another name, because it cannot read the `$id`.
+
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy.
 
 A schema can link to other schemas with `http` or `https`. The server always downloads those.

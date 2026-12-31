@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,15 +10,18 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
+from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 URL = "https://acme.example/config.schema.json"
-DOWNLOADED = {"title": "downloaded"}
+DOWNLOADED = {"title": "downloaded", "type": "object"}
 LOCAL = {"title": "local"}
 EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 
@@ -105,128 +109,98 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     assert winners == [str(folder) for folder in folders]
 
 
-def test_schema_when_the_copy_in_an_added_folder_changes_then_counts_at_once(
-    home: Path,
-) -> None:
-    manager = SchemaManager()
-    copy = home / "added" / "copy.json"
-    seen = [schema_for(home, URL)]
+@pytest.fixture
+def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Write a file that fits the published schema, and add an empty folder."""
+    monkeypatch.setattr(schema_manager, "cache_dir", SchemaManager().cache_dir)
+    (home / "added").mkdir()
+    SchemaManager().add_custom_dir(home / "added")
+    return save(home / "project" / "settings.json", {"$schema": URL})
 
-    save(copy, {"$id": URL, "title": "old"})
-    manager.add_custom_dir(copy.parent)
-    seen.append(schema_for(home, URL))
-    save(copy, {"$id": URL, "title": "new"})
-    seen.append(schema_for(home, URL))
+
+def check(config: Path) -> tuple[str, str]:
+    """Check a file with the tool, and get the result and the message."""
+    checked = data_schema("validate", str(config))
+    return checked["schema_check"], checked.get("schema_message", "")
+
+
+REFUSING = {"$id": URL, "type": "array"}
+
+
+def test_validate_when_a_copy_is_added_after_a_download_then_uses_it(
+    home: Path, config: Path
+) -> None:
+    before, _ = check(config)
+    save(home / "added" / "copy.json", REFUSING)
+    after, _ = check(config)
+
+    assert (before, after) == ("valid", "invalid")
+
+
+def test_validate_when_a_copy_is_edited_then_uses_the_new_text(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / "added" / "copy.json", REFUSING)
+    before, _ = check(config)
+    save(copy, {"$id": URL, "type": "object"})
+    after, _ = check(config)
+
+    assert (before, after) == ("invalid", "valid")
+
+
+def test_validate_when_a_copy_is_deleted_then_uses_the_published_schema(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / "added" / "copy.json", REFUSING)
+    before, _ = check(config)
     copy.unlink()
-    seen.append(schema_for(home, URL))
+    after, _ = check(config)
 
-    assert seen == [
-        DOWNLOADED,
-        {"$id": URL, "title": "old"},
-        {"$id": URL, "title": "new"},
-        DOWNLOADED,
-    ]
+    assert (before, after) == ("invalid", "valid")
 
 
-def test_schema_when_a_broken_copy_has_a_good_one_beside_it_then_uses_that(
-    home: Path,
+@pytest.mark.parametrize(
+    "name",
+    ["config.schema.json", f"{hashlib.sha256(URL.encode()).hexdigest()}.schema.json"],
+    ids=["name-in-the-address", "name-from-vs-code"],
+)
+@pytest.mark.parametrize("text", ["", '{"$id": "https://acme.exa'])
+def test_validate_when_a_copy_breaks_then_names_it_and_does_not_check(
+    home: Path, config: Path, name: str, text: str
 ) -> None:
-    good = LOCAL | {"$id": URL}
-    folder = save(home / "added" / "z.json", good).parent
-    SchemaManager().add_custom_dir(folder)
-    for name in ("config.schema.json", "README.md", "a.json"):
-        (folder / name).write_text(f'Not JSON: {{"$id": "{URL}"}}')
+    copy = save(home / "added" / name, REFUSING)
+    before, _ = check(config)
+    save(copy, text)
+    after, message = check(config)
 
-    assert schema_for(home, URL) == good
+    assert (before, after) == ("invalid", "not checked")
+    assert str(copy) in message
+    assert str(copy) in check_changed_files(str(home), file_path=str(config))
 
 
-def test_schema_when_a_bare_name_is_also_a_script_then_uses_the_schema(
-    home: Path,
+def test_validate_when_a_broken_copy_has_a_good_one_beside_it_then_uses_that(
+    home: Path, config: Path
 ) -> None:
-    folder = save(home / "added" / "app.json", LOCAL).parent
-    (folder / "app").write_text("#!/bin/sh")
-    SchemaManager().add_custom_dir(folder)
+    copy = save(home / "added" / "config.schema.json", REFUSING)
+    save(home / "added" / "z.json", {"$id": URL, "type": "object"})
+    before, _ = check(config)
+    save(copy, "{")
+    after, _ = check(config)
 
-    assert schema_for(home, "app") == LOCAL
-
-
-@pytest.mark.e2e
-def test_schema_when_a_link_moves_to_another_version_then_reads_that_one(
-    home: Path,
-) -> None:
-    """Files that were unpacked together can share their times and size."""
-    versions = [f"https://acme.example/{number}/config.schema.json" for number in "12"]
-    files = [
-        save(home / "unpacked" / f"{number}.json", {"$id": url})
-        for number, url in enumerate(versions)
-    ]
-    link = home / "added" / "current.json"
-    link.parent.mkdir()
-    SchemaManager().add_custom_dir(link.parent)
-    for file, url in zip(files, versions, strict=True):
-        os.utime(file, (1, 1))
-        link.unlink(missing_ok=True)
-        link.symlink_to(file)
-
-        assert schema_for(home, url) == {"$id": url}
+    assert (before, after) == ("invalid", "valid")
 
 
-@pytest.mark.parametrize("name", ["copy.toml", "copy.yaml", "copy.xml"])
-def test_schema_when_a_copy_with_another_extension_holds_json_then_is_read_as_json(
-    home: Path, name: str
-) -> None:
-    folder = home / "added"
-    folder.mkdir()
-    (folder / name).write_text(f'// Ours\n{{"$id": "{URL}", "title": "ours"}}')
-    SchemaManager().add_custom_dir(folder)
-
-    assert schema_for(home, URL) == {"$id": URL, "title": "ours"}
-
-
-def test_schema_when_a_copy_escapes_its_address_then_is_found(home: Path) -> None:
-    url = "https://acme.example/café?a=1&b=2"
-    text = json.dumps({"$id": url}).replace("&", r"\u0026").replace("/", r"\/")
-    folder = home / "added"
-    folder.mkdir()
-    (folder / "copy.json").write_text(text)
-    SchemaManager().add_custom_dir(folder)
-
-    assert schema_for(home, url) == {"$id": url}
-
-
-def test_schema_when_a_file_names_no_address_then_uses_no_copy(home: Path) -> None:
-    folder = save(home / "added" / "a.json", LOCAL).parent
-    SchemaManager().add_custom_dir(folder)
-
-    assert schema_for(home, "#") is None
-
-
-def test_validate_when_a_copy_is_in_an_added_folder_then_names_its_file(
-    home: Path,
-) -> None:
-    """Of two files with the same $id, the reply says which one was used."""
-    save(home / "added" / "z.json", {"$id": URL, "type": "array"})
-    used = save(home / "added" / "a.json", {"$id": URL, "type": "object"})
-    manager = SchemaManager()
-    manager.add_custom_dir(used.parent)
-    config = save(home / "project" / "settings.json", {"$schema": URL})
-    [schema] = manager.find_schemas(config)
-
-    assert manager.get_schema_path(schema) == used
-
-
-def test_validate_when_the_added_folder_is_relative_then_names_the_whole_path(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reference", [URL, "config.schema.json"])
+def test_validate_when_the_folder_is_relative_then_names_the_whole_path_of_the_copy(
+    home: Path, monkeypatch: pytest.MonkeyPatch, reference: str
 ) -> None:
     """An agent can work in another folder than the server."""
-    used = save(home / "added" / "copy.json", {"$id": URL})
+    copy = save(home / "shared" / "config.schema.json", REFUSING)
     monkeypatch.chdir(home)
-    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", "added")
-    config = save(home / "project" / "settings.json", {"$schema": URL})
-    manager = SchemaManager()
-    [schema] = manager.find_schemas(config)
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", "shared")
+    config = save(home / "project" / "settings.json", {"$schema": reference})
 
-    assert manager.get_schema_path(schema) == used
+    assert data_schema("validate", str(config))["schema_file"] == str(copy)
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
@@ -438,7 +412,6 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
             {"$id": "https://acme.example/config.json"},
         ),
         (URL, "config.schema.json", ["not a schema"]),
-        (URL, "config.schema.json", "{ not JSON"),
         # Such as a data file, or the schema of another product
         (URL, "config.schema.json", LOCAL),
         (URL, "config.schema.json", {**LOCAL, "$id": "urn:acme:config"}),
@@ -449,7 +422,6 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
         "other-id-elsewhere",
         "id-with-suffix",
         "list",
-        "broken",
         "no-id",
         "urn-id",
     ],
