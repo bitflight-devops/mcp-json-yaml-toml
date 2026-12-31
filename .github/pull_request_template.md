@@ -2,6 +2,8 @@
 Title: `type(scope): what changes`. The types `feat`, `fix`, `perf`, and `revert`, and any type with `!`, go in the release.
 
 Write for a reviewer who has the diff, and say what it does not show. Keep it under 40 lines, and remove a section that has nothing to say.
+
+Do not wrap lines by hand. Write each paragraph and each list item as one line, however long it is.
 -->
 
 ## Why
