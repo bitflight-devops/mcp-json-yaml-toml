@@ -117,6 +117,39 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
     )
 
 
+def project_catalogs(file_path: Path) -> Iterator[tuple[Path, Path, Schema | None]]:
+    """List the catalogs that a project can give a file, the nearest first.
+
+    They come from the folders above the file, up to the top of a Git repository, or up
+    to the root folder if the file is in none. In each folder, the project's own catalog
+    comes before the shared ones, which are one folder deeper and in the order of their
+    folder names.
+
+    Args:
+        file_path: The file, with its links resolved.
+
+    Yields:
+        The folder that holds ``.schemas``, the path of the catalog, and its content, or
+        None if that cannot be read.
+    """
+    for folder in file_path.parents:
+        own = folder / PROJECT_CATALOG
+        try:
+            # Paths compare without case on Windows, and names compare the same everywhere
+            names = sorted(path.name for path in own.parent.iterdir())
+        except OSError:  # It is missing or cannot be opened
+            names = []
+        for path in (own, *(own.parent / name / own.name for name in names)):
+            if not file_exists(path):
+                continue
+            content = try_load_local_schema(path)
+            # A schema can have this name too, such as one for a product catalog
+            if path == own or content is None or "schemas" in content:
+                yield folder, path, content
+        if (folder / ".git").exists():
+            return
+
+
 def is_url(reference: str) -> bool:
     """Tell a URL from a path and from a name such as urn:acme:config."""
     return "://" in reference
@@ -418,40 +451,33 @@ class SchemaManager:
             return [catalog for catalog in catalogs if catalog]
 
     def match_project_associations(self, file_path: Path) -> list[SchemaInfo]:
-        """Find the schemas that a project's own associations give a file.
+        """Find the schemas that the project schema associations give a file.
 
-        They apply to the files below their project's folder, up to the top of a Git
-        repository. Of several catalogs, the closest one that fits the file counts. A
-        catalog that cannot be read is returned in place of a schema, so that no other
-        schema takes over.
+        The first of the ``project_catalogs`` that fits the file counts. One that cannot
+        be read is returned in place of a schema, so that no later one takes over.
         """
         path = file_path.resolve()
-        for folder in path.parents:
-            project_catalog = folder / PROJECT_CATALOG
-            if file_exists(project_catalog):
-                raw_catalog = try_load_local_schema(project_catalog)
-                catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
-                if catalog is None:
-                    uri = project_catalog.as_uri()
-                    return [
-                        SchemaInfo(
-                            "The project schema associations",
-                            uri,
-                            BROKEN_PROJECT_ASSOCIATIONS,
-                            False,
-                        )
-                    ]
-                for entry in catalog.schemas:
-                    entry.url = resolve_reference(entry.url, project_catalog)
-                found = best_matches(
-                    path.relative_to(folder),
-                    catalog_schemas(catalog, guessed=False),
-                    match_from_top,
-                )
-                if found:
-                    return found
-            if (folder / ".git").exists():
-                break
+        for folder, catalog_path, raw_catalog in project_catalogs(path):
+            catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
+            if catalog is None:
+                uri = catalog_path.as_uri()
+                return [
+                    SchemaInfo(
+                        "The project schema associations",
+                        uri,
+                        BROKEN_PROJECT_ASSOCIATIONS,
+                        False,
+                    )
+                ]
+            for entry in catalog.schemas:
+                entry.url = resolve_reference(entry.url, catalog_path)
+            found = best_matches(
+                path.relative_to(folder),
+                catalog_schemas(catalog, guessed=False),
+                match_from_top,
+            )
+            if found:
+                return found
         return []
 
     def catalog_entries(self) -> Iterator[SchemaEntry]:
