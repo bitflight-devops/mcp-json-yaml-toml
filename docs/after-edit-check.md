@@ -1,0 +1,90 @@
+# The check after each edit
+
+After an agent edits a JSON, JSON Lines, YAML, or TOML file, the plugin checks it and tells the agent what is wrong. It never blocks or undoes an edit. To install the plugin, see [Add the server to your client](clients.md).
+
+## Which files it checks
+
+- A file that the agent changes with its edit tools. In OMP and Pi, these are `edit` and `write`.
+- A file that a shell command changes, if the command names the file.
+
+The check does not read a file over these limits. It says so once, and names the call that checks the file:
+
+| Format                     | Limit |
+| -------------------------- | ----- |
+| JSON                       | 10 MB |
+| JSON Lines, TOML, and YAML | 1 MB  |
+
+The check reads YAML with yq. If yq does not work, for example because it could not be downloaded, the check names the file and gives the reason. [The yq program that the server runs](yq-wrapper.md) describes how the server gets yq.
+
+## How it finds what an edit changed
+
+The check compares the file with the last Git commit from before the edit. Codex does not say how long an edit took. There, the check uses the last commit that is more than two minutes old.
+
+Outside a Git repository, every file counts as new.
+
+## Broken files
+
+A broken file cannot be parsed. The check needs no schema for it:
+
+| In the last commit       | When the check reports the file                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| The file could be parsed | It is broken now. A template in a template folder is left out.                                                |
+| The file did not exist   | It is broken. A template is left out.                                                                         |
+| The file was broken      | It is still broken. A template is left out, and so is a YAML file in which a repeated key is the first fault. |
+| The file had content     | It is empty now.                                                                                              |
+
+These rules complete the table:
+
+- A template has `{{`, `{%`, `<%`, or `<$` in its text. `${{ }}`, which GitHub uses, does not count.
+- A template folder is a folder named `templates` or any folder below it. A file also counts as in one if its own name, or the name of a folder above it, contains `{{`.
+- In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
+- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too, also if it is a template. The check reports it only if the last commit had UTF-8 text or no such file.
+
+Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
+
+If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note.
+
+## Schema errors
+
+If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](tools.md#how-a-schema-is-chosen) describes how the server finds the schema.
+
+| What the server knows about the schema                                                                              | What the check reports                                                  |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| It is chosen for the file                                                                                           | The errors                                                              |
+| It is a guess                                                                                                       | The errors, with the words "guessed schema"                             |
+| Several schemas fit equally                                                                                         | The list of schemas. The file is not checked.                           |
+| A chosen schema is a file on this machine that is missing or not a valid schema                                     | The reason. The file is not checked.                                    |
+| `.schemas/catalog.json` is broken                                                                                   | The reason. The file is not checked, unless it names its schema itself. |
+| The file with the user schema associations is broken                                                                | The reason. The file is not checked.                                    |
+| A schema cannot be downloaded, or the download is not a valid schema                                                | Nothing                                                                 |
+| The check needs a link in the schema that cannot be resolved                                                        | Nothing                                                                 |
+| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
+| No schema fits                                                                                                      | Nothing                                                                 |
+
+## Repeated reports
+
+The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
+
+| New result                                               | What the check sends                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Something is different, such as the line of a fault      | The full report again                                                                 |
+| The same faults, or the same errors from a chosen schema | A reminder of up to 300 characters, with the first error and the number of the others |
+| The same errors from a guessed schema                    | Nothing                                                                               |
+| The same reason why the file was not checked             | Nothing                                                                               |
+| Nothing is wrong                                         | Nothing                                                                               |
+
+The server process keeps what the check reported. A session that starts a new process, also when you resume it, gets the full report again.
+
+## Limits of one check
+
+A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left. The names come on top of the 9,000 characters.
+
+Each client also stops a check that takes too long:
+
+| Client      | Limit                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| Claude Code | 30 seconds for each check                                                                                         |
+| Codex       | 15 seconds for each check                                                                                         |
+| OMP and Pi  | 12 seconds for each check. After a slower one, the check is off until the session ends, and the agent is told so. |
+
+OMP and Pi start a server process of their own for the check. An edit waits up to 8 seconds for that process. If the process takes longer to start, the check begins to work once it is up. If the process ends, for example because there is no network to download it, the agent works without the check.
