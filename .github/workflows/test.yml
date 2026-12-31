@@ -180,7 +180,6 @@ jobs:
   # GitHub is often short of macOS runners, so only the release waits for this job.
   platform:
     name: Platform Tests
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
@@ -208,6 +207,16 @@ jobs:
       - name: Run end-to-end tests
         timeout-minutes: 10
         run: uv run pytest -m e2e --no-cov
+
+      - name: Temporary, show which tests fail without two settings of Git
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          unset MCP_SERVER_DIR
+          perl -pi -e 's/core\.longPaths=true/core.longPaths=false/; s/http\.lowSpeedTime=\{int\(seconds\) \+ 1\}/http.lowSpeedTime=60/' packages/mcp_json_yaml_toml/schemas/git_files.py
+          git diff
+          uv run pytest --no-cov -n0 -k "long_paths or never_answers or batch_file" packages/mcp_json_yaml_toml/tests/test_git_files.py || true
 
   coverage-summary:
     name: Coverage Summary
