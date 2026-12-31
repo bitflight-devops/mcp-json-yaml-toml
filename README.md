@@ -76,7 +76,7 @@ Run the prompt `setup_jyt` of the server once for each project, and answer its q
 
 - With the plugin in Claude Code: `/mcp__plugin_json-yaml-toml_json-yaml-toml__setup_jyt`
 - After `claude mcp add json-yaml-toml -- uvx mcp-json-yaml-toml`: `/mcp__json-yaml-toml__setup_jyt`
-- In another client: its command for MCP prompts. If it has none, ask the agent to follow [the skill `setup-jyt`](packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md).
+- In another client: its command for MCP prompts. If it has none, ask the agent to follow the skill [`setup-jyt`](packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md), which uses the playbook [`setup-schemas`](packages/mcp_json_yaml_toml/skills/setup-schemas/SKILL.md).
 
 The agent looks at your data files, shows you what it recommends, and sets up only the parts that you choose:
 
