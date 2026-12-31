@@ -1503,6 +1503,21 @@ def test_file_when_a_shared_catalog_names_two_schemas_for_it_then_it_is_named(
             assert f"({url}, named by {named_by})" in text
 
 
+def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choose(
+    host: GitHost, shop: Path
+) -> None:
+    names = [f"component-{n}" for n in range(20)]
+    for name in names:
+        host.publish(name, ORDERS)
+    associate(shop, *(entry(name, f"git+{HOST}/{name}.git", "**") for name in names))
+
+    text = hook_report(shop)
+
+    assert "20 schemas fit this file equally" in text
+    assert 'action="associate"' in text
+    assert "write its name in place of the ID" in text
+
+
 @pytest.mark.usefixtures("offline")
 @pytest.mark.parametrize("url", [WEB_ADDRESS, f"git+{HOST}/none.git#v1"])
 def test_entry_when_it_is_in_the_projects_own_catalog_then_no_catalog_is_named(
@@ -1746,19 +1761,21 @@ def test_check_when_the_cache_lost_a_part_of_a_commit_then_it_is_fetched_again(
 
 @pytest.mark.e2e
 def test_check_when_the_files_of_git_have_long_paths_then_it_works(
-    host: GitHost, shop: Path, tmp_path: Path
+    host: GitHost, shop: Path
 ) -> None:
     host.publish("orders", ORDERS)
     associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
-    # Windows starts no program in a folder with a path of more than 258 characters, and
-    # below that folder only Git makes longer ones
-    home = tmp_path / ("x" * (150 - len(str(tmp_path))))
-    home.mkdir()
+    # Not tmp_path, which can be too long: on Windows, Git refuses a repository in a folder
+    # with a path of more than 220 characters
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        home = Path(folder, "x" * (104 - len(folder)))
+        home.mkdir()
 
-    printed, _ = start_check(shop, home).communicate(timeout=120)
+        printed, _ = start_check(shop, home).communicate(timeout=120)
 
+        longest = max(len(str(path)) for path in home.rglob("*"))
     assert "7 is not of type 'string'" in printed
-    assert max(len(str(path)) for path in home.rglob("*")) > 260
+    assert longest > 260
 
 
 @pytest.mark.e2e
