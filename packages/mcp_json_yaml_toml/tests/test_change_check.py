@@ -1011,16 +1011,16 @@ def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
 
 
 @pytest.mark.parametrize(
-    ("before", "named"),
+    "before",
     [
-        pytest.param(NEW, True, id="new"),
-        pytest.param(BROKEN, True, id="broken-before"),
-        pytest.param(FINE, False, id="parsed-before"),
-        pytest.param(f'a: "{"x" * 1_000_000}"\n', False, id="too-large-before"),
+        pytest.param(NEW, id="new"),
+        pytest.param(BROKEN, id="broken-before"),
+        pytest.param(FINE, id="parsed-before"),
+        pytest.param(f'a: "{"x" * 1_000_000}"\n', id="too-large-before"),
     ],
 )
-def test_check_when_a_file_is_broken_then_only_a_first_report_can_name_the_line(
-    tmp_path: Path, edit: Callable[..., str], before: str | None, named: bool
+def test_check_when_a_file_is_broken_then_only_the_first_report_names_the_line(
+    tmp_path: Path, edit: Callable[..., str], before: str | None
 ) -> None:
     (tmp_path / "other.txt").touch()
     if before is not None:
@@ -1030,7 +1030,7 @@ def test_check_when_a_file_is_broken_then_only_a_first_report_can_name_the_line(
     first = edit("a.yaml", f"{BROKEN}c: 1\n")
     again = edit("a.yaml", f"{BROKEN}c: 2\n")
 
-    assert ("`/a.yaml -check-data`" in first) is named
+    assert "`/a.yaml -check-data`" in first
     assert "still cannot be parsed" in again
     assert ".gitattributes" not in again
 
