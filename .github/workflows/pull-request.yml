@@ -41,4 +41,4 @@ jobs:
           exit "$STATUS"
 
       - name: Check that the release can say why
-        run: uv run --locked --only-group release .github/scripts/release_note.py check
+        run: uv run --locked --only-group release .github/scripts/release_note.py
