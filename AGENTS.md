@@ -6,15 +6,21 @@ AI agents working in this repository follow these instructions for consistency, 
 
 ## Project Context
 
-**Purpose**: MCP server for checking, querying, and converting JSON/YAML/TOML using `yq`
+**Purpose**: People can hand their JSON, YAML, and TOML data to AI agents, also to small models, and trust the state in which the agents leave it. Agents change such data well. They miss what a large file holds, and that a change has made it wrong.
 
-**Goal**: In a project with many data files, no agent leaves one broken or in conflict with its schema, not even a small model. That holds for any agent and any data in these formats, not only for settings. When goals pull apart, the earlier one in this list wins:
+**Goals**: Each one names a result, and stays true if every part of this project is built in another way. If 1, 2, and 3 pull apart, the earlier one wins.
 
-1. A report is true. The server never calls a file valid without a check against its schema, and never uses a guessed schema without saying so.
-2. Checking a project is safe. It changes no file, runs nothing from the project, and sends none of its data anywhere.
-3. The check runs without anyone remembering it: after an edit, before a commit, and in CI.
-4. A report is short enough to act on.
-5. It helps in most cases. A rare case is worth a fix only if someone loses something by it.
+1. **An answer can be taken at its word.** It claims no more than is known. The reader sees what was checked, against which schema, whether someone chose that schema, and what was not checked.
+2. **Those who know the data decide about it.** They choose its schema, its exceptions, and what happens after a finding. A choice made once holds for everyone who works on that data.
+3. **Mistakes come to light while they can still be put right.** When a change leaves data that cannot be read or that breaks its schema, whoever can repair it learns what is wrong before others rely on it. This is for most mistakes, not for every one.
+4. **Large data can be understood without reading all of it.** An agent learns what is in it, and gets the part that it needs.
+5. **The benefit comes without a reminder.** Agents get it in their ordinary work, and nobody has to remember that this project exists.
+6. **It does not matter who works, or on what.** The same data and schema give the same answer for every agent, model, and operating system. Settings are one kind of data among many.
+7. **Agents do better with it than without it.** In each job that it takes on, they get more right, or need less effort for the same result. A part that does not show this does not belong here.
+
+`PRIVACY.md` holds what users were promised about their data.
+
+**Product**: MCP server, command, and hooks that check, query, and convert these files with `yq`
 
 **Stack**: Python 3.11-3.15, FastMCP, uv, hatchling
 
@@ -68,7 +74,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
 - Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
-- Before you ask the maintainer a question, try to answer it from the goal above, these rules, or a test. If one of them answers it, decide, and say what you decided and why. Ask only what they cannot answer. Then give the context in the question: what it is about, who meets it, what happens to them, and your recommendation.
+- Before you ask the maintainer a question, try to answer it from the goals above, these rules, or a test. If one of them answers it, decide, and say what you decided and why. Ask only what they cannot answer. Then give the context in the question: what it is about, who meets it, what happens to them, and your recommendation.
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Look for these problems:
@@ -108,7 +114,7 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 | No manual line wrapping in prose                     | Review                                                              |
 | One set of agent instructions                        | `AGENTS.md` is the only copy. Other tools read it or link to it     |
 | Evidence before a pull request                       | Review                                                              |
-| Questions are answered from the goal first           | Review                                                              |
+| Questions are answered from the goals first          | Review                                                              |
 | Only what is certain is automated                    | Review. For schemas, the required field `SchemaInfo.guessed`        |
 | A regex reads only text of a known form              | Review                                                              |
 | Messages leave the choice to the agent               | Review                                                              |
