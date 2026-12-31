@@ -191,7 +191,9 @@ Checks a file against its schema, and manages which schema a file has.
 | [`scan`](#scan)                 | Searches directories for schemas, and saves those with some | `search_paths`                                 |
 | [`list`](#list)                 | Shows the saved settings                                    | Nothing                                        |
 
-Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas). The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
+Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas).
+
+The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
 
 ### `validate`
 
@@ -224,6 +226,7 @@ The reply keeps two results apart:
 | `schema_message`   | The errors, or why the file was not checked                                                                     |
 | `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                           |
 | `schema_file`      | The file with the schema                                                                                        |
+| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                      |
 | `document_results` | For a YAML file with several documents, the `schema_check` of each one                                          |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
@@ -231,7 +234,7 @@ The reply keeps two results apart:
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
 
-Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. That reader knows TOML 1.1 from Python 3.15 on. On an older Python, a file in TOML 1.1 still parses. The server can then miss a key or a table that is filled twice after the first 1.1 syntax.
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
 
 #### Dates without quotes
 

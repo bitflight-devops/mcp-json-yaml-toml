@@ -19,7 +19,7 @@ The check after each edit makes these requests too. Once the server runs, a chec
 
 - The computer has a version of yq that fits.
 - The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
-- That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema, or of the part that holds the link, is one.
+- That schema links to no `http` or `https` address. A relative link can lead to one too. It does if the `$id` of the schema, or of the part that holds the link, is an `http` or `https` address.
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
