@@ -30,6 +30,7 @@ STORE = {
         {"name": "app", "url": GUESSED, "fileMatch": ["app*.json", "app*.yaml"]}
     ]
 }
+LINES = {"fileMatch": ["*.jsonl"]}
 
 
 class Web:
@@ -171,6 +172,33 @@ def test_check_when_only_an_old_error_is_left_then_still_names_what_was_not_chec
 
     assert "app.json was not fully checked" in told
     assert "turbo" not in told
+
+
+def test_check_when_a_line_has_an_old_error_then_still_names_what_was_not_checked(
+    tmp_path: Path, web: Web
+) -> None:
+    web.change(SCHEMA_STORE_CATALOG_URL, {"schemas": [STORE["schemas"][0] | LINES]})
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"mode": "turbo"}\n', "utf-8")
+    commit(tmp_path)
+    log.write_text('{"mode": "turbo", "linked": 1}\n{"mode": "slowly"}\n', "utf-8")
+
+    told = hook.check_changed_files(str(tmp_path), "log.jsonl")
+
+    assert "log.jsonl was not fully checked" in told
+    assert "turbo" not in told
+    assert "line 2: $.mode: 'slowly' is not one of" in told
+
+
+def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
+    tmp_path: Path, web: Web
+) -> None:
+    web.change(SCHEMA_STORE_CATALOG_URL, None)
+    (tmp_path / "log.jsonl").write_bytes(b'\xff\n{"mode": "turbo"}\n')
+
+    told = hook.check_changed_files(str(tmp_path), "log.jsonl")
+
+    assert "a list of schemas could not be loaded" in told
 
 
 @pytest.mark.parametrize("wrong", [1, 90], ids=["short", "cut"])

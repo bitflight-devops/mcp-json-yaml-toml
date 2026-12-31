@@ -38,7 +38,6 @@ from mcp_json_yaml_toml.services.schema_validation import (
     blamed,
     cut_middle,
     describe_error,
-    find_line_errors,
     find_problems_and_gap,
     missed_schema,
     read_validator,
@@ -216,20 +215,14 @@ def version_errors(
     """Find what breaks the schema in each document or JSON line."""
     found = SchemaErrors()
     if isinstance(version.data, JsonLines):
-        try:
-            for line, errors in find_line_errors(version.data.records, *schema):
-                found.by_part[f"line {line}: "] = errors
-        except UnusableSchemaError as e:
-            found.gap = str(e)
-        return found
-    if isinstance(version.data, MultiDocumentYaml):
-        parts = {f"document {i}: ": part for i, part in enumerate(version.data)}
+        parts = {f"line {line.line}: ": line.value for line in version.data.records}
+    elif isinstance(version.data, MultiDocumentYaml):
+        documents = enumerate(version.data)
+        parts = {f"document {i}: ": part for i, part in documents if part is not None}
     else:
         parts = {"": version.data}
     validator, schema_path = schema
     for name, document in parts.items():
-        if document is None:
-            continue
         errors, _, gap = find_problems_and_gap(validator, document, schema_path)
         found.by_part[name] = errors
         if gap:
@@ -401,9 +394,9 @@ def check_schema(
 def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
-    if not unavailable or now.text is None:
+    if not unavailable:
         return []
-    if turns_schema_off(schema_url_in(now.text, change.path.name)):
+    if now.text and turns_schema_off(schema_url_in(now.text, change.path.name)):
         return []
     reasons = {
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
