@@ -1786,9 +1786,8 @@ def test_check_when_a_server_never_answers_then_it_ends_in_time(
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 3)
-    if os.name != "nt":
-        # Then the request ends only if it is stopped
-        monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "60")
+    # Then the request ends only if it is stopped
+    monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "60")
     ended = threading.Event()
 
     def keep_open(listener: socket.socket) -> None:
@@ -1810,8 +1809,29 @@ def test_check_when_a_server_never_answers_then_it_ends_in_time(
 
         assert time.monotonic() - started < 10
         assert "the Git server took too long" in message
-        # On Windows, the program that Git started has to give up by itself
         assert ended.wait(10), "the request goes on"
+
+
+@pytest.mark.e2e
+def test_check_when_ssh_takes_too_long_then_it_is_stopped_too(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signs = tmp_path / "signs"
+    waiting = f'n=0; while [ $n -lt 100 ]; do n=$((n+1)); echo >>"{signs.as_posix()}"; sleep 0.2; done'
+    ssh = Path(write(shop / "ssh.sh", SSH.format(answer=waiting)))
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", ssh.as_posix())
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 5)
+    associate(shop, entry("Orders", "git+ssh://git@git.example.com/o.git", "**"))
+
+    message = validate(shop)["schema_message"]
+
+    assert "the Git server took too long" in message
+    time.sleep(0.5)
+    signs_of_life = signs.stat().st_size
+    time.sleep(1)
+    assert signs.stat().st_size == signs_of_life, "SSH goes on"
 
 
 @pytest.mark.e2e
