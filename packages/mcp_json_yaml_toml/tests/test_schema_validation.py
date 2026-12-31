@@ -2448,34 +2448,34 @@ def test_validate_when_forms_forbid_the_keys_of_each_other_then_names_the_extra_
     )
 
 
-@pytest.mark.integration
-def test_validate_when_a_form_names_a_key_that_it_forbids_then_does_not_count_the_key(
-    tmp_path: Path,
-) -> None:
-    replacement = needs("replace", replace=TEXT, marker=TEXT)
-    link = {"allOf": [replacement], "properties": {"marker": False}}
-    labels = {"additionalProperties": {"items": TEXT}}
-
-    message = validate(tmp_path, {"marker": [3]}, {"anyOf": [link, labels]})[
-        "schema_message"
-    ]
-
-    assert message == f"$.marker[0]: {CLOSEST}3 is not of type 'string'"
+KINDS = {"properties": {"kind": {"enum": ["a", "b"]}}}
 
 
 @pytest.mark.integration
-def test_validate_when_a_form_lists_the_value_of_a_key_that_it_forbids_then_does_not_count_it(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "form",
+    [
+        pytest.param({}, id="only there"),
+        pytest.param({"allOf": [KINDS]}, id="but a part lists its value"),
+        pytest.param({"anyOf": [KINDS, needs("z")]}, id="but a form lists its value"),
+    ],
+)
+def test_validate_when_a_form_only_forbids_a_key_then_names_the_mistake_in_the_other(
+    tmp_path: Path, form: dict[str, Any]
 ) -> None:
-    kinds = {"properties": {"kind": {"enum": ["a", "b"]}}}
-    image = {"allOf": [kinds], "properties": {"kind": False}, "required": ["image"]}
-    port = needs("port", kind=TEXT, port={"type": "integer"})
+    schema = {
+        "anyOf": [
+            {**form, "properties": {"kind": False}},
+            {"additionalProperties": {"enum": ["a", "b"]}},
+        ]
+    }
 
-    message = validate(tmp_path, {"kind": "a", "port": "x"}, {"anyOf": [image, port]})[
+    message = validate(tmp_path, {"kind": "a", "size": 1, "port": 2}, schema)[
         "schema_message"
     ]
 
-    assert message == f"$.port: {CLOSEST}'x' is not of type 'integer'"
+    assert "$.kind" not in message
+    assert f"$.size: {CLOSEST}1 is not one of ['a', 'b']" in message
 
 
 @pytest.mark.integration

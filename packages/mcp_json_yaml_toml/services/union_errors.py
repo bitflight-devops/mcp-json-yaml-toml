@@ -52,17 +52,24 @@ MAX_FORM_VALUE_CHARS = 20
 
 
 class Fit(NamedTuple):
-    """How much of a value a schema describes. Of two forms, the greater one is closer.
+    """How a schema fits a value. Of two forms, the one of higher rank is closer.
 
     Attributes:
         is_listed: Whether the value is one that the schema lists.
-        values: How many keys or items have a value that fits and says something.
-        keys: How many keys or items the schema describes, without those it forbids.
+        good: The keys or items whose value fits and says something.
+        described: The keys or items that the schema describes and accepts.
+        refused: The keys or items that the schema forbids with `false`.
     """
 
     is_listed: bool = False
-    values: int = 0
-    keys: int = 0
+    good: frozenset[Any] = frozenset()
+    described: frozenset[Any] = frozenset()
+    refused: frozenset[Any] = frozenset()
+
+    @property
+    def rank(self) -> tuple[bool, int, int, int]:
+        """How close the schema is. What it refuses only settles a tie."""
+        return self.is_listed, len(self.good), len(self.described), -len(self.refused)
 
 
 class Cause(NamedTuple):
@@ -272,14 +279,19 @@ class UnionErrors:
 
     def count(self, rule: Any, value: Any, errors: Iterable[tuple[Path, Any]]) -> Fit:
         """Count for ``fit``."""
-        is_listed, values, keys = Fit()
+        is_listed = False
         inside: defaultdict[Any, list[tuple[Path, Any]]] = defaultdict(list)
         for path, error in errors:
             inside[path[0] if path else None].append((path[1:], error))
-        parts = list(self.parts(rule))
-        inner_rules = [one for part in parts for one in children(part, value)]
-        forbidden = {key for key, _, inner in inner_rules if inner is False}
-        for part in parts:
+        # Only the schema `false` gives an error without the name of a rule
+        refused = {
+            key
+            for key, found in inside.items()
+            if key is not None
+            and any(not path and error.validator is None for path, error in found)
+        }
+        good, described = set(), set()
+        for part in self.parts(rule):
             is_listed |= any(can_be_equal(value, one) for one in allowed_values(part))
             for forms in (part[name] for name in UNIONS if name in part):
                 failed = (e for _, e in inside[None] if e.validator_value is forms)
@@ -289,18 +301,24 @@ class UnionErrors:
                         self.fit(form, value, with_paths(by_form.get(index, ())))
                         for index, form in enumerate(forms)
                     ),
+                    key=lambda fit: fit.rank,
                     default=Fit(),
                 )
                 is_listed |= best.is_listed
-                values += best.values
-                keys += best.keys
-        for key, item, inner in inner_rules:
-            if key in forbidden:
-                continue
-            found = self.fit(inner, item, inside[key])
-            keys += 1
-            values += found.is_listed or bool(found.keys and not inside[key])
-        return Fit(is_listed, values, keys)
+                good |= best.good
+                described |= best.described
+                refused |= best.refused
+            for key, item, inner in children(part, value):
+                found = self.fit(inner, item, inside[key])
+                described.add(key)
+                if found.is_listed or (found.described and not inside[key]):
+                    good.add(key)
+        return Fit(
+            is_listed,
+            frozenset(good - refused),
+            frozenset(described - refused),
+            frozenset(refused),
+        )
 
     def explain(self, error: ValidationError) -> list[Cause]:
         """Find what to correct in a value, by the form that it is closest to."""
@@ -333,9 +351,11 @@ class UnionErrors:
         If several do, only those count that have the fewest things to correct.
         """
         fits = self.fits_of(error, forms)
-        best = max(fits.values())
+        best = max(fit.rank for fit in fits.values())
         found = [
-            self.explain_all(forms[index]) for index in forms if fits[index] == best
+            self.explain_all(forms[index])
+            for index in forms
+            if fits[index].rank == best
         ]
         fewest = min(map(len, found))
         return [causes for causes in found if len(causes) == fewest]
@@ -387,7 +407,8 @@ def children(rule: dict[str, Any], value: Any) -> Iterator[tuple[Any, Any, Any]]
                 if re.search(pattern, key):
                     yield key, item, inner
     elif isinstance(value, list) and isinstance(rule.get("items"), dict):
-        for index, item in enumerate(value):
+        first = len(rule.get("prefixItems", ()))
+        for index, item in enumerate(value[first:], first):
             yield index, item, rule["items"]
 
 
