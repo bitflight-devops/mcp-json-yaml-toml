@@ -136,6 +136,7 @@ class UncertainCheck:
                     return self.fits_for_now(validator, data)
                 return decide(validator, data)
 
+            adapted.descend = dialect.descend
             adapted.evolve = evolve
             adapted.is_valid = is_valid
             self.classes[dialect] = adapted
