@@ -3,7 +3,7 @@
 // An event handler cannot call the MCP servers of the agent, so this starts its own.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -37,13 +37,23 @@ function waitFor(answer, limitMs, cancelled) {
   return Promise.race([answer, stopped]);
 }
 
+function canRun(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 // Windows looks in the current folder first, where a project can have a uvx of its own
 function findCommand() {
   return (process.env.PATH ?? "")
     .split(delimiter)
+    .map((folder) => folder.replace(/^"(.*)"$/, "$1"))
     .filter(isAbsolute)
     .map((folder) => join(folder, COMMAND))
-    .find(existsSync);
+    .find(canRun);
 }
 
 function startServer(command) {
