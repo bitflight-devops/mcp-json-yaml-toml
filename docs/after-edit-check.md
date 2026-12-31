@@ -62,6 +62,8 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | No schema fits, and every list was searched                                                                         | Nothing                                                                                                  |
 | The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and nobody chose another one  | Nothing                                                                                                  |
 
+A JSON, JSON Lines, or YAML file without data has nothing to compare with a schema, so the check reports nothing from this table for it. An example is a YAML file that holds only comments. An empty TOML file counts as an empty table and is compared.
+
 ## Turn the check off for a file
 
 A line in `.gitattributes` turns the whole check off for the files that it names:
