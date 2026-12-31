@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.server import data, data_diff, data_query, data_schema
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.server import data, data_diff, data_schema
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
+    from mcp_json_yaml_toml.backends.base import YQResult
 
 # yq alone reads both as 1100000000000000000
 ID = 1100000000000000001
@@ -31,11 +32,12 @@ def write(path: Path, content: str) -> str:
 
 
 @pytest.fixture
-def query(tmp_path: Path) -> Any:
-    """Run ``data_query`` on JSON text."""
+def query(tmp_path: Path) -> Callable[[str, str], YQResult]:
+    """Evaluate an expression on a JSON file."""
 
-    def run(content: str, expression: str, **options: Any) -> Any:
-        return data_query(write(tmp_path / "a.json", content), expression, **options)
+    def run(content: str, expression: str) -> YQResult:
+        path = write(tmp_path / "a.json", content)
+        return execute_yq(expression, input_file=path, input_format=FormatType.JSON)
 
     return run
 
@@ -44,15 +46,13 @@ def query(tmp_path: Path) -> Any:
     ("content", "expression", "expected"),
     [
         (RECORDS, ".", json.loads(RECORDS)),
-        (RECORDS, ".items[].id", [ID, OTHER_ID]),
         (RECORDS, '.["items"][-1].id', OTHER_ID),
         (RECORDS, ".items[0]", {"id": ID, "n": "a"}),
-        (RECORDS, ".items[]", json.loads(RECORDS)["items"]),
-        (f"[{ID}, {OTHER_ID}]", ".[]", [ID, OTHER_ID]),
+        (f"[{ID}, {OTHER_ID}]", ".", [ID, OTHER_ID]),
         (f"[{ID}, {OTHER_ID}]", ".[1]", OTHER_ID),
-        (f"[{10**16 + 1}, {10**17 + 1}]", ".[]", [10**16 + 1, 10**17 + 1]),
+        (f"[{10**16 + 1}, {10**17 + 1}]", ".", [10**16 + 1, 10**17 + 1]),
         (str(ID), ".", ID),
-        (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", ".[]", [-ID, MAX_64_BIT, -(2**63)]),
+        (f"[-{ID}, {MAX_64_BIT}, {-(2**63)}]", ".", [-ID, MAX_64_BIT, -(2**63)]),
         (f'// {ID}\n{{"id": {ID}, /* {ID}: */}}', ".id", ID),
         (f'{{"id": {ID} // the id: it is long\n}}', ".id", ID),
         (f'{{"big": {ABOVE_64_BIT}}}', ".big", ABOVE_64_BIT),
@@ -61,46 +61,16 @@ def query(tmp_path: Path) -> Any:
         (f'{{"big": {10**4299}}}', ".big", 10**4299),
     ],
 )
-def test_query_when_a_path_leads_to_long_integers_then_result_is_exact(
+def test_execute_yq_when_a_path_leads_to_long_integers_then_result_is_exact(
     query: Any, content: str, expression: str, expected: Any
 ) -> None:
     response = query(content, expression)
 
-    # As text, because Claude Code rounds the integers in a result that is data
-    assert json.loads(response["result"]) == expected
-    assert "The result is JSON text" in response["advisory"]
-    assert "yq" not in response["advisory"]
+    assert response.data == expected
+    assert response.rounded is None
 
 
-@pytest.mark.parametrize("expression", [".items[0].n", ".items[0].missing"])
-def test_query_when_the_result_has_no_long_integer_then_it_stays_data(
-    query: Any, expression: str
-) -> None:
-    response = query(RECORDS, expression)
-
-    assert response["result"] == {".items[0].n": "a"}.get(expression)
-    assert response["advisory"] is None
-
-
-@pytest.mark.parametrize("integer", [2**53, -(2**53), 9 * 10**15])
-def test_query_when_a_client_can_hold_the_integer_then_the_result_stays_data(
-    query: Any, integer: int
-) -> None:
-    assert query(f'{{"id": {integer}}}', ".id")["result"] == integer
-
-
-def test_query_when_yaml_has_a_long_integer_then_json_output_is_text(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "a.yaml", f"id: {ID}\n")
-
-    response = data_query(path, ".", output_format=FormatType.JSON)
-
-    assert json.loads(response["result"]) == {"id": ID}
-    assert str(ID) in response["advisory"]
-
-
-def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
+def test_execute_yq_when_long_digits_are_no_integer_then_they_do_not_change(
     query: Any,
 ) -> None:
     content = (
@@ -108,9 +78,7 @@ def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
         ' "time": 1767000000000001, "part": 0.12345678901234567, "big": 1.5e300}'
     )
 
-    result = query(content, ".", output_format=FormatType.JSON)["result"]
-
-    assert json.loads(result) == json.loads(content)
+    assert query(content, ".").data == json.loads(content)
 
 
 @pytest.mark.parametrize(
@@ -132,111 +100,55 @@ def test_query_when_long_digits_are_no_integer_then_they_do_not_change(
         (rf'{{"\ud83d": {ID}, "b": 5}}', ".b", ID, 5),
     ],
 )
-def test_query_when_yq_has_to_round_then_response_names_the_integer(
+def test_execute_yq_when_yq_has_to_round_then_result_names_the_integer(
     query: Any, content: str, expression: str, rounded: int, result: float
 ) -> None:
     response = query(content, expression)
 
-    found = response["result"]
-    assert (json.loads(found) if isinstance(found, str) else found) == result
-    assert f"rounded the integer {rounded} here" in response["advisory"]
+    assert response.data == result
+    assert response.rounded == str(rounded)
 
 
 @pytest.mark.parametrize("expression", ["max + 1", f"min == {ID}", ".[0]) | (."])
-def test_query_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
+def test_execute_yq_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
     query: Any, expression: str
 ) -> None:
-    with pytest.raises(ToolError, match="yq"):
+    with pytest.raises(YQExecutionError, match="yq"):
         query(f"[{ID}, {OTHER_ID}]", expression)
 
 
-@pytest.mark.parametrize("expression", ["[filename]", "{filename: 1}"])
-def test_query_when_expression_reads_the_filename_then_result_has_it(
-    query: Any, tmp_path: Path, expression: str
+def test_outline_when_rounded_integer_is_very_long_then_advisory_shows_its_start(
+    tmp_path: Path,
 ) -> None:
-    response = query(f'{{"id": {ID}}}', expression)
+    path = write(tmp_path / "a.json", f'{{"a": {"7" * 200}, "a": 1}}')
 
-    assert str(tmp_path / "a.json") in response["result"]
-    assert f"rounded the integer {ID} here" in response["advisory"]
-
-
-def test_query_when_toml_output_is_rounded_then_response_names_the_integer(
-    query: Any,
-) -> None:
-    content = f'{{"a": {{"id": {ID}, "big": {ABOVE_64_BIT}}}}}'
-
-    response = query(content, ".a | select(true)", output_format=FormatType.TOML)
-
-    expected = {"id": float(ID), "big": float(ABOVE_64_BIT)}
-    assert tomllib.loads(response["result"]) == expected
-    assert f"rounded the integer {ID} here" in response["advisory"]
+    assert f"{'7' * 40}... here" in data(path)["advisory"]
 
 
-def test_query_when_rounded_integer_is_very_long_then_response_shows_its_start(
-    query: Any,
-) -> None:
-    response = query("[" + "7" * 200 + "]", "length")
-
-    assert f"{'7' * 40}... here" in response["advisory"]
-
-
-def test_query_when_output_is_toml_then_a_path_keeps_the_long_integer(
-    query: Any,
-) -> None:
-    response = query(RECORDS, ".items[0]", output_format=FormatType.TOML)
-
-    assert tomllib.loads(response["result"]) == {"id": ID, "n": "a"}
-    assert response["advisory"] is None
-
-
-def test_query_when_output_is_not_json_then_yq_writes_it_and_may_round(
-    query: Any,
-) -> None:
-    response = query(RECORDS, ".items[0]", output_format=FormatType.YAML)
-
-    assert response["result"] == f"id: {ID - 1}\nn: a\n"
-    assert f"rounded the integer {ID} here" in response["advisory"]
-
-
-@pytest.mark.parametrize("expression", [".", ".[]"])
-def test_query_when_result_has_pages_then_every_long_integer_is_exact(
-    query: Any, expression: str
-) -> None:
-    records = [{"id": ID + i} for i in range(1000)]
-    text, cursor = "", None
-    while True:
-        response = query(json.dumps(records), expression, cursor=cursor)
-        text += response["result"]
-        cursor = response["nextCursor"]
-        if cursor is None:
-            break
-
-    assert json.loads(text) == records
-
-
-def test_query_when_number_is_a_key_then_file_is_still_refused(query: Any) -> None:
-    with pytest.raises(ToolError, match="looking for beginning of object key"):
+def test_execute_yq_when_number_is_a_key_then_file_is_still_refused(query: Any) -> None:
+    with pytest.raises(YQExecutionError, match="looking for beginning of object key"):
         query(f"{{{ID} /* a key */ : 1}}", ".")
 
 
-def test_query_when_file_is_not_utf8_then_long_integer_is_exact(tmp_path: Path) -> None:
+def test_outline_when_file_is_not_utf8_then_long_integer_is_exact(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "a.json"
     path.write_bytes(b'{"id": %d, "name": "caf\xe9"}' % ID)
 
-    assert data_query(str(path), ".id")["result"] == str(ID)
+    assert data(str(path), "id")["result"].endswith(f"values: {ID}")
 
 
 @pytest.mark.parametrize("bad_line", ["", '{"id": 11'])
-def test_query_when_json_lines_have_long_integers_then_each_line_is_exact(
+def test_outline_when_json_lines_have_long_integers_then_values_are_exact(
     tmp_path: Path, bad_line: str
 ) -> None:
-    lines = f'{{"id": {ID}, "n": "a"}}\n{{"id": {OTHER_ID}, "n": "b"}}\n{bad_line}'
-    path = write(tmp_path / "log.jsonl", lines)
+    records = "".join(f'{{"id": {n}}}\n' for n in (ID, ID, OTHER_ID))
+    path = write(tmp_path / "log.jsonl", records + bad_line)
 
-    assert data_query(path, ".id")["result"] == f"{ID}\n{OTHER_ID}\n"
-    found = data_query(path, f"select(.id == {OTHER_ID}) | .n")
-    assert found["result"] == ""
-    assert f"rounded the integer {ID} here" in found["advisory"]
+    outline = data(path, "id")["result"]
+
+    assert outline == (f".id  number, 3x, 57 chars, values: {ID} (2x), {OTHER_ID} (1x)")
 
 
 @pytest.mark.parametrize("key", ['a"b', "a\\b"])
@@ -247,8 +159,8 @@ def test_data_when_key_is_escaped_then_more_than_64_bits_are_exact(
 
     response = data(path, key_path=json.dumps(key))
 
-    assert response["result"] == str(ABOVE_64_BIT)
-    assert "rounded" not in response["advisory"]
+    assert response["result"].endswith(f"values: {ABOVE_64_BIT}")
+    assert response["advisory"] is None
 
 
 def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
@@ -259,7 +171,7 @@ def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
 
     response = data(path, key_path='"a*".id')
 
-    assert response["result"] == str(ID - 1)
+    assert response["result"].endswith(f"values: {ID - 1}")
     assert f"rounded the integer {ID} here" in response["advisory"]
 
 
@@ -268,7 +180,7 @@ def test_outline_when_json_has_long_integers_then_values_are_exact(
 ) -> None:
     path = write(tmp_path / "a.json", f'{{"id": {ID}, "big": {ABOVE_64_BIT}}}')
 
-    outline = data(path, return_type="keys")["result"]
+    outline = data(path)["result"]
 
     assert f".id  number, 1x, 19 chars, values: {ID}" in outline
     assert f".big  number, 1x, 30 chars, values: {ABOVE_64_BIT}" in outline
@@ -475,16 +387,3 @@ def test_validate_when_schema_names_a_long_id_then_only_that_id_is_valid(
     response = check(wrong)
     assert response["schema_check"] == "invalid"
     assert str(right) in response["schema_message"]
-
-
-@pytest.mark.protocol
-def test_query_when_client_uses_the_protocol_then_long_integer_is_exact(
-    mcp_client_module: MCPClient, tmp_path: Path
-) -> None:
-    path = write(tmp_path / "a.json", RECORDS)
-
-    result = mcp_client_module.call_tool(
-        "data_query", {"file_path": path, "expression": ".items[].id"}
-    )
-
-    assert json.loads(result["result"]) == [ID, OTHER_ID]

@@ -41,12 +41,7 @@ def read_file(path: Path, file_format: FormatType) -> YQResult:
         ToolError: If the file cannot be read. The message names the file.
     """
     try:
-        return execute_yq(
-            ".",
-            input_file=path,
-            input_format=file_format,
-            output_format=FormatType.JSON,
-        )
+        return execute_yq(".", input_file=path, input_format=file_format)
     except YQExecutionError as e:
         raise ToolError(f"Diff failed: cannot read {path}: {e}") from e
 

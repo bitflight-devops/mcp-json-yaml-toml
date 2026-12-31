@@ -10,7 +10,7 @@
     {
       "name": "json-yaml-toml",
       "source": "./plugins/json-yaml-toml",
-      "description": "Check JSON, YAML and TOML files against their schemas after each use of an edit tool, and query, convert and compare them"
+      "description": "Check JSON, YAML and TOML files against their schemas after each use of an edit tool, show their structure, and compare them"
     }
   ]
 }

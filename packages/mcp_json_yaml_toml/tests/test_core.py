@@ -30,6 +30,8 @@ ODD_VALUES = [
     *(None, True, False, 0, -0.0, 1, 1.0, 1e16, 1e-7, 2**64, "", '"', "{", "]", ":"),
     # It lists no value of more than 24 characters
     *("x" * 24, "x" * 25, "é" * 24, "é" * 25, "😀" * 24, "\n" * 24, "\n" * 25),
+    # And no number of more than 100
+    *(10**99, 10**100, -(10**99)),
 ]
 
 
