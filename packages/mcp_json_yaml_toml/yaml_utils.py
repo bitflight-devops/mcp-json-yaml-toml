@@ -18,12 +18,30 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import run_yq
 from mcp_json_yaml_toml.json_text import decode_json_values
-from mcp_json_yaml_toml.uncertain_values import TaggedValue
+from mcp_json_yaml_toml.uncertain_values import TaggedValue, UnquotedDate, WrittenFloat
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOCAL_TIME_TAG = "!toml-local-time"
+
+# The parts of an expression whose brackets do not count
+TEXT_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|#[^\n]*')
+
+ONLY_COMMENTS = re.compile(r"(?:\s|#[^\n]*)*+")
+
+# Turns the one-line text of write_flow into YAML as a person writes it. A string that
+# needs its single quotes and a value that needs its tag keep them.
+TIDY_STYLE = '(... | select(style != "single" and style != "tagged")) style=""'
+QUOTED = 'select(style == "single")'
+IS_PLAIN_TEXT = '(to_string | from_yaml | tag) == "!!str"'
+# Before an expression, text such as "15" has no quotes, because they would stay if the
+# expression made it a number. yq adds them if it is still text. Text that yq itself
+# takes for text without quotes, such as "2024-01-01T10:00:00", keeps them.
+PLAIN_STYLE = (
+    f'{TIDY_STYLE} | (... | {QUOTED} | select({IS_PLAIN_TEXT} | not)) style=""'
+)
+HAS_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
 UNKNOWN_TAG = "!!unknown"
 
@@ -568,24 +586,95 @@ def quote_text(text: str) -> str:
     )
 
 
-def write_float(value: float) -> str:
+@dataclass(frozen=True)
+class Tags:
+    """The values to mark with a tag, because plain YAML would change them.
+
+    YAML has no local times, so ``times`` marks them for ``load_yaml_documents``. yq
+    writes ``.inf`` and ``.nan`` as they are, and cannot calculate with them, so
+    ``not_finite`` writes the form that yq can use, such as ``!!float inf``.
+    """
+
+    times: bool = False
+    not_finite: bool = False
+
+
+NO_TAGS = Tags()
+
+
+def closes_a_bracket_too_early(expression: str) -> bool:
+    """Tell whether text such as ``.a) | (.b`` would fit between two brackets."""
+    depth = 0
+    for bracket in re.findall(r"[()]", TEXT_OR_COMMENT.sub("", expression)):
+        depth += 1 if bracket == "(" else -1
+        if depth < 0:
+            return True
+    return False
+
+
+def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
+    """Make an expression return infinity and NaN in a form that the output allows.
+
+    yq writes a result that it calculated as ``+Inf``, which is a string in YAML and an
+    error in TOML. YAML output would also show the tag of ``!!float inf``.
+    """
+    if output_format == FormatType.YAML:
+        prefix, form = "", ".${1}"
+        last_style = (
+            ' | (.. | select(tag == "!!float") | select(style == "tagged")'
+            ' | select(to_string | test("^-?[.](inf|nan)$"))) style=""'
+            # A text such as "2024-01-01T10:00:00" that the expression made a date
+            f' | (.. | {QUOTED} | select(tag == "!!timestamp") | select({IS_PLAIN_TEXT}))'
+            ' style=""'
+        )
+    else:
+        prefix, form = "!!float ", "${1}"
+        # An expression that sets another style would drop the tag
+        last_style = (
+            ' | (.. | select(tag == "!!float")'
+            ' | select(to_string | test("^-?(inf|nan)$"))) style="tagged"'
+        )
+    # The line breaks end a comment in the expression
+    return (
+        f"(\n{'.' if ONLY_COMMENTS.fullmatch(expression) else expression}\n)"
+        ' | (.. | select(tag == "!!float")'
+        ' | select(to_string | test("(?i)^[+-]?(inf|nan)$")))'
+        ' |= (to_string | downcase | sub("^[+]", "")'
+        f' | sub("[.]?(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){last_style}'
+    )
+
+
+def write_float(value: float, tags: Tags) -> str:
+    if tags.not_finite and not math.isfinite(value):
+        return f"!!float {float(value)}"
     if math.isnan(value):
         return ".nan"
     if math.isinf(value):
         return ".inf" if value > 0 else "-.inf"
-    return repr(float(value))
+    return value.text if isinstance(value, WrittenFloat) else repr(float(value))
 
 
-def write_date(value: datetime.date) -> str:
+def date_text(value: datetime.date | datetime.time | UnquotedDate) -> str:
+    """Write a date or time as YAML text, with the digits and offset of a TOML file.
+
+    TOML 1.1 allows a time without seconds, which YAML does not take as a date.
+    """
+    if isinstance(value, UnquotedDate):
+        if value.format == "date" or HAS_SECONDS.search(value.text):
+            return value.text.upper().replace(" ", "T")
+        value = value.value
     return value.isoformat().replace("+00:00", "Z")
 
 
-def write_local_time(value: datetime.time, *, tag_times: bool) -> str:
-    text = value.isoformat()
-    return f"{LOCAL_TIME_TAG} {text}" if tag_times else quote_text(text)
+def write_date(value: datetime.date | datetime.time | UnquotedDate, tags: Tags) -> str:
+    text = date_text(value)
+    kind = value.value if isinstance(value, UnquotedDate) else value
+    if isinstance(kind, datetime.date):
+        return text
+    return f"{LOCAL_TIME_TAG} {text}" if tags.times else quote_text(text)
 
 
-def write_scalar(value: Any, *, tag_times: bool) -> str:
+def write_scalar(value: Any, tags: Tags) -> str:
     match value:
         case None | bool():
             return json.dumps(value)
@@ -594,35 +683,33 @@ def write_scalar(value: Any, *, tag_times: bool) -> str:
         case int():
             return str(int(value))
         case float():
-            return write_float(value)
-        case datetime.date():
-            return write_date(value)
-        case datetime.time():
-            return write_local_time(value, tag_times=tag_times)
+            return write_float(value, tags)
+        case datetime.date() | datetime.time() | UnquotedDate():
+            return write_date(value, tags)
         case _:
             raise TypeError(f"Cannot write {type(value).__name__} as YAML")
 
 
-def write_flow(value: Any, *, tag_times: bool) -> str:
+def write_flow(value: Any, tags: Tags) -> str:
+    """Write data as YAML on one line, with quotes around all text."""
     if isinstance(value, dict):
         items = [
-            f"{quote_text(key)}: {write_flow(item, tag_times=tag_times)}"
+            f"{quote_text(key)}: {write_flow(item, tags)}"
             for key, item in value.items()
         ]
         return "{" + ", ".join(items) + "}"
     if isinstance(value, list):
-        items = [write_flow(item, tag_times=tag_times) for item in value]
+        items = [write_flow(item, tags) for item in value]
         return "[" + ", ".join(items) + "]"
-    return write_scalar(value, tag_times=tag_times)
+    return write_scalar(value, tags)
 
 
-def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
+def dump_yaml(data: Any, tags: Tags = NO_TAGS) -> str:
     """Serialize data to YAML, keeping dates and floats typed.
 
     Args:
         data: Data to serialize.
-        tag_times: Mark local times with a tag that ``load_yaml_documents`` reads
-            back as times. YAML has no such type, so they are strings otherwise.
+        tags: The values to mark. Without a tag, a local time becomes a string.
 
     Returns:
         The YAML text.
@@ -632,9 +719,9 @@ def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
         ValueError: If a string has half of a surrogate pair.
         YQExecutionError: If yq fails.
     """
-    text = write_flow(data, tag_times=tag_times)
+    text = write_flow(data, tags)
     return run_yq(
-        '(... | select(style != "single")) style=""',
+        TIDY_STYLE,
         input_data=text,
         input_file=None,
         input_format=FormatType.YAML,
@@ -643,13 +730,19 @@ def dump_yaml(data: Any, *, tag_times: bool = False) -> str:
 
 
 __all__ = [
+    "PLAIN_STYLE",
+    "TIDY_STYLE",
     "AnchorUse",
+    "Tags",
     "check_aliases",
+    "closes_a_bracket_too_early",
     "count_yaml_documents",
     "describe_key_faults",
     "dump_yaml",
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
+    "rewrite_not_finite",
     "select_document",
+    "write_flow",
 ]

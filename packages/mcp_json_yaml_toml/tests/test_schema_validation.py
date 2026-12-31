@@ -2365,6 +2365,124 @@ def test_validate_when_jsonschema_calls_keys_unexpected_then_names_only_wrong_on
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rules", "value", "problem"),
+    [
+        pytest.param(
+            {"properties": {"build": False}},
+            {"build": "."},
+            "$.build: False schema does not allow '.'",
+            id="a key",
+        ),
+        pytest.param(
+            {"patternProperties": {"^b": False}},
+            {"build": "."},
+            "$.build: False schema does not allow '.'",
+            id="a key by a pattern",
+        ),
+        pytest.param(
+            {"prefixItems": [{}, False]},
+            ["a", "b"],
+            "$[1]: False schema does not allow 'b'",
+            id="an item",
+        ),
+        pytest.param(
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "properties": {"build": False},
+            },
+            {"build": "."},
+            "$.build: False schema does not allow '.'",
+            id="a key, in another draft",
+        ),
+    ],
+)
+def test_validate_when_a_schema_forbids_a_part_of_a_value_then_names_its_place(
+    tmp_path: Path, rules: dict[str, Any], value: Any, problem: str
+) -> None:
+    message = validate(tmp_path, value, rules)["schema_message"]
+
+    assert message == problem
+
+
+@pytest.mark.integration
+def test_validate_when_the_closest_form_forbids_a_key_then_does_not_blame_another_form(
+    tmp_path: Path,
+) -> None:
+    image = {"properties": {"image": TEXT, "build": False}}
+    schema = {"properties": {"v": {"anyOf": [image, needs("command")]}}}
+
+    message = validate(tmp_path, {"v": {"image": "a", "build": "."}}, schema)[
+        "schema_message"
+    ]
+
+    assert message == f"$.v.build: {CLOSEST}False schema does not allow '.'"
+
+
+@pytest.mark.integration
+def test_validate_when_a_condition_says_which_form_is_meant_then_blames_no_other_form(
+    tmp_path: Path,
+) -> None:
+    def kind(name: str, *keys: str) -> dict[str, Any]:
+        is_meant = {"properties": {"type": {"const": name}}}
+        return {"if": is_meant, "then": {"required": [*keys]}, "else": False}
+
+    schema = {"oneOf": [kind("command", "id"), kind("panel", "id", "label")]}
+
+    message = validate(tmp_path, {"type": "panel"}, schema)["schema_message"]
+
+    assert "'label' is a required property" in message
+    assert "False schema" not in message
+
+
+@pytest.mark.integration
+def test_validate_when_forms_forbid_the_keys_of_each_other_then_names_the_extra_key(
+    tmp_path: Path,
+) -> None:
+    run = needs("run", run=TEXT, shell=TEXT, uses=False)
+    uses = needs("uses", uses=TEXT, run=False, shell=False, env=False)
+    step = {"run": "make", "shell": "bash", "env": {}, "uses": "actions/checkout@v6"}
+
+    message = validate(tmp_path, step, {"oneOf": [uses, run]})["schema_message"]
+
+    assert message == (
+        f"$.uses: {CLOSEST}False schema does not allow 'actions/checkout@v6'"
+    )
+
+
+@pytest.mark.integration
+def test_validate_when_a_form_allows_a_key_but_not_what_is_in_it_then_keeps_the_form(
+    tmp_path: Path,
+) -> None:
+    build = {"properties": {"image": TEXT}, "dependentSchemas": {"image": False}}
+    schema = {"anyOf": [{"properties": {"build": build}}, needs("command")]}
+
+    message = validate(tmp_path, {"build": {"image": "a"}}, schema)["schema_message"]
+
+    assert message == (
+        f"$.build: {CLOSEST}False schema does not allow {{'image': 'a'}}"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("turn", [1, -1], ids=["in order", "turned"])
+def test_validate_when_forms_share_a_part_then_their_order_changes_nothing(
+    tmp_path: Path, turn: int
+) -> None:
+    shared = {"$ref": "#/$defs/shared"}
+    ref = {"properties": {"with": {"properties": {"ref": False}}}}
+    names = needs("name", name=TEXT, uses=TEXT)
+    schema = {
+        "$defs": {"shared": {"properties": {"with": {"properties": {"ref": TEXT}}}}},
+        "oneOf": [{"allOf": [shared], **ref}, {"allOf": [shared], **names}][::turn],
+    }
+
+    message = validate(tmp_path, {"with": {"ref": "a"}}, schema)["schema_message"]
+
+    assert message == f"$: {CLOSEST}'name' is a required property"
+
+
+@pytest.mark.integration
 def test_validate_when_an_option_allows_nothing_then_names_the_cause_in_the_other(
     tmp_path: Path,
 ) -> None:

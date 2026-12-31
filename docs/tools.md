@@ -157,6 +157,8 @@ Runs a [yq expression](https://mikefarah.gitbook.io/yq) on a file.
 
 The reply has the same fields as [that of `data`](#reply). `schema_info` is always `null`.
 
+In a TOML file, an expression sees only the data. `line_comment` and the other comment operators give an empty text, `line` does not give the line in the file, and `filename` gives `-`. A whole number that the expression turns into text is decimal, so `.mode | to_string` gives `493` for `0o755`. yq compares numbers as text, so `.price == 1.5` is false for `1.50`, and `.mask == 0xFF` is false for `0xFF`. Use `.mask == 255`.
+
 yq writes `csv` and `tsv` only from a list. To return a whole file in another format, or to merge two files, see [Convert and merge files](convert-and-merge.md).
 
 ### Expressions
@@ -346,7 +348,7 @@ The reply has the settings in `config`.
 
 ## `data_diff`
 
-Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count.
+Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count. Dates and times are compared as text, so `17:00:00.5` and `17:00:00.50` differ. The text of a TOML date has a `T` before the time, also if the file has a space.
 
 ### Parameters
 

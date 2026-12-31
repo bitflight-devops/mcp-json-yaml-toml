@@ -47,10 +47,16 @@ def log(tmp_path: Path) -> Path:
     (tmp_path / "logs").mkdir()
     folder = tmp_path / ".schemas"
     folder.mkdir()
-    (folder / "log.schema.json").write_text(json.dumps(SCHEMA), "utf-8")
     entry = {"name": "Log", "url": "log.schema.json", "fileMatch": ["logs/*.jsonl"]}
     (folder / "catalog.json").write_text(json.dumps({"schemas": [entry]}), "utf-8")
-    return tmp_path / "logs" / "app.jsonl"
+    log = tmp_path / "logs" / "app.jsonl"
+    use_schema(log, SCHEMA)
+    return log
+
+
+def use_schema(log: Path, schema: dict[str, Any]) -> None:
+    file = log.parent.parent / ".schemas" / "log.schema.json"
+    file.write_text(json.dumps(schema), encoding="utf-8")
 
 
 def write(path: Path, *lines: str) -> str:
@@ -367,9 +373,7 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
 ) -> None:
     text = {"type": "string"}
     schema = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
-    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
-        json.dumps(schema), "utf-8"
-    )
+    use_schema(log, schema)
 
     message = validate(log, *(f'{{"a": {n}, "b": -{n}}}' for n in range(1, 501)))[
         "schema_message"
@@ -395,9 +399,7 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
 def test_validate_when_a_value_is_also_a_number_in_the_message_then_counts_its_line(
     log: Path, rule: dict[str, object], problem: str
 ) -> None:
-    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
-        json.dumps({"properties": {"ms": rule}}), "utf-8"
-    )
+    use_schema(log, {"properties": {"ms": rule}})
 
     message = validate(log, *(f'{{"ms": {n}}}' for n in range(1, 501)))[
         "schema_message"
@@ -415,9 +417,7 @@ def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_count
     text = {"type": "string"}
     inner = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
     schema = {"anyOf": [{"properties": {"v": inner}}, {"properties": {"w": text}}]}
-    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
-        json.dumps(schema), "utf-8"
-    )
+    use_schema(log, schema)
 
     message = validate(
         log, *(f'{{"v": {{"a": {n}, "b": -{n}}}, "w": {n}}}' for n in range(1, 501))
@@ -433,9 +433,7 @@ def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_count
 def test_validate_when_the_same_error_is_at_other_places_of_a_list_then_counts_it_once(
     log: Path,
 ) -> None:
-    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
-        json.dumps({"properties": {"a": {"items": SCHEMA}}}), "utf-8"
-    )
+    use_schema(log, {"properties": {"a": {"items": SCHEMA}}})
     wrong = '{"type": "tool", "ms": "x"}'
 
     message = validate(log, f'{{"a": [{wrong}]}}', f'{{"a": [{USER}, {wrong}]}}')[

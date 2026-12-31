@@ -14,7 +14,7 @@
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - Python reads the files and writes the messages. Work on large data that Python does too slowly goes into `jyt-core`, a program in Blood that comes with the package. Python must be able to do the same work, because not every system has the program.
-- YAML goes through `yq`; do not add a YAML library. TOML goes through `tomlkit` to read and write, and through `tomllib` to find faults and to read whole files for queries.
+- YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` to read files for queries, through `tomlkit` to write and to read for the schema check, and through `tomllib` to find faults there.
 
 ## Ownership
 

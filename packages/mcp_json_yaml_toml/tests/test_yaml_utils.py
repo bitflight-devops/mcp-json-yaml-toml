@@ -11,6 +11,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.server import data_query, data_schema
 from mcp_json_yaml_toml.yaml_utils import (
+    Tags,
     count_yaml_documents,
     dump_yaml,
     find_anchor_uses,
@@ -257,7 +258,7 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
 def test_dump_when_value_is_unusual_then_writes_it_with_its_type(
     value: Any, written: str
 ) -> None:
-    text = dump_yaml({"a": value}, tag_times=True)
+    text = dump_yaml({"a": value}, Tags(times=True))
 
     assert text == f"a:{written}\n"
     assert load_yaml_documents(text) == [{"a": value}]

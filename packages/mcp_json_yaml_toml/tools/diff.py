@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import tool
@@ -27,6 +27,28 @@ from mcp_json_yaml_toml.services.diff_operations import (
     build_diff_summary,
     compute_diff,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from mcp_json_yaml_toml.backends.base import YQResult
+
+
+def read_file(path: Path, file_format: FormatType) -> YQResult:
+    """Read the data of one of the two files.
+
+    Raises:
+        ToolError: If the file cannot be read. The message names the file.
+    """
+    try:
+        return execute_yq(
+            ".",
+            input_file=path,
+            input_format=file_format,
+            output_format=FormatType.JSON,
+        )
+    except YQExecutionError as e:
+        raise ToolError(f"Diff failed: cannot read {path}: {e}") from e
 
 
 @tool(
@@ -62,15 +84,7 @@ def data_diff(
     format1 = check_single_document_file(path1)
     format2 = check_single_document_file(path2)
 
-    try:
-        result1 = execute_yq(
-            ".", input_file=path1, input_format=format1, output_format=FormatType.JSON
-        )
-        result2 = execute_yq(
-            ".", input_file=path2, input_format=format2, output_format=FormatType.JSON
-        )
-    except YQExecutionError as e:
-        raise ToolError(f"Diff failed: {e}") from e
+    result1, result2 = read_file(path1, format1), read_file(path2, format2)
 
     rounded = []
     for path, file_format, result in (
