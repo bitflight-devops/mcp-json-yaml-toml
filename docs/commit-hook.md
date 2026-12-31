@@ -32,12 +32,12 @@ pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-t
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [husky](https://typicode.github.io/husky/get-started.html) first. Then add this line to `.husky/pre-commit`:
 
 ```bash
-git diff --cached --name-only --diff-filter=d -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 uvx mcp-json-yaml-toml@latest check --
+git diff --cached --name-only --diff-filter=d -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' | xargs -0 uvx mcp-json-yaml-toml@latest check --
 ```
 
 Keep `@latest`. Without it, `uvx` can run an older release that it has in its cache. An older release does not know `check`. It starts the server and ends without an error, so the commit passes unchecked.
 
-If you add only a part of a file to a commit, the hook still checks the whole file on the disk. prek and pre-commit put the other changes aside first.
+This line checks the files on the disk. If you add only a part of a file to a commit, an error in that part gets through if the file on the disk is right. prek and pre-commit put the other changes aside first.
 
 ## Run the check by hand
 
@@ -60,11 +60,10 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | ----------------------------------------------------------------------------------- | ---------------- | ------------------------ |
 | The file cannot be parsed                                                           | Yes              | The reason               |
 | The file breaks a chosen schema                                                     | Yes              | The errors               |
-| The chosen schema is a file on this machine that is not a schema                    | Yes              | The reason               |
 | The file is missing, is a folder, or has an unknown ending, or yq does not work     | Yes              | The reason               |
 | The file breaks a guessed schema                                                    | No               | The errors               |
 | Several schemas fit equally                                                         | No               | The list of schemas      |
-| The chosen schema is a file that is missing, such as one in `node_modules`          | No               | The reason               |
+| The chosen schema is missing, such as a file in `node_modules`, or cannot be used   | No               | The reason               |
 | A schema cannot be downloaded, has a broken link, or checks only a part of the file | No               | The reason               |
 | A list of schemas cannot be downloaded, so the schema of a file may be unknown      | No               | The reason, once         |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)       | No               | A note                   |

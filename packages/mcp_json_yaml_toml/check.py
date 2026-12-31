@@ -15,12 +15,8 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.config_file import file_exists
-from mcp_json_yaml_toml.schemas.manager import local_path, names_part
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
-from mcp_json_yaml_toml.services.schema_validation import read_validator
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 
 if TYPE_CHECKING:
@@ -119,8 +115,7 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
         return Outcome("without a schema")
     check: str = result["schema_check"]
     if not schema or check == "not checked":
-        fails = schema is not None and is_broken_here(schema)
-        return Outcome(check, (result["schema_message"],), fails)
+        return Outcome(check, (result["schema_message"],))
     if check == "valid":
         return Outcome("valid for a guessed schema" if schema.guessed else check)
     why = f"({schema.url}): {result['schema_message']}"
@@ -129,19 +124,3 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
             "invalid for a guessed schema", (f"breaks its guessed schema {why}",)
         )
     return Outcome(check, (f"breaks its schema {why}",), fails=True)
-
-
-def is_broken_here(schema: SchemaInfo) -> bool:
-    """Tell whether a chosen schema is a file on this machine that is not a schema.
-
-    A missing file is not certainly an error. The schema can be in node_modules, which is
-    empty until somebody installs the packages.
-    """
-    is_file = schema.url.startswith("file://") and not names_part(schema.url)
-    if schema.guessed or not is_file or not file_exists(local_path(schema.url)):
-        return False
-    try:
-        read_validator(schema_manager.get_schema_path(schema))
-    except UnusableSchemaError:
-        return True
-    return False
