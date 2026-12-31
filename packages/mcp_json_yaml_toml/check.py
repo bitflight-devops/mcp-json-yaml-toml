@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
-from mcp_json_yaml_toml.config import is_format_enabled
+from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.manager import is_url
+from mcp_json_yaml_toml.schemas.config_file import file_exists
+from mcp_json_yaml_toml.schemas.manager import local_path, names_part
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
@@ -53,7 +54,14 @@ def check_files(names: Sequence[str]) -> int:
         return 0
     outcomes = []
     for name in names:
-        outcome = check_file(name)
+        try:
+            outcome = check_file(name)
+        except YQBinaryNotFoundError as e:
+            # Each more file could wait a minute for the same download
+            print(f"{name}: {e}")
+            rest = len(names) - len(outcomes)
+            outcomes += [Outcome("not checked without yq", fails=True)] * rest
+            break
         for problem in outcome.problems:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
@@ -75,15 +83,20 @@ def check_file(name: str) -> Outcome:
         if read_attribute(path, EDIT_CHECK_ATTRIBUTE) == "unset":
             return Outcome("turned off in .gitattributes")
         file_format = detect_file_format(path)
-        # XML is off without the setting too
-        if file_format != FormatType.XML and not is_format_enabled(file_format):
+        if is_turned_off(file_format):
             return Outcome("turned off by MCP_CONFIG_FORMATS")
         result = handle_schema_validate(
             str(path), None, None, None, None, schema_manager
         )
-    except (ToolError, YQBinaryNotFoundError, OSError) as e:
+    except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
     return judge(path, result)
+
+
+def is_turned_off(file_format: FormatType) -> bool:
+    """Tell whether a format is off that would be on without the setting."""
+    default = file_format in {*DEFAULT_FORMATS, FormatType.JSONL}
+    return default and not is_format_enabled(file_format)
 
 
 def judge(path: Path, result: dict[str, Any]) -> Outcome:
@@ -119,8 +132,13 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
 
 
 def is_broken_here(schema: SchemaInfo) -> bool:
-    """Tell whether a chosen schema is a file on this machine that is missing or broken."""
-    if schema.guessed or (is_url(schema.url) and not schema.url.startswith("file://")):
+    """Tell whether a chosen schema is a file on this machine that is not a schema.
+
+    A missing file is not certainly an error. The schema can be in node_modules, which is
+    empty until somebody installs the packages.
+    """
+    is_file = schema.url.startswith("file://") and not names_part(schema.url)
+    if schema.guessed or not is_file or not file_exists(local_path(schema.url)):
         return False
     try:
         read_validator(schema_manager.get_schema_path(schema))

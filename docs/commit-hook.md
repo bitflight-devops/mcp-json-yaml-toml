@@ -56,19 +56,20 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 
 ## What stops a commit
 
-| Result                                                                          | Stops the commit | Output                   |
-| ------------------------------------------------------------------------------- | ---------------- | ------------------------ |
-| The file cannot be parsed                                                       | Yes              | The reason               |
-| The file breaks a chosen schema                                                 | Yes              | The errors               |
-| The chosen schema is a file on this machine that is missing or not a schema     | Yes              | The reason               |
-| The file is missing, is a folder, or has an unknown ending, or yq does not work | Yes              | The reason               |
-| The file breaks a guessed schema                                                | No               | The errors               |
-| Several schemas fit equally                                                     | No               | The list of schemas      |
-| A schema cannot be downloaded, or it checked only a part of the file            | No               | The reason               |
-| A list of schemas cannot be downloaded, so the schema of a file may be unknown  | No               | The reason, once         |
-| A `.json` file has [comments or trailing commas](tools.md#json-with-comments)   | No               | A note                   |
-| The file fits its schema, or has none                                           | No               | Counted in the last line |
-| The check is [turned off](#turn-the-check-off-for-a-file) for the file          | No               | Counted in the last line |
+| Result                                                                              | Stops the commit | Output                   |
+| ----------------------------------------------------------------------------------- | ---------------- | ------------------------ |
+| The file cannot be parsed                                                           | Yes              | The reason               |
+| The file breaks a chosen schema                                                     | Yes              | The errors               |
+| The chosen schema is a file on this machine that is not a schema                    | Yes              | The reason               |
+| The file is missing, is a folder, or has an unknown ending, or yq does not work     | Yes              | The reason               |
+| The file breaks a guessed schema                                                    | No               | The errors               |
+| Several schemas fit equally                                                         | No               | The list of schemas      |
+| The chosen schema is a file that is missing, such as one in `node_modules`          | No               | The reason               |
+| A schema cannot be downloaded, has a broken link, or checks only a part of the file | No               | The reason               |
+| A list of schemas cannot be downloaded, so the schema of a file may be unknown      | No               | The reason, once         |
+| A `.json` file has [comments or trailing commas](tools.md#json-with-comments)       | No               | A note                   |
+| The file fits its schema, or has none                                               | No               | Counted in the last line |
+| The check is [turned off](#turn-the-check-off-for-a-file) for the file              | No               | Counted in the last line |
 
 [How a schema is chosen](schema-choice.md) says which schemas are guesses. A guess can be wrong, so it never stops a commit.
 

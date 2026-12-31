@@ -28,6 +28,7 @@ FILES = {
     ".gitattributes": "off.json -check-data\n",
     ".schemas/port.json": PORT,
     ".schemas/empty.json": "",
+    ".schemas/whole.json": '{"$defs": {"port": {"type": "object"}}}',
     "nested/.schemas/catalog.json": "{",
     "nested/a.json": "{}",
     "broken.yaml": "a: [1\n",
@@ -36,6 +37,11 @@ FILES = {
     "off.json": "{",
     "notes.txt": "",
     "feed.xml": "<a/>",
+    "table.csv": "a,b\n",
+    "nx.json": '{"$schema": "./node_modules/nx/schemas/nx-schema.json"}',
+    "url.json": '{"$schema": "file:///no/schema.json"}',
+    "named.json": '{"$schema": "urn:acme:config"}',
+    "part.json": '{"$schema": "./.schemas/whole.json#/$defs/port"}',
     "plain.toml": "port = 1\n",
     "comment.json": "{ // why\n}\n",
     "guessed.json": '{"port": 1}',
@@ -94,17 +100,22 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("lines.jsonl", 1, "Line 2", "cannot be parsed"),
         ("chosen/wrong.json", 1, "breaks its schema (", "invalid"),
         ("chosen/broken_and_wrong.jsonl", 1, "breaks its schema", "cannot be parsed"),
-        ("gone/a.json", 1, "there is no such file", "not checked"),
+        ("gone/a.json", 0, "there is no such file", "not checked"),
         ("empty/a.json", 1, "could not be used", "not checked"),
         ("nested/a.json", 1, "could not be used", "not checked"),
         ("deleted.json", 1, "File not found", "could not be read"),
         ("chosen", 1, "Not a file but a folder", "could not be read"),
         ("notes.txt", 1, "Cannot detect format", "could not be read"),
         ("feed.xml", 1, "Format 'xml' is not enabled", "could not be read"),
+        ("table.csv", 1, "Format 'csv' is not enabled", "could not be read"),
         ("guessed.json", 0, "guessed schema (", "invalid for a guessed schema"),
         ("several/a.json", 0, "2 schemas fit this file", "not checked"),
         ("comment.json", 0, "has comments", "without a schema"),
         ("far/a.json", 0, "could not be used", "not checked"),
+        ("nx.json", 0, "there is no such file", "not checked"),
+        ("url.json", 0, "file:///no/schema.json", "not checked"),
+        ("named.json", 0, "there is no such file", "not checked"),
+        ("part.json", 0, "names a part of a schema", "not checked"),
         ("chosen/part.toml", 0, "was not checked", "not checked"),
         ("plain.toml", 0, "", "without a schema"),
         ("off.json", 0, "", "turned off in .gitattributes"),
@@ -128,25 +139,24 @@ def test_check_when_a_file_has_a_result_then_only_a_certain_error_fails(
     assert shown in "\n".join(problems)
 
 
-@pytest.mark.parametrize(
-    ("variable", "value", "exit_code", "counted_as"),
-    [
-        ("MCP_CONFIG_FORMATS", "json,toml", 0, "turned off by MCP_CONFIG_FORMATS"),
-        ("YQ_BINARY_PATH", "/no/yq", 1, "could not be read"),
-    ],
-)
-def test_check_when_the_environment_keeps_yaml_from_being_read_then_only_a_choice_passes(
-    variable: str,
-    value: str,
-    exit_code: int,
-    counted_as: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_check_when_a_format_is_turned_off_then_passes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv(variable, value)
+    monkeypatch.setenv("MCP_CONFIG_FORMATS", "json,toml")
 
-    assert check_files(["broken.yaml"]) == exit_code
-    assert capsys.readouterr().out.endswith(f"1 file: 1 {counted_as}.\n")
+    assert check_files(["broken.yaml"]) == 0
+    assert capsys.readouterr().out == "1 file: 1 turned off by MCP_CONFIG_FORMATS.\n"
+
+
+def test_check_when_there_is_no_yq_then_fails_without_trying_the_other_files(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("YQ_BINARY_PATH", "/no/yq")
+
+    assert check_files(["chosen/right.json", "guessed.yaml", "broken.yaml"]) == 1
+    problem, count = capsys.readouterr().out.splitlines()
+    assert problem.startswith("guessed.yaml: YQ_BINARY_PATH set to '/no/yq'")
+    assert count == "3 files: 1 valid, 2 not checked without yq."
 
 
 def test_check_when_one_of_several_files_is_wrong_then_fails_and_counts_all(
