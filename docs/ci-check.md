@@ -29,7 +29,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - shell: bash
         run: |
-          git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' |
+          git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' |
             xargs -0 uvx mcp-json-yaml-toml@latest check --
 ```
 
@@ -49,7 +49,7 @@ check-data-files:
     - set -o pipefail
     - pip install mcp-json-yaml-toml
     - >-
-      git ls-files -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml'
+      git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml'
       | xargs -0 mcp-json-yaml-toml check --
 ```
 
