@@ -39,7 +39,7 @@ function waitFor(answer, limitMs, cancelled) {
 function startServer() {
   const child = spawn(COMMAND, ARGS, {
     // Windows looks for uvx in this folder first, so it must not be the project
-    cwd: homedir(),
+    cwd: process.platform === "win32" ? homedir() : undefined,
     stdio: ["pipe", "pipe", "ignore"],
   });
   const waiting = new Map();

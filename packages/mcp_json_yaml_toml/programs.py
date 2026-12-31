@@ -15,7 +15,8 @@ def find_program(name: str) -> str | None:
     """
     endings = [""]
     if os.name == "nt":
-        endings = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+        named = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
+        endings = [ending for ending in named if ending]
     for folder in map(Path, os.get_exec_path()):
         for ending in endings:
             if folder.is_absolute() and (
