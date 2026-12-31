@@ -60,7 +60,7 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                                                 |
 | No schema fits, but a list of schemas could not be loaded, such as the one of SchemaStore                           | The reason. The file is not checked.                                                                     |
 | No schema fits, and every list was searched                                                                         | Nothing                                                                                                  |
-| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off)                                | Nothing                                                                                                  |
+| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and nobody chose another one  | Nothing                                                                                                  |
 
 ## Turn the check off for a file
 
