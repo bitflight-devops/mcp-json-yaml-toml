@@ -1,0 +1,83 @@
+# Check data files before each commit
+
+The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does. As a commit hook, it stops a commit that has a broken file or an error against a chosen schema. It needs no MCP client, so it covers each edit, whichever tool or person made it.
+
+## Set up the hook with prek or pre-commit
+
+[prek](https://prek.j178.dev/) and [pre-commit](https://pre-commit.com/) read the same configuration.
+
+1. Add this to `.pre-commit-config.yaml` in the top folder of your repository:
+
+   ```yaml
+   repos:
+     - repo: https://github.com/bitflight-devops/mcp-json-yaml-toml
+       rev: v0.0.0 # Replace it with the newest release
+       hooks:
+         - id: check-data
+   ```
+
+2. Replace `v0.0.0` with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest). Older releases have no hook, and both runners stop with an error if you name one.
+3. Run `prek install` or `pre-commit install`.
+4. To check the files that you already have, run `prek run check-data --all-files` or `pre-commit run check-data --all-files`.
+
+To move to a newer release later, run the command of your runner:
+
+```bash
+prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
+pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
+```
+
+## Set up the hook with husky
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [husky](https://typicode.github.io/husky/get-started.html) first. Then add this line to `.husky/pre-commit`:
+
+```bash
+git diff --cached --name-only --diff-filter=d -z -- '*.json' '*.jsonc' '*.jsonl' '*.ndjson' '*.yaml' '*.yml' '*.toml' | xargs -0 uvx mcp-json-yaml-toml@latest check --
+```
+
+Keep `@latest`. Without it, `uvx` can run an older release that it has in its cache. An older release does not know `check`. It starts the server and ends without an error, so the commit passes unchecked.
+
+If you add only a part of a file to a commit, the hook still checks the whole file on the disk. prek and pre-commit put the other changes aside first.
+
+## Run the check by hand
+
+```bash
+uvx mcp-json-yaml-toml@latest check config.yaml package.json
+```
+
+The output has a line for each problem, and a last line that counts the files:
+
+```text
+config.yaml: breaks its schema (file:///home/me/shop/.schemas/config.json): $.port: 'eighty' is not of type 'integer'
+2 files: 1 invalid, 1 valid for a guessed schema.
+```
+
+The exit code is `1` if a result in the next table stops a commit, `2` if the command does not know an argument, and `0` otherwise.
+
+## What stops a commit
+
+| Result                                                                          | Stops the commit | Output                   |
+| ------------------------------------------------------------------------------- | ---------------- | ------------------------ |
+| The file cannot be parsed                                                       | Yes              | The reason               |
+| The file breaks a chosen schema                                                 | Yes              | The errors               |
+| The chosen schema is a file on this machine that is missing or not a schema     | Yes              | The reason               |
+| The file is missing, is a folder, or has an unknown ending, or yq does not work | Yes              | The reason               |
+| The file breaks a guessed schema                                                | No               | The errors               |
+| Several schemas fit equally                                                     | No               | The list of schemas      |
+| A schema cannot be downloaded, or it checked only a part of the file            | No               | The reason               |
+| A list of schemas cannot be downloaded, so the schema of a file may be unknown  | No               | The reason, once         |
+| A `.json` file has [comments or trailing commas](tools.md#json-with-comments)   | No               | A note                   |
+| The file fits its schema, or has none                                           | No               | Counted in the last line |
+| The check is [turned off](#turn-the-check-off-for-a-file) for the file          | No               | Counted in the last line |
+
+[How a schema is chosen](schema-choice.md) says which schemas are guesses. A guess can be wrong, so it never stops a commit.
+
+The hook reports all errors of a file, also those that an earlier commit already has. The [check after each edit](after-edit-check.md) reports only the new ones.
+
+A user schema association and a catalog that you added are saved on your machine only. To give everyone the same check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
+
+## Turn the check off for a file
+
+Add a line with `-check-data` to `.gitattributes`, such as `chart/templates/** -check-data`. The same line turns off the check after each edit. [Turn the check off for a file](after-edit-check.md#turn-the-check-off-for-a-file) has the rules for the pattern.
+
+If [`MCP_CONFIG_FORMATS`](environment-variables.md#formats-and-schemas) turns a format off, the command does not check files of that format.
