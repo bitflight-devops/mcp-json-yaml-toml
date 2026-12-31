@@ -46,7 +46,7 @@ The groups differ in the work they needed. The table covers the three large file
 
 ## The choice
 
-The maintainer decided on 31 December 2026 to remove `data_query`. Agents read, filter, and convert data with their own tools. The server keeps the two jobs that this test did not cover: it shows the structure of a file, and it checks a file against its schema.
+The maintainer decided on 31 December 2026 to remove `data_query`, and the part of `data` that returns values. Agents read, filter, and convert data with their own tools. The server keeps two jobs that this test did not cover. It shows the structure of a file, and it checks a file against its schema. The decision does not cover `data_diff`.
 
 The cost falls on clients without a shell or another way to run a program. An agent there can no longer read values through the server.
 
