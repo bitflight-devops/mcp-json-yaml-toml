@@ -422,7 +422,7 @@ def test_outline_when_several_keys_are_faulty_then_the_advisory_names_five(
     assert [f"twice in '.m{n}'" in advisory for n in range(6)] == [True] * 4 + [
         False
     ] * 2
-    assert advisory.endswith("2 more keys are like that.")
+    assert advisory.endswith("More such keys: 2.")
 
 
 @pytest.mark.integration
@@ -484,3 +484,37 @@ def test_outline_when_numbers_are_long_then_leaves_them_out(tmp_path: Path) -> N
     source.write_text("\n".join(numbers), encoding="utf-8")
 
     assert data(str(source))["result"] == ".  number, 12x, 24000 chars"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("content", "advisory"),
+    [
+        (
+            "a: 1\na: 2\nb: 3\nb: 4\n",
+            (
+                "The key 'a' is twice in the top level. An outline shows only the last one. "
+                "The key 'b' is twice in the top level. An outline shows only the last one."
+            ),
+        ),
+        (
+            "x: &x {p: 1}\ny: &y {q: 1}\nz:\n  <<: *x\n  <<: *y\n",
+            "There are two merge keys in '.z', and yq merges both.",
+        ),
+        (
+            "? [a]\n: 1\n? [b]\n: 2\n",
+            (
+                "A list or mapping is a key in the top level. "
+                'An outline has "" for all such keys there, and shows only the last one.'
+            ),
+        ),
+    ],
+    ids=["two-repeated-keys", "two-merge-keys", "two-list-keys"],
+)
+def test_outline_when_one_mapping_has_faulty_keys_then_the_advisory_has_no_other_text(
+    tmp_path: Path, content: str, advisory: str
+) -> None:
+    source = tmp_path / "source.yaml"
+    source.write_text(content, encoding="utf-8")
+
+    assert data(str(source))["advisory"] == advisory

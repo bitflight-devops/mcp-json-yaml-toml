@@ -233,16 +233,17 @@ LIST_KEY = "list-key"
 MERGE_KEY = "merge-key"
 REPEATED_KEY = "repeated-key"
 
-# Each result is the kind, the path of the mapping that holds the key, and the key,
-# as a list, so that a tab or a dot in a key keeps its place.
+# Each result is the kind, the path of the mapping that holds the keys, and its repeated
+# keys. They are lists, so that a tab or a dot in a key keeps its place.
 KEY_FAULTS = (
     '[(... | select(is_key and ([.] | explode(.) | .[0] | kind) != "scalar")'
-    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), ""]),'
+    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), [""]]),'
     f' (.. | select(kind == "map" and {HAS_MERGE_KEYS})'
-    f' | ["{MERGE_KEY}", (path | map(to_string)), ""]),'
+    f' | ["{MERGE_KEY}", (path | map(to_string)), [""]]),'
     ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
     f' | ["{REPEATED_KEY}", (path | map(to_string)),'
-    " (keys | group_by(.) | map(select(length > 1) | .[0]) | .[0] | to_string)])]"
+    ' (keys | map(select(tag != "!!merge")) | group_by(.)'
+    " | map(select(length > 1) | .[0] | to_string))])]"
 )
 
 PLAIN_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -260,7 +261,10 @@ def key_fault_message(kind: str, parts: list[str], key: str) -> str:
     """Say what the outline of a document shows for a key that JSON cannot keep."""
     where = f"'{key_path_text(parts)}'" if parts else "the top level"
     if kind == LIST_KEY:
-        return f'A list or mapping is a key in {where}, and an outline has "" for it.'
+        return (
+            f"A list or mapping is a key in {where}. "
+            'An outline has "" for all such keys there, and shows only the last one.'
+        )
     if kind == MERGE_KEY:
         return f"There are two merge keys in {where}, and yq merges both."
     return f"The key '{key}' is twice in {where}. An outline shows only the last one."
@@ -283,14 +287,15 @@ def describe_key_faults(path: Path, document_index: int | None) -> str | None:
         YQExecutionError: If the file is not valid YAML.
     """
     faults = [
-        fault
+        (kind, parts, key)
         for document in query_json(path, select_document(KEY_FAULTS, document_index))
         # yq writes an empty selection as one empty item
-        for fault in filter(None, document)
+        for kind, parts, keys in filter(None, document)
+        for key in keys
     ]
     messages = list(starmap(key_fault_message, faults[:MAX_KEY_FAULTS]))
     if len(faults) > MAX_KEY_FAULTS:
-        messages.append(f"{len(faults) - MAX_KEY_FAULTS} more keys are like that.")
+        messages.append(f"More such keys: {len(faults) - MAX_KEY_FAULTS}.")
     return " ".join(messages) or None
 
 
