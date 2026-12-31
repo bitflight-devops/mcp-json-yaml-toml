@@ -209,7 +209,6 @@ jobs:
   # GitHub is often short of macOS runners, so only the release waits for this job.
   platform:
     name: Platform Tests
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
