@@ -11,7 +11,7 @@ The server uses the first of these that gives a schema:
 | 1. `schema_url` in the call                                                                                     | Chosen |
 | 2. A user schema association, saved with [`associate`](tools.md#associate)                                      | Chosen |
 | 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Chosen |
-| 4. A [project schema association](#project-schema-associations), in a catalog in the `.schemas` folder          | Chosen |
+| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json`                     | Chosen |
 | 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                  | Chosen |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                               | Guess  |
 
@@ -27,7 +27,7 @@ With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, th
 
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
 
-If several still fit equally, the server uses none. In row 4, this applies within one catalog, because [only one catalog counts](#which-catalog-counts). The message lists the name and URL of each one. To choose one:
+If several still fit equally, the server uses none. The message lists the name and URL of each one. To choose one:
 
 - Pass its URL as `schema_url` to `validate`. It counts for that call only.
 - Save it as a user schema association, with `associate`.
@@ -51,52 +51,9 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 - `url` is a web address, or a path that starts in the `.schemas` folder.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
-The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there.
+The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
-### Share schemas between repositories
-
-Several projects can use the schemas of one repository, such as those of a department. That repository has a `catalog.json` in its top folder. Each project commits a copy of the repository in a folder of its `.schemas`, here `dept`:
-
-```text
-.schemas/
-  catalog.json                 the project's own catalog, if it has one
-  app.schema.json
-  dept/
-    catalog.json               the shared catalog
-    types/order.schema.json
-```
-
-In the shared catalog, a `url` that is a path starts in the folder of that catalog, here `.schemas/dept`. The patterns in `fileMatch` start in the folder that holds `.schemas`, as in the project's own catalog.
-
-With `git subtree`, the copy is a part of the project, and everyone who clones the project has it:
-
-```bash
-git subtree add --prefix=.schemas/dept https://git.example.com/dept/schemas.git v1.0.0 --squash
-```
-
-To move to another tag, replace the copy:
-
-```bash
-git rm -r .schemas/dept
-git commit -m "Remove the shared schemas"
-git subtree add --prefix=.schemas/dept https://git.example.com/dept/schemas.git v2.0.0 --squash
-```
-
-`git subtree pull` does this in one step, but it fails if the first copy came into the branch with a squash merge.
-
-A Git submodule in `.schemas/dept` works too. In a clone where nobody checked it out, the server does not know the shared schemas, and does not say so ([#266](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/266)).
-
-### Which catalog counts
-
-If several catalogs fit a file, the nearest one counts. The server looks in this order:
-
-1. `.schemas/catalog.json` in the folder of the file.
-2. `.schemas/*/catalog.json` in that folder, in the order of the folder names. `dept` comes before `org`, and capital letters come before small ones.
-3. The same two in each folder further up, to the top of the Git repository. Without Git, the search goes on to the root folder of the disk.
-
-If a `.schemas/*/catalog.json` holds an object without the key `schemas`, it is not a catalog, and the server skips it. It can be a schema that has the same name.
-
-If the server finds a catalog that it cannot read, it does not look further. `validate` then does not check the files that no nearer catalog fits, that name no schema themselves, and that have no user schema association. `schema_message` names the catalog.
+If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
 
 ## Catalogs that you add
 

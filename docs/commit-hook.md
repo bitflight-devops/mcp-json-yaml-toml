@@ -66,7 +66,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | Several schemas fit equally                                                         | No               | The list of schemas      |
 | The chosen schema is missing, such as a file in `node_modules`, or cannot be used   | No               | The reason               |
 | A schema cannot be downloaded, has a broken link, or checks only a part of the file | No               | The reason               |
-| A schema catalog in `.schemas` can be parsed, but has a mistake in its format       | No               | The reason               |
+| `.schemas/catalog.json` can be parsed, but is not a schema catalog                  | No               | The reason               |
 | A list of schemas cannot be downloaded, so the schema of a file may be unknown      | No               | The reason, once         |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)       | No               | A note                   |
 | The file fits its schema, or has none                                               | No               | Counted in the last line |

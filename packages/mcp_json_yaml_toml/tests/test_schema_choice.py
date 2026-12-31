@@ -285,12 +285,9 @@ def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
     assert len(manager.find_schemas(tmp_path / "one.json")) == 1
 
 
-def write_project_catalog(
-    project: Path, pattern: str, schema: str, shared: str = ""
-) -> None:
+def write_project_catalog(project: Path, pattern: str, schema: str) -> None:
     entry = {"name": "mine", "url": schema, "fileMatch": [pattern]}
-    catalog = project / ".schemas" / shared / "catalog.json"
-    write(catalog, json.dumps({"schemas": [entry]}))
+    write(project / ".schemas" / "catalog.json", json.dumps({"schemas": [entry]}))
 
 
 def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
@@ -370,95 +367,18 @@ def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
     assert schema.url == "mine.json"
 
 
-@pytest.mark.parametrize("text", ['{"schemas": [', '{"type": "object"}'])
 def test_validate_when_the_project_catalog_is_broken_then_no_other_schema_is_used(
-    tmp_path: Path, text: str
+    tmp_path: Path,
 ) -> None:
     project = tmp_path / "outer" / "project"
     write_project_catalog(project.parent, "**/*.json", "outer.json")
-    write(project / ".schemas" / "catalog.json", text)
+    write(project / ".schemas" / "catalog.json", '{"schemas": [')
     path = write(project / "one.json", '{"v": 5}')
 
     result = data_schema("validate", path)
 
     assert result["schema_check"] == "not checked"
     assert "/project/.schemas/catalog.json" in result["schema_message"]
-
-
-def test_file_when_a_shared_catalog_fits_then_it_counts_after_the_projects_own(
-    tmp_path: Path,
-) -> None:
-    write_project_catalog(tmp_path, "settings/app.yaml", "own.json")
-    write_project_catalog(tmp_path, "settings/*.yaml", "rules/app.json", shared="dept")
-    schema = tmp_path / ".schemas" / "dept" / "rules" / "app.json"
-    write(schema, "{}")
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-
-    [shared] = manager.find_schemas(tmp_path / "settings" / "other.yaml")
-    [own] = manager.find_schemas(tmp_path / "settings" / "app.yaml")
-
-    assert shared.url == schema.as_uri()
-    assert own.url == "own.json"
-
-
-@pytest.mark.e2e
-def test_file_when_several_shared_catalogs_fit_then_the_closest_first_name_wins(
-    tmp_path: Path,
-) -> None:
-    inner = tmp_path / "outer" / "inner"
-    write_project_catalog(inner.parent, "**/*.yaml", "outer.json")
-    # Without regard to case, "a" would come first
-    for name in ("a", "B", "c"):
-        write_project_catalog(inner, "*.yaml", f"{name}.json", shared=name)
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-
-    [schema] = manager.find_schemas(inner / "app.yaml")
-
-    assert schema.url == "B.json"
-
-
-def test_file_when_a_schema_is_named_like_a_shared_catalog_then_the_next_one_counts(
-    tmp_path: Path,
-) -> None:
-    write(tmp_path / ".schemas" / "a" / "catalog.json", '{"type": "object"}')
-    write_project_catalog(tmp_path, "*.yaml", "shared.json", shared="b")
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-
-    [schema] = manager.find_schemas(tmp_path / "app.yaml")
-
-    assert schema.url == "shared.json"
-
-
-def test_file_when_a_schemas_folder_cannot_be_opened_then_the_next_one_up_counts(
-    tmp_path: Path,
-) -> None:
-    write_project_catalog(tmp_path, "inner/*.yaml", "outer.json", shared="dept")
-    inner = tmp_path / "inner"
-    inner.mkdir()
-    # Root can open a folder without rights, but nobody can follow a name this long
-    (inner / ".schemas").symlink_to("x" * 300)
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-
-    [schema] = manager.find_schemas(inner / "app.yaml")
-
-    assert schema.url == "outer.json"
-
-
-@pytest.mark.parametrize("text", ['{"schemas": [', '{"schemas": [{"file": "*"}]}'])
-def test_validate_when_a_shared_catalog_is_broken_then_only_an_own_schema_is_used(
-    tmp_path: Path, text: str
-) -> None:
-    write_project_catalog(tmp_path, "own.json", "own.schema.json")
-    write(tmp_path / ".schemas" / "own.schema.json", '{"required": ["port"]}')
-    write(tmp_path / ".schemas" / "a" / "catalog.json", text)
-    write_project_catalog(tmp_path, "*.json", "later.json", shared="b")
-
-    own = data_schema("validate", write(tmp_path / "own.json", "{}"))
-    other = data_schema("validate", write(tmp_path / "one.json", '{"v": 5}'))
-
-    assert own["schema_check"] == "invalid"
-    assert other["schema_check"] == "not checked"
-    assert "/.schemas/a/catalog.json" in other["schema_message"]
 
 
 @pytest.mark.parametrize("none", ["none", "None"])

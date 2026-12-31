@@ -37,8 +37,6 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
    }
    ```
 
-   **In a shared catalog**, for schemas that several repositories use. The project commits a copy of the repository that holds them in a folder of `.schemas`, such as `.schemas/dept/`, with the shared `catalog.json` at its top: `git subtree add --prefix=.schemas/dept <repository> <tag> --squash`, and for a later tag, remove the folder, commit, and add it again, because `git subtree pull` fails after a squash merge. A Git submodule works only in clones that check it out, and the server does not say when it is missing. In the shared catalog, a `url` path starts in `.schemas/dept/`, and `fileMatch` still starts in the project's top folder. The project's own catalog comes first. Change a shared entry in the repository that it comes from, so that each project gets the change.
-
 5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, or has no published schema.
 
 Tell the user what you wrote and where, which files have no schema, and to commit the changes.
