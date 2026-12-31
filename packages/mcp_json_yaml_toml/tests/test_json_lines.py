@@ -377,3 +377,21 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
         "$: closest match of the allowed forms: a: 1 is not of type 'string', "
         "or b: -1 is not of type 'string'"
     )
+
+
+def test_validate_when_the_same_error_is_at_other_places_of_a_list_then_counts_it_once(
+    log: Path,
+) -> None:
+    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
+        json.dumps({"properties": {"a": {"items": SCHEMA}}}), "utf-8"
+    )
+    wrong = '{"type": "tool", "ms": "x"}'
+
+    message = validate(log, f'{{"a": [{wrong}]}}', f'{{"a": [{USER}, {wrong}]}}')[
+        "schema_message"
+    ]
+
+    assert message == (
+        "2 of 2 lines do not fit the schema. Line 1 and 1 more like it: "
+        "$.a[0].ms: 'x' is not of type 'integer' (given $.a[0].type = 'tool')"
+    )

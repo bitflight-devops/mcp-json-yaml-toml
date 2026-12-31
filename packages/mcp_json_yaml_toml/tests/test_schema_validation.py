@@ -1824,6 +1824,41 @@ def needs(*keys: str, **rules: Any) -> dict[str, Any]:
             "$.v: Additional properties are not allowed ('other' was unexpected)",
             id="unknown keys",
         ),
+        pytest.param(
+            [
+                needs(key, **{key: {}, "^x-": {}})
+                | {"patternProperties": {"^x-": {}}, "additionalProperties": False}
+                for key in ("run", "uses")
+            ],
+            {"^x-": 1, "extra": 2},
+            ": Additional properties are not allowed ('extra' was unexpected)",
+            id="an unknown key beside one that is spelled like a pattern",
+        ),
+        pytest.param(
+            [
+                needs(key, **{key: {}}) | {"unevaluatedProperties": {"type": "string"}}
+                for key in ("run", "uses")
+            ],
+            {"extra": 1},
+            ": Unevaluated properties are not valid under the given schema "
+            "('extra' was unevaluated and invalid)",
+            id="a value that no rule for the key itself refuses",
+        ),
+        pytest.param(
+            [
+                needs(key, **{key: {}})
+                | {
+                    "allOf": [
+                        {"properties": {"name": {}, "port": {"type": "integer"}}}
+                    ],
+                    "unevaluatedProperties": False,
+                }
+                for key in ("run", "uses")
+            ],
+            {"name": "x", "port": "bad"},
+            ".port: 'bad' is not of type 'integer'",
+            id="a value in a part of each form",
+        ),
     ],
 )
 def test_validate_when_all_forms_complain_about_the_same_then_says_it_as_a_fact(
@@ -1893,6 +1928,19 @@ CLOSEST = "closest match of the allowed forms: "
             f"$.v: {CLOSEST}'a' is a required property",
             id="a union inside that fits",
         ),
+        pytest.param(
+            [needs("b", a={"enum": [1]}), needs("c", a={"type": "boolean"})],
+            {"a": True},
+            f"$.v: {CLOSEST}'c' is a required property",
+            id="true is not 1",
+        ),
+        pytest.param(
+            [{"$ref": "#/$defs/job/allOf/1", "required": ["a", "b"]}, needs("c")],
+            {"name": "n"},
+            f"$.v: {CLOSEST}'a' is a required property; "
+            f"$.v: {CLOSEST}'b' is a required property",
+            id="a link through a list",
+        ),
     ],
 )
 def test_validate_when_forms_disagree_then_names_the_closest_one(
@@ -1912,6 +1960,25 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
     message = validate(tmp_path, {"v": value}, schema)["schema_message"]
 
     assert message == problem
+
+
+@pytest.mark.integration
+def test_validate_when_draft_7_ignores_a_constant_beside_a_link_then_only_guesses(
+    tmp_path: Path,
+) -> None:
+    ignored = {"properties": {"kind": {"const": "a"}}}
+    schema = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {"named": needs("name", kind=TEXT)},
+        "anyOf": [
+            {"$ref": "#/definitions/named", **ignored},
+            needs("id", kind={"const": "b"}),
+        ],
+    }
+
+    message = validate(tmp_path, {"kind": "a"}, schema)["schema_message"]
+
+    assert message == f"$: {CLOSEST}'name' is a required property"
 
 
 @pytest.mark.integration
@@ -1968,6 +2035,33 @@ def test_validate_when_a_form_cannot_be_compared_then_names_what_each_one_wants(
     assert message == (
         f"$.v: {CLOSEST}a: {{'k': 1}} is not of type 'string', or 'b' is a required property"
     )
+
+
+@pytest.mark.integration
+def test_validate_when_a_skipped_form_is_empty_or_too_deep_then_still_names_the_key(
+    tmp_path: Path,
+) -> None:
+    value: Any = "x"
+    for _ in range(100):
+        value = {"n": value}
+    skipped = {"allOf": [{"anyOf": [{"properties": {"n": {"$ref": "#/$defs/deep"}}}]}]}
+    schema = {
+        # jsonschema stops at the first, which fits
+        "$defs": {"deep": {"anyOf": [{}, {"$ref": "#/x-empty"}, skipped]}},
+        "x-empty": {"anyOf": []},
+        "properties": {
+            "v": {
+                "anyOf": [
+                    needs("a", v={"$ref": "#/$defs/deep"}),
+                    needs("b", "c", v={"$ref": "#/$defs/deep"}),
+                ]
+            }
+        },
+    }
+
+    message = validate(tmp_path, {"v": {"v": value}}, schema)["schema_message"]
+
+    assert message == f"$.v: {CLOSEST}'a' is a required property"
 
 
 @pytest.mark.integration
@@ -2055,6 +2149,36 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
     message = validate(tmp_path, {"app": config}, {"properties": {"app": app}})[
         "schema_message"
     ]
+
+    assert message == problem
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rules", "value", "problem"),
+    [
+        pytest.param(
+            {"anyOf": [needs("b", "c", a={}), needs("d", d={})]},
+            {"a": 1},
+            f"$: {CLOSEST}'b' is a required property; "
+            f"$: {CLOSEST}'c' is a required property",
+            id="correct ones, after a mistake in a part of the schema",
+        ),
+        pytest.param(
+            needs("name", name={}),
+            {"nme": 1},
+            "$: 'name' is a required property; "
+            "$: Unevaluated properties are not allowed ('nme' was unexpected)",
+            id="an unknown one beside another mistake",
+        ),
+    ],
+)
+def test_validate_when_jsonschema_calls_keys_unexpected_then_names_only_wrong_ones(
+    tmp_path: Path, rules: dict[str, Any], value: Any, problem: str
+) -> None:
+    schema = {**rules, "unevaluatedProperties": False}
+
+    message = validate(tmp_path, value, schema)["schema_message"]
 
     assert message == problem
 
