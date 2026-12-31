@@ -645,6 +645,11 @@ def test_validate_when_a_tagged_value_can_be_anything_then_is_valid(
         ),
         (
             "v: {a: !Ref a, b: x}",
+            {"properties": {"b": False}},
+            "$.v.b: False schema does not allow 'x'",
+        ),
+        (
+            "v: {a: !Ref a, b: x}",
             {"anyOf": [{"properties": {"a": TEXT, "b": INTEGER}}, TEXT]},
             "$.v.b: closest match of 2 allowed forms: 'x' is not of type 'integer'",
         ),
