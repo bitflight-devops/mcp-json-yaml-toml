@@ -56,6 +56,37 @@ yaml-language-server looks first for a schema that the file names, and then at t
 
 We picked the 99 repositories by hand, so the counts show that a problem exists and not how common it is.
 
+## How tools use files from another repository
+
+A team with many repositories wants to write a schema once. A copy in each project has to be updated in each project, so we looked at tools whose settings name another Git repository instead.
+
+| Tool                                                                                                                  | How the settings name it                                                  | Without a version         | A version that moves, such as a branch                   |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| [Renovate](https://github.com/renovatebot/renovate/blob/45.60.5/docs/usage/config-presets.md) 45.60.5, shared presets | One text with repository, path, and tag: `github>abc/foo//path/xyz#1.2.3` | The default branch counts | not recorded                                             |
+| [pre-commit](https://github.com/pre-commit/pre-commit/blob/v4.7.0/pre_commit/clientlib.py#L294-L310) 4.7.0            | The keys `repo` and `rev`                                                 | not recorded              | Warns that it is never updated after the first install   |
+| [go-getter](https://github.com/hashicorp/go-getter/tree/v1.8.10) 1.8.10, which Terraform uses                         | One text: `git::<address>//<path>?ref=<version>`                          | not recorded              | not recorded                                             |
+| [uv](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-git/src/git.rs#L250-L275) 0.14.0                           | not recorded                                                              | not recorded              | Fetches again, and fails if that fails, also with a copy |
+
+We read the source or docs of these tools, and ran none of them.
+
+- **One text with a version and a path** is enough, as in Renovate and go-getter. It fits into `url`, so the catalog keeps its format.
+- **A version that moves is allowed.** A shared schema has to reach every project without a change there. pre-commit has another aim, because its repositories hold programs that it runs.
+- **If a refresh fails, the old copy counts, and the message says so.** A check that stops when the network does would leave files unchecked.
+- **Git gets none of the variables that it sets for its hooks.** [pre-commit](https://github.com/pre-commit/pre-commit/blob/v4.7.0/pre_commit/git.py#L27-L48) removes them too. In a commit from a linked worktree, our first prototype kept them, and put files of the shared repository into the user's commit.
+- **Nothing in an address or a version is an option for Git.** With git 2.43.0 and a repository on the same disk, `git fetch origin "--upload-pack=<command>"` ran the command. With `--` before `origin`, it did not.
+
+### Which associations of the other repository count
+
+We simulated a product with 20 components and 168 files, in which some components have a schema for their own `settings/app.json` or `config.yaml`:
+
+| Rule                                                         | Files checked against a private schema of another component | Files without a schema that get several | Repositories fetched to check one file |
+| ------------------------------------------------------------ | ----------------------------------------------------------- | --------------------------------------- | -------------------------------------- |
+| All associations of a repository count for every file        | 7                                                           | 21                                      | 20 to 21                               |
+| The owner keeps a second catalog for other projects          | 0                                                           | 0                                       | 21                                     |
+| The entry says for which files the other repository is asked | 0                                                           | 0                                       | 2                                      |
+
+We chose the third. It needs no second catalog, and a check after an edit fetches only the repositories on the way to the schema. The components were made up, so the numbers show which mistakes happen and not how often. If an entry uses `**` for every component, the first row applies.
+
 ## What a value means
 
 Tools also disagree about the values in a file. These pages have the details:
