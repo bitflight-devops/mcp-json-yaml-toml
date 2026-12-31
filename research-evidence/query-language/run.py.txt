@@ -1,0 +1,34 @@
+"""Run sessions: run.py <pilot|full> [parallel]"""
+import concurrent.futures as cf, hashlib, json, os, pathlib, random, shutil, subprocess, sys, time
+W = pathlib.Path(__file__).parent; S = W.parent; Q = json.loads((W / "questions.json").read_text())
+PY = S / "v/fix261/.venv/bin/python"
+PROMPT = """The file {path} holds {what}. Please answer these questions about it:
+
+{questions}
+
+End your reply with one JSON object in a code block. Its keys are the numbers of the questions, and its values are only the answers: a number, a text, or a list of texts."""
+WHAT = {"orders.json": "an export of our shop", "fleet.yaml": "the services of our platform", "packages.toml": "the locked packages of a Python project", "compose.yaml": "the containers of our shop"}
+
+def one(cell):
+    group, model, file, k = cell; key = f"{group}-{model}-{file.split('.')[0]}-{k}"; out = W / "out" / f"{key}.jsonl"
+    if out.exists(): return key, "kept"
+    home = S / "jobs" / hashlib.sha1(key.encode()).hexdigest()[:8]; shutil.rmtree(home, ignore_errors=True); home.mkdir(parents=True)
+    path = home / file; shutil.copy(W / "files" / file, path)
+    prompt = PROMPT.format(path=path, what=WHAT[file], questions="\n".join(f"{i}. {q}" for i, q in enumerate(Q[file], 1)))
+    cmd = ["claude", "-p", prompt, "--model", model, "--setting-sources", "", "--strict-mcp-config", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--disable-slash-commands", "--max-budget-usd", "3"]
+    if group == "C": cmd += ["--tools", "Bash", "--allowedTools", "Bash"]
+    else:
+        conf = {"mcpServers": {"json-yaml-toml": {"command": str(PY), "args": ["-c", "from mcp_json_yaml_toml.server import main; main()"], "env": {"PYTHONPATH": str(W / "srv" / group.lower() / "packages")}}}}
+        cmd += ["--tools", "", "--mcp-config", json.dumps(conf), "--allowedTools", "mcp__json-yaml-toml"]
+    env = {**os.environ, "PATH": f"{W / 'shim'}:{os.environ['PATH']}"}
+    start = time.time()
+    try: p = subprocess.run(cmd, cwd=home, env=env, capture_output=True, text=True, timeout=900, stdin=subprocess.DEVNULL); text = p.stdout + (json.dumps({"type": "stderr", "text": p.stderr[-500:]}) + "\n" if p.returncode else "")
+    except subprocess.TimeoutExpired as e: text = (e.stdout or b"").decode() + json.dumps({"type": "timeout"}) + "\n"
+    out.write_text(text); return key, round(time.time() - start)
+
+if sys.argv[1] == "pilot": cells = [(g, "haiku", "fleet.yaml", 0) for g in "ABC"]
+else:
+    cells = [(g, m, f, k) for m, n in (("haiku", 8), ("sonnet", 6)) for f in Q for k in range(1, (2 if f == "compose.yaml" else n) + 1) for g in "ABC"]
+    random.Random(1).shuffle(cells)
+with cf.ThreadPoolExecutor(int(sys.argv[2]) if len(sys.argv) > 2 else 3) as ex:
+    for key, sec in ex.map(one, cells): print(key, sec, flush=True)

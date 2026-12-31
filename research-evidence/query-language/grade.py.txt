@@ -1,0 +1,55 @@
+"""Score the sessions: right answers, failed calls, calls, cost, time."""
+import collections, json, pathlib, random, re, statistics as st, sys
+W = pathlib.Path(__file__).parent; T = json.loads((W / "truth.json").read_text())
+
+def norm(v):
+    if isinstance(v, list) and len(v) == 1: return norm(v[0])
+    if isinstance(v, list): return sorted(norm(x) for x in v)
+    s = str(v).strip().strip("`").lower(); s = re.sub(r"(?<=\d),(?=\d{3})", "", s)
+    return s
+
+def read(p):
+    calls = failed = 0; text = ""; res = {}; tools = collections.Counter(); inp = []
+    for line in p.read_text().splitlines():
+        e = json.loads(line)
+        if e["type"] == "assistant":
+            for b in e["message"]["content"]:
+                if b["type"] == "tool_use": calls += 1; tools[b["name"].split("__")[-1]] += 1; inp.append(b["input"])
+        if e["type"] == "user" and isinstance(e["message"]["content"], list):
+            failed += sum(bool(b.get("is_error")) for b in e["message"]["content"] if b["type"] == "tool_result")
+        if e["type"] == "result": res = e; text = e.get("result") or ""
+    m = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S) or re.findall(r"(\{[^{}]*\})\s*$", text)
+    try: ans = json.loads(m[-1])
+    except (IndexError, ValueError): ans = {}
+    truth = T[{"orders": "orders.json", "fleet": "fleet.yaml", "packages": "packages.toml", "compose": "compose.yaml"}[p.stem.split("-")[2]]]
+    marks = [str(i) in ans and norm(ans[str(i)]) == norm(t) for i, t in enumerate(truth, 1)]
+    return dict(key=p.stem, group=p.stem[0], model=p.stem.split("-")[1], file=p.stem.split("-")[2], marks=marks, ans=ans, truth=truth, calls=calls, failed=failed, cost=res.get("total_cost_usd", 0), sec=res.get("duration_ms", 0) / 1000, tools=tools, inputs=inp, ok=res.get("subtype"))
+
+def share(rows): n = sum(len(x["marks"]) for x in rows); return 100 * sum(sum(x["marks"]) for x in rows) / n if n else float("nan")
+
+if __name__ == "__main__":
+    pilot = "pilot" in sys.argv
+    rows = [read(p) for p in sorted((W / "out").glob("*.jsonl")) if p.stem.endswith("-0") == pilot]
+    def table(name, sel):
+        print(f"\n{name}")
+        for g in "ABC":
+            x = [r for r in rows if r["group"] == g and sel(r)]
+            if x: print(f"  {g} sessions {len(x):2} right {sum(sum(r['marks']) for r in x)}/{sum(len(r['marks']) for r in x)} = {share(x):5.1f}%  failed/session {st.mean(r['failed'] for r in x):4.1f}  calls {st.mean(r['calls'] for r in x):4.1f}  cost ${st.mean(r['cost'] for r in x):.3f}  sec {st.median(r['sec'] for r in x):.0f}")
+    table("all", lambda r: True)
+    for m in ("haiku", "sonnet"): table(m, lambda r: r["model"] == m)
+    for f in ("orders", "fleet", "packages", "compose"): table(f, lambda r: r["file"] == f)
+    rnd = random.Random(5); by = {g: [r for r in rows if r["group"] == g] for g in "ABC"}
+    big = {g: [r for r in by[g] if r["file"] != "compose" or pilot] for g in "ABC"}
+    cells = {g: collections.defaultdict(list) for g in "ABC"}
+    for g in "ABC":
+        for r in big[g]: cells[g][r["model"], r["file"]].append(r)
+    draw = lambda g: [x for c in cells[g].values() for x in rnd.choices(c, k=len(c))]
+    print("\nlarge files only")
+    if all(by.values()):
+        for a, b in ("AB", "AC", "BC"):
+            d = sorted(share(draw(a)) - share(draw(b)) for _ in range(4000)); print(f"{a}-{b}: {share(big[a]) - share(big[b]):+.1f} points, 95% {d[100]:+.1f} to {d[3899]:+.1f}")
+    print("\nwrong");
+    for r in rows:
+        for i, (m, t) in enumerate(zip(r["marks"], r["truth"]), 1):
+            if not m: print(" ", r["key"], i, "got", json.dumps(r["ans"].get(str(i)))[:130], "want", json.dumps(t)[:130], r["ok"])
+    print("\ntools", {g: dict(sum((r["tools"] for r in by[g]), collections.Counter())) for g in "ABC"}, "total $", round(sum(r["cost"] for r in rows), 2))

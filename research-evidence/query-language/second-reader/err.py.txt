@@ -1,0 +1,22 @@
+import pickle,json,collections as C,re,subprocess
+R=pickle.load(open('R.pkl','rb'))
+def t(c): return c if isinstance(c,str) else ' '.join(x.get('text','') for x in c)
+cnt=C.Counter();run=C.Counter();rows=[];empty=0
+for k,x in R.items():
+    if x['f']=='compose': continue
+    for u,c in x['errl']:
+        s=t(c); n=u['name'].split('__')[-1]
+        cnt[x['g'],x['m'],n,re.sub(r"[\d]+|'.*?'|\".*?\"",'#',s)[:75]]+=1
+        if x['g']=='A' and n=='data_query':
+            e=u['input'].get('expression')
+            p=subprocess.run(['/usr/bin/jq',e,x['f']+'.json'],capture_output=True,text=True)
+            run[x['m'],p.returncode]+=1; rows.append((k,p.returncode,e,p.stdout[:150],p.stderr[:150],s[:200],u['input']))
+for a,b in cnt.most_common(): print(b,a)
+print(run,len(rows))
+pickle.dump(rows,open('rows.pkl','wb'))
+z=[r for r in rows if r[1]==0]
+print('exit 0 out null/empty/[] :',sum(r[3].strip() in('','null','[]','0') for r in z))
+import random
+for r in random.Random(3).sample(z,min(6,len(z))): print('OK',r[0],r[2][:220],'=>',r[3][:80].replace('\n',' '),'| yq:',r[5][:160])
+for r in [r for r in rows if r[1]!=0][:14]: print('NO',r[0],r[2][:220],'=>',r[4],'| yq:',r[5][:160])
+print('extra args',C.Counter(tuple(sorted(r[6])) for r in rows))

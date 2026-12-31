@@ -1,0 +1,93 @@
+"""Write the files, the questions, and the right answers."""
+import collections, json, pathlib, random, shutil, tomllib
+W = pathlib.Path(__file__).parent; F = W / "files"; r = random.Random(4711)
+Q, A = {}, {}
+
+first = "Ada Bo Cem Dana Eli Fay Gus Hana Ivo Jun Kai Lea Mio Nia Oto Pia Quin Rui Sol Tea".split()
+last = "Abel Brandt Cruz Dorn Ek Falk Grau Holm Ito Jansen Kern Lund Moor Novak Ohm Park Quist Roth Sato Thal".split()
+names = [f"{a} {b}" for a in first for b in last]; r.shuffle(names)
+cust = [{"id": f"C{1000+i}", "name": names[i], "region": r.choice(["emea", "amer", "apac"]), "tier": r.choice(["gold", "silver", None])} for i in range(240)]
+idle = set(r.sample(range(240), 6)); active = [c["id"] for i, c in enumerate(cust) if i not in idle]
+skus = [f"SKU-{n}" for n in r.sample(range(10000, 99999), 900)]
+orders = []
+for i in range(4200):
+    o = {"id": f"ORD-{70000+i}", "customer_id": r.choice(active + active[17:18] * 2), "status": r.choices(["paid", "pending", "refunded", "cancelled"], [6, 2, 1, 1])[0],
+         "placed_at": f"2026-{r.randint(1,12):02}-{r.randint(1,28):02}T{r.randint(0,23):02}:{r.randint(0,59):02}:00Z", "lines": []}
+    for _ in range(r.randint(1, 5)):
+        line = {"sku": r.choice(skus), "qty": r.randint(1, 9), "unit_price_cents": r.randint(199, 49999)}
+        if r.random() < .3: line["discount_pct"] = r.choice([5, 10, 20])
+        o["lines"].append(line)
+    o["shipping"] = None if r.random() < .15 else {"method": r.choice(["standard", "express", "pickup"]), "address": {"city": r.choice(["Oslo", "Lima", "Kyoto", "Turin", "Quito", "Accra"]), "country": r.choice(["NO", "PE", "JP", "IT", "EC", "GH"])}}
+    orders.append(o)
+(F / "orders.json").write_text(json.dumps({"exported_at": "2026-12-01T00:00:00Z", "customers": cust, "orders": orders}, indent=2))
+big = max(orders, key=lambda o: (len(o["lines"]), o["id"])); shipped = next(o for o in orders[3000:] if o["shipping"])
+paid = collections.Counter(o["customer_id"] for o in orders if o["status"] == "paid").most_common(2); assert paid[0][1] != paid[1][1]
+region = {c["id"]: c["region"] for c in cust}; have = {o["customer_id"] for o in orders}
+Q["orders.json"] = [f"To which city does order {shipped['id']} ship?", 'How many orders have the status "refunded" and ship with the method "express"?',
+  f"What is the total of order {big['id']} in cents, as quantity times unit price for all lines, without discounts?", "What is the id of the customer with the most paid orders?",
+  'How many different SKUs do customers of the region "emea" have in their orders?', "What are the names of the customers without any order?"]
+A["orders.json"] = [shipped["shipping"]["address"]["city"], sum(o["status"] == "refunded" and (o["shipping"] or {}).get("method") == "express" for o in orders),
+  sum(l["qty"] * l["unit_price_cents"] for l in big["lines"]), paid[0][0], len({l["sku"] for o in orders if region[o["customer_id"]] == "emea" for l in o["lines"]}), sorted(c["name"] for c in cust if c["id"] not in have)]
+
+teams = ["billing", "search", "identity", "media", "growth"]; words = "amber birch cedar delta ember flint grove haven iris jade koi larch maple north opal pine quartz reef slate tidal".split()
+svc = {}
+while len(svc) < 330:
+    n = f"{r.choice(words)}-{r.choice(['api','worker','cron','gateway','store'])}-{r.randint(1,40)}"
+    tier = r.choice(["web", "batch"]); s = {"tier": tier, "owner": r.choice(teams), "replicas": r.randint(1, 9), "annotations": {"example.com/oncall": f"+{r.randint(10**9, 10**10)}", "example.com/tier": r.choice("123")}, "containers": []}
+    if r.random() < .25: s["timeout_seconds"] = r.randint(100, 900)
+    for c in range(r.randint(1, 3)):
+        env = [{"name": k, "value": v} for k, v in [("LOG_LEVEL", r.choice(["info", "info", "warn", "debug"])), ("REGION", r.choice(["eu", "us"])), ("POOL", str(r.randint(1, 50)))] if r.random() < .8]
+        s["containers"].append({"name": ["main", "proxy", "metrics"][c], "image": f"registry.example.com/{n}/{c}:" + ("latest" if r.random() < .08 else f"{r.randint(1,9)}.{r.randint(0,30)}.{r.randint(0,9)}"), "env": env, "resources": {"limits": {"memory": f"{r.choice([128,256,512,1024])}Mi"}}})
+    svc[n] = s
+D = {"web": {"timeout_seconds": 30, "strategy": "rolling"}, "batch": {"timeout_seconds": 1800, "strategy": "recreate"}}
+out = ["# Services of the platform group"]
+out.append("services:")
+for n, s in svc.items():
+    out += [f"  {n}:", f"    strategy: {D[s['tier']]['strategy']}", f"    owner: {s['owner']}", f"    replicas: {s['replicas']}"]
+    out.append(f"    timeout_seconds: {s['timeout_seconds']}  # raised on request" if "timeout_seconds" in s else f"    timeout_seconds: {D[s['tier']]['timeout_seconds']}")
+    out.append("    annotations:"); out += [f"      {k}: {json.dumps(v)}" for k, v in s["annotations"].items()]; out.append("    containers:")
+    for c in s["containers"]:
+        out += [f"      - name: {c['name']}", f"        image: {c['image']}", "        env:" if c["env"] else "        env: []"]
+        for e in c["env"]: out += [f"          - name: {e['name']}", f"            value: {json.dumps(e['value'])}"]
+        out += ["        resources:", "          limits:", f"            memory: {c['resources']['limits']['memory']}"]
+(F / "fleet.yaml").write_text("\n".join(out) + "\n")
+plain = next(n for n, s in list(svc.items())[200:] if s["tier"] == "batch" and "timeout_seconds" not in s); any_ = list(svc)[150]
+rep = collections.Counter()
+for s in svc.values(): rep[s["owner"]] += s["replicas"]
+assert rep.most_common(2)[0][1] != rep.most_common(2)[1][1]
+Q["fleet.yaml"] = [f"What is the on-call number of the service {any_}?", f"How many seconds is the timeout of the service {plain}?", 'How many services have at least one container with the image tag "latest"?',
+  "Which services of the team billing have more than 7 replicas?", 'In how many services does the container "main" have LOG_LEVEL set to "debug"?', "Which team has the most replicas in total?"]
+A["fleet.yaml"] = [svc[any_]["annotations"]["example.com/oncall"], 1800, sum(any(c["image"].endswith(":latest") for c in s["containers"]) for s in svc.values()),
+  sorted(n for n, s in svc.items() if s["owner"] == "billing" and s["replicas"] > 7), sum({"name": "LOG_LEVEL", "value": "debug"} in s["containers"][0]["env"] for s in svc.values()), rep.most_common(1)[0][0]]
+
+lock = W.parent / "v/fix261/uv.lock"; shutil.copy(lock, F / "packages.toml"); P = tomllib.loads(lock.read_text())["package"]
+wheels = sorted(P, key=lambda p: -len(p.get("wheels", []))); assert len(wheels[0]["wheels"]) != len(wheels[1]["wheels"])
+Q["packages.toml"] = ["Which version of pydantic-core is locked?", "How many packages have no wheels?", "Which packages depend directly on anyio, without counting optional and development dependencies?", "Which single [[package]] entry has the most wheels? Give its name.",
+  "How many bytes do all wheels of ruff have together?", "How many packages have a source distribution of more than 1,000,000 bytes?"]
+by = {p["name"]: p for p in P}
+A["packages.toml"] = [by["pydantic-core"]["version"], sum(not p.get("wheels") for p in P), sorted({p["name"] for p in P if any(d["name"] == "anyio" for d in p.get("dependencies", []))}), wheels[0]["name"],
+  sum(w["size"] for w in by["ruff"]["wheels"]), sum(p.get("sdist", {}).get("size", 0) > 10**6 for p in P)]
+
+(F / "compose.yaml").write_text("""services:
+  web:
+    image: nginx:1.27
+    ports: ["8080:80"]
+    depends_on: [app]
+  app:
+    image: registry.example.com/shop/app:4.2.0
+    environment:
+      DB_HOST: db
+      CACHE_TTL: "300"
+    depends_on: [db, cache]
+  db:
+    image: postgres:17
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  cache:
+    image: redis:7.4
+volumes:
+  pgdata: {}
+""")
+Q["compose.yaml"] = ["Which image does the service db use?", "What is the CACHE_TTL of app?", "Which services does app depend on?", "How many services are there?"]
+A["compose.yaml"] = ["postgres:17", "300", ["cache", "db"], 4]
+(W / "questions.json").write_text(json.dumps(Q, indent=1)); (W / "truth.json").write_text(json.dumps(A, indent=1))
+for f in Q: print(f, (F / f).stat().st_size // 1000, "kB", json.dumps(A[f])[:420])

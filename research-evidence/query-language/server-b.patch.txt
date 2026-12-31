@@ -1,0 +1,90 @@
+diff -ruN -x __pycache__ a/packages/mcp_json_yaml_toml/jq_engine.py b/packages/mcp_json_yaml_toml/jq_engine.py
+--- a/packages/mcp_json_yaml_toml/jq_engine.py	1970-01-01 00:00:00.000000000 +0000
++++ b/packages/mcp_json_yaml_toml/jq_engine.py	2026-12-31 18:21:28.809855236 +0000
+@@ -0,0 +1,16 @@
++"""Run an expression with jq on the data that yq or tomli reads from a file."""
++import subprocess
++from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
++from mcp_json_yaml_toml.backends.yq import execute_yq
++
++
++def execute_jq(expression, input_data=None, input_file=None, input_format=FormatType.JSON, output_format=FormatType.JSON):
++    if input_format != FormatType.JSON:
++        text = execute_yq(".", input_data=input_data, input_file=input_file, input_format=input_format, output_format=FormatType.JSON).stdout
++    else:
++        text = input_data if input_data is not None else input_file.read_text(encoding="utf-8")
++    run = subprocess.run(["/usr/bin/jq", "-c", expression], input=text, capture_output=True, text=True, timeout=30, check=False)
++    if run.returncode:
++        raise YQExecutionError(f"jq command failed: {run.stderr.strip()}", stderr=run.stderr, returncode=run.returncode)
++    results = "[" + ",".join(run.stdout.splitlines()) + "]"
++    return execute_yq(".[]", input_data=results, input_format=FormatType.JSON, output_format=output_format)
+diff -ruN -x __pycache__ a/packages/mcp_json_yaml_toml/server.py b/packages/mcp_json_yaml_toml/server.py
+--- a/packages/mcp_json_yaml_toml/server.py	2026-12-31 18:21:28.589929230 +0000
++++ b/packages/mcp_json_yaml_toml/server.py	2026-12-31 18:21:28.808942859 +0000
+@@ -41,7 +41,7 @@
+         "schema does not allow, which are easy to miss. Do the same when you are asked "
+         "whether a file is right. For a large or unknown file, start with "
+         "data and return_type keys, which gives an outline. data also reads one key path, "
+-        "and data_query reads values with a yq expression. "
++        "and data_query reads values with a jq expression. "
+         "When a response contains nextCursor, pass it back as cursor to read the next "
+         "page."
+     ),
+diff -ruN -x __pycache__ a/packages/mcp_json_yaml_toml/services/query_operations.py b/packages/mcp_json_yaml_toml/services/query_operations.py
+--- a/packages/mcp_json_yaml_toml/services/query_operations.py	2026-12-31 18:21:28.646744463 +0000
++++ b/packages/mcp_json_yaml_toml/services/query_operations.py	2026-12-31 18:21:28.832273434 +0000
+@@ -2,6 +2,8 @@
+
+ from __future__ import annotations
+
++from mcp_json_yaml_toml.jq_engine import execute_jq
++
+ from typing import TYPE_CHECKING, Any
+
+ from fastmcp.exceptions import ToolError
+@@ -105,7 +107,7 @@
+         if content.bad_lines:
+             note = content.left_out
+             records = "\n".join(dump_json(r.value) for r in content.records)
+-    result = execute_yq(
++    result = execute_jq(
+         expression,
+         input_data=records,
+         input_file=path if records is None else None,
+@@ -114,10 +116,10 @@
+     )
+     if result.rounded:
+         digits = shorten_digits(result.rounded)
+-        note += f" yq may have rounded the integer {digits} here. "
++        note += f" jq may have rounded the integer {digits} here. "
+         if output_format in LOOKUP_FORMATS and plain_path(expression):
+             note += (
+-                "Only yq can answer this path on this file, for example because an"
++                "Only jq can answer this path on this file, for example because an"
+                 " object has the same key twice."
+             )
+         else:
+diff -ruN -x __pycache__ a/packages/mcp_json_yaml_toml/tools/data.py b/packages/mcp_json_yaml_toml/tools/data.py
+--- a/packages/mcp_json_yaml_toml/tools/data.py	2026-12-31 18:21:28.754208310 +0000
++++ b/packages/mcp_json_yaml_toml/tools/data.py	2026-12-31 18:21:28.804714195 +0000
+@@ -29,7 +29,7 @@
+         Field(
+             description="Path to one value, such as 'servers[0].name' or "
+             "'files[\"a.txt\"]'. Needed unless return_type is 'keys' or data_type is not "
+-            "'data'. Not a yq expression: use data_query to read with one"
++            "'data'. Not a jq expression: use data_query to read with one"
+         ),
+     ] = None,
+     data_type: Annotated[
+diff -ruN -x __pycache__ a/packages/mcp_json_yaml_toml/tools/query.py b/packages/mcp_json_yaml_toml/tools/query.py
+--- a/packages/mcp_json_yaml_toml/tools/query.py	2026-12-31 18:21:28.754253186 +0000
++++ b/packages/mcp_json_yaml_toml/tools/query.py	2026-12-31 18:21:28.807006416 +0000
+@@ -27,7 +27,7 @@
+     expression: Annotated[
+         str,
+         Field(
+-            description="yq expression to evaluate (e.g., '.name', '.items[]', '.data.users'). "
++            description="jq expression to evaluate (e.g., '.name', '.items[]', '.data.users'). "
+             "In a JSON Lines file, it runs on each line by itself"
+         ),
+     ],

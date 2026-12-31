@@ -1,0 +1,66 @@
+{
+ "orders.json": [
+  "Oslo",
+  106,
+  321107,
+  "C1017",
+  896,
+  [
+   "Fay Falk",
+   "Hana Cruz",
+   "Lea Grau",
+   "Mio Quist",
+   "Nia Ek",
+   "Sol Grau"
+  ]
+ ],
+ "fleet.yaml": [
+  "+3121387480",
+  1800,
+  56,
+  [
+   "amber-cron-9",
+   "amber-gateway-38",
+   "birch-cron-31",
+   "flint-cron-31",
+   "flint-gateway-15",
+   "flint-worker-28",
+   "grove-cron-36",
+   "jade-store-4",
+   "jade-worker-40",
+   "koi-cron-36",
+   "larch-cron-7",
+   "larch-gateway-15",
+   "north-store-2",
+   "quartz-cron-30",
+   "reef-store-13",
+   "reef-worker-29"
+  ],
+  74,
+  "media"
+ ],
+ "packages.toml": [
+  "2.50.5",
+  1,
+  [
+   "httpx",
+   "httpx2",
+   "mcp",
+   "sse-starlette",
+   "starlette",
+   "watchfiles"
+  ],
+  "websockets",
+  176811494,
+  13
+ ],
+ "compose.yaml": [
+  "postgres:17",
+  "300",
+  [
+   "cache",
+   "db"
+  ],
+  4
+ ]
+}

@@ -1,0 +1,35 @@
+import pickle,json,re,statistics as st,collections as C,glob
+from datetime import datetime as D
+R=pickle.load(open('R.pkl','rb'));W='WORK_ROOT/w3/'
+log=dict((l.split()[0],int(l.split()[1])) for l in open(W+'run.log'))
+T=lambda s:D.fromisoformat(s.replace('Z','+00:00')).timestamp()
+for x in R.values(): x['t0'],x['t1']=T(min(x['ts'])),T(max(x['ts']))
+# concurrency
+b=min(x['t0'] for x in R.values());e=max(x['t1'] for x in R.values());print('span',e-b)
+pts=sorted([(x['t0'],1) for x in R.values()]+[(x['t1'],-1) for x in R.values()]);n=0;mx=0
+for t,d in pts: n+=d;mx=max(mx,n)
+print('max concurrent',mx)
+for m in('haiku','sonnet'):
+  for G in 'ABC':
+    r=[(k,x) for k,x in R.items() if x['g']==G and x['m']==m and x['f']!='compose']
+    f=lambda h:st.mean(h(k,x) for k,x in r)
+    mu=lambda x,n:list(x['mu'].values())[0][n]
+    first=[]
+    for k,x in r:
+        for l in open(W+'out/'+k+'.jsonl'):
+            d=json.loads(l)
+            if d['type']=='assistant': u=d['message']['usage'];first.append((u['cache_read_input_tokens'],u['cache_creation_input_tokens'],u['input_tokens']));break
+    print(m,G,'in %.0f cw %.0f cr %.0f out %.0f'%tuple(f(lambda k,x:mu(x,n)) for n in('inputTokens','cacheCreationInputTokens','cacheReadInputTokens','outputTokens')),'api med %.1f nonapi med %.2f wall-dur med %.1f start mean %.0f turns %.1f'%(st.median(x['api'] for k,x in r)/1e3,st.median((x['dur']-x['api']) for k,x in r)/1e3,st.median(log[k]-x['dur']/1000 for k,x in r),f(lambda k,x:x['t0']-b),f(lambda k,x:x['res']['num_turns'])),'first',C.Counter((a//1000,c//1000) for a,c,i in first).most_common(4))
+    print('    err sessions',sum(x['err']>0 for k,x in r),sorted(x['err'] for k,x in r))
+# scripts run not written in the same session
+for k,x in R.items():
+    if x['g']!='C': continue
+    wrote=set();
+    for u in x['uses'].values():
+        c=u['input'].get('command','');w=set(re.findall(r'(?:>|tee)\s*\S*?([\w.]+\.(?:py|json|txt|jq|sh))',c));wrote|=w
+        for s in re.findall(r'(?:python3|bash|sh)(?: -\w+)* ([\w./-]+\.py)',c):
+            if s.split('/')[-1] not in wrote: print('RUN NOT WRITTEN',k,s)
+        if re.search(r'\bls\b|\bfind\b',c) and ('scratchpad' in c or 'analysis' in c or '/tmp' in c): print('LS',k,c[-200:].replace('\n','|'))
+for k in('A-haiku-fleet-8','B-haiku-orders-8'):
+    for l in open(W+'out/'+k+'.jsonl'):
+        for m in re.finditer('w3/',l): print(k,l[max(0,m.start()-25):m.end()+25])

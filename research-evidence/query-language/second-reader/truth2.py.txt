@@ -1,0 +1,36 @@
+import json,yaml,tomllib,collections as C
+F='WORK_ROOT/w3/files/'
+o=json.load(open(F+'orders.json'));y=yaml.safe_load(open(F+'fleet.yaml'));p=tomllib.load(open(F+'packages.toml','rb'));c=yaml.safe_load(open(F+'compose.yaml'))
+for n,d in(('orders',o),('fleet',y),('packages',p)): json.dump(d,open(n+'.json','w'),default=str)
+print({k:(len(v) if hasattr(v,'__len__') else v) for k,v in o.items()}, json.dumps(o['orders'][0])[:900])
+O=o['orders'];cu={x['id']:x for x in o['customers']}
+print('keys',C.Counter(tuple(sorted(x)) for x in O),'dup ids',len(O)-len({x['id'] for x in O}),C.Counter(x['status'] for x in O),C.Counter(json.dumps(x['shipping'].get('method')) if x.get('shipping') else None for x in O))
+print('line keys',C.Counter(tuple(sorted(l)) for x in O for l in x['lines']))
+print([x for x in O if x['id'] in('ORD-73000','ORD-74187')])
+T={}
+g={x['id']:x for x in O}
+cid=lambda x:x.get('customer_id') or x.get('customer')
+T['orders']=[g['ORD-73000']['shipping'],sum(x['status']=='refunded' and (x.get('shipping')or{}).get('method')=='express' for x in O)]
+paid=C.Counter(cid(x) for x in O if x['status']=='paid');print('paid top',paid.most_common(4))
+em={l['sku'] for x in O if (cu.get(cid(x))or{}).get('region')=='emea' for l in x['lines']}
+print('emea sku',len(em),'all',len({l['sku'] for x in O for l in x['lines']}),'unknown cust',sum(cid(x) not in cu for x in O),'regions',C.Counter(x['region'] for x in cu.values()))
+u={cid(x) for x in O};print('noorder',[(k,v['name']) for k,v in cu.items() if k not in u],'dup names',[n for n,k in C.Counter(v['name'] for v in cu.values()).items() if k>1][:5])
+print(T)
+S=y['services']
+print(C.Counter(tuple(sorted(s)) for s in S.values()),C.Counter(s['owner'] for s in S.values()),C.Counter(type(s['replicas']).__name__ for s in S.values()))
+print(S['pine-worker-24']);print(S['ember-gateway-24'])
+im=[x['image'] for s in S.values() for x in s['containers']];print('imgs no tag',[i for i in im if ':' not in i.split('/')[-1]][:5],[i for i in im if '@' in i][:5],[i for i in im if 'latest' in i and not i.endswith(':latest')][:5])
+print('latest',sum(any(x['image'].endswith(':latest') for x in s['containers']) for s in S.values()),'containers latest',sum(i.endswith(':latest') for i in im))
+print('billing',[n for n,s in S.items() if s['owner']=='billing' and s['replicas']>7])
+ll=lambda x:[e.get('value') for e in x.get('env')or[] if e['name']=='LOG_LEVEL']
+print('debug main',sum(any(x['name']=='main' and 'debug' in ll(x) for x in s['containers']) for s in S.values()),'any container',sum(any('debug' in ll(x) for x in s['containers']) for s in S.values()),'vals',C.Counter(map(str,(v for s in S.values() for x in s['containers'] for v in ll(x)))),C.Counter(len(ll(x)) for s in S.values() for x in s['containers']))
+r=C.Counter()
+for s in S.values(): r[s['owner']]+=s['replicas']
+print(r.most_common())
+P=p['package'];print(len(P),[k for k,v in C.Counter(x['name'] for x in P).items() if v>1])
+print('pc',[x['version'] for x in P if x['name']=='pydantic-core'],'nowheels',[(x['name'],x['source']) for x in P if not x.get('wheels')],[x['name'] for x in P if 'wheels' in x and not x['wheels']])
+print('anyio direct',[x['name'] for x in P if any(d['name']=='anyio' for d in x.get('dependencies',[]))])
+print('anyio opt/dev',[x['name'] for x in P if any(d['name']=='anyio' for k in('optional-dependencies','dev-dependencies') for v in x.get(k,{}).values() for d in v)],[(x['name'],d) for x in P for d in x.get('dependencies',[]) if d['name']=='anyio'])
+print('most wheels',sorted(((len(x.get('wheels',[])),x['name'],x.get('version','')) for x in P),reverse=True)[:4])
+print('ruff',sum(w['size'] for x in P if x['name']=='ruff' for w in x['wheels']),'sdist>1e6',sum(x.get('sdist',{}).get('size',0)>1000000 for x in P),'near',[x['sdist']['size'] for x in P if 9e5<x.get('sdist',{}).get('size',0)<1.1e6])
+print('total 74187',[ (l) for l in g['ORD-74187']['lines']])

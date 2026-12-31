@@ -1,0 +1,20 @@
+import sys,json,pathlib,subprocess,re
+S='WORK_ROOT';E=pathlib.Path(S+'/v/evid/research-evidence/query-language')
+sys.path.insert(0,S+'/w3');import grade as g
+clean=lambda t:re.sub(re.escape(S)+r'(/jobs/[0-9a-f]+|/w3)?/?','',t)
+fmt={'orders':0,'fleet':0,'packages':0,'compose':0}
+with open(E/'sessions.jsonl','w') as f, open(E/'failed-queries.jsonl','w') as q:
+    for p in sorted(pathlib.Path(S+'/w3/out').glob('*.jsonl')):
+        r=g.read(p); f.write(json.dumps({k:r[k] for k in('key','marks','ans','calls','failed','cost','sec')}|{'tools':dict(r['tools'])})+'\n')
+        if r['group']=='C': continue
+        use={}
+        for l in p.read_text().splitlines():
+            e=json.loads(l);c=e.get('message',{}).get('content') if e['type'] in('user','assistant') else None
+            if not isinstance(c,list): continue
+            for b in c:
+                if b['type']=='tool_use': use[b['id']]=b
+                if b['type']=='tool_result' and b.get('is_error'):
+                    u=use[b['tool_use_id']]; x=u['input'].get('expression'); t=b['content'] if isinstance(b['content'],str) else ' '.join(y.get('text','') for y in b['content'])
+                    o={'key':p.stem,'tool':u['name'].split('__')[-1],'expression':x,'error':clean(t)}
+                    if x and r['group']=='A': o['jq_runs_it']=subprocess.run(['jq','-c',x,f"{S}/w3/data-{r['file']}.json"],capture_output=True).returncode==0
+                    q.write(json.dumps(o)+'\n')

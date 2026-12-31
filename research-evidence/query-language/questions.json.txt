@@ -1,0 +1,32 @@
+{
+ "orders.json": [
+  "To which city does order ORD-73000 ship?",
+  "How many orders have the status \"refunded\" and ship with the method \"express\"?",
+  "What is the total of order ORD-74187 in cents, as quantity times unit price for all lines, without discounts?",
+  "What is the id of the customer with the most paid orders?",
+  "How many different SKUs do customers of the region \"emea\" have in their orders?",
+  "What are the names of the customers without any order?"
+ ],
+ "fleet.yaml": [
+  "What is the on-call number of the service pine-worker-24?",
+  "How many seconds is the timeout of the service ember-gateway-24?",
+  "How many services have at least one container with the image tag \"latest\"?",
+  "Which services of the team billing have more than 7 replicas?",
+  "In how many services does the container \"main\" have LOG_LEVEL set to \"debug\"?",
+  "Which team has the most replicas in total?"
+ ],
+ "packages.toml": [
+  "Which version of pydantic-core is locked?",
+  "How many packages have no wheels?",
+  "Which packages depend directly on anyio, without counting optional and development dependencies?",
+  "Which single [[package]] entry has the most wheels? Give its name.",
+  "How many bytes do all wheels of ruff have together?",
+  "How many packages have a source distribution of more than 1,000,000 bytes?"
+ ],
+ "compose.yaml": [
+  "Which image does the service db use?",
+  "What is the CACHE_TTL of app?",
+  "Which services does app depend on?",
+  "How many services are there?"
+ ]
+}

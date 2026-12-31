@@ -1,0 +1,43 @@
+import json,glob,re,statistics as st,collections as C,pickle
+W='WORK_ROOT/w3/'
+exec(open('truth2.py').read().split("print('ruff'")[0].replace('print(','(lambda *a,**k:None)('))
+T={'orders':['Oslo',106,sum(l['qty']*l['unit_price_cents'] for l in g['ORD-74187']['lines']),'C1017',896,['Sol Grau','Fay Falk','Lea Grau','Mio Quist','Nia Ek','Hana Cruz']],
+'fleet':['+3121387480',1800,56,[n for n,s in S.items() if s['owner']=='billing' and s['replicas']>7],74,'media'],
+'packages':['2.50.5',1,['httpx','httpx2','mcp','sse-starlette','starlette','watchfiles'],max(P,key=lambda x:len(x.get('wheels',[])))['name'],sum(w['size'] for x in P if x['name']=='ruff' for w in x['wheels']),sum(x.get('sdist',{}).get('size',0)>1000000 for x in P)],
+'compose':['postgres:17','300',['db','cache'],4]}
+def norm(v):
+    if isinstance(v,(int,float)): return str(int(v)) if v==int(v) else str(v)
+    if isinstance(v,list): return sorted(norm(x) for x in v)
+    s=str(v).strip().lower();
+    return s.replace(',','') if re.fullmatch(r'[\d,]+',s) else s
+R={}
+for f in sorted(glob.glob(W+'out/*.jsonl')):
+    k=f.split('/')[-1][:-6]; grp,mod,fil,n=k.split('-')
+    ev=[json.loads(l) for l in open(f)]
+    res=[e for e in ev if e['type']=='result'][-1]; txt=res.get('result') or ''
+    ans=None
+    for b in re.findall(r'\{[^{}]*\}',txt)[::-1]:
+        try: ans=json.loads(b);break
+        except Exception: pass
+    uses={};errs=0;rs=0;errl=[];tools=C.Counter()
+    for e in ev:
+        m=e.get('message')
+        if e['type'] in('assistant','user') and isinstance(m,dict) and isinstance(m['content'],list):
+            for x in m['content']:
+                if x['type']=='tool_use': uses[x['id']]=x;tools[x['name'].split('__')[-1]]+=1
+                if x['type']=='tool_result':
+                    rs+=1
+                    if x.get('is_error'): errs+=1;errl.append((uses[x['tool_use_id']],x['content']))
+    ok=[bool(ans) and norm(ans.get(str(i+1)))==norm(t) for i,t in enumerate(T[fil])]
+    R[k]=dict(g=grp,m=mod,f=fil,ok=ok,ans=ans,calls=len(uses),results=rs,err=errs,errl=errl,dur=res['duration_ms'],api=res['duration_api_ms'],cost=res['total_cost_usd'],mu=res['modelUsage'],tools=tools,res=res,uses=uses,ts=[e['timestamp'] for e in ev if e.get('timestamp')])
+    if not all(ok): print(k,[ (i+1,(ans or {}).get(str(i+1)),T[fil][i]) for i,o_ in enumerate(ok) if not o_],repr(txt[-150:]) if ans is None else '')
+pickle.dump(R,open('R.pkl','wb'))
+print(T)
+for m in('haiku','sonnet'):
+    for G in 'ABC':
+        r=[x for x in R.values() if x['g']==G and x['m']==m and x['f']!='compose']
+        me=lambda k:st.mean(x[k] for x in r)
+        print(m,G,len(r),'score %d/%d'%(sum(sum(x['ok']) for x in r),sum(len(x['ok']) for x in r)),'err %.2f calls %.2f dur %.1f cost %.5f medcost %.5f noans %d'%(me('err'),me('calls'),st.median(x['dur'] for x in r)/1000,me('cost'),st.median(x['cost'] for x in r),sum(x['ans'] is None for x in r)),'q!=res',sum(x['calls']!=x['results'] for x in r))
+        print('    by file',{f:(round(st.mean(x['err'] for x in r if x['f']==f),2),round(st.mean(x['calls'] for x in r if x['f']==f),2),st.median(x['dur'] for x in r if x['f']==f)/1000,round(st.mean(x['cost'] for x in r if x['f']==f),4)) for f in('orders','fleet','packages')})
+c=[x for x in R.values() if x['f']=='compose'];print('compose',C.Counter((x['g'],sum(x['ok'])) for x in c))
+print('subtypes',C.Counter((x['res']['subtype'],x['res'].get('is_error'),x['res']['terminal_reason'],len(x['mu'])) for x in R.values()), 'costbasis',C.Counter(v['costBasis'] for x in R.values() for v in x['mu'].values()))

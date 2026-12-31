@@ -1,0 +1,44 @@
+
+all
+  A sessions 46 right 268/268 = 100.0%  failed/session  4.6  calls 12.4  cost $0.021  sec 19
+  B sessions 46 right 268/268 = 100.0%  failed/session  0.7  calls  4.5  cost $0.017  sec 10
+  C sessions 46 right 268/268 = 100.0%  failed/session  0.3  calls  2.7  cost $0.016  sec 10
+
+haiku
+  A sessions 26 right 152/152 = 100.0%  failed/session  8.0  calls 19.0  cost $0.008  sec 35
+  B sessions 26 right 152/152 = 100.0%  failed/session  0.7  calls  5.5  cost $0.003  sec 10
+  C sessions 26 right 152/152 = 100.0%  failed/session  0.3  calls  3.1  cost $0.003  sec 11
+
+sonnet
+  A sessions 20 right 116/116 = 100.0%  failed/session  0.1  calls  3.9  cost $0.039  sec 10
+  B sessions 20 right 116/116 = 100.0%  failed/session  0.7  calls  3.1  cost $0.035  sec 11
+  C sessions 20 right 116/116 = 100.0%  failed/session  0.2  calls  2.1  cost $0.032  sec 10
+
+orders
+  A sessions 14 right 84/84 = 100.0%  failed/session  5.0  calls 14.2  cost $0.022  sec 29
+  B sessions 14 right 84/84 = 100.0%  failed/session  0.6  calls  5.8  cost $0.018  sec 11
+  C sessions 14 right 84/84 = 100.0%  failed/session  0.6  calls  4.0  cost $0.021  sec 12
+
+fleet
+  A sessions 14 right 84/84 = 100.0%  failed/session  6.8  calls 15.9  cost $0.022  sec 36
+  B sessions 14 right 84/84 = 100.0%  failed/session  0.9  calls  6.0  cost $0.018  sec 11
+  C sessions 14 right 84/84 = 100.0%  failed/session  0.0  calls  2.4  cost $0.014  sec 10
+
+packages
+  A sessions 14 right 84/84 = 100.0%  failed/session  2.9  calls 10.1  cost $0.021  sec 19
+  B sessions 14 right 84/84 = 100.0%  failed/session  0.3  calls  2.4  cost $0.017  sec 9
+  C sessions 14 right 84/84 = 100.0%  failed/session  0.3  calls  2.1  cost $0.014  sec 8
+
+compose
+  A sessions  4 right 16/16 = 100.0%  failed/session  1.0  calls  2.2  cost $0.015  sec 4
+  B sessions  4 right 16/16 = 100.0%  failed/session  1.2  calls  2.2  cost $0.009  sec 4
+  C sessions  4 right 16/16 = 100.0%  failed/session  0.0  calls  1.0  cost $0.005  sec 3
+
+large files only
+A-B: +0.0 points, 95% +0.0 to +0.0
+A-C: +0.0 points, 95% +0.0 to +0.0
+B-C: +0.0 points, 95% +0.0 to +0.0
+
+wrong
+
+tools {'A': {'data': 54, 'data_query': 516, 'data_schema': 1}, 'B': {'data': 54, 'data_query': 153}, 'C': {'Bash': 123}} total $ 2.48

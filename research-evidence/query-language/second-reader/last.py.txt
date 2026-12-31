@@ -1,0 +1,34 @@
+import pickle,json,re,statistics as st
+R=pickle.load(open('R.pkl','rb'))
+def solve(A,b):
+    n=len(A[0]);M=[[sum(r[i]*r[j] for r in A) for j in range(n)]+[sum(r[i]*y for r,y in zip(A,b))] for i in range(n)]
+    for i in range(n):
+        p=max(range(i,n),key=lambda k:abs(M[k][i]));M[i],M[p]=M[p],M[i]
+        for k in range(n):
+            if k!=i:
+                f=M[k][i]/M[i][i];M[k]=[a-f*c for a,c in zip(M[k],M[i])]
+    return [M[i][n]/M[i][i] for i in range(n)]
+for m in('haiku','sonnet'):
+    X=[(x['g'],x['f'],list(x['mu'].values())[0]) for x in R.values() if x['m']==m]
+    K=('cacheCreationInputTokens','cacheReadInputTokens','outputTokens')
+    p=solve([[u[k]/1e6 for k in K] for _,_,u in X],[u['costUSD'] for _,_,u in X]);print(m,'$/M cw,cr,out',[round(v,3) for v in p])
+    for G in 'ABC':
+        r=[u for g,f,u in X if g==G and f!='compose']
+        parts=[st.mean(u[k] for u in r)*q/1e6 for k,q in zip(K,p)]
+        print(' ',G,'actual %.4f'%st.mean(u['costUSD'] for u in r),'cw/cr/out',[round(v,4) for v in parts],'if no cache (all input at cw price/2) %.4f'%(parts[2]+st.mean(u[K[0]]+u[K[1]] for u in r)*p[0]/2/1e6))
+def t(c): return c if isinstance(c,str) else ' '.join(x.get('text','') for x in c)
+for k,x in R.items():
+    if x['g']=='B' and x['m']=='sonnet':
+        for u,c in x['errl']: print(k,json.dumps(u['input'])[:330],'=>',t(c)[:170])
+# shared script paths with overlapping sessions
+D={}
+for k,x in R.items():
+    if x['g']=='C':
+        for u in x['uses'].values():
+            c=u['input'].get('command','')
+            for s in set(re.findall(r'(?:/tmp/[\w/.-]*|\.\./)\w+\.py',c)):
+                if '/jobs/' in s: continue
+                D.setdefault(s.replace('../','JOBS/'),{})[k]=(min(x['ts']),max(x['ts']))
+for s,d in D.items():
+    ks=list(d);ov=[(a,b) for i,a in enumerate(ks) for b in ks[i+1:] if d[a][0]<d[b][1] and d[b][0]<d[a][1]]
+    if len(ks)>1: print(s.split('scratchpad/')[-1],len(ks),'overlap',ov)
