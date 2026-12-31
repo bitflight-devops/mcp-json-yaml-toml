@@ -83,7 +83,7 @@ The full report on a file that cannot be parsed names the line for that file, an
 
 A Helm template can be correct and still not parse, because it becomes YAML only when Helm fills it in. A report on one does not have to mean a mistake.
 
-This line turns the check off for all templates of a chart in the folder `chart`:
+To turn the check off for all templates of a chart in the folder `chart`, add this line to the `.gitattributes` in the top folder of the repository:
 
 ```text
 chart/templates/** -check-data
