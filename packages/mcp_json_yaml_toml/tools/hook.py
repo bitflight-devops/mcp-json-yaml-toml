@@ -39,8 +39,7 @@ CHECK_SECONDS = 6
 # unless that report was left out. Only a hash, because every line can have a fault.
 last_checks: dict[Path, tuple[int, int]] = {}
 
-# What the agent was told about each source that many files need, such as a schema on the
-# web, until the source works again
+# What the agent was told about each source, until the source works again
 told: set[tuple[str, str]] = set()
 
 # The comments and trailing commas that the next check of a file need not name, by its

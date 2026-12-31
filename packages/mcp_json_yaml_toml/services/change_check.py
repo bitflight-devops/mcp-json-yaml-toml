@@ -72,7 +72,6 @@ REGULAR_FILE = b"100"
 # For an agent that does not say how long a command ran
 UNKNOWN_DURATION_MS = 120_000
 
-# The source of a finding about the lists that name the schemas of files
 SCHEMA_LISTS = "lists of schemas"
 
 SAID_ONCE = (
@@ -209,7 +208,7 @@ class SchemaErrors:
 
     Attributes:
         by_part: The errors in each document or JSON line, by its name.
-        gap: Why the schema could not check all of it. Empty if it could.
+        gap: Why the schema could not check all of it.
     """
 
     by_part: dict[str, list[ValidationError]] = field(default_factory=dict)
@@ -267,7 +266,7 @@ def new_errors(
     return found
 
 
-def is_certain(schema: SchemaInfo) -> bool:
+def is_chosen_file(schema: SchemaInfo) -> bool:
     """Tell whether somebody chose this schema for a file, and it is on this machine."""
     local = schema.url.startswith("file://") or not is_url(schema.url)
     return local and not schema.guessed
@@ -377,7 +376,7 @@ def check_schema(
     path = change.path
     usable = set() if schema_manager.catalog_problems else {SCHEMA_LISTS}
     if not schemas:
-        return find_missing_lists(change, schema_manager.catalog_problems), usable
+        return report_missing_lists(change, schema_manager.catalog_problems), usable
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(schemas)}"
         return [unchecked(path, why)], usable
@@ -390,7 +389,7 @@ def check_schema(
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = f"was not checked. Its {kind} could not be used: {name}: {e}"
         # Somebody has to correct the choice for this file
-        is_own = isinstance(e, UnusableSchemaError) and is_certain(schema)
+        is_own = isinstance(e, UnusableSchemaError) and is_chosen_file(schema)
         return [unchecked(path, why, "" if is_own else schema.url)], usable
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
@@ -406,13 +405,13 @@ def check_schema(
         )
     if gap:
         why = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{why}: {gap}", schema.url))
-    else:
-        usable.add(schema.url)
-    return found, usable
+        # A source of its own, because a file that does not need the broken part tells
+        # nothing about it
+        found.append(unchecked(path, f"{why}: {gap}", f"every part of {schema.url}"))
+    return found, usable | {schema.url}
 
 
-def find_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
+def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
     if not unavailable or now.data is None or now.text is None:

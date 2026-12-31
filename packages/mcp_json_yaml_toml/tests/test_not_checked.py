@@ -50,7 +50,6 @@ class Web:
         return httpx.Response(200, content=json.dumps(page))
 
     def change(self, url: str, page: Any) -> None:
-        """Serve another page, or none, and take away the copies that were kept."""
         self.pages[url] = page
         shutil.rmtree(self.cache, ignore_errors=True)
 
@@ -167,8 +166,9 @@ def test_check_when_a_link_in_the_schema_cannot_be_resolved_then_says_so_once(
     assert "app.json was not fully checked" in told
     assert LINKED in told
     assert not edit("app2.json", linked=1)
-    # A file that does not need the link does not bring the message back
+    # The schema can check this file, but its link is still broken
     assert not edit("app3.json", mode="fast")
+    assert not edit("app4.json", linked=1)
     assert not edit("app.json", linked=2)
 
     web.change(LINKED, {"type": "string"})
