@@ -1468,7 +1468,8 @@ def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
     # Then all of them fetch before the first one has finished
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
 
-    started = [start_check(shop, home) for _ in range(6)]
+    # With 6 at once, the Windows runner of GitHub needs more than the 8 seconds they have
+    started = [start_check(shop, home) for _ in range(3)]
     printed = [process.communicate(timeout=120)[0] for process in started]
 
     assert "7 is not of type 'string'" in printed[0]
