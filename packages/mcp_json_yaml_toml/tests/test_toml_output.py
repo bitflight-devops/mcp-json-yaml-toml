@@ -523,7 +523,12 @@ def test_query_when_toml_has_infinity_then_yaml_has_it_too(
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("expression", "expected"),
-    [(".mode", "0o755"), (".size", "1_000"), (".mode + 1", "0o756")],
+    [
+        (".mode", "0o755"),
+        (".size", "1_000"),
+        (".mode + 1", "0o756"),
+        (".mode, .size", "0o755\n1_000"),
+    ],
 )
 def test_query_when_toml_has_a_number_then_keeps_its_notation(
     tmp_path: Path, expression: str, expected: str
@@ -571,3 +576,24 @@ def test_query_table_when_a_list_has_dates_beside_a_pattern_key_then_keeps_them(
     result = data_query(str(source), ".t").result
 
     assert tomllib.loads(str(result)) == tomllib.loads(table)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("value", "other"),
+    [
+        ("1", "true"),
+        ("1", "1.0"),
+        ("2024-01-01T00:00:00Z", "2024-01-01T01:00:00+01:00"),
+    ],
+    ids=["boolean", "float", "offset"],
+)
+def test_query_table_when_a_pattern_key_has_an_equal_value_then_keeps_the_right_one(
+    tmp_path: Path, value: str, other: str
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text(f'port = {value}\n"p*" = {other}\n', encoding="utf-8")
+
+    result = data_query(str(source), '{"x": .port}').result
+
+    assert result == f"x = {value}\n"

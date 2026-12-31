@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import tomllib
+from datetime import datetime, time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -178,10 +179,32 @@ def single_table(values: list[Any]) -> dict[Any, Any] | None:
     return values[0]
 
 
-def number_in_toml(expression: str, toml_text: str, number: float) -> YQResult | None:
-    """Return a number as the TOML file writes it, such as ``0o755``.
+def is_same_toml(one: Any, other: Any) -> bool:
+    """Compare TOML data by type and value, because Python takes 1 as equal to true.
 
-    The result is None if yq reads another value from the file.
+    It also takes two dates with other offsets as equal if they are the same moment.
+    """
+    if type(one) is not type(other):
+        return False
+    match one:
+        case dict():
+            return one.keys() == other.keys() and all(
+                is_same_toml(value, other[key]) for key, value in one.items()
+            )
+        case list():
+            return len(one) == len(other) and all(map(is_same_toml, one, other))
+        case datetime() | time():
+            return one.isoformat() == other.isoformat()
+        case _:
+            return one == other
+
+
+def numbers_in_toml(
+    expression: str, toml_text: str, numbers: list[Any]
+) -> YQResult | None:
+    """Return numbers as the TOML file writes them, such as ``0o755``.
+
+    The result is None if yq reads other values from the file.
     """
     with contextlib.suppress(YQExecutionError, tomllib.TOMLDecodeError):
         native = run_yq(
@@ -191,8 +214,11 @@ def number_in_toml(expression: str, toml_text: str, number: float) -> YQResult |
             input_format=FormatType.TOML,
             output_format=FormatType.TOML,
         )
-        found = tomllib.loads(f"number = {native.stdout}")["number"]
-        if type(found) is type(number) and found == number:
+        found = [
+            tomllib.loads(f"number = {line}")["number"]
+            for line in native.stdout.splitlines()
+        ]
+        if is_same_toml(found, numbers):
             return native
     return None
 
@@ -234,11 +260,11 @@ def query_as_toml(
     )
     table = single_table(values)
     if table is None:
-        match values:
-            case [int() | float() as number] if toml_text is not None:
-                notation = number_in_toml(expression, toml_text, number)
-                if notation is not None:
-                    return notation
+        is_numbers = all(isinstance(value, int | float) for value in values)
+        if toml_text is not None and is_numbers:
+            notation = numbers_in_toml(expression, toml_text, values)
+            if notation is not None:
+                return notation
         return run_yq(
             yaml_expression,
             input_data=input_data,
@@ -260,7 +286,7 @@ def query_as_toml(
                 input_format=FormatType.TOML,
                 output_format=FormatType.TOML,
             )
-            if tomllib.loads(native.stdout) == tomllib.loads(content):
+            if is_same_toml(tomllib.loads(native.stdout), tomllib.loads(content)):
                 return native
     return YQResult(stdout=content, rounded=rounded)
 
