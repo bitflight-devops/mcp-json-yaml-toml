@@ -516,18 +516,17 @@ def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
     assert "turbo" in report(check())
 
 
-def test_check_when_an_editor_brings_a_broken_schema_then_says_so_for_one_file(
+def test_check_when_an_editor_brings_a_broken_schema_then_says_so(
     tmp_path: Path, edit: Callable[..., str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     schema = tmp_path / "s.json"
     schema.write_text("[]", "utf-8")
     guess = SchemaInfo("widget", schema.as_uri(), "catalog", guessed=True)
     monkeypatch.setattr(
-        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app*.json"])]
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
     )
 
     assert "app.json was not checked. Its guessed" in edit("app.json", '{"mode": 1}')
-    assert not edit("app2.json", '{"mode": 1}')
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(

@@ -30,9 +30,6 @@ class Finding:
         problems: What is wrong in each place. Empty if it is the file as a whole.
         note: A sentence at the end, for the full report only.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
-        source: What many files need and could not use, such as the URL of a schema. The
-            agent is told about it once, and not for each file. Empty if it is about
-            this file only.
     """
 
     path: Path
@@ -41,7 +38,6 @@ class Finding:
     problems: tuple[str, ...] = ()
     note: str = ""
     is_repeated: bool = True
-    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,14 +50,12 @@ class CheckedFile:
             together in a JSON Lines file.
         note: What to say once about new comments or trailing commas. They are no fault.
         settled: The comments and trailing commas that the next check need not name.
-        usable: The sources that worked. If one fails later, that is a new problem.
     """
 
     edited: int
     findings: tuple[Finding, ...]
     note: str = ""
     settled: OutsideJson = field(default_factory=OutsideJson)
-    usable: frozenset[str] = frozenset()
 
 
 def full_report(findings: Sequence[Finding]) -> str:

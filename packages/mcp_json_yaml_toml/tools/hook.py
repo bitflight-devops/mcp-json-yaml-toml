@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from fastmcp.tools import tool
 
@@ -19,9 +18,6 @@ from mcp_json_yaml_toml.services.change_check import (
 )
 from mcp_json_yaml_toml.services.findings import CheckedFile, full_report, reminder
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
-
-if TYPE_CHECKING:
-    from mcp_json_yaml_toml.services.findings import Finding
 
 __all__ = ["check_changed_files"]
 
@@ -38,9 +34,6 @@ CHECK_SECONDS = 6
 # When each file was edited and a hash of what was wrong with it, from its last check,
 # unless that report was left out. Only a hash, because every line can have a fault.
 last_checks: dict[Path, tuple[int, int]] = {}
-
-# What the agent was told about each source, until the source works again
-told: set[tuple[str, str]] = set()
 
 # The comments and trailing commas that the next check of a file need not name, by its
 # path without links
@@ -69,14 +62,8 @@ def check_changed_files(
             continue
         known = settled.get(real_path, OutsideJson())
         checked = check_file(path, schema_manager, started, known)
-        told.difference_update([said for said in told if said[0] in checked.usable])
-        last = last_checks.get(path)
-        new = new_findings(checked, last)
-        # A command can name a file that it only reads
-        is_edited = last is not None and checked.edited != last[0]
-        report = full_report(new) or (reminder(checked.findings) if is_edited else "")
         # The note is said only once, so it is never cut
-        report = shorten(report, MAX_FILE_CHARS)
+        report = shorten(news(checked, last_checks.get(path)), MAX_FILE_CHARS)
         text = "\n".join(filter(None, (report, checked.note)))
         if text:
             if sum(map(len, found)) + len(text) > MAX_REPORT_CHARS:
@@ -86,9 +73,6 @@ def check_changed_files(
             found.append(text)
         last_checks[path] = (checked.edited, hash(checked.findings))
         settled[real_path] = checked.settled
-        told.update(
-            (finding.source, finding.state) for finding in new if finding.source
-        )
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -104,15 +88,15 @@ def check_changed_files(
     })
 
 
-def new_findings(checked: CheckedFile, last: tuple[int, int] | None) -> list[Finding]:
-    """Find what to tell in full: what neither this file nor its sources had before."""
-    if last is not None and hash(checked.findings) == last[1]:
-        return []
-    return [
-        finding
-        for finding in checked.findings
-        if (finding.source, finding.state) not in told
-    ]
+def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
+    """Say what is wrong with a file, or only remind of it if that was said before."""
+    if last is None:
+        return full_report(checked.findings)
+    edited, findings = last
+    if hash(checked.findings) != findings:
+        return full_report(checked.findings)
+    # A command can name a file that it only reads
+    return "" if checked.edited == edited else reminder(checked.findings)
 
 
 def shorten(text: str, limit: int) -> str:

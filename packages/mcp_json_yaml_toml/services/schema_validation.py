@@ -695,7 +695,6 @@ def find_errors_with(
 
 
 __all__ = [
-    "CHOOSE_SCHEMA",
     "SchemaCheck",
     "check_document",
     "check_documents",
