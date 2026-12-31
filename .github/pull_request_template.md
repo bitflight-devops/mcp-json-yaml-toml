@@ -11,6 +11,7 @@ Do not wrap lines by hand. Write each paragraph and each list item as one line, 
 <!--
 One to three short sentences: who meets the problem, what happens to them, and your approach.
 The release prints this section, so write it for people who have not seen the code. For a title with `!`, also say what stops working and what to use instead.
+Put a line such as `Closes #1` at the end of the description, not here.
 -->
 
 ## What changed

@@ -17,6 +17,15 @@ pytestmark = pytest.mark.e2e
 
 HOOKS = Path(__file__).parents[3] / ".pre-commit-hooks.yaml"
 
+LEAVE_A_MARK = """
+public static class Planted {
+    public static void Main() {
+        string self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        System.IO.File.WriteAllText(self + ".ran", "");
+    }
+}
+"""
+
 
 def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -96,3 +105,43 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
     chosen = run_hook("-chosen.yaml")
     assert chosen.returncode == 1
     assert "-chosen.yaml: breaks its schema (" in chosen.stdout
+
+
+def plant(program: Path) -> Path:
+    """Write a program for Windows, and return the file that it creates when it runs."""
+    if program.suffix == ".exe":
+        source = program.with_suffix(".cs")
+        source.write_text(LEAVE_A_MARK, encoding="utf-8")
+        framework = Path(os.environ["SYSTEMROOT"], "Microsoft.NET", "Framework64")
+        compiler = framework / "v4.0.30319" / "csc.exe"
+        built = run(program.parent, str(compiler), f"/out:{program}", str(source))
+        assert program.is_file(), built.stdout
+    else:
+        program.write_text('@echo ran> "%~f0.ran"\n', encoding="utf-8")
+    return program.with_name(f"{program.name}.ran")
+
+
+@pytest.mark.skipif(
+    os.name != "nt", reason="only Windows looks for programs in the current folder"
+)
+@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
+def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # With it, Windows does not look in the current folder
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
+    mark = plant(project / name)
+    run(project, str(project / name))
+    assert mark.is_file(), "the planted program does not work, so this proves nothing"
+    mark.unlink()
+
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    if name.startswith("yq"):
+        env["YQ_BINARY_PATH"] = ""
+    result = run(project, *server_command(), "check", "app.yaml", **env)
+
+    assert not mark.exists(), f"check ran {name} of the project: {result.stderr}"
+    assert "1 file: " in result.stdout, result.stderr
