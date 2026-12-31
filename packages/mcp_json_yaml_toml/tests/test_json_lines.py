@@ -379,6 +379,27 @@ def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
     )
 
 
+def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_counts_them(
+    log: Path,
+) -> None:
+    text = {"type": "string"}
+    inner = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
+    schema = {"anyOf": [{"properties": {"v": inner}}, {"properties": {"w": text}}]}
+    (log.parent.parent / ".schemas" / "log.schema.json").write_text(
+        json.dumps(schema), "utf-8"
+    )
+
+    message = validate(
+        log, *(f'{{"v": {{"a": {n}, "b": -{n}}}, "w": {n}}}' for n in range(1, 501))
+    )["schema_message"]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
+        "$: closest match of 2 allowed forms: v: (a: 1 is not of type 'string', "
+        "or b: -1 is not of type 'string'), or w: 1 is not of type 'string'"
+    )
+
+
 def test_validate_when_the_same_error_is_at_other_places_of_a_list_then_counts_it_once(
     log: Path,
 ) -> None:

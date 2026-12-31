@@ -1872,6 +1872,8 @@ def test_validate_when_all_forms_complain_about_the_same_then_says_it_as_a_fact(
 
 
 TEXT = {"type": "string"}
+NOTHING = {"type": "null"}
+INFO = {"const": "info"}
 CLOSEST = "closest match of 2 allowed forms: "
 
 
@@ -1969,6 +1971,94 @@ def test_validate_when_forms_disagree_then_names_the_closest_one(
     message = validate(tmp_path, {"v": value}, schema)["schema_message"]
 
     assert message == problem
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("rule", "value", "problem"),
+    [
+        pytest.param(
+            {"anyOf": [{"anyOf": [{"type": "object"}, {"type": "array"}]}, NOTHING]},
+            "a.B",
+            ": closest match of 3 allowed forms: 'a.B' is not of type 'object', "
+            "or 'a.B' is not of type 'array', or 'a.B' is not of type 'null'",
+            id="a list, in a union inside",
+        ),
+        pytest.param(
+            {"anyOf": [{"$ref": "#/$defs/entry"}, {"type": "array"}]},
+            {"import": 3},
+            ".import: closest match of 3 allowed forms: 3 is not of type 'string', "
+            "or 3 is not of type 'object', or 3 is not of type 'array'",
+            id="text, in a link to the same schema",
+        ),
+        pytest.param(
+            {"oneOf": [{"const": "off"}, {"oneOf": [{"const": "debug"}, INFO]}]},
+            "inf",
+            ": closest match of 3 allowed forms: "
+            "'off' was expected, or 'debug' was expected, or 'info' was expected",
+            id="a constant, in a union inside",
+        ),
+        pytest.param(
+            {"anyOf": [{"type": "string", "enum": ["2021"]}, {"type": "object"}]},
+            2021,
+            ": closest match of 2 allowed forms: 2021 is not one of ['2021'], "
+            "or 2021 is not of type 'object'",
+            id="text, in a form that a number breaks twice",
+        ),
+        pytest.param(
+            {"anyOf": [{"pattern": f"^{key * 50}$"} for key in "abcde"]},
+            "x",
+            f": closest match of 5 allowed forms: 'x' does not match '^{'a' * 50}$', "
+            f"or 'x' does not match '^{'b' * 50}$', "
+            f"or 'x' does not match '^{'c' * 50}$', or 2 more",
+            id="one of a list that is too long to show",
+        ),
+    ],
+)
+def test_validate_when_a_value_fits_no_form_then_leaves_out_no_form_silently(
+    tmp_path: Path, rule: dict[str, Any], value: Any, problem: str
+) -> None:
+    link = {"$ref": "#/$defs/either"}
+    either = {"anyOf": [{"$ref": "#/$defs/entry"}, {"type": "array"}]}
+    entry = {"anyOf": [TEXT, {"type": "object", "properties": {"import": link}}]}
+    schema = {"$defs": {"entry": entry, "either": either}, "properties": {"v": rule}}
+
+    message = validate(tmp_path, {"v": value}, schema)["schema_message"]
+
+    assert message == f"$.v{problem}"
+
+
+@pytest.mark.integration
+def test_validate_when_forms_name_other_keys_then_does_not_contradict_itself(
+    tmp_path: Path,
+) -> None:
+    forms = [{"propertyNames": {"enum": keys}} for keys in (["push"], ["cron"])]
+
+    message = validate(tmp_path, {"push": 1, "cron": 2}, {"anyOf": forms})[
+        "schema_message"
+    ]
+
+    assert message == (
+        f"$: {CLOSEST}'cron' is not one of ['push'], or 'push' is not one of ['cron']"
+    )
+
+
+@pytest.mark.integration
+def test_validate_when_a_value_and_one_inside_it_are_wrong_then_names_both(
+    tmp_path: Path,
+) -> None:
+    port = {"properties": {"port": {"type": "integer"}}}
+    schema = {
+        "properties": {"list": {"items": port}},
+        "anyOf": [needs("a", "b"), needs("c")],
+    }
+
+    message = validate(tmp_path, {"list": [{"port": "x"}]}, schema)["schema_message"]
+
+    assert message == (
+        f"$: {CLOSEST}'c' is a required property; "
+        "$.list[0].port: 'x' is not of type 'integer'"
+    )
 
 
 @pytest.mark.integration
@@ -2172,6 +2262,12 @@ def test_validate_when_a_schema_extends_another_then_blames_only_the_mistake(
             f"$: {CLOSEST}'b' is a required property; "
             f"$: {CLOSEST}'c' is a required property",
             id="correct ones, after a mistake in a part of the schema",
+        ),
+        pytest.param(
+            {"additionalProperties": TEXT},
+            {"env": {"a": 1}, "host": "h"},
+            "$.env: {'a': 1} is not of type 'string'",
+            id="a correct one, after a mistake in the value of a key without a rule",
         ),
         pytest.param(
             needs("name", name={}),
