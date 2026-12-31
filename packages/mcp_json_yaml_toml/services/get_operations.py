@@ -119,9 +119,13 @@ def read_documents(
         # Half the time that yq takes, because it writes the whole log again
         content = read_json_lines(path)
         return [record.value for record in content.records], content.left_out
+    selected = read_expression(key)
+    if input_format == FormatType.YAML:
+        # In a list, yq leaves a merge key as a key "<<" below an alias, unless it is told
+        # to replace the aliases first.
+        selected = f"explode(.) | {selected}"
     # A list in a list for each document or JSON line. A single result comes without its list.
-    selected = wrap_expression_for_document(read_expression(key), document_index)
-    expression = f"[[{selected}]]"
+    expression = f"[[{wrap_expression_for_document(selected, document_index)}]]"
     try:
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
