@@ -8,35 +8,28 @@ permissions:
   contents: read
 
 jobs:
-  without-the-fix:
-    runs-on: windows-latest
-    env:
-      UV_PYTHON: "3.15"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: 722d03896c1b3857b33ce7954b854957d093dcdb
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv run pytest -m e2e --no-cov -k "ssh_takes_too_long or never_answers"
-  with-the-fix:
+  git-asks-nothing:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        broken: [no, askpass, manager]
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
       UV_PYTHON: "3.15"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
+      - if: matrix.broken == 'askpass'
+        shell: bash
+        run: sed -i.bak 's/^NO_WINDOW = .*/NO_WINDOW = {}/' packages/mcp_json_yaml_toml/schemas/git_files.py
+      - if: matrix.broken == 'manager'
+        shell: bash
+        run: sed -i.bak '/GCM_INTERACTIVE/d' packages/mcp_json_yaml_toml/schemas/git_files.py
       - shell: bash
         run: |
-          uv build --wheel
-          uv tool install dist/*.whl
-          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
-      - run: uv run pytest -m e2e --no-cov -k "ssh_takes_too_long or never_answers"
-      - if: always()
-        timeout-minutes: 10
-        run: uv run pytest -m e2e --no-cov
+          git config --show-origin --get-all credential.helper || true
+          uv run pytest -m e2e --no-cov -k "login_is_missing"
