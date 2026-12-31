@@ -7,7 +7,6 @@ per session, so that the benchmarks measure only the tools.
 
 from __future__ import annotations
 
-import copy
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -32,14 +31,12 @@ class Workspace:
     """Paths and parsed data that the benchmarks share."""
 
     config: dict[str, Any]
-    changed_config: dict[str, Any]
     schema: dict[str, Any]
     log_records: list[dict[str, Any]]
     schema_file: Path
     json_file: Path
     yaml_file: Path
     toml_file: Path
-    changed_yaml_file: Path
     log_file: Path
     log_schema_file: Path
 
@@ -179,17 +176,6 @@ def to_yaml(value: dict[str, Any]) -> str:
     return "\n".join(yaml_lines(value)) + "\n"
 
 
-def change_config(config: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of the configuration with the edits of a typical change."""
-    changed = copy.deepcopy(config)
-    changed["version"] = 1
-    for service in changed["services"][::10]:
-        service["replicas"] += 1
-        service["env"]["LOG_LEVEL"] = "error"
-    del changed["services"][-5:]
-    return changed
-
-
 @pytest.fixture(scope="session")
 def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     """Write the benchmark files, and keep schema lookups local and offline.
@@ -204,7 +190,6 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     get_yq_binary_path()
 
     config = build_config()
-    changed = change_config(config)
     schema = build_schema()
     records = build_log_records()
 
@@ -221,8 +206,6 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     yaml_header = f"# yaml-language-server: $schema=./{SCHEMA_NAME}\n"
     yaml_file = root / "services.yaml"
     yaml_file.write_text(yaml_header + to_yaml(config), encoding="utf-8")
-    changed_yaml_file = root / "services-changed.yaml"
-    changed_yaml_file.write_text(yaml_header + to_yaml(changed), encoding="utf-8")
     toml_file = root / "services.toml"
     toml_file.write_text(
         f"#:schema ./{SCHEMA_NAME}\n" + tomlkit.dumps(config), encoding="utf-8"
@@ -240,14 +223,12 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
         schema_manager.add_file_association(log_file, log_schema_file.as_uri())
         yield Workspace(
             config=config,
-            changed_config=changed,
             schema=schema,
             log_records=records,
             schema_file=schema_file,
             json_file=json_file,
             yaml_file=yaml_file,
             toml_file=toml_file,
-            changed_yaml_file=changed_yaml_file,
             log_file=log_file,
             log_schema_file=log_schema_file,
         )

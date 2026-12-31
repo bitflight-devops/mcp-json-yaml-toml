@@ -18,7 +18,6 @@ from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.models.responses import SchemaResponse
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.tools.data import data
-from mcp_json_yaml_toml.tools.diff import data_diff
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 from mcp_json_yaml_toml.tools.prompts import (
     convert_to_schema,
@@ -31,7 +30,7 @@ from mcp_json_yaml_toml.version import __version__
 mcp = FastMCP(
     "mcp-json-yaml-toml",
     version=__version__,
-    description="Show the structure of JSON, JSON Lines, YAML, and TOML files, check them against their schemas, and compare them.",
+    description="Show the structure of JSON, JSON Lines, YAML, and TOML files, and check them against their schemas.",
     # Clients may show only this text until an agent searches for the tools, so it has
     # to say when to use them
     instructions=(
@@ -46,7 +45,7 @@ mcp = FastMCP(
     ),
     website_url="https://github.com/bitflight-devops/mcp-json-yaml-toml",
     mask_error_details=False,
-    tools=[data, data_diff, data_schema],
+    tools=[data, data_schema],
 )
 for prompt in (
     explain_config,
@@ -62,7 +61,6 @@ __all__ = [
     "SchemaResponse",
     "convert_to_schema",
     "data",
-    "data_diff",
     "data_schema",
     "explain_config",
     "main",

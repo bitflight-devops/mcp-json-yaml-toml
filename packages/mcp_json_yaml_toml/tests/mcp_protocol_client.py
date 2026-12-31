@@ -268,7 +268,7 @@ class MCPClient:
         """Call an MCP tool via JSON-RPC protocol.
 
         Args:
-            tool_name: Name of the tool to call (e.g., "data", "data_diff")
+            tool_name: Name of the tool to call (e.g., "data", "data_schema")
             arguments: Tool arguments as a dictionary
 
         Returns:

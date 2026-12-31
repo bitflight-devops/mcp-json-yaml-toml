@@ -12,9 +12,8 @@ Each dependency of the server does something that yq and the Python standard lib
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
 | `truststore`         | Lets `httpx` trust the certificates of the operating system. Python itself does not read those of macOS.                                                                                                                               |
 | `certifi`            | Holds public CA certificates, for a computer without any, such as a small container.                                                                                                                                                   |
-| `tomli`              | Reads TOML for the outline and for `data_diff`. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                               |
+| `tomli`              | Reads TOML for the outline. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                                                   |
 | `tomlkit`            | Reads TOML for the schema check, and knows a date in it from text.                                                                                                                                                                     |
-| `deepdiff`           | Compares two files for `data_diff`.                                                                                                                                                                                                    |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
 | `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                                                    |
@@ -62,7 +61,7 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It fails on infinity and NaN, and it drops tags. For the schema check, `yaml_utils.py` marks those values first and restores them afterward. The outline and `data_diff` do not do that, so there infinity is an error.
+yq has faults of its own when it turns YAML into JSON. It fails on infinity and NaN, and it drops tags. For the schema check, `yaml_utils.py` marks those values first and restores them afterward. The outline does not do that, so there infinity is an error.
 
 When `yaml_utils.py` loads YAML, it also refuses six kinds that yq accepts:
 
