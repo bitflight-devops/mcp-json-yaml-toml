@@ -1022,8 +1022,8 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
 ) -> None:
     git(tmp_path, "init", "-q")
     [line] = re.findall(
-        r" Adding `(.+)` to `\.gitattributes` at the top of the repository, on a "
-        r"line of its own, turns this check off for the file\.$",
+        r" Adding `(.+)` to `\.gitattributes` at the top of the repository turns "
+        r"this check off for the file\.$",
         edit(name, BROKEN),
     )
 
@@ -1031,6 +1031,21 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
 
     assert not edit(name, REPEATED)
     assert "cannot be parsed" in edit(f"other/{Path(name).name}", BROKEN)
+
+
+@pytest.mark.parametrize("name", ["a.yaml", "a.json"])
+def test_check_when_gitattributes_has_no_last_line_break_then_says_to_start_with_one(
+    tmp_path: Path, edit: Callable[..., str], name: str
+) -> None:
+    git(tmp_path, "init", "-q")
+    attributes = tmp_path / ".gitattributes"
+    text = BROKEN if name == "a.yaml" else '{"a": 1} // why'
+    hint = "at the top of the repository (start with a line break, because that file"
+
+    attributes.write_text("* text=auto", "utf-8")
+    assert hint in edit(name, text)
+    attributes.write_text("* text=auto\n", "utf-8")
+    assert hint not in edit(f"other/{name}", text)
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.git_reads import attribute_pattern, read_attribute
+from mcp_json_yaml_toml.services.git_reads import attribute_line, read_attribute
 from mcp_json_yaml_toml.services.schema_validation import read_schema
 
 if TYPE_CHECKING:
@@ -78,11 +78,8 @@ def way_to_record(path: Path, language: str | None) -> str | None:
             "change the `linguist-language` that `.gitattributes` gives the file to "
             "`JSON-with-Comments`"
         )
-    pattern = attribute_pattern(path)
-    return pattern and (
-        f"add `{pattern} linguist-language=JSON-with-Comments` to `.gitattributes` "
-        "at the top of the repository"
-    )
+    line = attribute_line(path, "linguist-language=JSON-with-Comments")
+    return line and f"add {line}"
 
 
 def found_in(outside: OutsideJson) -> list[tuple[str, int]]:

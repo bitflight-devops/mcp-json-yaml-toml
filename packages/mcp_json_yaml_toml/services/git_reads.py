@@ -7,15 +7,12 @@ import os
 import re
 import shutil
 import subprocess
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from pathlib import Path
 
 __all__ = [
     "EDIT_CHECK_ATTRIBUTE",
     "REPOSITORY_VARIABLES",
-    "attribute_pattern",
+    "attribute_line",
     "read_attribute",
     "run_git",
 ]
@@ -79,11 +76,11 @@ def read_attribute(path: Path, name: str) -> str | None:
     return printed.decode(errors="replace").split("\0")[2]
 
 
-def attribute_pattern(path: Path) -> str | None:
-    """Write the ``.gitattributes`` pattern that names one file."""
+def attribute_line(path: Path, attribute: str) -> str | None:
+    """Name the line that gives one file an attribute, and where to add it."""
     try:
         printed = run_git(path.parent, "rev-parse", "--show-toplevel")
-        top = printed.decode().strip()
+        top = Path(printed.decode().strip())
         relative = path.relative_to(top).as_posix()
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -92,8 +89,14 @@ def attribute_pattern(path: Path) -> str | None:
         # A pattern without a slash names the files of that name in every folder, and
         # Git takes each of these marks at the start for something else than a name
         pattern = f"/{pattern}"
-    return (
-        json.dumps(pattern, ensure_ascii=False)
-        if re.search(r"\s", pattern)
-        else pattern
-    )
+    if re.search(r"\s", pattern):
+        pattern = json.dumps(pattern, ensure_ascii=False)
+    place = "`.gitattributes` at the top of the repository"
+    try:
+        content = (top / ".gitattributes").read_bytes()
+    except OSError:
+        content = b""
+    if content and not content.endswith(b"\n"):
+        # Joined to the last line, the attribute goes to all files that this one names
+        place += " (start with a line break, because that file does not end with one)"
+    return f"`{pattern} {attribute}` to {place}"

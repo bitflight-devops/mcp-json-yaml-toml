@@ -74,7 +74,7 @@ A line in `.gitattributes` turns the whole check off for the files that it names
 The full report on a file that cannot be parsed names the line for that file. The file has to be new, or broken in the last commit too. It must not have a `check-data` value in `.gitattributes` yet.
 
 - `chart/templates/` without `**` matches nothing.
-- Each pattern needs a line of its own. If `.gitattributes` does not end with a line break, text that a command appends joins the last line. That can turn the check off for other files.
+- Each pattern needs a line of its own. If `.gitattributes` does not end with a line break, the report says to start with one. Without it, the new text joins the last line, and can turn the check off for other files.
 - The line works before you commit it. Another worktree gets the line only from a commit.
 - The file has to be in a Git repository.
 - For a symbolic link, name the file that it leads to.

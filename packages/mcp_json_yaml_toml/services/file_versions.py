@@ -21,7 +21,7 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.services.findings import Finding
 from mcp_json_yaml_toml.services.git_reads import (
     EDIT_CHECK_ATTRIBUTE,
-    attribute_pattern,
+    attribute_line,
     read_attribute,
 )
 
@@ -193,13 +193,8 @@ def way_to_ignore(path: Path) -> str:
     # A line at the top can lose against one that is there, such as in a subfolder
     if read_attribute(path, EDIT_CHECK_ATTRIBUTE) != "unspecified":
         return ""
-    pattern = attribute_pattern(path)
-    if not pattern:
-        return ""
-    return (
-        f" Adding `{pattern} -{EDIT_CHECK_ATTRIBUTE}` to `.gitattributes` at the top of "
-        "the repository, on a line of its own, turns this check off for the file."
-    )
+    line = attribute_line(path, f"-{EDIT_CHECK_ATTRIBUTE}")
+    return f" Adding {line} turns this check off for the file." if line else ""
 
 
 def find_break(path: Path, now: Version, before: Version | None) -> Finding | None:
