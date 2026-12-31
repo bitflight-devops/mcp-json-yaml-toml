@@ -1,6 +1,6 @@
 # Files with template marks
 
-This folder belongs to the section "Marks do not prove a template" in `docs/research/broken-files.md`.
+This folder holds the first design for issue 242, which was not used. Its trial showed that a hint about templates misleads agents. "The choice" in `docs/research/broken-files.md` says what replaced the hint.
 
 ## Count the reports
 

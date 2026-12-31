@@ -1,6 +1,6 @@
 # A line that turns the check off
 
-This folder belongs to "What to report" in `docs/research/broken-files.md`.
+This folder belongs to "The choice" in `docs/research/broken-files.md`.
 
 ## Count the reports without the template rules
 
