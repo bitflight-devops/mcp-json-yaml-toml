@@ -216,7 +216,7 @@ To try a change to the server, clone this repository and start the server from t
    uvx --version
    ```
 
-   If the command works in a terminal but not in the client, the client has another `PATH`. Use the full path of `uvx` as the `command`.
+   If the command works in a terminal but not in the client, the client has another `PATH`. Use the absolute path of `uvx` as the `command`.
 
 2. Start the MCP Inspector with the server:
 

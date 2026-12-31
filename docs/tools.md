@@ -112,7 +112,7 @@ The reply has these fields:
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `result`      | The value, here `"mcp-json-yaml-toml"`. It is data if the format is JSON, and text otherwise.                                                                              |
 | `format`      | The format of the result. It is JSON if the file is TOML and TOML cannot hold the result.                                                                                  |
-| `file`        | The full path of the file                                                                                                                                                  |
+| `file`        | The absolute path of the file                                                                                                                                              |
 | `paginated`   | `true` if the result comes in pages, also on the last one                                                                                                                  |
 | `nextCursor`  | The value for the next page                                                                                                                                                |
 | `advisory`    | What to know about the result, such as lines that were left out                                                                                                            |
