@@ -90,7 +90,6 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 | Rule                                                 | Enforced by                                                         |
 | ---------------------------------------------------- | ------------------------------------------------------------------- |
 | No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
-| Tests of links run on every system                   | `links_need_the_marker` in `tests/conftest.py`                      |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | A test fails when the behavior it names breaks       | Review. Break the code on purpose and watch the test fail           |
 | Commit messages follow the convention                | The `conventional-pre-commit` hook                                  |

@@ -1,19 +1,42 @@
-# Privacy Policy
+# Privacy policy
 
-## Local Operation
+The server reads and checks your files on your own computer. It sends no file contents and no usage data to anyone. It has no account and no API key.
 
-This MCP server has no runtime dependencies on external API services. All files and data are processed entirely **locally** on your machine.
+## What the server downloads
 
-No user data, file contents, or usage telemetry is collected, stored, or transmitted to any external service by this server's primary operations.
+The server makes these requests. Each one tells the other side your IP address and which file you want.
 
-## External Network Requests
+| What                                      | From where                                                                                                                                                                | When                                                                                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| The yq program                            | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement), from the releases of [mikefarah/yq](https://github.com/mikefarah/yq/releases) | When it first needs yq and the computer has no version that fits. [The yq page](docs/yq-wrapper.md) has the rules.         |
+| The list of schemas of SchemaStore.org    | [SchemaStore.org](https://www.schemastore.org)                                                                                                                            | When a tool looks for the schema of a file that has none chosen, and for `find` and `associate` with the name of a schema. |
+| A catalog that you add with a web address | That address                                                                                                                                                              | When you add it, and when a tool looks for a schema.                                                                       |
+| A schema, and the schemas it links to     | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it.                                                                                                      |
 
-External network requests occur only in these specific scenarios:
+The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. If the download fails, the server uses the old copy. It does not delete a copy because of its age.
 
-1.  **yq Binary Auto-download**: If the `yq` binary is missing for your platform/architecture, the server **will** download it from [GitHub Releases (mikefarah/yq)](https://github.com/mikefarah/yq/releases) during the first run. This is a one-time JIT (Just-In-Time) operation. These downloads are subject to [GitHub's Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement).
-2.  **JSON Schema Downloads**: When an AI agent uses the `data_schema` tool (or other tools with validation enabled), the server **will** automatically download the required JSON schemas from [SchemaStore.org](https://schemastore.org) if they are missing from your local cache and IDE directories. The server also periodically fetches the Schema Store catalog ([catalog.json](https://www.schemastore.org/api/json/catalog.json)) to support automatic schema discovery. Downloads from SchemaStore are subject to their own [privacy considerations](https://schemastore.org).
+The check after each edit makes these requests too. Once the server runs, a check downloads nothing if all of these are true:
 
-## Transparency
+- The computer has a version of yq that fits.
+- The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
+- That schema links to no `http` or `https` address. A relative link counts as such an address if the `$id` of the schema, or of the part that holds the link, is one.
 
-This project is open-source. You can inspect the source code to verify these claims at:
-<https://github.com/bitflight-devops/mcp-json-yaml-toml>
+If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
+
+## What uv downloads
+
+The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). In Pi and OMP, the check after each edit has a server of its own. It starts with the session, even if you edit no file.
+
+uv makes these requests:
+
+- It downloads the server and the Python packages that the server needs from [PyPI](https://pypi.org).
+- At later starts, it can ask PyPI about these packages again. With `mcp-json-yaml-toml@latest`, it does so at each start.
+- If it finds no Python that fits, it downloads one from Astral, the company behind uv, or from GitHub.
+
+## What the server keeps
+
+The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+
+## Check it yourself
+
+The [source code](https://github.com/bitflight-devops/mcp-json-yaml-toml) is open.
