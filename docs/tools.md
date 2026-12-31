@@ -441,17 +441,17 @@ These rules complete the table:
 
 In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
 
-## Prompts and the skill
+## Prompts and skills
 
-The server has one skill, `set-up-schemas`. The prompt `set_up_schemas` starts it. The agent looks for a schema for each data file that has none, recommends it, and writes the schema associations after your yes. Run it once for each project, and again after you add data files.
+Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose:
 
-Clients can read the skill as resources:
+| Prompt          | What it sets up                                                                                                                                                | When to run it                                 |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `setup_jyt`     | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                          |
+| `setup_schemas` | Only the schemas: the agent looks for one for each data file that has none, and writes the schema associations                                                 | After you add data files, or to change schemas |
 
-| Resource                           | Content                                                |
-| ---------------------------------- | ------------------------------------------------------ |
-| `skill://set-up-schemas/SKILL.md`  | The steps                                              |
-| `skill://set-up-schemas/_manifest` | The files of the skill, with the size and hash of each |
+Each prompt gives the agent the text of a skill. `setup_jyt` gives both. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
 
-Clients that support the Skills extension of MCP can also find it with `skills/list`.
+Clients that support the Skills extension of MCP can also find them with `skills/list`.
 
 Three more prompts take a `file_path`: `explain_config`, `suggest_improvements`, and `convert_to_schema`, which asks for a JSON schema that fits the file.

@@ -1,6 +1,6 @@
 # How the server finds the schema of a file
 
-`validate`, the [check after each edit](after-edit-check.md), and `data` look for the schema of a file in the same way. This page has the rules. The prompt `set_up_schemas` helps you give each file its schema.
+`validate`, the [check after each edit](after-edit-check.md), and `data` look for the schema of a file in the same way. This page has the rules. The prompt `setup_schemas` helps you give each file its schema.
 
 ## The order
 
