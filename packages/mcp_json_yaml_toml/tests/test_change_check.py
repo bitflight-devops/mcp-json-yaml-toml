@@ -1089,26 +1089,22 @@ def test_check_when_a_patch_names_the_file_then_reports_it(
 
 @pytest.mark.e2e
 @pytest.mark.parametrize(
-    ("agent", "hooks", "event", "server_prefix"),
-    [
-        ("claude", "hooks.json", "PostToolUse", "plugin:json-yaml-toml:"),
-        ("claude", "hooks.json", "PostToolUseFailure", "plugin:json-yaml-toml:"),
-        ("codex", "codex.json", "PostToolUse", ""),
-    ],
+    ("agent", "hooks", "server_prefix"),
+    [("claude", "hooks.json", "plugin:json-yaml-toml:"), ("codex", "codex.json", "")],
 )
-def test_hook_when_called_as_the_plugin_sets_it_up_then_answers_for_that_event(
-    config: Path, agent: str, hooks: str, event: str, server_prefix: str
+def test_hook_when_called_as_the_plugin_sets_it_up_then_reports_the_file(
+    config: Path, agent: str, hooks: str, server_prefix: str
 ) -> None:
-    hook = json.loads((PLUGIN / "hooks" / hooks).read_text("utf-8"))["hooks"][event][0]
+    settings = json.loads((PLUGIN / "hooks" / hooks).read_text("utf-8"))
+    ((event, (hook,)),) = settings["hooks"].items()
     call = hook["hooks"][0]
     manifest = json.loads((PLUGIN / f".{agent}-plugin/plugin.json").read_text("utf-8"))
     ((server, start),) = manifest["mcpServers"].items()
     values = {
         "${cwd}": str(config.parent),
-        "${tool_input.file_path}": "",
-        "${tool_input.command}": "touch app.json",
-        "${duration_ms}": "",
-        "${hook_event_name}": event,
+        "${tool_input.file_path}": str(config),
+        "${tool_input.command}": f"*** Update File: {config.name}",
+        "${duration_ms}": "50",
     }
 
     client = MCPClient(args=start["args"][1:])
@@ -1210,6 +1206,10 @@ def shell(command: str) -> dict[str, Any]:
     return {"toolName": "bash", "input": {"command": command}, "run": command}
 
 
+def write(name: str) -> dict[str, Any]:
+    return {"toolName": "write", "input": {"path": name}, "run": f"touch {name}"}
+
+
 needs_node = pytest.mark.skipif(
     os.name == "nt" or shutil.which("node") is None, reason="needs node and a shell"
 )
@@ -1224,10 +1224,10 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
         save(config.with_name(f"{name}.json"), schema_url, mode="turbo")
 
     played = run_extension(
-        # Longer than the margin for file times
-        f"sleep 3; {WORKS}",
+        WORKS,
         shell("touch app.json"),
-        {"toolName": "write", "input": {"path": "b.json"}},
+        write("app.json"),
+        write("b.json"),
         {
             "toolName": "edit",
             "input": {"input": "*** Update File: c.json"},
@@ -1235,14 +1235,15 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
         },
         shell("kill $(cat pids)"),
         # The server is started again, and has forgotten its reports
-        shell("touch app.json"),
-        shell("echo '{' > app.json"),
+        write("app.json"),
+        write("app.json") | {"run": "echo '{' > app.json"},
         waitMs=30_000,
     )
 
     *checked, broken = played["texts"]
     assert "app.json cannot be parsed as JSON" in broken
-    for text, name in zip(checked, ["app", "b", "c", None, "app"], strict=True):
+    names = [None, "app", "b", "c", None, "app"]
+    for text, name in zip(checked, names, strict=True):
         if name:
             assert text.startswith("old ")
             assert f"{name}.json breaks its schema" in text
@@ -1258,14 +1259,14 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
     played = run_extension(
         WORKS,
         shell("echo hi"),
-        shell("touch app.json") | {"endFirst": True},
+        write("app.json") | {"endFirst": True},
         sessions=2,
         waitMs=30_000,
     )
 
     assert "turbo" in played["texts"][1]
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
-    # For the start and for the check. The first command names no data file
+    # For the start and for the check. The first call is no edit
     assert played["waits"] == 2
 
 
@@ -1275,7 +1276,7 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
 def test_extension_when_the_server_does_not_start_then_waits_at_most_once(
     uvx: str | None, run_extension: Callable[..., dict[str, Any]]
 ) -> None:
-    calls = [shell("echo hi"), shell("touch app.json"), shell("touch app.json")]
+    calls = [shell("echo hi"), write("app.json"), write("app.json")]
 
     played = run_extension(uvx, *calls, waitMs=500)
 
@@ -1290,7 +1291,7 @@ def test_extension_when_the_user_cancels_then_stops_waiting(
 ) -> None:
     started = time.monotonic()
 
-    run_extension("exec sleep 50", shell("touch app.json"), cancelMs=200)
+    run_extension("exec sleep 50", write("app.json"), cancelMs=200)
 
     assert time.monotonic() - started < 15
 
@@ -1321,7 +1322,7 @@ def test_extension_when_a_check_gets_no_answer_then_goes_on(
     told: bool,
 ) -> None:
     """Only a server that is too slow is not started again, and the agent is told."""
-    calls = [shell("touch app.json"), shell("touch app.json")]
+    calls = [write("app.json"), write("app.json")]
     started = time.monotonic()
 
     played = run_extension(HANGS + then, *calls, **options)
@@ -1341,8 +1342,8 @@ def test_extension_when_a_check_gets_no_answer_then_goes_on(
 def test_extension_when_the_server_starts_late_then_uses_it_from_then_on(
     run_extension: Callable[..., dict[str, Any]],
 ) -> None:
-    too_early = shell("touch app.json") | {"waitMs": 500}
-    later = shell("touch app.json") | {"untilReport": True}
+    too_early = write("app.json") | {"waitMs": 500}
+    later = write("app.json") | {"untilReport": True}
 
     played = run_extension(
         f"sleep 3; {WORKS}",

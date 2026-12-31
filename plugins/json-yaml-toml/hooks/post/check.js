@@ -146,9 +146,9 @@ export default function (agent) {
   agent.on("tool_result", async (event, context) => {
     const start = began.get(event.toolCallId) ?? Date.now();
     began.delete(event.toolCallId);
-    if (!["bash", "edit", "write"].includes(event.toolName)) return undefined;
+    if (!["edit", "write"].includes(event.toolName)) return undefined;
     // The edit tool of OMP takes a script that names the files
-    const { path = "", input = "", command = input } = event.input;
+    const { path = "", input: command = "" } = event.input;
     if (!DATA_FILE.test(`${path}\n${command}`)) return undefined;
 
     const server = getServer();
