@@ -81,7 +81,7 @@ The full report on a file that cannot be parsed names the line for that file, an
 - The line works before you commit it. Another worktree gets the line only from a commit.
 - The file has to be in a Git repository.
 - For a symbolic link, name the file that it leads to.
-- [`validate`](tools.md#validate) still checks the file.
+- [`validate`](tools.md#validate) still checks the file. The [check before a commit](commit-hook.md) does not.
 
 ### Helm templates need a close look
 

@@ -215,7 +215,8 @@ def run_yq_once(
                 result = run_yq_subprocess(command, plain)
 
         stdout = result.stdout.decode("utf-8")
-        stderr = result.stderr.decode("utf-8")
+        # An error names the file, and a name on Linux can be any bytes
+        stderr = result.stderr.decode("utf-8", errors="replace")
         span.set_attribute("yq.returncode", result.returncode)
         if result.returncode != 0:
             raise YQExecutionError(

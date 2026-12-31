@@ -30,6 +30,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when an edit broke a file, and what breaks its schema. See [the check after each edit](docs/after-edit-check.md).
+- **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md).
 - **Shows what a large file holds.** An outline shows paths, types, and counts on one page, and says if it leaves out the deepest ones.
 - **Returns only what you ask for.** A yq expression gets one value out of a file, so the agent does not read the rest.
 

@@ -14,6 +14,7 @@ AI agents working in this repository follow these instructions for consistency, 
 
 - `server.py` - Composes the server from the components in `tools/`
 - `tools/` - Tools and prompts
+- `check.py` - The command `check`, for commit hooks
 - `services/` - Operations behind the tools
 - `backends/` - yq binary management and execution
 - `schemas/` - Schema discovery

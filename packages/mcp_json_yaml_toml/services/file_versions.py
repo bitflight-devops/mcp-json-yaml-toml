@@ -27,7 +27,7 @@ from mcp_json_yaml_toml.services.git_reads import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["Version", "find_break", "is_too_large", "read_version"]
+__all__ = ["Version", "find_break", "is_too_large", "read_version", "way_to_ignore"]
 
 # A hook has to answer in seconds, and it can need two versions of a file. A slow schema
 # takes a second for 1,000 JSON lines. YAML and TOML take longest with many small values.
@@ -167,6 +167,7 @@ def new_faults(now: Version, before: Version | None) -> list[Fault]:
 
 
 def way_to_ignore(path: Path) -> str:
+    """Name the line in ``.gitattributes`` that turns the check off for a file."""
     path = path.resolve()
     # A line at the top can lose against one that is there, such as in a subfolder
     if read_attribute(path, EDIT_CHECK_ATTRIBUTE) != "unspecified":
