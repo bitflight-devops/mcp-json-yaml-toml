@@ -452,7 +452,7 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so_but_spares_templ
     assert "is empty," in check(config, b"")
     marked = b"web:\r\n{{ if .Values.x }}\r\n  port: 80\r\n{{ end }}\r\n"
     assert not check(template, marked)
-    assert "It may be a template." in check(config, marked)
+    assert "cannot be parsed as YAML: " in check(config, marked)
 
 
 def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
@@ -487,6 +487,15 @@ def test_hook_when_an_edit_goes_through_a_link_then_goes_by_the_file_behind_it(
     assert "add `/app.json linguist-language=" in check(link, commented)
     assert not check(config, commented)
     assert "is empty, and the last commit had content" in check(link, "")
+
+    recipe = folder / "my recipes" / "meta.json"
+    recipe.parent.mkdir()
+    link = home / "meta.json"
+    link.symlink_to(recipe)
+    [line] = re.findall(r"The line `(.+)` in `\.gitattributes`", check(link, "{"))
+    (folder / ".gitattributes").write_text(f"{line}\n", encoding="utf-8")
+    assert not check(link, "[")
+    assert not check(recipe, "{")
 
 
 def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_only_read(
