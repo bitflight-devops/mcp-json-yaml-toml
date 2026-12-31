@@ -26,6 +26,8 @@ AI agents working in this repository follow these instructions for consistency, 
 
 - Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs
 - No tool for edits: agents edit files with their own tools, and this server checks the result
+- One validator for any agent, wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand
+- One repository can use schemas that a department shares next to schemas of its own. The nearest schema association comes first
 - Unified tools with parameters (avoid tool proliferation)
 - Cursor-based pagination (pages of 10,000 characters)
 
@@ -81,6 +83,9 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
 - A message to an agent states the fact and names each option with its steps. The agent chooses. Give advice only on what the server controls.
+- Text for an agent says only what the agent does not know. Test the text before you claim that it helps.
+- Before you settle the design of a hard part, look at how other projects solve it, and compare.
+- Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle.
 - Test an open point now, or open an issue and link it where you mention the point.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
@@ -116,7 +121,7 @@ When the maintainer corrects you, fix the mistake and add the rule here. If the 
 uv sync  # Install dependencies and dev-tools
 ```
 
-**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you.
+**Commit checks**: At the start of a session, run `uv run prek install` once, only in the root worktree. Every other worktree shares its Git hooks. In Claude Code, `.claude/hooks/session-start.sh` does this for you. In a Claude Code cloud session, set `PREK_SYSTEM_CERTS=true` and `SSL_CERT_DIR=/etc/ssl/certs` for `prek run` and `git commit`. Without them, the Markdown hooks cannot download Node.
 
 ### Dependency Management
 
