@@ -210,8 +210,9 @@ def test_execute_yq_when_toml_file_is_gone_then_raises_execution_error(
         ("1979-05-27 07:32:00.120+00:00", "1979-05-27T07:32:00.120+00:00"),
         ("07:32:00.123456789", "07:32:00.123456789"),
         ("1979-05-27T07:32Z", "1979-05-27T07:32:00Z"),
+        ("1979-05-27", "1979-05-27"),
     ],
-    ids=["nanoseconds", "offset", "time", "no-seconds"],
+    ids=["nanoseconds", "offset", "time", "no-seconds", "day"],
 )
 def test_execute_yq_when_toml_has_a_date_then_keeps_its_digits_and_offset(
     tmp_path: Path, date: str, expected: str

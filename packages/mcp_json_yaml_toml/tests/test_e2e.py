@@ -63,6 +63,15 @@ def test_data_when_file_is_yaml_then_returns_its_outline(
     assert ".server.port  number, 1x, 2 chars, values: 80" in result["result"]
 
 
+def test_data_when_file_is_toml_then_returns_its_outline(
+    mcp_client_module: MCPClient, app_toml: Path
+) -> None:
+    """yq gets the TOML as YAML on its standard input."""
+    result = mcp_client_module.call_tool("data", {"file_path": str(app_toml)})
+
+    assert ".server.port  number, 1x, 2 chars, values: 81" in result["result"]
+
+
 def test_diff_when_values_differ_then_reports_them(
     mcp_client_module: MCPClient, app_yaml: Path, app_toml: Path
 ) -> None:
