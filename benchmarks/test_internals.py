@@ -68,6 +68,20 @@ def test_schema_check_with_errors(
     assert "replicas" in benchmark(check)
 
 
+def test_explain_many_errors_under_any_of(benchmark: BenchmarkFixture) -> None:
+    """Choose the closest of two forms for a list with a mistake in each item."""
+    schema = {
+        "anyOf": [
+            {"properties": {"ports": {"items": {"type": "integer"}}}},
+            {"properties": {"ports": {"maxItems": 1}}, "required": ["host", "user"]},
+        ]
+    }
+    ports = {"ports": [f"port {number}" for number in range(2000)]}
+    errors = find_errors_with(build_validator(schema), ports, Path("schema.json"))
+
+    assert "closest match of 2" in benchmark(format_errors, errors, schema)
+
+
 def test_parse_json_lines(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
     """Parse a JSON Lines log line by line."""
     content = workspace.log_file.read_bytes()

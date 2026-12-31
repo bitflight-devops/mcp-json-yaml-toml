@@ -1,6 +1,6 @@
 # Errors under `anyOf` and `oneOf`
 
-A schema can offer several forms for one value. When the value fits none of them, "is not valid under any of the given schemas" does not help an agent. This page explains which key a message names instead.
+A schema can offer several forms for one value. When the value fits none of them, "is not valid under any of the given schemas" does not help an agent. This page explains which errors a message names instead.
 
 ## The question
 
@@ -10,51 +10,84 @@ A GitHub workflow job has two forms. When a job misspells `runs-on`, only one fo
 
 - Keep the general message.
 - Use `best_match` from jsonschema 4.26.0, whose own source calls it a heuristic.
-- Pick one option by the number of keys that it refuses, and state its errors as fact. We had two prototypes for that.
-- State only what every remaining option complains about. Where that is nothing, list the options.
+- Report the errors of the form that describes most of the value, as [yaml-language-server](ecosystem.md#which-error-they-name) does.
+- Combine the errors of all forms into new statements, such as "is not of type 'string', 'array'".
 
 ## The choice
 
-1. Leave out the options that do not take the value's type.
-2. If a key holds a constant that some options name and all others refuse, keep the options that name it. State the condition, and name the other constants.
-3. If one option is left, report its errors as facts.
-4. If several are left, report the places that all of them complain about.
-5. If each lacks exactly one key, say `one of these keys is required: 'a', 'b'`.
-6. Otherwise list the options, closest first. List at most 3, and use about 300 characters. Say nothing uncertain about a value that already has a fact.
-7. Add "Did you mean" only when the schema has that word and does not have the word in the file. Keep it a question.
-8. If step 1 left out an option of another type, say so, for example "as a mapping it needs 'text'; text is also allowed here".
+The server chooses the closest form, reports its errors as jsonschema words them, and says that this is a guess:
+
+1. Leave out the forms that do not take the value's type. If no form takes it, keep them all, each with the types or values that it wants.
+2. Take the form that describes most of the value. These counts decide, in this order: whether the form lists the value itself, the keys whose value fits, and the keys that the form names. A key that only `additionalProperties` allows does not count.
+3. If forms are equal, take those with the fewest errors.
+4. If forms are still equal, report the errors that they share. Then list the other errors by form, in about 240 characters. A list that is cut ends with "or 5 more".
+5. Start each of these messages with `closest match of 3 allowed forms:`. The number counts all forms, also those that step 1 left out. If the closest form has forms of its own, the number is about the inner ones.
+
+An error outside `anyOf` and `oneOf` is a fact and has no such start, also if a form repeats it.
+
+Before that, the server leaves out keys that jsonschema calls unexpected only because another part of the schema failed. This happens with `unevaluatedProperties`.
+
+The rule for step 2 is from `genericComparison` in yaml-language-server 2.0.0, which has the MIT License. We left out its count of keys with a listed value. Steps 3 and 4 are ours. On a tie, yaml-language-server takes the first form in the schema, so the order of the forms changes what it says.
+
+### Why no errors are combined
+
+An earlier version combined the errors of the forms into facts. It said `one of these keys is required: 'a', 'b'`, merged lists of types and constants, and let a constant decide which form is meant. We removed that part because its statements could be false:
+
+- For `"exports": {"import": 3}` in `package.json`, it said that 3 is not of type 'null' or 'array'. Text is right there, and the message did not name it.
+- For a list of log levels in two nested `oneOf`, it named only some of the allowed levels.
+- For two forms with other key names, it said that `'cron' is not one of ['push', 'pull', 'cron']`.
+
+The part had little effect on how often a message names the right key, as the tables below show.
 
 ## The evidence
 
-We broke valid test files by script and checked which place each message names. The files use 334 schemas from SchemaStore that no prototype was tuned on. "Choice" means a short list of keys that holds the right one. "Mixed" means a right and a wrong place.
+We broke valid test files by script and checked which place each message names. The 3,043 files use schemas from SchemaStore. The 339 files are from Vega-Lite, CycloneDX, the Citation File Format, and Woodpecker. "Choice" means a list of places that holds the right one. "Mixed" means a right and a wrong place. A list whose entries are all about the right place counts as "right".
 
-| 3,143 files from SchemaStore   | Right     | Choice  | Mixed  | Vague   | Wrong  |
-| ------------------------------ | --------- | ------- | ------ | ------- | ------ |
-| Server at commit `4037832`     | 1,768     | 0       | 28     | 1,333   | 14     |
-| `best_match`                   | 1,908     | 0       | 31     | 1,029   | 175    |
-| Prototype 2                    | 2,374     | 0       | 58     | 646     | 65     |
-| Prototype 1                    | 2,447     | 160     | 61     | 397     | 78     |
-| Facts first, as frozen         | 2,705     | 170     | 24     | 170     | 74     |
-| **Facts first, after one fix** | **2,760** | **171** | **22** | **147** | **43** |
+| 3,043 files from SchemaStore | Right     | Choice  | Mixed  | Vague | Wrong  |
+| ---------------------------- | --------- | ------- | ------ | ----- | ------ |
+| Without this rule            | 1,709     | 0       | 21     | 1,303 | 10     |
+| yaml-language-server 2.0.0   | 2,866     | 0       | 58     | 5     | 114    |
+| With combined errors         | 2,815     | 156     | 23     | 8     | 41     |
+| **The closest form**         | **2,805** | **167** | **26** | **8** | **37** |
 
-We made the fix after we had seen these files, so the last row flatters the rule. The clean test is a set of 339 files from Vega-Lite, CycloneDX, the Citation File Format, and Woodpecker. There the rule gave 290 right, 3 choices, 46 vague, and 0 wrong. The server at that commit gave 35 right and 304 vague.
+| The 339 files              | Right   | Choice | Mixed | Vague | Wrong |
+| -------------------------- | ------- | ------ | ----- | ----- | ----- |
+| Without this rule          | 35      | 0      | 0     | 304   | 0     |
+| yaml-language-server 2.0.0 | 320     | 0      | 7     | 4     | 8     |
+| With combined errors       | 319     | 15     | 0     | 4     | 1     |
+| **The closest form**       | **312** | **22** | **0** | **4** | **1** |
 
-- **Facts are safe.** Apart from swapped constants, a stated fact never named only a wrong place, in 2,621 SchemaStore files and 205 others.
-- **A list is better than one guess.** For the 472 values where nothing can be proved, a list named the broken place in 435, and one guess did in 297. Only a wrong place was named in 35 and 56.
-- **A guess stated as fact does harm.** A script obeyed the wrong messages of `best_match`. In 160 of 170 files it deleted or changed a correct value.
-- **"Did you mean" fits typos.** It named the right word for 874 of 889 typos and gave a false hint in 12 of 967 other cases.
+The rows for yaml-language-server are its saved answers, and a script read the places from its data instead of from a text.
+
+Then we broke one more key beside the first mistake, which was possible in 2,441 and 272 of the files:
+
+| Two mistakes         | Right     | Choice  | Mixed  | Vague | Wrong  |
+| -------------------- | --------- | ------- | ------ | ----- | ------ |
+| Without this rule    | 1,420     | 0       | 26     | 1,265 | 2      |
+| With combined errors | 2,556     | 97      | 36     | 4     | 20     |
+| **The closest form** | **2,499** | **146** | **44** | **5** | **19** |
+
+The combined errors have fewer choices because they left the other forms out. For a job with a misspelled `runs-on`, they named only the unknown key. Now the message also names the key that is missing.
+
+We chose the rules on 1,133 other files, and ran them on these files afterwards.
+
+Only the closest forms are explained, which keeps the check fast. A CloudFormation template with 400 resources indented under one resource took 1.8 seconds, the fastest of 3 runs. Without this rule it took 1.6 seconds, and with combined errors 18.2. For 100 broken Lambda functions, the times were 14.3, 12.3, and 25.3 seconds. Most of that is the search for errors in jsonschema.
 
 ## The limits
 
-- **A swapped constant has no proof.** When a queue says `type: topic`, the schema cannot tell which half is wrong. Facts pointed elsewhere in 20 of 172 such files, so step 2 states the condition.
-- We chose the order of the list after we had seen these files, so its figures are slightly high.
-- **Step 8 was not in the prototype.** It matters when an unquoted `a: b` turns text into a mapping. In 156 of 490 such cases the message was about the keys of the mapping.
+- **The closest form is a guess.** The server does not look into `if`, `then`, and `else` when it counts, so it can name the wrong key in schemas that use them.
+- **A correct `type` can be blamed.** A constant counts as much as any other value. If `type` fits one form, but more of the other values fit another form, the message says that `type` is wrong. We tried to count constants first. In the 1,133 and the 3,043 files, that named the right key in 10 files fewer and only a wrong one in 6 more, because the constant can be the mistake.
+- **Rules for single positions of a list do not count.** This is about `prefixItems`, and about `items` with a list. If another form has one rule for all items, the message can blame the item that only the first form allows. 21 of the 1,086 schema files of SchemaStore have such rules in one of several forms for a list, for example those for Babel and commitlint. Counting the positions named the right key in 1 file more from SchemaStore, but in 10 fewer of the others, all from CycloneDX.
+- **A long list of constants is cut.** For a wrong `retry` reason in a GitLab file, the message names 6 of the 22 allowed values and says that there are 16 more.
+- **Sure errors also get the mark of a guess.** If a value can be an object or null, an error in the object starts with `closest match of 2 allowed forms:`.
+- **Forms in another file are not compared.** If one form is a link to another file, all count as equal in step 2. A link inside a linked file, or inside a part with its own `$id`, is looked up in the main schema, so it can lead to another definition with the same name. No schema of SchemaStore has such a part with a link of the form `#/...`.
+- **A form that jsonschema skipped counts as one that fits.** If a value inside fits an `anyOf`, the server does not know which of its forms fit.
+- **An unknown key can stay hidden until another mistake is corrected.** With `unevaluatedProperties`, one error of jsonschema can name it together with correct keys. The server leaves that error out.
 - Scripts made all the mistakes with a known answer. The typos drop one letter, so real ones will do worse.
-- The criteria and the first version of the rule were frozen before the test. No second reader reran the numbers.
 - Whether the messages help agents is not measured. The trial for that is one of the [dropped experiments](README.md#experiments-that-we-dropped).
 
 ## What would change the choice
 
-An agent trial whose fixes cannot be found without the message, with a group that gets no message, would show whether the wording matters. If agents still change correct values after a list, keep the general message there.
+An agent trial whose fixes cannot be found without the message, with a group that gets no message, would show whether the wording matters. If agents still change correct values after a guess, keep the general message there.
 
-The evidence is in [wording](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/wording). `w/test.txt` has the frozen version's results, and `w/v3_test.txt` and `w/v3_fresh.txt` have the final ones.
+The scripts that broke the files and the results of earlier versions are in [wording](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/0d9a4aea2d53f35858ed14f6b3aaafb06ae2f304/research-evidence/wording) and [which-key](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/100e1f40254f0d38e03dc75a9db1fe98b9233d46/research-evidence/which-key).

@@ -646,7 +646,7 @@ def test_validate_when_a_tagged_value_can_be_anything_then_is_valid(
         (
             "v: {a: !Ref a, b: x}",
             {"anyOf": [{"properties": {"a": TEXT, "b": INTEGER}}, TEXT]},
-            "$.v.b: 'x' is not of type 'integer'",
+            "$.v.b: closest match of 2 allowed forms: 'x' is not of type 'integer'",
         ),
         ("v: {a: !Ref a}", {"not": {"required": ["a"]}}, "should not be valid under"),
         (
