@@ -17,6 +17,7 @@ from mcp_json_yaml_toml.services.change_check import (
     start_time,
 )
 from mcp_json_yaml_toml.services.findings import CheckedFile, full_report, reminder
+from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 
 __all__ = ["check_changed_files"]
 
@@ -53,10 +54,12 @@ def check_changed_files(
     found: list[str] = []
     unread = []
     for path in changed_files(Path(cwd), file_path, command, started):
+        real_path = os.path.realpath(path)
+        if read_attribute(Path(real_path), EDIT_CHECK_ATTRIBUTE) == "unset":
+            continue
         if time.monotonic() > deadline:
             unread.append(path.name)
             continue
-        real_path = os.path.realpath(path)
         known = settled.get(real_path, OutsideJson())
         checked = check_file(path, schema_manager, started, known)
         # The note is said only once, so it is never cut
