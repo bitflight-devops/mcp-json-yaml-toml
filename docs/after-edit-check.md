@@ -61,6 +61,24 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes | Nothing about that value                                                |
 | No schema fits                                                                                                      | Nothing                                                                 |
 
+## Turn the check off for a file
+
+A line in `.gitattributes` turns the whole check off for the files that it names:
+
+| What to name                   | Line                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------- |
+| One file                       | `recipe/meta.yaml -check-data`                                                        |
+| A folder and the folders in it | `chart/templates/** -check-data`                                                      |
+| One file to check again        | `chart/templates/app.yaml check-data`, somewhere below the line that names the folder |
+
+The full report on a file that cannot be parsed names the line for that file. The file has to be new, or broken in the last commit too. It must not have a `check-data` value in `.gitattributes` yet.
+
+- `chart/templates/` without `**` matches nothing.
+- The line works before you commit it. Another worktree gets the line only from a commit.
+- The file has to be in a Git repository.
+- For a symbolic link, name the file that it leads to.
+- [`validate`](tools.md#validate) still checks the file.
+
 ## Repeated reports
 
 The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
