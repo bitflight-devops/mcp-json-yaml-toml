@@ -184,14 +184,20 @@ handlers.session_shutdown();
 
 
 @pytest.mark.usefixtures("default_program_search")
-def test_extension_when_the_project_has_a_program_named_uvx_then_never_runs_it(
+def test_extension_when_the_project_has_a_program_named_uvx_then_runs_the_installed(
     tmp_path: Path,
 ) -> None:
     project, mark = plant_in_project(tmp_path, "uvx.exe")
+    programs = tmp_path / "installed programs"
+    programs.mkdir()
+    installed = plant(programs / "uvx.exe")
     extension = HOOKS.parent / "plugins/json-yaml-toml/hooks/post/check.js"
     node = [str(shutil.which("node")), "--input-type=module", "--eval", START_EXTENSION]
 
-    played = run(project, *node, extension.as_uri())
+    # Windows allows quotes around a folder in PATH
+    path = f'"{programs}"{os.pathsep}{os.environ["PATH"]}'
+    played = run(project, *node, extension.as_uri(), PATH=path)
 
     assert played.returncode == 0, played.stderr
+    assert installed.is_file()
     assert not mark.exists()

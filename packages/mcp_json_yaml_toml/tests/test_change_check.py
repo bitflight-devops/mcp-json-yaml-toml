@@ -1211,7 +1211,11 @@ def run_extension(config: Path, tmp_path: Path) -> Callable[..., dict[str, Any]]
     programs.mkdir()
 
     def run(
-        uvx: str | None, *calls: dict[str, Any], sessions: int = 1, **options: Any
+        uvx: str | None,
+        *calls: dict[str, Any],
+        sessions: int = 1,
+        first_on_path: str = "",
+        **options: Any,
     ) -> dict[str, Any]:
         if uvx:
             server = " ".join(shlex.quote(part) for part in server_command())
@@ -1227,7 +1231,7 @@ def run_extension(config: Path, tmp_path: Path) -> Callable[..., dict[str, Any]]
         done = subprocess.run(
             [str(shutil.which("node")), str(script), json.dumps(options)],
             cwd=config.parent,
-            env={**os.environ, "PATH": f"{programs}:/usr/bin:/bin"},
+            env={**os.environ, "PATH": f"{first_on_path}:{programs}:/usr/bin:/bin"},
             capture_output=True,
             text=True,
             check=True,
@@ -1313,6 +1317,28 @@ def test_extension_when_there_are_subagents_then_they_use_one_server(
     assert len(config.with_name("pids").read_text("utf-8").split()) == 1
     # For the start and for the check. The first call is no edit
     assert played["waits"] == 2
+
+
+@needs_node
+@pytest.mark.e2e
+def test_extension_when_another_uvx_is_first_on_path_then_starts_the_one_that_works(
+    tmp_path: Path,
+    config: Path,
+    schema_url: str,
+    run_extension: Callable[..., dict[str, Any]],
+) -> None:
+    save(config, schema_url, mode="turbo")
+    (config.parent / "uvx").write_text("#!/bin/sh\ntouch ran\n", "utf-8")
+    (config.parent / "uvx").chmod(0o755)
+    (tmp_path / "text" / "uvx").parent.mkdir()
+    (tmp_path / "text" / "uvx").write_text("not a program", "utf-8")
+    (tmp_path / "folder" / "uvx").mkdir(parents=True)
+
+    first = f".:{tmp_path}/text:{tmp_path}/folder"
+    played = run_extension(WORKS, write(config.name), first_on_path=first)
+
+    assert "'turbo' is not one of" in played["texts"][0]
+    assert not (config.parent / "ran").exists()
 
 
 @needs_node
