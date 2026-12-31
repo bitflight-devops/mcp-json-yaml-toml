@@ -778,3 +778,15 @@ def test_query_when_quoted_text_that_is_no_yaml_gets_a_tag_then_returns_it(
     result = data_query(str(source), expression, output_format=FormatType.YAML).result
 
     assert result == "a: !foo '[x'\n"
+
+
+@pytest.mark.integration
+def test_query_when_expression_sets_a_style_then_infinity_is_still_a_number(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.toml"
+    source.write_text("i = inf\n[u]\nx = -inf # n\n", encoding="utf-8")
+
+    result = data_query(str(source), '.. style = "flow"').result
+
+    assert tomllib.loads(str(result)) == {"i": float("inf"), "u": {"x": float("-inf")}}

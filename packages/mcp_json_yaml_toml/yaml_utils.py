@@ -463,7 +463,7 @@ def parse_float(text: str) -> float:
     return float(re.sub(r"\.(?=inf|nan)", "", text.replace("_", "").lower()))
 
 
-def parse_untagged_float(text: str) -> int | float:
+def parse_last_styleged_float(text: str) -> int | float:
     """Read what yq takes for a float: also ``08``, ``-0``, and large integers."""
     if re.fullmatch(r"[-+]?(0[0-9]*|[0-9]{19,})", text.replace("_", "")):
         return parse_integer(text)
@@ -472,7 +472,7 @@ def parse_untagged_float(text: str) -> int | float:
 
 PARSERS: dict[str, Callable[[str], Any]] = {
     "!!bool": lambda text: text.lower() == "true",
-    "!!float": parse_untagged_float,
+    "!!float": parse_last_styleged_float,
     "!!int": parse_integer,
     "!!null": lambda _text: None,
     "!!str": str,
@@ -620,7 +620,7 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
     """
     if output_format == FormatType.YAML:
         prefix, form = "", ".${1}"
-        untag = (
+        last_style = (
             ' | (.. | select(tag == "!!float") | select(style == "tagged")'
             ' | select(to_string | test("^-?[.](inf|nan)$"))) style=""'
             # A text such as "2024-01-01T10:00:00" that the expression made a date
@@ -629,14 +629,18 @@ def rewrite_not_finite(expression: str, output_format: FormatType) -> str:
         )
     else:
         prefix, form = "!!float ", "${1}"
-        untag = ""
+        # An expression that sets another style would drop the tag
+        last_style = (
+            ' | (.. | select(tag == "!!float")'
+            ' | select(to_string | test("^-?(inf|nan)$"))) style="tagged"'
+        )
     # The line breaks end a comment in the expression
     return (
         f"(\n{'.' if ONLY_COMMENTS.fullmatch(expression) else expression}\n)"
         ' | (.. | select(tag == "!!float")'
         ' | select(to_string | test("(?i)^[+-]?(inf|nan)$")))'
         ' |= (to_string | downcase | sub("^[+]", "")'
-        f' | sub("[.]?(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){untag}'
+        f' | sub("[.]?(inf|nan)", "{form}") | "{prefix}" + . | from_yaml){last_style}'
     )
 
 
