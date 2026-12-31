@@ -194,7 +194,6 @@ class TestExecuteYQ:
             "with_entries(.)",
             input_data='{"name":"test"}',
             input_format=FormatType.JSON,
-            output_format=FormatType.JSON,
         )
 
         assert mock_run.call_args.kwargs["input"] == b'{"name":"test"}'
@@ -213,19 +212,6 @@ class TestExecuteYQ:
             ValueError, match="Cannot specify both input_data and input_file"
         ):
             execute_yq(".", input_data="test", input_file=Path("test.json"))
-
-    @pytest.mark.unit
-    def test_execute_yq_when_null_input_with_data_then_raises_valueerror(self) -> None:
-        """Test execute_yq rejects null_input with input data.
-
-        Tests: Null input validation
-        How: Call execute_yq with null_input and input_data
-        Why: Ensure null_input is mutually exclusive with inputs
-        """
-        with pytest.raises(
-            ValueError, match="null_input cannot be used with input_data"
-        ):
-            execute_yq(".", input_data="test", null_input=True)
 
     @pytest.mark.unit
     def test_execute_yq_when_execution_fails_then_raises_execution_error(
@@ -285,9 +271,7 @@ class TestExecuteYQ:
         mocker.patch("subprocess.run", return_value=mock_result)
 
         with pytest.raises(YQExecutionError, match="not valid JSON"):
-            execute_yq(
-                ".", input_data='{"test": "data"}', output_format=FormatType.JSON
-            )
+            execute_yq(".", input_data='{"test": "data"}')
 
     @pytest.mark.integration
     def test_execute_yq_when_real_binary_then_queries_successfully(
@@ -300,10 +284,7 @@ class TestExecuteYQ:
         Why: Verify end-to-end execution works
         """
         result = execute_yq(
-            ".name",
-            input_file=sample_json_config,
-            input_format=FormatType.JSON,
-            output_format=FormatType.JSON,
+            ".name", input_file=sample_json_config, input_format=FormatType.JSON
         )
 
         assert result.returncode == 0
@@ -320,10 +301,7 @@ class TestExecuteYQ:
         Why: Verify format conversion capability
         """
         result = execute_yq(
-            ".",
-            input_file=sample_yaml_config,
-            input_format=FormatType.YAML,
-            output_format=FormatType.JSON,
+            ".", input_file=sample_yaml_config, input_format=FormatType.YAML
         )
 
         assert result.returncode == 0
@@ -626,37 +604,18 @@ class TestEdgeCases:
                 "invalid[[[",
                 input_file=sample_json_config,
                 input_format=FormatType.JSON,
-                output_format=FormatType.JSON,
             )
 
     @pytest.mark.unit
-    def test_execute_yq_when_input_data_provided_then_no_temp_files_remain(
-        self, mocker: MockerFixture
+    def test_execute_yq_when_expression_is_long_then_no_temp_files_remain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test no temporary files remain after execution with input_data.
-
-        Tests: Temp file cleanup
-        How: Execute with input_data, check temp directory after
-        Why: Verify execution does not leave files behind
-        """
-        import tempfile
-
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = b'{"key": "value"}'
-        mock_result.stderr = b""
-        mocker.patch("subprocess.run", return_value=mock_result)
-
-        temp_dir = Path(tempfile.gettempdir())
-        before = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
+        """yq reads a long expression from a temporary file."""
+        # Other programs write to the shared folder at the same time
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
         execute_yq(
-            ".",
-            input_data='{"key": "value"}',
-            input_format=FormatType.JSON,
-            output_format=FormatType.JSON,
+            "." + " " * 40_000, input_data="key: value", input_format=FormatType.YAML
         )
 
-        after = {f.name for f in temp_dir.iterdir() if "yq" in f.name.lower()}
-        new_files = after - before
-        assert len(new_files) == 0, f"Temp files remain after execution: {new_files}"
+        assert not list(tmp_path.iterdir())

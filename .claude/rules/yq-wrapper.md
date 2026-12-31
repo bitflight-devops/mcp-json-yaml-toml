@@ -34,34 +34,16 @@ grep DEFAULT_YQ_VERSION packages/mcp_json_yaml_toml/backends/binary_manager.py
 uv run python -c "
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import execute_yq
-result = execute_yq('.section', input_file='test.toml', input_format=FormatType.TOML, output_format=FormatType.TOML)
+result = execute_yq('.section', input_file='test.toml', input_format=FormatType.TOML)
 print(result.stdout)
 "
 ```
 
-## yq Evolution Notes
-
-- **v4.52.2+**: Supports nested TOML output (earlier versions only supported scalars)
-- **TOML bug fixes**: Table scope after comments, subarray parsing
-
 ## TOML Handling
 
-yq reads and queries TOML, but do not trust it to write TOML. Even in v4.55.1 it:
+Do not trust yq to read TOML. Even in v4.55.1 it loses values of some valid files and refuses others. `docs/module-usage.md` lists the faults. So `execute_yq()` reads TOML with tomli, and yq gets the data as YAML from `toml_as_yaml()`.
 
-- drops nulls, or writes them as `""` inside arrays
-- writes control characters as `\x01`, which TOML allows only since version 1.1
-- can write a new top-level key into the last table of a list
-- cannot read local dates and times (`unsupported type LocalDate`)
-- turns `1.0` into `1` when the input is JSON
-
-`execute_yq()` in `backends/yq.py` covers for this, so callers only ask for TOML:
-
-1. yq evaluates the expression, and the result is parsed into Python data.
-2. `dump_toml()` in `toml_utils.py` writes the data with tomlkit.
-3. For TOML input, yq's own output is returned if it holds the same data, because it keeps comments.
-4. A result TOML cannot represent (a null, a list, several tables) raises `TOMLOutputError`.
-
-When the caller did not ask for TOML and got it only because the file is TOML, `should_fallback_toml_to_json()` in `formats/base.py` makes `data` and `data_query` return JSON instead of that error.
+`execute_yq()` always returns JSON and the data parsed from it. No tool returns YAML or TOML.
 
 ## Binary Detection and Version Requirements
 
@@ -75,7 +57,7 @@ This project uses the Go-based mikefarah/yq, NOT the Python kislyuk/yq.
 4. Otherwise, accept `DEFAULT_YQ_VERSION` or newer
 5. If the version does not fit, download the one from `get_yq_version()` instead
 
-This ensures reproducible behavior - older system yq versions may lack required features (e.g., nested TOML output support added in v4.52.2).
+This ensures reproducible behavior - older system yq versions may read a file differently.
 
 Key functions:
 

@@ -54,7 +54,6 @@ class TestYqExecuteSpan:
                 expression="keys",
                 input_file=str(test_file),
                 input_format=FormatType.JSON,
-                output_format=FormatType.JSON,
             )
         assert result.returncode == 0
 
@@ -67,7 +66,6 @@ class TestYqExecuteSpan:
         assert attrs is not None
         assert attrs["yq.expression"] == "keys"
         assert attrs["yq.input_format"] == "json"
-        assert attrs["yq.output_format"] == "json"
         assert attrs["yq.returncode"] == 0
         exporter.clear()
 
@@ -91,7 +89,6 @@ class TestYqExecuteSpan:
                 expression=".name",
                 input_file=str(test_file),
                 input_format=FormatType.YAML,
-                output_format=FormatType.JSON,
             )
         assert result.returncode == 0
 
@@ -127,7 +124,6 @@ class TestYqExecuteSpan:
                 expression=".missing",
                 input_file=str(test_file),
                 input_format=FormatType.JSON,
-                output_format=FormatType.JSON,
             )
 
         # returncode is set before the error is raised

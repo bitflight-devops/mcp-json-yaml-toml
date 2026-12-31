@@ -13,11 +13,7 @@ from typing import Any
 import tomlkit
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import (
-    FormatType,
-    TOMLOutputError,
-    YQExecutionError,
-)
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
@@ -88,7 +84,7 @@ def parse_content(content: str, fmt: FormatType) -> tuple[Any | None, OutsideJso
         case FormatType.JSON:
             return read_json_with_comments(content)
         case FormatType.YAML:
-            documents = load_yaml_documents(content, for_check=True)
+            documents = load_yaml_documents(content)
             if len(documents) > 1:
                 return MultiDocumentYaml(documents), OutsideJson()
             return (documents[0] if documents else None), OutsideJson()
@@ -150,24 +146,6 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
-def should_fallback_toml_to_json(
-    error: YQExecutionError, *, output_format_explicit: bool
-) -> bool:
-    """Check if a result that TOML cannot represent should be returned as JSON.
-
-    Lists, for example, are not valid TOML documents. When the caller did not ask
-    for TOML, and got it only because the file is TOML, JSON is the better answer.
-
-    Args:
-        error: The error from the failed execution.
-        output_format_explicit: Whether the user explicitly requested the output format.
-
-    Returns:
-        True if the caller should retry with FormatType.JSON output.
-    """
-    return isinstance(error, TOMLOutputError) and not output_format_explicit
-
-
 def validate_document_index(document_index: int | None) -> int | None:
     """Validate optional YAML document index."""
     if document_index is None:
@@ -219,30 +197,13 @@ def check_input_file(
     )
 
 
-def check_single_document_file(path: Path) -> FormatType:
-    """Get the format of a file for a tool that works on one document.
-
-    Raises:
-        ToolError: If the format is unknown or disabled, or if it is JSON Lines.
-    """
-    input_format, _ = check_input_file(path)
-    if input_format == FormatType.JSONL:
-        raise ToolError(
-            f"{path} is a JSON Lines file, and this tool needs a file with one document. "
-            "data_query reads its records, and can return them as JSON or YAML"
-        )
-    return input_format
-
-
 __all__ = [
     "MultiDocumentYaml",
     "check_input_file",
-    "check_single_document_file",
     "detect_file_format",
     "not_utf8",
     "parse_content_for_validation",
     "resolve_file_path",
-    "should_fallback_toml_to_json",
     "text_to_check",
     "validate_document_index_for_file",
     "wrap_expression_for_document",

@@ -26,9 +26,6 @@ MAX_ARGUMENT_CHARS = 16_000
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
 
-# yq reads one JSON value after the other, and writes each on one line without indent
-OUTPUT_ARGUMENTS = {FormatType.JSONL: ("-o", FormatType.JSON, "--indent", "0")}
-
 
 def parse_yq_error(stderr: str) -> str:
     """Parse yq error message into AI-friendly format.
@@ -132,10 +129,9 @@ def run_yq(
     input_data: str | None,
     input_file: Path | str | None,
     input_format: FormatType,
-    output_format: FormatType,
     options: tuple[str, ...] = (),
 ) -> YQResult:
-    """Run an expression on input and return the raw output.
+    """Run an expression on input and return the raw output, which is JSON.
 
     A plain path on JSON is answered without yq, which keeps every integer of the file
     exact. Any other expression goes to yq, and the result then names the first integer
@@ -154,7 +150,7 @@ def run_yq(
             with contextlib.suppress(OSError):
                 text = Path(input_file).read_text("utf-8", errors="replace")
         if text is not None:
-            found = look_up_path(expression, text, output_format)
+            found = look_up_path(expression, text)
             if found is not None:
                 return YQResult(stdout=found)
             rounded = first_long_integer(text)
@@ -163,7 +159,6 @@ def run_yq(
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
-        output_format=output_format,
         options=options,
     )
     result.rounded = rounded
@@ -176,10 +171,9 @@ def run_yq_once(
     input_data: str | None,
     input_file: Path | str | None,
     input_format: FormatType,
-    output_format: FormatType,
     options: tuple[str, ...] = (),
 ) -> YQResult:
-    """Run yq once and return its raw output.
+    """Run yq once and return its raw output, which is JSON.
 
     Raises:
         YQBinaryNotFoundError: If yq binary cannot be found
@@ -192,13 +186,11 @@ def run_yq_once(
     ):
         span.set_attribute("yq.expression", expression)
         span.set_attribute("yq.input_format", str(input_format))
-        span.set_attribute("yq.output_format", str(output_format))
 
         command = [str(binary_path), SPEC_MERGE, *options]
-        if "-n" not in options:
-            is_lines = input_format == FormatType.JSONL
-            command.extend(["-p", FormatType.JSON if is_lines else input_format])
-        command.extend(OUTPUT_ARGUMENTS.get(output_format, ("-o", output_format)))
+        is_lines = input_format == FormatType.JSONL
+        command.extend(["-p", FormatType.JSON if is_lines else input_format])
+        command.extend(["-o", FormatType.JSON])
         command.extend(expression_args)
         if input_file is not None:
             command.append(str(input_file))

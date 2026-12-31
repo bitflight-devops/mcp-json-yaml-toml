@@ -23,7 +23,9 @@ The choice has a price. Of the same 61 expressions, it gives an exact result for
 
 ## The choice
 
-This covers JSON and JSON Lines:
+This was the choice while `data_query` could run any expression. [The tool is gone](query-language.md#the-choice), so the server now reads only key paths, without `[]`.
+
+It covers JSON and JSON Lines:
 
 1. Answer a plain path, such as `.items[].id`, in Python. A plain path is `.`, or it has only keys, quoted keys, indexes, and `[]`. Brackets around the whole path are allowed too, as in `[.items[].id]`. A key with `*` or `?` is not plain, because `yq` reads it as a pattern.
 2. Give any other expression to `yq`. If the file holds a whole number above 2^53, name the first one in the reply and say that `yq` may have rounded it.

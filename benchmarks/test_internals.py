@@ -16,7 +16,6 @@ from benchmarks.conftest import build_catalog
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.schemas.loading import best_matches
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
-from mcp_json_yaml_toml.services.diff_operations import compute_diff
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
     build_validator,
@@ -88,12 +87,6 @@ def test_parse_json_lines(benchmark: BenchmarkFixture, workspace: Workspace) -> 
     content = workspace.log_file.read_bytes()
     lines = benchmark(parse_json_lines, content)
     assert len(lines.records) == len(workspace.log_records)
-
-
-def test_compute_diff(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
-    """Compute the structured difference of two configurations."""
-    diff = benchmark(compute_diff, workspace.config, workspace.changed_config)
-    assert diff
 
 
 def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:

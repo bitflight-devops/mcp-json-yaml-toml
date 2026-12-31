@@ -31,8 +31,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when its edit tool broke a file, and what breaks its schema. It does not see files that a shell command changes. See [the check after each edit](docs/after-edit-check.md).
 - **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
-- **Shows what a large file holds.** An outline shows paths, types, and counts on one page, and says if it leaves out the deepest ones.
-- **Returns only what you ask for.** A yq expression gets one value out of a file, so the agent does not read the rest.
+- **Shows what a large file holds.** A short outline shows paths, types, and counts, and says if it leaves out the deepest ones. The agent then reads the values it needs with its own tools.
 
 The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).
 
@@ -40,7 +39,7 @@ The tools never write to your data files. Your files stay on your computer. The 
 >
 > **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a project's [schema catalog](docs/schema-choice.md#project-schema-associations).
 >
-> **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked and queried by itself. See [JSON Lines](docs/tools.md#json-lines).
+> **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked by itself. See [JSON Lines](docs/tools.md#json-lines).
 
 ---
 
@@ -103,14 +102,12 @@ Somebody chose the schemas from 1 to 5. A schema from 6 is a guess, and the repl
 
 ## Tools
 
-| Tool          | What it does                                                           |
-| ------------- | ---------------------------------------------------------------------- |
-| `data`        | Gets one value, or an outline of a large file                          |
-| `data_query`  | Reads values with a yq expression, or returns a file in another format |
-| `data_schema` | Checks files against their schemas, and finds and saves schemas        |
-| `data_diff`   | Compares two files, also in different formats                          |
+| Tool          | What it does                                                    |
+| ------------- | --------------------------------------------------------------- |
+| `data`        | Shows the structure of a file, or the schema that it has        |
+| `data_schema` | Checks files against their schemas, and finds and saves schemas |
 
-[The tools](docs/tools.md) describes every parameter. [Convert and merge files](docs/convert-and-merge.md) says what a conversion changes.
+[The tools](docs/tools.md) describes every parameter.
 
 ---
 
