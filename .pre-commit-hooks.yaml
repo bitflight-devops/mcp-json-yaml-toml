@@ -1,0 +1,12 @@
+- id: check-data
+  name: Check JSON, YAML and TOML files
+  description: Check that data files can be parsed and fit their schemas
+  # "--" lets a file have a name that starts with "-"
+  entry: mcp-json-yaml-toml check --
+  language: python
+  files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
+  # One process, because each one takes about a second to start
+  require_serial: true
+  # pre-commit and prek hide the output of a hook that passes. An error against a guessed
+  # schema passes, and so does a file that could not be checked. Both have to be seen.
+  verbose: true
