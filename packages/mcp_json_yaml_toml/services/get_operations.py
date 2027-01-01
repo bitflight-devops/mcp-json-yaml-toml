@@ -35,7 +35,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     unchecked_schema_message,
 )
 from mcp_json_yaml_toml.version import __version__
-from mcp_json_yaml_toml.yaml_utils import check_aliases, describe_key_faults
+from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -104,21 +104,10 @@ def parsed_key_path(key_path: str) -> KeyPath:
         raise ToolError(str(e)) from e
 
 
-def outline_expression(path: Path, key: KeyPath, input_format: FormatType) -> str:
-    """Write the yq expression that reads a key path with its merge keys applied.
-
-    yq leaves a merge key behind an alias as a key ``<<``, unless it replaces the aliases
-    first. It then cuts off a value that contains itself without an error.
-
-    Raises:
-        YQExecutionError: If the file has an alias that yq cannot replace.
-    """
-    expression = read_expression(key)
-    if input_format != FormatType.YAML or b"<<" not in (source := path.read_bytes()):
-        return expression
-    if len(source) > MAX_ALIAS_CHECK_BYTES:
-        check_aliases(path)
-    return f"{expression} | explode(.)"
+UNAPPLIED_MERGE_KEY = (
+    'In a YAML file over 1 MB, a merge key behind an alias is shown as a key "<<". The keys '
+    "below it belong to the mapping around it."
+)
 
 
 def read_documents(
@@ -127,7 +116,7 @@ def read_documents(
     """Read the value at a key path in each document or JSON line of a file.
 
     Returns:
-        The values, and a note on JSON lines that were left out, if any.
+        The values, and a note on what they leave out or show in another place, if any.
 
     Raises:
         ToolError: If the file cannot be read
@@ -137,14 +126,21 @@ def read_documents(
         # Half the time that yq takes, because it writes the whole log again
         content = read_json_lines(path)
         return [record.value for record in content.records], content.left_out
+    selected = read_expression(key)
+    is_large = path.stat().st_size > MAX_ALIAS_CHECK_BYTES
+    if input_format == FormatType.YAML and not is_large:
+        # yq leaves a merge key behind an alias as a key "<<", unless it replaces the aliases.
+        # It then cuts off a value that contains itself without an error, and execute_yq
+        # looks for such values only in a small file.
+        selected = f"{selected} | explode(.)"
+    # A list in a list for each document or JSON line. A single result comes without its list.
+    expression = f"[[{wrap_expression_for_document(selected, document_index)}]]"
     try:
-        selected = wrap_expression_for_document(
-            outline_expression(path, key, input_format), document_index
-        )
-        # A list in a list for each document or JSON line. A single result comes without its list.
-        result, left_out = execute_on_file(path, f"[[{selected}]]", input_format)
+        result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
+    if input_format == FormatType.YAML and is_large and '"<<":' in result.stdout:
+        left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out

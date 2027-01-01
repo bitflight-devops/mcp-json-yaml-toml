@@ -6,12 +6,14 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.services.get_operations import MAX_KEY_CHECK_BYTES
+from mcp_json_yaml_toml.services.get_operations import (
+    MAX_KEY_CHECK_BYTES,
+    UNAPPLIED_MERGE_KEY,
+)
 from mcp_json_yaml_toml.tools.data import data
 
 if TYPE_CHECKING:
@@ -604,15 +606,24 @@ def test_outline_when_another_part_has_a_bad_merge_key_then_shows_the_sound_part
 
 
 @pytest.mark.integration
-def test_outline_when_a_large_file_has_a_value_that_contains_itself_then_refuses_it(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("use", "advisory"),
+    [("*app", UNAPPLIED_MERGE_KEY), ("none", None)],
+    ids=["behind-an-alias", "applied"],
+)
+def test_outline_when_a_large_file_has_a_merge_key_then_says_if_it_is_not_applied(
+    tmp_path: Path, use: str, advisory: str | None
 ) -> None:
-    """execute_yq checks the aliases only in files up to 1 MB."""
-    content = (
+    source = tmp_path / "compose.yaml"
+    source.write_text(
         f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
-        "base: &base {a: 1}\n"
-        "web: &web\n  <<: *base\n  self: *web\n"
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base, image: app}\n"
+        f"web: {use}\n",
+        encoding="utf-8",
     )
 
-    with pytest.raises(ToolError, match="refers to a value that contains it"):
-        outline(tmp_path / "app.yaml", content)
+    response = data(str(source))
+
+    assert response["advisory"] == advisory
+    assert ('.web["<<"].restart' in response["result"]) == (advisory is not None)
