@@ -22,11 +22,11 @@ from mcp_json_yaml_toml.schemas.manager import (
     needs_download,
     shown_address,
 )
+from mcp_json_yaml_toml.schemas.messages import address_of
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
-from mcp_json_yaml_toml.services.schema_validation import address_of
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:

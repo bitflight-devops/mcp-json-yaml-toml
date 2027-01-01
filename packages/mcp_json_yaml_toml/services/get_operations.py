@@ -26,8 +26,7 @@ from mcp_json_yaml_toml.models.responses import (
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.schema_validation import (
+from mcp_json_yaml_toml.schemas.messages import (
     address_of,
     implied_note,
     no_schema_message,
@@ -35,6 +34,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     several_schemas_message,
     unchecked_schema_message,
 )
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
