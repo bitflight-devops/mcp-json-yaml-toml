@@ -448,10 +448,10 @@ test "a file of YAML or TOML that is too large is not read" {
     }
 }
 
-/// Lines of a file, of which each takes this many of 1000 parts of all steps, with a schema for them
+/// Lines of a small file, of which each takes this many of 1000 parts of all steps, with a schema for them
 priv fn costly(parts: u64) -> (str, str) {
-    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(10 * parts)}{}]}"
-    (schema, "\"${"a".repeat(160_000)}\"\n")
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(100 * parts)}{}]}"
+    (schema, "\"${"a".repeat(16_000)}\"\n")
 }
 
 test "a file that takes too many steps is told what was found until then" {
@@ -459,20 +459,26 @@ test "a file that takes too many steps is told what was found until then" {
     let a = checked("/a.jsonl", "1\n${line.repeat(30)}2\n", schema)?
     assert a.verdict == .Some("invalid")
     assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 32 does not fit the schema, and the check took too many steps to say why."]
-    assert a.undecided[0].starts_with("Line 30 was not fully checked: the check took too many steps.")
+    assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
+    assert !a.summary.contains("older version")
 }
 
-test "a large file whose lines take few steps is checked to its end" {
-    let schema = "{\"allOf\": [${"{\"minLength\": 1}, ".repeat(28)}{}]}"
-    let a = checked("/a.jsonl", "\"${"a".repeat(1_600_000)}\"\n".repeat(40), schema)?
-    assert a.verdict == .Some("valid")
+test "a large file is checked to its end, also if it has an older version" {
+    // 20 steps for each byte, and real schemas need up to 11
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(320)}{}]}"
+    let old = "0\n${"\"${"a".repeat(100_000)}\"\n".repeat(60)}"
+    for before in [Option<str>.None, .Some(old.clone())] {
+        let a = checked("/a.jsonl", "${old}2\n", schema, Ask { file: "", before: before.clone() })?
+        assert a.undecided.is_empty() && a.faults[a.faults.len() - 1] == "Line 62 is 2, and the schema takes a string."
+        assert a.faults.len() == if before is .None { 2 } else { 1 }
+    }
 }
 
-test "an older version that takes too many steps is not compared" {
+test "if there are too few steps to compare two versions, the new one is still checked to its end" {
     let (schema, line) = costly(38)
-    let a = checked("/a.jsonl", "1\n${line.repeat(8)}2\n", schema, Ask { file: "", before: .Some("${line.repeat(8)}2\n") })?
-    assert a.faults[0] == "Line 1 is 1, and the schema takes a string."
-    assert a.summary.ends_with("It is not known which of these faults are new, because the older version and this one take too many steps to compare.")
+    let a = checked("/a.jsonl", "1\n${line.repeat(20)}2\n", schema, Ask { file: "", before: .Some("${line.repeat(20)}2\n") })?
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 22 is 2, and the schema takes a string."] && a.undecided.is_empty()
+    assert a.summary == "Of 22 lines, 2 do not fit the schema. It is not known which of these faults are new, because the older version and this one take too many steps to compare."
 }
 
 test "a file that is too large to check is still read" {
