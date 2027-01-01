@@ -403,6 +403,18 @@ test "the names of a record are data if it is the only one, if they stand for ob
     }
 }
 
+test "a column that few records have is named as data if the table has more than a thousand" {
+    let rows = table(5, 1_000)
+    let text = all_pages("/a.json", listed("${rows[0..rows.len() - 1]},\"late\":1}"), ".[]")?
+    for name in [".col_0", ".col_999", ".late"] { assert std.text.split_whitespace(text).any(|n| n == name) }
+    assert !text.contains("not described")
+}
+
+test "a table that is longer than a piece has its columns by the key path to its records too" {
+    let text = "{\"rows\": ${listed(table(600, 150))}}"
+    assert text.len() > 1_048_576 && line(all_pages("/a.json", text, ".rows[]")?, ".rows[].col_149").starts_with("number, 600x")
+}
+
 test "columns with numbers as names, as a table without a header has, have their lines" {
     let text = "[${std.text.join(["{${fields("", 30, "$i")}}" for i in 0..5u64], ",")}]"
     for i in 0..30u64 { assert line(all_pages("/a.json", text, "")?, ".[][\"$i\"]").starts_with("number, 5x") }

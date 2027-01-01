@@ -10,7 +10,7 @@ pub const LISTED: u64 = 64
 priv const MOST_NODES: u64 = 20_000
 /// Numbers of 64 bits that all counts and claims may hold together, which is 128 MB
 priv const SPARE: u64 = 16_777_216
-/// Names of one object that are described
+/// Names of one object that are described if the plan does not name them
 pub const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
 priv const MOST_NOTES: u64 = 20
