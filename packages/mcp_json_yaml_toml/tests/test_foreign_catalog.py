@@ -67,7 +67,7 @@ def write_with_owners(
     mocker.patch("os.getuid", return_value=ME)
 
     def find_owner(path: Path) -> int:
-        if path.name not in owners:
+        if path.name not in owners or not path.exists():
             raise FileNotFoundError(path)
         return owners[path.name]
 
@@ -120,15 +120,31 @@ def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_tr
     [{".schemas": ANOTHER}, {".schemas": ANOTHER, ".git": ME}],
     ids=["alone", "in-a-repository-of-mine"],
 )
+@pytest.mark.parametrize("has_catalog", [True, False])
 def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
-    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
+    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], *, has_catalog: bool
 ) -> None:
     app = write_with_owners(tmp_path, mocker, owners)
+    if not has_catalog:
+        (app.parents[1] / ".schemas" / "catalog.json").unlink()
 
     found = data_schema("find", str(app))
 
-    assert len(found["catalogs_not_trusted"]) == 1
+    assert ("catalogs_not_trusted" in found) == has_catalog
     assert "that can be used" in found["next"]["assign_for_everyone"]
+
+
+def test_find_when_my_repository_there_has_no_catalog_then_offers_a_place_for_one(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": ME, ".git": ME})
+    place = app.parents[1] / ".schemas"
+    place.rename(tmp_path / "moved")
+
+    found = data_schema("find", str(app))
+
+    step = found["next"]["assign_for_everyone"]
+    assert step["add_to_schemas_in"] == str(place / "catalog.json")
 
 
 @pytest.mark.parametrize(
@@ -212,6 +228,7 @@ def test_validate_when_my_side_file_names_the_one_of_another_user_then_it_counts
     checked = data_schema("validate", str(app))
 
     assert checked["schema_check"] == "invalid"
+    assert "catalogs_not_trusted" not in checked
 
 
 def test_validate_when_the_catalog_goes_away_during_the_search_then_it_is_not_used(

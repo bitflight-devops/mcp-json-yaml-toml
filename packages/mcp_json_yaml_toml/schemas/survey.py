@@ -108,7 +108,7 @@ def take_survey(
         at_commits = with_own_files(git_lookup.at_commits(chosen), folder, git_lookup)
         steps += all_steps
     if everywhere or folder == place:
-        for catalog in project_catalogs(folder, git_lookup.told) if folder else ():
+        for catalog in project_catalogs(folder, git_lookup) if folder else ():
             steps += catalog_steps(None, catalog, git_lookup)
         steps.append(schema_manager.added_step(None))
         if everywhere:
