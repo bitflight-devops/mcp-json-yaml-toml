@@ -109,14 +109,15 @@ def catalogs_by_distance(
     places = [
         SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
-    known: set[str] = set()
+    known: set[tuple[str, str]] = set()
     while places:
+        # Two refs at the same commit are two catalogs, because one can move on alone
         read = {
-            catalog.url: (catalog, entries)
+            (catalog.url, catalog.follows): (catalog, entries)
             for catalog, entries in together(
                 partial(read_catalog, git_lookup=git_lookup), places
             )
-            if catalog.url not in known
+            if (catalog.url, catalog.follows) not in known
         }
         known |= read.keys()
         yield list(read.values())
@@ -132,7 +133,10 @@ def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
     while places:
         catalog = places.pop(0)
         file = local_path(catalog.url)
-        is_there = file_exists(file) or holds_catalog(file.parent.parent)
+        side_file = side_file_of(catalog)
+        is_there = file_exists(file) or (
+            side_file is not None and file_exists(local_path(side_file.url))
+        )
         # A missing one matters only to the files that no entry before it fits
         if catalog.url in found or not is_there:
             continue

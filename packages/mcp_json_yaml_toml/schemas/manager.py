@@ -63,6 +63,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Step,
     best_fit,
     decide,
+    each_once,
     named_step,
     project_steps,
     with_own_files,
@@ -548,9 +549,9 @@ class SchemaManager:
         found = git_lookup.at_commits(
             decide(self.steps(file_path, schema_url, git_lookup))
         )
-        # Two refs can lead to the same commit
-        schemas = list({schema.url: schema for schema in found}.values())
-        schemas = with_own_files(schemas, file_path.resolve().parent, git_lookup)
+        schemas = with_own_files(
+            each_once(found), file_path.resolve().parent, git_lookup
+        )
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)

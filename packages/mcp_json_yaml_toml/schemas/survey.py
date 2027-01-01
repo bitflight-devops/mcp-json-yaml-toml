@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Fit,
     catalog_steps,
     decide,
+    each_once,
     project_catalogs,
     with_own_files,
 )
@@ -160,8 +161,7 @@ def make_survey(
         # The first one is what decides, and it says which catalog led there
         unread.setdefault(place.url, place)
     return Survey(
-        # Two versions can lead to the same commit
-        list({schema.url: schema for schema in at_commits}.values()),
+        each_once(at_commits),
         known,
         {one.schema.source for step in steps for one in step.known if one.fit},
         list(unread.values()),

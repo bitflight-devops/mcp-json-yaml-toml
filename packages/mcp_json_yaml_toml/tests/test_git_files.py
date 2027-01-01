@@ -3047,3 +3047,47 @@ def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_coun
     [found] = find(shop)["schemas"]
 
     assert (found["name"], found["used"]) == ("Own", True)
+
+
+def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still_counts(
+    shop: Path, manager: SchemaManager
+) -> None:
+    extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
+    url = "https://example.com/own.json"
+    write(manager.get_cache_path_for_url(url), id_is("string"))
+    associate(shop, entry("Own", url, "data/**"))
+
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+@pytest.mark.parametrize("refs", [("v1", "main"), ("main", "v1")])
+def test_file_when_two_refs_lead_to_one_commit_then_it_follows_the_first(
+    host: GitHost, shop: Path, refs: tuple[str, str]
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    orders = f"git+{HOST}/orders.git"
+    extend(shop, *(f"{orders}#{ref}" for ref in refs))
+    by_catalog = validate(shop)["schema_info"]
+    path = "contracts/order.schema.json"
+    associate(shop, *(entry(ref, f"{orders}#{ref}:{path}", "**") for ref in refs))
+    by_entry = validate(shop)["schema_info"]
+
+    assert [by_catalog["follows"], by_entry["follows"]] == [refs[0], refs[0]]
+    assert by_entry["name"] == refs[0]
+
+
+def test_associate_when_two_refs_lead_to_one_commit_then_the_refusal_names_both(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    orders = f"git+{HOST}/orders.git"
+    places = {"v1": "data/**", "main": "other/**"}
+    extend(
+        shop, *({"catalog": f"{orders}#{r}", "files": [f]} for r, f in places.items())
+    )
+
+    with pytest.raises(ToolError) as refused:
+        data_schema("associate", str(shop / "data/orders/a.json"), schema_name="Order")
+
+    for ref in places:
+        assert f"{orders}#{ref}:contracts/order.schema.json" in str(refused.value)
