@@ -156,16 +156,16 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                                | Needs                                          |
-| ------------------------------- | ----------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema               | `file_path`                                    |
-| [`find`](#find)                 | Searches the known schemas for a tool or format             | `schema_name`                                  |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association       | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file               | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                   | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                               | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some | `search_paths`                                 |
-| [`list`](#list)                 | Shows the saved settings                                    | Nothing                                        |
+| `action`                        | What it does                                                  | Needs                                          |
+| ------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema                 | `file_path`                                    |
+| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones | `file_path`, `schema_name`, or both            |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association         | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file                 | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                     | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                                 | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
+| [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas).
 
@@ -240,16 +240,36 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 
 ### `find`
 
+Shows which schemas a file could have, and how to give it one of them:
+
 ```json
 {
   "action": "find",
-  "schema_name": "docker compose"
+  "file_path": "data/version.json"
 }
 ```
 
-The reply has up to 10 `schemas`. Each one has its name, description, and URL, and up to 5 patterns for the files it is for. `not_listed` says how many more fit, and `not_searched` names the catalogs that could not be read.
+| The call has                  | The reply lists                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `file_path`                   | The schemas that fit the file, in [the order](schema-choice.md#the-order) in which they count. The file need not exist.      |
+| `file_path` and `schema_name` | The known schemas that match any word of `schema_name`, those that fit the file first                                        |
+| A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
+| `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
 
-A file can pass the check of a wrong schema, so read the description and the patterns. Then pass the URL as `schema_url` to `validate` or `associate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that the project's catalogs lead to for that file. With a folder, or with a `file_path` and words, it reads all that they lead to. So does `associate` with a name. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+
+| Field             | Meaning                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemas`         | Up to 10 schemas, with the same fields as [`schema_info`](#schema_info). `used` marks the one that the file has. `files` has up to 5 patterns, if there are more than the one in `pattern`. |
+| `message`         | Why the file has none of the schemas that fit it, such as two that fit equally                                                                                                              |
+| `not_listed`      | How many more there are                                                                                                                                                                     |
+| `not_searched`    | The places that could not be read, each with the reason. They can have more schemas.                                                                                                        |
+| `old_copies_used` | As in the reply of [`validate`](#validate)                                                                                                                                                  |
+| `next`            | The calls that show a schema and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect                       |
+
+`implied` is missing for a schema that nothing links to the file.
+
+A file can pass the check of a wrong schema, so read what the schema is for before you choose it.
 
 ### `associate`
 
@@ -261,7 +281,7 @@ A file can pass the check of a wrong schema, so read the description and the pat
 }
 ```
 
-`schema_name` is the exact name of a schema in a known catalog. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
+`schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
 
 ### `disassociate`
 
@@ -319,7 +339,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-The reply has the settings in `config`.
+The reply has the settings in `config`. To see schemas, use [`find`](#find).
 
 ## `data_diff`
 

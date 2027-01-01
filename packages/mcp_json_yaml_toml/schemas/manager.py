@@ -59,7 +59,6 @@ from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
     FoundSchemas,
     SchemaCatalog,
-    SchemaEntry,
     SchemaInfo,
     UnusableSchemaError,
 )
@@ -308,16 +307,17 @@ def is_cache_valid(path: Path) -> bool:
 
 
 def catalog_schemas(
-    file_path: Path, catalog: SchemaCatalog, source: Source, named_by: str
+    file_path: Path | None, catalog: SchemaCatalog, source: Source, named_by: str
 ) -> list[KnownSchema]:
-    """Find the schemas of a catalog that fit a file by a pattern for any folder.
+    """Find the schemas of a catalog that fit a file, or all of them without a file.
 
-    A catalog can have thousands of entries, so only those that fit are described.
+    A pattern can start in any folder. A catalog can have thousands of entries, so only
+    those that are found are described.
     """
     found = []
     for entry in catalog.schemas:
         fit, pattern = best_fit(file_path, entry.fileMatch, match_in_any_folder)
-        if fit:
+        if fit or file_path is None:
             schema = SchemaInfo(
                 entry.name,
                 entry.url,
@@ -327,7 +327,7 @@ def catalog_schemas(
                 pattern=pattern,
                 description=entry.description,
             )
-            found.append(KnownSchema(schema, fit))
+            found.append(KnownSchema(schema, fit, entry.fileMatch))
     return found
 
 
@@ -396,18 +396,6 @@ class SchemaManager:
                 for uri, catalog in catalogs
                 if catalog
             }
-
-    def catalog_entries(self) -> Iterator[SchemaEntry]:
-        """List the schemas in every catalog, the custom ones first.
-
-        Yields:
-            Each schema of the custom catalogs, then each schema of Schema Store.
-        """
-        for catalog in self.load_custom_catalogs().values():
-            yield from catalog.schemas
-        schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)
-        if schema_store:
-            yield from schema_store.schemas
 
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
@@ -524,6 +512,18 @@ class SchemaManager:
             )
 
         yield from project_steps(file_path, git_lookup)
+        yield from self.list_steps(file_path)
+
+    def list_steps(self, file_path: Path | None) -> Iterator[Step]:
+        """Search the lists of schemas that belong to no project.
+
+        Args:
+            file_path: File to find schemas for. Without it, all schemas count.
+
+        Yields:
+            What the catalogs that the user added name, then what editor extensions and
+            Schema Store name.
+        """
         yield Step([
             known
             for place, catalog in self.load_custom_catalogs().items()
@@ -531,10 +531,11 @@ class SchemaManager:
         ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         extensions = []
-        for schema, patterns in self.ide_provider.schemas():
+        for named, patterns in self.ide_provider.schemas():
             fit, pattern = best_fit(file_path, patterns, match_in_any_folder)
-            if fit:
-                extensions.append(KnownSchema(replace(schema, pattern=pattern), fit))
+            if fit or file_path is None:
+                schema = replace(named, pattern=pattern)
+                extensions.append(KnownSchema(schema, fit, patterns))
         public = catalog_schemas(
             file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
         )

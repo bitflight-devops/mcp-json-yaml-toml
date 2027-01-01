@@ -12,7 +12,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
 
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the implied one is for another tool. On a rerun, keep the schema associations that work.
 
-2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. For files that the team's projects share, ask the user which repository has the schemas. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. A format of the project itself can have none.
+2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. `find` with only the file's path lists the schemas that fit it. With the name of a tool or format as `schema_name`, it searches all that the server knows. To read one, call `data` with `data_type` `schema` and its URL as `schema_url`. For files that the team's projects share, ask the user which repository has the schemas. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. A format of the project itself can have none.
 
 3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where it would go, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
 

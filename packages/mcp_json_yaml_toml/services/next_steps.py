@@ -1,0 +1,110 @@
+"""What an agent can do with the schemas that a search found."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from mcp_json_yaml_toml.schemas.config_file import file_exists
+from mcp_json_yaml_toml.schemas.loading import exact_glob
+from mcp_json_yaml_toml.schemas.lookup import catalog_to_edit, equal_entries
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+    from mcp_json_yaml_toml.schemas.survey import Survey
+
+__all__ = ["next_steps"]
+
+
+SEARCH = {"search": "This call with the name of a tool or format as schema_name"}
+WRONG_ONES_FIT = (
+    "A file can also fit the schema of another tool, so validate cannot say which one is "
+    "right"
+)
+
+
+def next_steps(
+    file: Path | None, survey: Survey, schemas: list[SchemaInfo], *, searched: bool
+) -> dict[str, Any]:
+    """Describe the calls and edits that can follow a search.
+
+    Args:
+        file: The file that needs a schema, if the search was for one.
+        survey: What the search found.
+        schemas: The schemas that the reply lists.
+        searched: Whether the search was for words.
+    """
+    search = {} if searched else SEARCH
+    if file is None:
+        return {
+            "view": 'data with data_type="schema", the url of a schema as schema_url, '
+            f"and the file that needs a schema as file_path. {WRONG_ONES_FIT}",
+            **search,
+            "assign": "This action with the file that needs a schema as file_path has "
+            "the steps",
+        }
+    steps: dict[str, Any] = {
+        "view": 'data with data_type="schema", this file_path, and the url of a schema '
+        f"as schema_url. {WRONG_ONES_FIT}",
+        **search,
+    }
+    if catalog := catalog_to_edit(file.parent):
+        steps["assign_for_everyone"] = catalog_entry(file, catalog, survey, schemas)
+    needs_file = "" if file.exists() else "Once the file exists: "
+    steps["assign_on_this_computer"] = (
+        f'{needs_file}data_schema with action="associate", this file_path, and the '
+        "url of a schema as schema_url"
+    )
+    if any(schema.follows for schema in schemas):
+        steps["version"] = (
+            "A url with a commit ID stays at that commit. To follow its tag or branch, "
+            "write the text of follows in place of the ID"
+        )
+    steps["check"] = (
+        f'{needs_file}data_schema with action="validate" and only this file_path. '
+        "source and named_by in schema_info then name your assignment"
+    )
+    return steps
+
+
+def catalog_entry(
+    file: Path, catalog: Path, survey: Survey, schemas: list[SchemaInfo]
+) -> dict[str, Any]:
+    """Describe the entry that gives a file its schema, and what keeps it from that."""
+    name = file.relative_to(catalog.parents[1])
+    notes = []
+    if not file_exists(catalog):
+        notes.append(
+            'This file does not exist yet. Its format is {"schemas": [<entry>]}'
+        )
+    else:
+        try:
+            equal = equal_entries(name, catalog)
+        except UnusableSchemaError as e:
+            notes.append(f"No entry of this file counts until it is corrected: {e}")
+        else:
+            if equal:
+                notes.append(
+                    f"Entries here that fit the file as closely: {', '.join(equal)}. If "
+                    "two do, the file has no schema, so leave only one"
+                )
+    if "content" in survey.sources or survey.turned_off:
+        notes.append(
+            "The file names its schema itself, and that counts before any entry. Change "
+            "it there, or remove it"
+        )
+    if "user" in survey.sources:
+        notes.append(
+            "The user schema association of the file counts before any entry on this "
+            'computer, until data_schema with action="disassociate" removes it'
+        )
+    if any(schema.url.startswith("file:") for schema in schemas):
+        notes.append(
+            "A file: url works only on this computer. For a schema in the project, "
+            f"write its path from {catalog.parent}"
+        )
+    entry = {"name": "<name>", "url": "<url>", "fileMatch": [exact_glob(name)]}
+    step: dict[str, Any] = {"add_to_schemas_in": str(catalog), "entry": entry}
+    return step | ({"notes": notes} if notes else {})

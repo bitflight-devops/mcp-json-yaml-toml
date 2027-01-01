@@ -39,7 +39,7 @@
     },
     {
       "name": "data_schema",
-      "description": "Validate files against schemas, and find and choose schemas"
+      "description": "Validate files against schemas, and list, find, and choose schemas"
     },
     {
       "name": "data_diff",

@@ -27,12 +27,16 @@ from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
-from mcp_json_yaml_toml.schemas.git_files import shown_url
-from mcp_json_yaml_toml.schemas.loading import search_entries
+from mcp_json_yaml_toml.schemas.git_files import followed_url
+from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
+from mcp_json_yaml_toml.schemas.lookup import Fit
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.json_note import json_note
+from mcp_json_yaml_toml.services.next_steps import next_steps
 from mcp_json_yaml_toml.services.schema_validation import (
     SchemaCheck,
+    address_of,
     check_document,
     check_documents,
     check_lines,
@@ -45,16 +49,14 @@ from mcp_json_yaml_toml.services.schema_validation import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.survey import Survey
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
 SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
-CHECK_THE_CHOICE = (
-    "A file can pass the check of a wrong schema, so choose one only if its "
-    "description or files show that it is for this kind of file"
-)
 
 
 def handle_schema_validate(
@@ -291,32 +293,52 @@ def handle_schema_associate(
     file_path_obj = resolve_file_path(file_path)
 
     url = schema_url
-    name = schema_name
-
     if not url and schema_name:
-        url = next(
-            (
-                entry.url
-                for entry in schema_manager.catalog_entries()
-                if entry.name == schema_name
-            ),
-            None,
-        )
-        if not url:
-            raise ToolError(f"Schema '{schema_name}' not found in catalog")
-
+        url = url_of(schema_name, file_path_obj, schema_manager)
     if not url:
         raise ToolError("Either schema_url or schema_name must be provided")
 
-    schema_manager.add_file_association(file_path_obj, url, name)
+    schema_manager.add_file_association(file_path_obj, url, schema_name)
     return {
         "success": True,
         "action": "associate",
         "file": str(file_path_obj),
-        "schema_name": name or "unknown",
+        "schema_name": schema_name or "unknown",
         "schema_url": url,
         "message": "User schema association saved",
     }
+
+
+def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
+    """Get the address of the known schema with a name.
+
+    Raises:
+        ToolError: If no schema has the name, several do, or it cannot be used.
+    """
+    survey = take_survey(schema_manager, file, everywhere=True)
+    named = {
+        normalize_schema_url(known.schema.url): known.schema
+        for known in survey.known
+        if known.schema.name == name and known.fit != Fit.NAMED
+    }
+    if not named:
+        missed = not_searched(file, survey, schema_manager)
+        raise ToolError(
+            f"No known schema has the name '{name}'. data_schema with action=\"find\" "
+            f"searches for words{f'. Not searched: {missed}' if missed else ''}"
+        )
+    if len(named) > 1:
+        listed = "; ".join(address_of(schema) for schema in named.values())
+        raise ToolError(
+            f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
+            f"schema_url of one: {listed}"
+        )
+    [schema] = named.values()
+    if schema.problem:
+        raise ToolError(
+            f"'{name}' cannot be used ({address_of(schema)}): {schema.problem}"
+        )
+    return followed_url(schema)
 
 
 def handle_schema_disassociate(
@@ -339,33 +361,81 @@ def handle_schema_disassociate(
 
 
 def handle_schema_find(
-    schema_name: str | None, schema_manager: SchemaManager
+    file_path: str | None, schema_name: str | None, schema_manager: SchemaManager
 ) -> dict[str, Any]:
-    """Handle find action."""
-    if not schema_name or not schema_name.strip():
-        raise ToolError("schema_name required for find action")
-    found = search_entries(schema_manager.catalog_entries(), schema_name)
+    """Handle find action: the schemas for a file or folder, or a search for words."""
+    words = (schema_name or "").strip()
+    if not file_path and not words:
+        raise ToolError(
+            "find needs file_path, to list the schemas that fit a file, or schema_name, "
+            "to search for a tool or format"
+        )
+    place = resolve_file_path(file_path, must_exist=False) if file_path else None
+    file = None if place is None or place.is_dir() else place
+    survey = take_survey(schema_manager, place, everywhere=bool(words))
+    found = survey.listed(words)
+    listed = found[:MAX_FOUND_SCHEMAS]
+
     result: dict[str, Any] = {
         "success": True,
         "action": "find",
-        "schemas": [
-            {
-                "name": entry.name,
-                "description": entry.description,
-                "url": shown_url(entry.url),
-                "files": entry.fileMatch[:MAX_FOUND_PATTERNS],
-            }
-            for entry in found[:MAX_FOUND_SCHEMAS]
-        ],
+        "schemas": [found_schema(known, survey.used) for known in listed],
     }
-    if found:
-        result["note"] = CHECK_THE_CHOICE
+    if file and not words and (why := why_none_is_used(survey)):
+        result["message"] = why
     if len(found) > MAX_FOUND_SCHEMAS:
         result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
-    if schema_manager.catalog_problems:
-        problems = schema_manager.catalog_problems.items()
-        result["not_searched"] = "; ".join(f"{uri}: {why}" for uri, why in problems)
+    if missed := not_searched(place, survey, schema_manager):
+        result["not_searched"] = missed
+    if survey.old_copies:
+        result["old_copies_used"] = survey.old_copies
+    schemas = [known.schema for known in listed]
+    result["next"] = next_steps(file, survey, schemas, searched=bool(words))
     return result
+
+
+def not_searched(
+    place: Path | None, survey: Survey, schema_manager: SchemaManager
+) -> str:
+    """Name the places of schemas that a search could not read, each with the reason."""
+    problems = schema_manager.catalog_problems | {
+        address_of(catalog): catalog.problem for catalog in survey.unread
+    }
+    if place is None:
+        problems["The catalogs of a project"] = "pass file_path to search them too"
+    return "; ".join(f"{at}: {why}" for at, why in problems.items())
+
+
+def found_schema(known: KnownSchema, used: SchemaInfo | None) -> dict[str, Any]:
+    """Describe a schema that a search found."""
+    schema = SCHEMA_REPLY.dump_python(known.schema)
+    row = {"name": schema.pop("name")}
+    if used and known.schema.url == used.url:
+        row["used"] = True
+    elif known.fit == Fit.NONE:
+        # Nothing links it to the file
+        del schema["implied"]
+    row |= schema
+    if known.patterns not in ([], [known.schema.pattern]):
+        row["files"] = known.patterns[:MAX_FOUND_PATTERNS]
+    return row
+
+
+def why_none_is_used(survey: Survey) -> str:
+    """Say why a file has none of the schemas that fit it, or return empty text."""
+    if place := survey.blocked_by:
+        return (
+            f"The file has no schema until {place.url} can be read, because that counts "
+            "first"
+        )
+    if len(survey.chosen) > 1:
+        return (
+            f"The first {len(survey.chosen)} schemas fit the file equally, so it has "
+            "none of them"
+        )
+    if survey.turned_off and not survey.chosen:
+        return "The file turns its schema off with $schema=none"
+    return ""
 
 
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
@@ -401,7 +471,11 @@ def data_schema(
     ],
     file_path: Annotated[
         str | None,
-        Field(description="Path to file (for validate/associate/disassociate actions)"),
+        Field(
+            description="Path to file (for validate/associate/disassociate actions). For "
+            "find: the file that needs a schema, which need not exist yet, or a folder, "
+            "for the schemas of its project"
+        ),
     ] = None,
     schema_path: Annotated[
         str | None, Field(description="Path to schema file (for validate action)")
@@ -427,7 +501,7 @@ def data_schema(
     schema_name: Annotated[
         str | None,
         Field(
-            description="Schema name from catalog (for associate action), or the name of a tool or format (for find action)"
+            description="For find: words, such as the name of a tool or format. For associate: the exact name from find"
         ),
     ] = None,
     search_paths: Annotated[
@@ -455,14 +529,16 @@ def data_schema(
     - add_catalog: Add custom schema catalog
     - associate: Save a user schema association, by schema URL or name
     - disassociate: Remove a file's user schema association
-    - list: Show current schema configuration
-    - find: Search the known schemas for a tool or format
+    - list: Show the saved settings. For schemas, use find
+    - find: List the schemas that fit a file, or search the known schemas. The reply
+      says where each link to the file is written, and how to view and assign a schema
 
     Example calls:
       - action="validate", file_path="config.json"
       - action="associate", file_path=".gitlab-ci.yml", schema_name="gitlab-ci"
       - action="disassociate", file_path=".gitlab-ci.yml"
-      - action="find", schema_name="docker compose"
+      - action="find", file_path="data/version.json"
+      - action="find", file_path="deploy/app.yaml", schema_name="docker compose"
       - action="list"
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
@@ -482,7 +558,7 @@ def data_schema(
         ),
         "disassociate": lambda: handle_schema_disassociate(file_path, schema_manager),
         "list": lambda: handle_schema_list(schema_manager),
-        "find": lambda: handle_schema_find(schema_name, schema_manager),
+        "find": lambda: handle_schema_find(file_path, schema_name, schema_manager),
     }
     return handlers[action]()
 

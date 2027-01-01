@@ -44,10 +44,11 @@ With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, th
 
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
 
-If several still fit equally, the server uses none. The message lists the name and URL of each one. To choose one:
+If several still fit equally, the server uses none. The message lists the name and URL of each one, and [`find`](tools.md#find) shows all schemas that fit the file. To choose one:
 
 - Pass its URL as `schema_url` to `validate`. It counts for that call only.
-- Save it as a user schema association, with `associate`.
+- Save it as a user schema association, with `associate`. It counts on this computer only.
+- Give the file an entry in the project's catalog. `find` has the entry for the file and the path of the catalog.
 
 For a schema in [another repository](#schemas-in-other-repositories), the URL has a commit ID, and an address with that ID stays at that commit. To follow a tag or a branch, write its name in place of the ID.
 
@@ -164,7 +165,7 @@ An older release of this server cannot read such an address. It says so, and doe
 
 ## Catalogs that you add
 
-A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `associate` finds the schemas of the catalog by name.
+A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `find` searches the schemas of the catalog, and `associate` takes one by its name.
 
 If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `validate` for a file without a schema. If a schema that the catalog names cannot be loaded, `validate` does not check the files that match it.
 
