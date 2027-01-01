@@ -1076,6 +1076,28 @@ def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
         assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
 
 
+def test_refresh_when_the_server_hangs_then_the_old_commit_counts_without_a_catalog(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    """A file that a commit does not have is not in the cache, so Git looks for it."""
+    host.publish("orders", ORDERS)
+    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
+    extend(shop, f"git+{HOST}/product.git")
+    validate(shop)
+    wait(HOUR)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    host.publish("product", {"README.md": "A new commit, so that the server sends one"})
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1)
+
+    result = validate(shop)
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert len(result["old_copies_used"]) == 2
+
+
 def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them(
     host: GitHost,
     shop: Path,
@@ -1677,9 +1699,9 @@ def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_i
 
 
 ADDRESS_FORMS = (
-    "'git+https://host/team/repository.git#version:path, "
-    "git+ssh://git@host/team/repository.git#version:path, or a path from the folder of "
-    "this file, such as ../contracts' was expected"
+    "'git+https://host/team/repository.git#version, "
+    "git+ssh://git@host/team/repository.git#version, or a path from the folder of this "
+    "file, such as ../contracts' was expected"
 )
 
 
@@ -1856,7 +1878,6 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     content = json.dumps({
         "root": True,
         "sources": [],
-        "noGuesses": True,
         "extends": [f"git+{HOST}/orders.git", orders],
     })
     place = write(shop / SIDE_FILE, content)
@@ -1871,7 +1892,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     shown = data(path, data_type="schema")
     exit_code = check_files([fine, fine])
 
-    keys = "$.extends[1].file, $.noGuesses, $.sources"
+    keys = "$.extends[1].file, $.root, $.sources"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["unknown_keys"] == {place: keys}
     for text in (shown["message"], hook_report(shop), capsys.readouterr().out):

@@ -247,7 +247,7 @@ def extended_url(text: str, side_file: str) -> str:
         raise UnusableSchemaError(
             f"it leads out of the repository {top}, to {path}. A catalog in another "
             "repository has an address in the form "
-            "git+https://host/team/repository.git#version:path"
+            "git+https://host/team/repository.git#version"
         )
     return path.as_uri()
 

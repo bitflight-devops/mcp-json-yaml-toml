@@ -83,6 +83,9 @@ MAX_AGE_SECONDS = 60 * 60
 # A server that does not answer costs seconds, so each lookup must not try again
 RETRY_SECONDS = 60
 
+# A question about what is on this computer can follow a request that took all of the time
+LOCAL_SECONDS = 1.0
+
 # With less time than this, a fetch that takes too long can work in the next lookup
 FAIR_SECONDS = 4.0
 
@@ -663,7 +666,8 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     if not repository.is_dir():
         raise MissingCommitError(f"commit {address.ref} is not on this computer")
     args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
-    done = run_git(repository, *args, deadline=deadline)
+    local_deadline = max(deadline, time.monotonic() + LOCAL_SECONDS)
+    done = run_git(repository, *args, deadline=local_deadline)
     if done.returncode:
         raise MissingCommitError(git_error(done.stderr))
     listed = done.stdout
@@ -684,10 +688,9 @@ def git_output(repository: Path, *args: str, deadline: float) -> bytes:
     """
     done = run_git(repository, *args, deadline=deadline)
     if done.returncode:
-        # The settings can replace an address by one with a login. It is a local
-        # question, which can also follow a command that took all of the time
+        # The settings can replace an address by one with a login
         named = ("remote", "get-url", "origin")
-        used = run_git(repository, *named, deadline=time.monotonic() + 1)
+        used = run_git(repository, *named, deadline=time.monotonic() + LOCAL_SECONDS)
         login = used.stdout.decode(errors="replace").partition("://")[2]
         login = login.partition("/")[0].rpartition("@")[0]
         reason = git_error(done.stderr) or f"Git ended with code {done.returncode}"
