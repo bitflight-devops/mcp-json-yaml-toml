@@ -299,10 +299,10 @@ def checked_address(schema: SchemaInfo) -> SchemaInfo:
 
 def followed_url(schema: SchemaInfo) -> str:
     """Get the address of a schema with the tag or branch that led to its commit."""
-    address = parse_git_address(schema.url)
-    if address is None or not schema.follows:
+    if schema.problem or not schema.follows:
         return schema.url
-    return str(replace(address, ref=unquote(schema.follows)))
+    address = parse_git_address(schema.url)
+    return str(replace(address, ref=unquote(schema.follows))) if address else schema.url
 
 
 def without_login(url: str) -> str:

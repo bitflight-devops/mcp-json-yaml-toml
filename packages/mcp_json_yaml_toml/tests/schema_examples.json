@@ -1198,6 +1198,126 @@
         "check": "invalid",
         "schema": ".schemas/shop.JSON"
       }
+    },
+    {
+      "name": "a file beside a catalog that the side file names counts too",
+      "files": {
+        "app/.schemas/config.json": {
+          "extends": ["../../contracts"]
+        },
+        "contracts/.schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["data.json"]
+            }
+          ]
+        },
+        "contracts/.schemas/settings.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app/data.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app/data.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "contracts/.schemas/settings.json"
+      }
+    },
+    {
+      "name": "the address in a file leads beside each catalog that the side file names",
+      "files": {
+        "app/.schemas/config.json": {
+          "extends": ["../../contracts"]
+        },
+        "contracts/.schemas/catalog.json": {
+          "schemas": []
+        },
+        "contracts/.schemas/settings.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app/data.json": {
+          "$schema": "https://schemas.example.com/settings.json"
+        }
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app/data.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "contracts/.schemas/settings.json"
+      }
+    },
+    {
+      "name": "outside .schemas, a config.json beside a catalog can be a schema",
+      "files": {
+        "app/.schemas/config.json": {
+          "extends": ["../../contracts/list.json"]
+        },
+        "contracts/list.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/config.json",
+              "fileMatch": ["data.json"]
+            }
+          ]
+        },
+        "contracts/config.json": {
+          "$id": "https://schemas.example.com/config.json",
+          "type": "array"
+        },
+        "app/data.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/config.json": {
+          "type": "object"
+        }
+      },
+      "file": "app/data.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "contracts/config.json"
+      }
+    },
+    {
+      "name": "a catalog that is missing keeps no file from a schema that an entry before it names",
+      "files": {
+        "app/.schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["data.json"]
+            }
+          ]
+        },
+        "app/.schemas/config.json": {
+          "extends": ["../../gone"]
+        },
+        "app/data.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app/data.json",
+      "expected": {
+        "check": "valid",
+        "schema": "https://schemas.example.com/settings.json"
+      }
     }
   ]
 }

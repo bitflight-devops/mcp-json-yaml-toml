@@ -47,6 +47,7 @@ __all__ = [
     "catalogs_by_distance",
     "holds_catalog",
     "is_side_file",
+    "local_catalogs",
     "read_project_catalog",
     "unread_catalogs",
     "written_in",
@@ -122,6 +123,26 @@ def catalogs_by_distance(
         yield list(read.values())
         readable = [catalog for catalog, _ in read.values() if not catalog.problem]
         places = extended_by(readable, name, git_lookup)
+
+
+def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
+    """Get a project's catalog and those on this computer that it extends."""
+    url = project_catalog.as_uri()
+    places = [SchemaInfo("The catalog", url, "project", implied=False)]
+    found: dict[str, Path] = {}
+    while places:
+        catalog = places.pop(0)
+        file = local_path(catalog.url)
+        # A missing one matters only to the files that no entry before it fits
+        if catalog.url in found or not file.parent.is_dir():
+            continue
+        found[catalog.url] = file
+        places += [
+            place
+            for place, _ in read_extends(catalog, git_lookup)
+            if place.url.startswith("file:") and not place.problem
+        ]
+    return list(found.values())
 
 
 def read_catalog(

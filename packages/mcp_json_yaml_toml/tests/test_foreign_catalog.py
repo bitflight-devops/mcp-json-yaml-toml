@@ -128,7 +128,7 @@ def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
     found = data_schema("find", str(app))
 
     assert len(found["catalogs_not_used"]) == 1
-    assert "assign_for_everyone" not in found["next"]
+    assert "that can be used" in found["next"]["assign_for_everyone"]
 
 
 @pytest.mark.parametrize(

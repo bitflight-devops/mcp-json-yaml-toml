@@ -86,7 +86,7 @@ If `.schemas/catalog.json` cannot be read, `validate` does not check the files t
 
 #### Schema files of a project
 
-An address leads to a file beside the project's catalog if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. Otherwise the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
+An address leads to a file beside the project's catalog, or beside one that its [side file](#schemas-in-other-repositories) names by a path, if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. Otherwise the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
 
 - Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
 - If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first.

@@ -2895,6 +2895,70 @@ def test_find_when_two_side_files_name_a_silent_repository_then_says_why_none_is
     assert f"has no schema until {address} can be read" in found["message"]
 
 
+def test_associate_when_a_repository_was_never_read_then_the_name_works_without_it(
+    host: GitHost, shop: Path
+) -> None:
+    url = f"git+{HOST}/orders.git#v1:contracts/order.schema.json"
+    host.publish("orders", ORDERS, "v1")
+    associate(shop, entry("Order", url, "x.json"))
+
+    saved = data_schema(
+        "associate", str(shop / "data/orders/a.json"), schema_name="Order"
+    )
+
+    assert saved["schema_url"] == url
+    assert host.was_asked_for("orders") == 0
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+def test_associate_when_two_catalogs_name_the_same_version_then_it_is_one_schema(
+    host: GitHost, shop: Path
+) -> None:
+    extend_two(host, shop)
+    host.publish("billing", BILLING)
+    url = f"git+{HOST}/orders.git#v1:contracts/order.schema.json"
+    associate(shop, entry("Order", url, "x.json"))
+
+    found = find(shop, "order")["schemas"]
+    saved = data_schema(
+        "associate", str(shop / "data/orders/a.json"), schema_name="Order"
+    )
+
+    assert [row["name"] for row in found] == ["Order"]
+    assert saved["schema_url"] == url
+
+
+def test_associate_when_two_catalogs_name_two_versions_then_the_refusal_names_both(
+    host: GitHost, shop: Path
+) -> None:
+    extend_two(host, shop)
+    host.publish("billing", BILLING)
+    url = f"git+{HOST}/orders.git#{{}}:contracts/order.schema.json"
+    associate(shop, entry("Order", url.format("v2"), "x.json"))
+
+    with pytest.raises(ToolError) as refused:
+        data_schema("associate", str(shop / "data/orders/a.json"), schema_name="Order")
+
+    assert url.format("v1") in str(refused.value)
+    assert url.format("v2") in str(refused.value)
+
+
+def test_find_when_a_schema_is_shared_then_a_step_says_where_an_edit_counts_for_all(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    before = find(shop)["next"]
+    extend(shop, f"git+{HOST}/orders.git")
+
+    steps = find(shop)["next"]
+
+    assert steps.keys() - before.keys() == {
+        "list",
+        "assign_for_all_projects",
+        "version",
+    }
+
+
 def test_followed_name_when_it_has_marks_then_it_can_be_written_into_the_address(
     host: GitHost, shop: Path
 ) -> None:
@@ -2910,6 +2974,18 @@ def test_followed_name_when_it_has_marks_then_it_can_be_written_into_the_address
 
     assert "problem" not in followed
     assert saved == address
+
+
+def test_search_when_a_shared_schema_is_outside_its_repository_then_says_so(
+    host: GitHost, shop: Path
+) -> None:
+    content = catalog(entry("Order", "../../order.json", "x.json"))
+    host.publish("orders", {".schemas/catalog.json": content})
+    extend(shop, f"git+{HOST}/orders.git")
+
+    [found] = find(shop, "order")["schemas"]
+
+    assert "does not lead to a file inside the repository" in found["problem"]
 
 
 def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
