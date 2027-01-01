@@ -37,6 +37,10 @@ WRONG_ONES_FIT = (
     "A file can also fit the schema of another tool, so validate cannot say which one is "
     "right"
 )
+FOLLOW_A_TAG = (
+    "A url with a commit ID stays at that commit. To follow its tag or branch, write the "
+    "text of follows in place of the ID"
+)
 
 
 def next_steps(
@@ -51,6 +55,8 @@ def next_steps(
         searched: Whether the search was for words.
     """
     search = {} if searched else SEARCH
+    follows = any(schema.follows for schema in schemas)
+    version = {"version": FOLLOW_A_TAG} if follows else {}
     if file is None:
         return {
             "view": 'data with data_type="schema", the url of a schema as schema_url, '
@@ -58,6 +64,7 @@ def next_steps(
             **search,
             "assign": "This action with the file that needs a schema as file_path has "
             "the steps",
+            **version,
         }
     view = (
         'data with data_type="schema", this file_path, and the url of a schema as '
@@ -83,11 +90,7 @@ def next_steps(
         f'{needs_file}data_schema with action="associate", this file_path, and the '
         "url of a schema as schema_url"
     )
-    if any(schema.follows for schema in schemas):
-        steps["version"] = (
-            "A url with a commit ID stays at that commit. To follow its tag or branch, "
-            "write the text of follows in place of the ID"
-        )
+    steps |= version
     steps["check"] = (
         f"{needs_file}{check}. source and named_by in schema_info then name your "
         "assignment"

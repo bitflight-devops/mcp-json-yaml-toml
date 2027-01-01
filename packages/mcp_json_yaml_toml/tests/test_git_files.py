@@ -2690,7 +2690,8 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
     assert order["used"]
     assert order["url"] == f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
     assert (order["source"], order["follows"]) == ("shared", "v1")
-    assert "write the text of follows" in listed["next"]["version"]
+    for reply in (listed, data_schema("find", str(shop))):
+        assert "write the text of follows" in reply["next"]["version"]
     assert asked_for_the_list == 0
     [bill] = searched["schemas"]
     at_commit = f"git+{HOST}/billing.git#{billing}:.schemas"
