@@ -5,9 +5,15 @@ namespace jyt.yaml
 priv const MOST_NODES: u64 = 40_000_000
 /// An alias stands for a copy, so a small file can hold very much. This many may come in that way.
 priv const MOST_COPIED: u64 = 8_000_000
+/// Mappings that merge keys bring in, and names of them that are there already. They take time and no
+/// memory, and a few lines can ask for any number of them.
+priv const MOST_MERGED: u64 = 50_000_000
 /// Mappings and lists that stand or merge inside each other. The library allows fewer levels, and
 /// aliases add more. Each one needs about 1 KB of the stack, which has 1 MB on Windows.
 priv const MOST_AROUND: u64 = 500
+
+/// With any other tag, `<<` is a key
+priv const MERGE: [u8] = "tag:yaml.org,2002:merge"
 
 pub struct Read {
     /// One for each document
@@ -24,6 +30,7 @@ priv struct Walk {
     doc: yaml.Doc
     tape: jyt.tape.Tape
     left: u64
+    merges_left: u64
     /// The mappings and lists around the next value, with those that merge into them
     around: Vec<yaml.NodeId>
     odd_keys: bool
@@ -71,7 +78,9 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let outside: Vec<u64> = []
     let doc = tree(text, mut twice, mut outside)?
     let own = doc.node_count()
-    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, around: [], odd_keys: false }
+    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], odd_keys: false }
+    // A merge key can hide a value with an alias, and that alias needs an anchor too
+    for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
     let base: u64 = 0
     for i in 0..w.doc.doc_count() {
@@ -94,10 +103,9 @@ priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Br
     to
 }
 
-/// Each value, and each name that a merge key looks at again, is work that a small file can ask for very often.
-priv fn Walk.spend(mut w: Walk, work: u64) fails { jyt.json.Broken } {
-    if w.left < work || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
-    w.left -= work
+priv fn Walk.merge(mut w: Walk) fails { jyt.json.Broken } {
+    if w.merges_left == 0 { fail jyt.json.Broken { line: 0, what: "its merge keys bring in more than $MOST_MERGED names and mappings" } }
+    w.merges_left -= 1
 }
 
 priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
@@ -106,7 +114,8 @@ priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
 }
 
 priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
-    w.spend(1)?
+    if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
+    w.left -= 1
     let id = w.target(at)?
     match w.doc.kind(id) {
         .Map => {
@@ -140,13 +149,14 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<s
         next = w.doc.next_child(map, value)
         let name = w.name(at)?
         if name == "{...}" || name == "[...]" { w.odd_keys = w.odd_keys || !(w.doc.kind(w.target(at)?) is .Scalar) }
-        if name == "<<" && w.doc.scalar_style(at) is .Plain && w.sources(value, mut merged)? { continue }
-        if known.contains(name) { w.spend(1)?; continue }
+        if name == "<<" && w.doc.scalar_style(at) is .Plain && (w.doc.tag(at) ?? MERGE) == MERGE && w.sources(value, mut merged)? { continue }
+        if known.contains(name) { w.merge()?; continue }
         w.value(value, name, depth + 1)?
         own.push(name)
     }
     for name in own { let _ = known.insert(name.clone()) }
     for from in merged {
+        w.merge()?
         w.enter(from)?
         w.entries(from, depth, mut known)?
         w.around.truncate(w.around.len() - 1)
@@ -201,7 +211,7 @@ priv fn number_of_go(text: [u8]) -> bool {
     if rest.len > 2 && rest[0] == '0' && !std.text.is_ascii_digit(rest[1]) && rest[1] != '.' && rest[1] != 'e' && rest[1] != 'E' {
         // In another base it has to fit into 64 bits. An address with more digits is a text
         let base: u8 = match rest[1] { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => { return false } }
-        return rest[2] != '+' && try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { _ => false }
+        return rest[2] != '+' && try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { std.Overflow { .. } | std.Malformed { .. } => false }
     }
     decimal(rest) && (std.num.parse_f64(std.text.from_utf8_lossy(rest)) ?? std.f64.INFINITY) < std.f64.INFINITY
 }

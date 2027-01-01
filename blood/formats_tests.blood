@@ -175,16 +175,20 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
     }
 }
 
-test "a YAML file cannot ask for very much work with a few merge keys" {
-    let text = "a0: &a0 {x: 1}\n"
-    for i in 1..40 { text.push("a$i: &a$i {<<: [*a${i - 1}, *a${i - 1}]}\n") }
-    assert refused("/a.yaml", text, Ask { file: "" })? == "refused: The file cannot be read: its aliases stand for more than 8000000 values."
-    // And many mappings that share one are fine
+test "many mappings can merge the same one" {
     let shared = "base: &base {"
     for i in 0..200 { shared.push(if i == 0 { "k0: 0" } else { ", k$i: $i" }) }
     shared.push("}\n")
     for i in 0..5_000 { shared.push("m$i: {<<: *base, own: $i}\n") }
     assert line(text_of("/a.yaml", shared, ".m4999.k199")?, ".m4999.k199") == "number, 1x: 199"
+}
+
+test "a key << with a tag of its own merges nothing, and an alias behind a merge key needs an anchor" {
+    for tag in ["!!str", "!own", "!"] { assert line(text_of("/a.yaml", "a: {$tag <<: {x: 1}}\n")?, ".a") == "object, 1x; holds: .[\"<<\"]" }
+    assert line(text_of("/a.yaml", "a: {!!merge <<: {x: 1}}\n")?, ".a") == "object, 1x; holds: .x"
+    for value in ["*gone", "{b: [*gone]}"] {
+        assert refused("/a.yaml", "a: 1\n<<: {a: $value}\n", Ask { file: "" })?.contains("the alias *gone has no anchor above it")
+    }
 }
 
 test "a number is one kind however it is written" {

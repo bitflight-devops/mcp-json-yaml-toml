@@ -294,3 +294,20 @@ def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     )
 
     assert ".text18  string, 1x (of 19), 5000000 bytes" in outline_in_little_memory(log)
+
+
+@pytest.mark.parametrize("first", ["{x: 1}", "{}"])
+def test_outline_when_a_few_merge_keys_ask_for_endless_work_then_refuses(
+    tmp_path: Path, first: str
+) -> None:
+    path = tmp_path / "doubled.yaml"
+    path.write_text(
+        f"a0: &a0 {first}\n"
+        + "".join(
+            f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}\n" for i in range(1, 41)
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ToolError, match="merge keys bring in more than 50000000"):
+        outline(path, path.read_text(encoding="utf-8"))
