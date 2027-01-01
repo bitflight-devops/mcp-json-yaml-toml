@@ -120,16 +120,20 @@ The outline covers the whole file and not a sample. A log of 1 GB takes about 7 
 
 Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Four things differ there:
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Six things differ there:
 
 - In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
 - yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
+- yq compares the value in `select(...)` with how a value is written, whatever its type, and reads `*` and `?` in it as wildcards too. So `select(.t == 1)` also finds the text `"1"` there, and `select(.t == true)` does not find `True`.
+- In yq 4.55.1, `select(.t == 17)` does not find a record whose `t` is an alias of 17, such as `*v`. The outline counts it.
 - yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
 - If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
 
 #### Kinds
 
 Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+
+In JSON and TOML, the numbers `1`, `1.0`, and `1e0` are one kind, as in `jq`. Another notation in TOML, such as `0x1F`, stays a kind of its own. In YAML, `1`, `1.0`, and `1e0` are three kinds, as in yq. The path of a YAML number has quotes if yq may refuse it without them, as in `select(.mode == "0o644")`. yq finds the number with them.
 
 If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once.
 

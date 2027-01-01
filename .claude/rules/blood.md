@@ -41,7 +41,7 @@ Python passes the path of the file, the key path, and the other parameters as te
 - A fault of the older version is known by the name of the rule and what it asks for, the key path without positions in lists, and the value. It is never known by its sentence or by where the rule stands. `print` is made from the same numbers.
 - A sentence says only what somebody with the file and without the schema can use: the line, the key path, what stands there, and what the schema takes there. If it is about the closest of several forms only, it says so.
 
-Numbers are never parsed for the outline. They are compared and written as they stand in the file.
+An outline never compares numbers as floats, and lists a value as it stands in the file. Which numbers are one kind depends on the tool that agents read the format with: `jq` compares their value, and `yq` how they are written. `number` in `path.blood` has both rules, for the paths of the program and of a caller.
 
 ## Memory
 

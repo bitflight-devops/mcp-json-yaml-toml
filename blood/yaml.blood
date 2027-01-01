@@ -126,6 +126,7 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let base: u64 = 0
     for i in 0..w.doc.doc_count() {
         w.tape.base = base
+        w.tape.yaml = true
         if w.doc.doc_root(i) is .Some(root) {
             holds.push(!w.nothing(root))
             w.value(root, "", w.line(root), 0)?
@@ -288,7 +289,7 @@ priv fn number_of_go(text: [u8]) -> bool {
 }
 
 /// Digits, with at most one point, and then an exponent if there is one
-priv fn decimal(t: [u8]) -> bool {
+pub fn decimal(t: [u8]) -> bool {
     let at: u64 = 0
     let digits = pass_digits(t, mut at)
     if at < t.len && t[at] == '.' { at += 1; digits += pass_digits(t, mut at) }
