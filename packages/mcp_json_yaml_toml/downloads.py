@@ -62,6 +62,7 @@ def open_download(
         UntrustedCertificateError: If the certificate of a host on the way is not trusted.
         httpx.RequestError: If there is no answer for another reason.
     """
+    outside_its_dates = False
     with contextlib.ExitStack() as stack:
         for context in trusting_contexts():
             client = httpx.Client(
@@ -87,11 +88,15 @@ def open_download(
                         problem, request=error.request
                     ) from error
                 if refusal.verify_code in OUTSIDE_ITS_DATES:
+                    outside_its_dates = True
                     options = (
                         "If that is not the certificate of the host but a CA that this "
                         "computer trusts, replace it in the file that SSL_CERT_FILE "
                         "names, or in the certificates of the operating system"
                     )
+                elif outside_its_dates:
+                    # macOS can name another fault of the same certificate
+                    continue
                 else:
                     options = (
                         "If a proxy signs the connections of this computer, add its CA "
