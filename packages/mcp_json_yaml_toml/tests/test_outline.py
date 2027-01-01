@@ -255,6 +255,15 @@ def test_outline_when_the_file_has_windows_line_ends_then_lines_are_right(
 MEMORY_KB = 50_000
 
 
+def outline_in_little_memory(log: Path) -> str:
+    """The limit is set only on Linux."""
+    command = [str(core.CORE_PATH), "outline", str(log)]
+    if sys.platform == "linux":
+        command = ["sh", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "sh", *command]
+
+    return subprocess.run(command, capture_output=True, check=True, text=True).stdout
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize(
     ("before", "times", "records"),
@@ -266,13 +275,22 @@ MEMORY_KB = 50_000
 def test_outline_when_the_file_is_large_then_memory_stays_small(
     tmp_path: Path, before: str, times: int, records: int
 ) -> None:
-    """The limit is set only on Linux. The sound file is larger than it."""
+    """The sound file is larger than the limit."""
     log = tmp_path / "large.jsonl"
     log.write_text(before + LOG * times, encoding="utf-8")
-    command = [str(core.CORE_PATH), "outline", str(log)]
-    if sys.platform == "linux":
-        command = ["sh", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "sh", *command]
+    assert (
+        f'"text":".  object, {records}x; 2 kinds by .type'
+        in outline_in_little_memory(log)
+    )
 
-    done = subprocess.run(command, capture_output=True, check=True, text=True)
 
-    assert f'"text":".  object, {records}x; 2 kinds by .type' in done.stdout
+def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "long.jsonl"
+    log.write_text(
+        "".join(f'{{"text{i}": "{"x" * 5_000_000}"}}\n' for i in range(19)),
+        encoding="utf-8",
+    )
+
+    assert ".text18  string, 1x (of 19), 5000000 bytes" in outline_in_little_memory(log)

@@ -175,6 +175,26 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
     }
 }
 
+test "a YAML file cannot ask for very much work with a few merge keys" {
+    let text = "a0: &a0 {x: 1}\n"
+    for i in 1..40 { text.push("a$i: &a$i {<<: [*a${i - 1}, *a${i - 1}]}\n") }
+    assert refused("/a.yaml", text, Ask { file: "" })? == "refused: The file cannot be read: its aliases stand for more than 8000000 values."
+    // And many mappings that share one are fine
+    let shared = "base: &base {"
+    for i in 0..200 { shared.push(if i == 0 { "k0: 0" } else { ", k$i: $i" }) }
+    shared.push("}\n")
+    for i in 0..5_000 { shared.push("m$i: {<<: *base, own: $i}\n") }
+    assert line(text_of("/a.yaml", shared, ".m4999.k199")?, ".m4999.k199") == "number, 1x: 199"
+}
+
+test "a number is one kind however it is written" {
+    let text = ""
+    for i in 0..10 { text.push("{\"t\": 1, \"a\": $i}\n{\"t\": 1.0, \"b\": $i}\n{\"t\": 2, \"c\": $i}\n") }
+    let whole = told("/a.jsonl", text, Ask { file: "", by: ".t" })?.text
+    assert line(whole, "select(.t == 1)") == "20x; holds: .a .b"
+    assert line(text_of("/a.jsonl", text, "select(.t == 1)")?, "select(.t == 1)").starts_with("object, 20x")
+}
+
 test "a part of a YAML file is found however deep it is" {
     let text = "${std.text.repeat("[", 100)}1${std.text.repeat("]", 100)}\n"
     let found = told("/a.yaml", text, Ask { file: "", key_path: std.text.repeat("[0]", 99) })?

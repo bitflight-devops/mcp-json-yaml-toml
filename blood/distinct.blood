@@ -7,6 +7,9 @@ pub const MOST: u64 = 65_536
 /// 4,096 registers give a standard error of 1.6 %
 priv const REGISTERS: u64 = 4096
 
+/// IDs and times rise, and they are short. Each field keeps its last one.
+priv const LONGEST: u64 = 256
+
 pub struct Distinct {
     priv table: Vec<u64>
     priv used: u64
@@ -65,7 +68,7 @@ pub fn Distinct.add(mut d: Distinct, hash: u64, text: [u8], mut spare: u64) -> b
     d.added += 1
     if d.rising {
         let last = d.last.view_of()
-        if d.added == 1 || text.len > last.len || (text.len == last.len && std.bytes.cmp(text, last) is .Greater) {
+        if text.len <= LONGEST && (d.added == 1 || text.len > last.len || (text.len == last.len && std.bytes.cmp(text, last) is .Greater)) {
             d.last.clear()
             d.last.push_bytes(text)
         } else {

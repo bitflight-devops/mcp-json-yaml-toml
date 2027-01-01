@@ -94,20 +94,26 @@ priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Br
     to
 }
 
+/// Each value, and each name that a merge key looks at again, is work that a small file can ask for very often.
+priv fn Walk.spend(mut w: Walk, work: u64) fails { jyt.json.Broken } {
+    if w.left < work || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
+    w.left -= work
+}
+
 priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
     if w.around.len() == MOST_AROUND { fail jyt.json.Broken { line: 0, what: "its aliases and merge keys make more than $MOST_AROUND levels" } }
     w.around.push(id)
 }
 
 priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
-    if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
-    w.left -= 1
+    w.spend(1)?
     let id = w.target(at)?
     match w.doc.kind(id) {
         .Map => {
             let row = w.tape.begin(.Object, key)
             w.enter(id)?
-            w.entries(id, depth, Set.new())?
+            let known: Set<str> = Set.new()
+            w.entries(id, depth, mut known)?
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
         },
@@ -123,10 +129,10 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
     }
 }
 
-/// The entries of a mapping, and then those behind its `<<` that it has not itself. `above` are the
-/// names of the mappings that go before it.
-priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, above: Set<str>) -> Set<str> fails { jyt.json.Broken } {
-    let names = above.clone()
+/// The entries of a mapping, and then those behind its `<<` that it has not itself. `known` are the
+/// names of the mappings that go before it, and gets those of this one.
+priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>) fails { jyt.json.Broken } {
+    let own: Vec<str> = []
     let merged: Vec<yaml.NodeId> = []
     let next = w.doc.first_child(map)
     while next is .Some(at) {
@@ -135,16 +141,16 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, above: Set<str>)
         let name = w.name(at)?
         if name == "{...}" || name == "[...]" { w.odd_keys = w.odd_keys || !(w.doc.kind(w.target(at)?) is .Scalar) }
         if name == "<<" && w.doc.scalar_style(at) is .Plain && w.sources(value, mut merged)? { continue }
-        if above.contains(name) { continue }
+        if known.contains(name) { w.spend(1)?; continue }
         w.value(value, name, depth + 1)?
-        let _ = names.insert(name)
+        own.push(name)
     }
+    for name in own { let _ = known.insert(name.clone()) }
     for from in merged {
         w.enter(from)?
-        names = w.entries(from, depth, names)?
+        w.entries(from, depth, mut known)?
         w.around.truncate(w.around.len() - 1)
     }
-    names
 }
 
 /// The mappings behind a `<<`: one, or a list of them. The answer is false if it holds anything else,
