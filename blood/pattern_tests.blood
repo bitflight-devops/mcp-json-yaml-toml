@@ -1,0 +1,35 @@
+namespace jyt.pattern
+
+/// `yes` or `no`, or why nobody can say
+priv fn found(pattern: str, text: str) -> str {
+    try { if prepare(pattern).finds(text)? { "yes" } else { "no" } } catch {
+        Problem.Refused(_) => "refused",
+        Problem.Escape(letter) => "no letter $letter",
+        Problem.NotAscii => "not ASCII",
+        Problem.TooLong => "too long",
+    }
+}
+
+test "a pattern means what it means in ECMAScript" {
+    for (pattern, text) in [
+        ("^\\d+$$", "12"), ("^[\\d]$$", "7"), ("^\\D$$", "१"), ("b", "abc"), ("^\\u00e9\\p{L}$$", "éß"), ("^\\ud83d\\ude00$$", "😀"), ("^\\u{1F600}$$", "😀"), ("^.$$", "😀"), ("^\\x41\\cJ\\0\\v\\f$$", "A\n\0\u{b}\u{c}"), ("^[\\b]$$", "\u{8}"),
+        ("^[\\w.-]+$$", "a-b.c"), ("^[\\w-.]+$$", "a-b.c"), ("^[.-\\w]+$$", "a-b.c"), ("^[\\S]+$$", "a-b"), ("^[\\W]$$", "é"), ("^\\s$$", "\u{a0}"), ("^\\s$$", "\u{feff}"), ("^\\S$$", "\u{85}"), ("^[^\\s]$$", "\u{85}"),
+        ("^[[]a$$", "[a"), ("^[a&&b]+$$", "a&b"), ("^[^]$$", "\n"), ("^\\/\\-\\_\\@$$", "/-_@"), ("^(?<y>\\d)-\\k<y>$$", "1-1"), ("^(a)\\1$$", "aa"), ("^(?!x)[a-z]+$$", "abc"), ("(?<=a)b", "ab"), ("^(?:a|b){2,3}$$", "aba"), ("\\bb", "a b"), ("", ""),
+    ] { assert "$pattern in $text: ${found(pattern, text)}" == "$pattern in $text: yes" }
+    for (pattern, text) in [
+        ("^\\d+$$", "१२"), ("^a$$", "a\n"), ("^\\w$$", "é"), ("^.$$", "\n"), ("^.$$", "\u{2028}"), ("^[\\D]$$", "5"), ("^[^\\W]$$", "é"), ("^\\s$$", "\u{85}"), ("^[\\S]$$", "\u{a0}"), ("[]", "a"), ("^(?!x)[a-z]+$$", "xbc"), ("^(?<y>\\d)-\\k<y>$$", "1-2"), ("^A$$", "a"), ("\\bb", "ab"), ("^b", "a\nb"),
+    ] { assert "$pattern in $text: ${found(pattern, text)}" == "$pattern in $text: no" }
+}
+
+test "a pattern that cannot be decided says why" {
+    for (pattern, text, why) in [
+        ("(", "a", "refused"), ("^[a", "a", "refused"), ("\\u12", "a", "refused"), ("\\ud800\\u0041", "a", "refused"), ("\\xg0", "a", "refused"),
+        ("^a\\Z", "a", "no letter 90"), ("\\Aa", "a", "no letter 65"), ("^(?!x).$$", "é", "not ASCII"), ("^(?!x)(a+)+$$", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "too long"),
+    ] { assert "$pattern in $text: ${found(pattern, text)}" == "$pattern in $text: $why" }
+}
+
+test "a pattern without a look around takes no more time for a longer text" {
+    let text = ""
+    for _ in 0..50_000 { text.push("a") }
+    assert found("^(a+)+$$", "${text}b") == "no"
+}
