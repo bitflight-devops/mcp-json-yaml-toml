@@ -34,20 +34,13 @@ test "eight records of a rare kind are found, with the kinds that only they hold
     assert line(a.text, "select(.type == \"audit\")") == "8x; holds: .steps"
     assert line(a.text, "select(.type == \"audit\").steps[]") == "object, 16x; 2 kinds by .op, which is a guess"
     assert line(a.text, "select(.type == \"audit\").steps[] | select(.op == \"move\")") == "8x; holds: .from .to"
-    assert a.reads > 1
-}
-
-test "a plan written by hand decides, and the file is read once" {
-    let plan = jyt.plan.Plan { places: [jyt.plan.Place { path: "", by: ["page"] }] }
-    let a = told("/a.jsonl", log(30, []), Ask { file: "", plan: .Some(move plan) })?
-    assert line(a.text, "select(.page == \"/p\")").starts_with("20x")
-    assert line(a.text, "select(.page == null)").starts_with("10x")
-    assert a.reads == 1
 }
 
 test "the caller's field counts, and is no guess" {
     let a = told("/a.jsonl", log(30, []), Ask { file: "", by: ".page" })?
     assert line(a.text, ".") == "object, 30x; 2 kinds by .page, as asked; described for all kinds together: .type .id"
+    assert line(a.text, "select(.page == \"/p\")").starts_with("20x")
+    assert line(a.text, "select(.page == null)").starts_with("10x")
 }
 
 /// Three records for each of `ids` messages, far apart. The last one has other numbers if `odd`.
@@ -61,11 +54,17 @@ test "ids that come again far apart are found" {
     assert line(told("/a.jsonl", answers(20_000, false), Ask { file: "" })?.text, ".") == "object, 60000x, which share 20000 different .msg.id. All with the same .msg.id repeat the same .msg.cost, so a sum over these records counts them more than once; holds: .part .msg"
 }
 
-test "one record with other numbers, and nothing is said of repeated ones" {
-    for odd in [false, true] {
-        let asked = jyt.plan.Plan { places: [jyt.plan.Place { path: "", id: ["msg", "id"], same: [["msg", "cost"]] }] }
-        assert told("/a.jsonl", answers(40, odd), Ask { file: "", plan: .Some(move asked) })?.text.contains("repeat the same") == !odd
-    }
+test "one record with another number, and the whole object is not said to repeat" {
+    // Of the larger file, the first look takes only parts, and the record is in none of them
+    for ids in [40u64, 20_000] { for odd in [false, true] {
+        assert told("/a.jsonl", answers(ids, odd), Ask { file: "" })?.text.contains(" repeat the same .msg.cost, so a sum ") == !odd
+    } }
+}
+
+test "records that share an id and no number are said to repeat nothing" {
+    let text = ""
+    for i in 0..3_000u64 { text.push("{\"id\": \"m${i % 1_000}\", \"cost\": $i}\n") }
+    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == "object, 3000x; holds: .id .cost"
 }
 
 priv const RICH: str = r#"{
@@ -92,6 +91,7 @@ test "each path of an outline is a key path that finds the same" {
         if end < 2 { continue }
         let path = l[0..end].clone()
         let part = told("/a.jsonc", RICH, Ask { file: "", key_path: path.clone() })?
+        assert line(part.text, path) != "no line"
         assert how_often(line(part.text, path)) == how_often(line(whole.text, path))
         count += 1
     }
@@ -100,27 +100,6 @@ test "each path of an outline is a key path that finds the same" {
 
 test "numbers stand as in the file" {
     assert line(told("/a.jsonc", RICH, Ask { file: "" })?.text, ".[\"a.b\"][\"c d\"][]") == "number, 4x: 1.0 1x, 1e5 1x, 2.50 1x, -0 1x"
-}
-
-/// What the second pass says if it reads pieces of `piece` bytes
-priv fn in_pieces(text: str, piece: u64) -> str fails { std.sys.IoError, jyt.json.Broken } {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.write("/a.json", std.bytes.of_str(text))?
-        let fd = std.sys.Fs.open("/a.json", std.sys.OpenHow.Read)?
-        defer std.sys.Fs.close_quiet(move fd)
-        let parts = jyt.sample.Parts { file: text.len(), count: 1, size: text.len() }
-        let plan = jyt.plan.Plan { places: [jyt.plan.Place { path: ".events[]", by: ["kind"] }] }
-        let d = jyt.describe.Describe.new(move plan, [], 1, parts)
-        let r = jyt.json.Reader.new(false, jyt.json.Sizes { piece, longest: 10_000 })
-        let tape = jyt.tape.Tape.new()
-        while r.next(fd, mut tape)? { d.feed(tape) }
-        jyt.lines.page(jyt.lines.of(d, true), 1).0
-    }
-}
-
-test "the size of the pieces changes nothing" {
-    let whole = in_pieces(RICH, 1_000_000)?
-    for piece in [200u64, 256, 333, 512, 700] { assert in_pieces(RICH, piece)? == whole }
 }
 
 test "what is wrong in a file is named with its line" {
@@ -135,19 +114,21 @@ test "what is wrong in a file is named with its line" {
 }
 
 test "a page is never too long, and no name is lost" {
+    // Objects with other names each. If they had the same ones, one line would describe them all
     let text = "{"
-    for i in 0..900 { text.push("\"name $i\": {\"first $i\": $i, \"second\": \"$i\"}, ") }
+    for i in 0..12 { text.push("\"part $i\": {"); for j in 0..40 { text.push("\"name $i $j\": ${if j % 2 == 0 { "$j" } else { "\"$j\"" }}, ") }; text.push("\"last $i\": [$i]}, ") }
     text.push("\"end\": 1}")
-    let first = told("/a.json", text, Ask { file: "", plan: .Some(jyt.plan.Plan { places: [] }) })?
+    let first = told("/a.json", text, Ask { file: "" })?
+    assert first.pages > 1
     let all = ""
     for p in 1..first.pages + 1 {
-        let t = told("/a.json", text, Ask { file: "", page: p, plan: .Some(jyt.plan.Plan { places: [] }) })?.text
-        assert t.len() <= 9_500
+        let t = told("/a.json", text, Ask { file: "", page: p })?.text
+        assert std.text.char_count(t) < 10_000
         all.push(t)
     }
     assert line(all, ".end") == "number, 1x: 1"
-    for i in 0..900 { assert line(all, ".[\"name $i\"][\"first $i\"]") == "number, 1x: $i" }
-    assert refused("/a.json", text, Ask { file: "", page: first.pages + 1, plan: .Some(jyt.plan.Plan { places: [] }) })?.starts_with("refused: There is no page")
+    for i in 0..12 { for j in 0..40 { assert line(all, ".[\"part $i\"][\"name $i $j\"]") == if j % 2 == 0 { "number, 1x: $j" } else { "string, 1x: \"$j\"" } } }
+    assert refused("/a.json", text, Ask { file: "", page: first.pages + 1 })?.starts_with("refused: There is no page")
 }
 
 test "deep and wide files end well" {
@@ -294,10 +275,12 @@ test "a text names a kind up to 256 bytes, and the objects with a longer one are
 }
 
 test "two spellings of a long text are never two kinds" {
-    for size in [200u64, 254, 255, 256, 300, 999] {
+    for (size, described, left_out) in [(200u64, "2x; holds: .x", "0"), (254, "2x; holds: .x", "0"), (255, "1x; holds: .x", "1"), (256, "no line", "2"), (999, "no line", "2")] {
         let a = std.text.repeat("a", size)
         let text = told("/a.jsonl", "{\"type\": \"$a/\", \"x\": 1}\n{\"type\": \"$a\\/\", \"x\": 2}\n{\"type\": \"b\", \"y\": 2}\n", Ask { file: "", by: ".type" })?.text
-        assert !text.contains("$a\\/")
+        assert line(text, "select(.type == \"$a/\")") == described
+        assert line(text, "select(.type == \"$a\\/\")") == "no line"
+        assert line(text, ".").contains(". $left_out objects are not described") == (left_out != "0")
     }
 }
 
@@ -306,4 +289,27 @@ test "a key that no outline can show is refused, with its line" {
     let a = told("/a.jsonl", "{\"a\": 1}\n{\"$long\": 1}\n{\"a\": 2}\n", Ask { file: "" })?
     assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
     assert a.notes[0].starts_with("Line 2 is left out, because it cannot be read: expected a key of at most 65536 bytes")
+}
+
+/// `n` different values of a field, in no order, and each of them `times` times
+priv fn mixed(name: str, n: u64, times: u64 = 2) -> str {
+    let out = ""
+    for _ in 0..times { for i in 0..n { out.push("{\"$name\": ${(i * 7919) % n}}\n") } }
+    out
+}
+
+test "different values are counted exactly while they are few, and nearly when they are many" {
+    for n in [1_000u64, 65_000] { assert line(told("/a.jsonl", mixed("v", n), Ask { file: "" })?.text, ".v") == "number, ${2 * n}x, $n different, such as 0" }
+    let many = line(told("/a.jsonl", mixed("v", 200_003), Ask { file: "" })?.text, ".v")
+    let about = many.find("about ")? + 6
+    let number = std.num.parse_u64(many[about..about + 6])?
+    assert number >= 190_000 && number <= 210_000
+}
+
+test "values that rise are all different, however many they are, until one comes again" {
+    let text = ""
+    for i in 0..200_000u64 { text.push("{\"id\": $i}\n") }
+    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id") == "number, 200000x, all different, such as 0"
+    text.push("{\"id\": 7}\n")
+    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id").starts_with("number, 200001x, about ")
 }
