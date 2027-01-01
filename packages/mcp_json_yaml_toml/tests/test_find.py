@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from fastmcp.exceptions import ToolError
+from jsonschema import Draft202012Validator
 
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.schemas.loading import exact_glob, match_from_top
@@ -311,6 +312,34 @@ def test_entry_from_the_reply_when_it_is_added_then_it_gives_the_file_its_schema
     assert (info["name"], info["source"]) == ("Own", "project")
     assert info["named_by"] == step["add_to_schemas_in"]
     assert "Own" not in names(find(project / other))
+
+
+# The parts of https://www.schemastore.org/schema-catalog.json that say what is missing
+STANDARD = {
+    "required": ["schemas", "version", "$schema"],
+    "additionalProperties": False,
+    "properties": {
+        "$schema": {"const": "https://www.schemastore.org/schema-catalog.json"},
+        "version": {"type": "number"},
+        "schemas": {
+            "items": {
+                "required": ["name", "url", "description"],
+                "propertyNames": {"enum": ["name", "url", "description", "fileMatch"]},
+            }
+        },
+    },
+}
+
+
+def test_new_catalog_from_the_reply_when_it_is_written_then_it_fits_the_standard(
+    project: Path,
+) -> None:
+    step = find(project / MANIFEST)["next"]["assign_for_everyone"]
+
+    _, _, text = step["notes"][0].partition("Its format is ")
+    content = json.loads(text.replace("<entry>", json.dumps(step["entry"])))
+
+    Draft202012Validator(STANDARD).validate(content)
 
 
 def test_glob_when_a_name_has_marks_then_only_that_name_fits() -> None:

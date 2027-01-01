@@ -19,6 +19,10 @@ __all__ = ["next_steps"]
 
 
 SEARCH = {"search": "This call with the name of a tool or format as schema_name"}
+NEW_CATALOG = (
+    '{"$schema": "https://www.schemastore.org/schema-catalog.json", "version": 1, '
+    '"schemas": [<entry>]}'
+)
 WRONG_ONES_FIT = (
     "A file can also fit the schema of another tool, so validate cannot say which one is "
     "right"
@@ -76,9 +80,7 @@ def catalog_entry(
     name = file.relative_to(catalog.parents[1])
     notes = []
     if not file_exists(catalog):
-        notes.append(
-            'This file does not exist yet. Its format is {"schemas": [<entry>]}'
-        )
+        notes.append(f"This file does not exist yet. Its format is {NEW_CATALOG}")
     else:
         try:
             equal = equal_entries(name, catalog)
@@ -105,6 +107,11 @@ def catalog_entry(
             "A file: url works only on this computer. For a schema in the project, "
             f"write its path from {catalog.parent}"
         )
-    entry = {"name": "<name>", "url": "<url>", "fileMatch": [exact_glob(name)]}
+    entry = {
+        "name": "<name>",
+        "description": "<description>",
+        "url": "<url>",
+        "fileMatch": [exact_glob(name)],
+    }
     step: dict[str, Any] = {"add_to_schemas_in": str(catalog), "entry": entry}
     return step | ({"notes": notes} if notes else {})
