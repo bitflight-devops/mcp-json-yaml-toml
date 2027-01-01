@@ -2232,7 +2232,7 @@ def test_side_file_when_it_is_broken_then_own_entries_count_and_no_other_file_is
     assert other["schema_check"] == "not checked"
     for text in (other["schema_message"], hook_report(shop)):
         assert (
-            "could not be used or looked up: the side file, which names other catalogs "
+            "could not be used or looked up: the side file, which says what else counts "
             f"({side_file.as_uri()}): "
         ) in text
         assert reason in text
@@ -2248,7 +2248,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     host.publish("orders", ORDERS)
     orders = {"catalog": f"git+{HOST}/orders.git", "file": ["data/returns/**"]}
     content = json.dumps({
-        "root": True,
+        "future": True,
         "source": [],
         "extends": [f"git+{HOST}/orders.git", orders],
     })
@@ -2264,7 +2264,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     shown = data(path, data_type="schema")
     exit_code = check_files([fine, fine])
 
-    keys = "$.extends[1].file, $.root, $.source"
+    keys = "$.extends[1].file, $.future, $.source"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["unknown_keys"] == {place: keys}
     for text in (shown["message"], hook_report(shop), capsys.readouterr().out):
@@ -2817,9 +2817,9 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
 def test_find_when_a_side_file_has_an_unknown_key_then_the_reply_names_it(
     shop: Path,
 ) -> None:
-    place = write(shop / SIDE_FILE, '{"root": true}')
+    place = write(shop / SIDE_FILE, '{"future": true}')
 
-    assert find(shop)["unknown_keys"] == {place: "$.root"}
+    assert find(shop)["unknown_keys"] == {place: "$.future"}
 
 
 def test_find_when_the_file_is_the_side_file_then_no_step_gives_it_another_schema(

@@ -66,8 +66,8 @@ def validate_file(
 
     That a file parses and that it fits a schema are two results, and only a schema
     check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
-    JSON lines stops. What only this computer has is left out if the result is
-    ``for_everyone``.
+    JSON lines stops. What is outside the project, and a copy that only this computer
+    has, is left out if the result is ``for_everyone``.
     """
     if not file_path:
         raise InputError("file_path required for validate action")
