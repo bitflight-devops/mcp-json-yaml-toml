@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas import lookup
 from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
@@ -41,6 +42,18 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
         patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
         patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
         patch.setattr(schema_manager, "git_files", GitFiles(cache_dir / "git"))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
+    """Keep the schema associations in the developer's home folder out of the tests.
+
+    HOME itself stays, because yq is found below it.
+    """
+    empty = tmp_path_factory.mktemp("home")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(lookup, "home_folder", lambda: empty)
         yield
 
 
