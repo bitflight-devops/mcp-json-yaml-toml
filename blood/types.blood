@@ -1,0 +1,74 @@
+/// Which JSON types the values of a field have, how often, and in which lines. The records that one version
+/// of a program writes can have another type there than those of the next.
+namespace jyt.types
+
+pub struct Types { priv count: [u64; 6], priv first: [u64; 6], priv last: [u64; 6] }
+
+pub fn Types.new() -> Types { Types { count: [0, 0, 0, 0, 0, 0], first: [0, 0, 0, 0, 0, 0], last: [0, 0, 0, 0, 0, 0] } }
+
+priv fn index(k: jyt.tape.Type) -> u64 {
+    match k { .Object => 0, .List => 1, .String => 2, .Number => 3, .Boolean => 4, .Null => 5, .Leave => 5 }
+}
+
+priv const TYPES: [jyt.tape.Type; 6] = [.Object, .List, .String, .Number, .Boolean, .Null]
+priv const NULL: u64 = 5
+priv const NAMES: [str; 6] = ["object", "list", "string", "number", "boolean", "null"]
+/// On the page about a log
+priv const IN_LOG: [str; 6] = ["an object", "a list", "a text", "a number", "a boolean", "null"]
+/// In the line with all names
+priv const SHORT: [str; 6] = ["{}", "[]", "text", "number", "boolean", "null"]
+
+/// Count a value of the record in `line`, which is 0 if the file is no log.
+@inline
+pub fn Types.note(mut t: Types, type: jyt.tape.Type, line: u64) {
+    let i = index(type)
+    if t.count[i] == 0 { t.first[i] = line }
+    t.count[i] += 1
+    t.last[i] = line
+}
+
+/// Add the types in later lines. `before` is what their numbers count from.
+pub fn Types.join(mut t: Types, other: Types, before: u64) {
+    for i in 0..6u64 {
+        if other.count[i] == 0 { continue }
+        t.first[i] = if t.count[i] == 0 { before + other.first[i] } else { std.num.min(t.first[i], before + other.first[i]) }
+        t.last[i] = std.num.max(t.last[i], before + other.last[i])
+        t.count[i] += other.count[i]
+    }
+}
+
+pub fn Types.of(t: Types, type: jyt.tape.Type) -> u64 { t.count[index(type)] }
+
+/// How many values are no object and no list
+pub fn Types.simple(t: Types) -> u64 { t.count[2] + t.count[3] + t.count[4] + t.count[5] }
+
+/// How many values there are
+pub fn Types.all(t: Types) -> u64 { t.count[0] + t.count[1] + t.simple() }
+
+/// The types that it has beside null
+priv fn Types.used(t: Types) -> Vec<u64> { [i for i in 0..NULL if t.count[i] > 0] }
+
+/// Whether it has more than one type. That a value is missing does not count.
+pub fn Types.differ(t: Types) -> bool { t.used().len() > 1 }
+
+/// The types for an outline, the most frequent one first, such as `string 7x or null 2x`
+pub fn Types.names(t: Types) -> str {
+    let used = [i for i in 0..6u64 if t.count[i] > 0]
+    used.sort_by({ (a: u64, b: u64) -> std.Ordering => t.count[b].cmp(t.count[a]) })
+    std.text.join(["${NAMES[i]}${if used.len() > 1 { " ${t.count[i]}x" } else { "" }}" for i in used], " or ")
+}
+
+/// Each type with its lines, in the order of the file, such as `a number 3x in lines 1 to 9`, and what
+/// `more` says of it
+pub fn Types.over_lines(t: Types, between: str, more: |jyt.tape.Type| -> str) -> str {
+    let used = t.used()
+    used.sort_by({ (a: u64, b: u64) -> std.Ordering => t.first[a].cmp(t.first[b]) })
+    std.text.join(["${IN_LOG[i]} ${t.count[i]}x in ${jyt.across.lines_of(t.first[i], t.last[i])}${more(TYPES[i])}" for i in used], between)
+}
+
+/// The names of the types if they differ, where `object` and `list` are written in place of these two
+pub fn Types.short(t: Types, object: str, list: str) -> str {
+    let out: Vec<str> = []
+    for i in t.used() { out.push(if i == 0 && !object.is_empty() { object.clone() } else if i == 1 && !list.is_empty() { list.clone() } else { SHORT[i].clone() }) }
+    std.text.join(out, "|")
+}

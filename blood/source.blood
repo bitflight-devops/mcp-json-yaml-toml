@@ -7,6 +7,10 @@ pub enum Format { Lines, Document, Yaml, Toml }
 
 /// JSON is read in pieces of this size
 priv const PIECE: u64 = 1_048_576
+/// A file with one value on each line is read in parts of this size, several at a time. No answer may
+/// depend on how many cores there are, so this does not either
+priv const PART: u64 = 4_194_304
+priv const MOST_PARTS: u64 = 32
 /// YAML and TOML are read as a whole. YAML took nine times the size of the file.
 priv const MOST_WHOLE: u64 = 268_435_456
 
@@ -40,6 +44,9 @@ pub linear struct Source {
     priv reader: jyt.json.Reader
     /// The line of a second value in JSON that should have only one, or 0
     priv second: u64
+    /// How many parts were read, and the lines that began in them
+    priv parts: u64
+    priv lines: u64
     /// Whether a format that is read as a whole was read
     priv loaded: bool
     /// The pieces of such a format. The one that is in use is in `tape`.
@@ -80,7 +87,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
         errdefer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
-        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, parts: 0, lines: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -154,12 +161,57 @@ priv fn schema_key(t: jyt.tape.Tape) -> Option<str> {
 pub fn Source.restart(mut s: Source) {
     if s.at > 0 && s.at <= s.whole.len() { s.whole[s.at - 1] = std.mem.replace(mut s.tape, jyt.tape.Tape.new()) }
     s.at = 0
+    s.parts = 0
+    s.lines = 0
     s.tape = jyt.tape.Tape.new()
     s.reader = jyt.json.Reader.new(s.format is .Lines)
 }
 
 /// Go to a part of a file with one value on each line.
 pub fn Source.go(mut s: Source, from: u64, until: u64) { s.reader.go(from, until, mut s.tape) }
+
+/// One part of a file with one value on each line. Several can be read at the same time.
+pub struct Part { priv fd: view std.os.Fd, pub tape: jyt.tape.Tape, priv reader: jyt.json.Reader, priv failed: bool }
+
+/// Put the next piece into `tape`. The answer is false when there is none.
+pub fn Part.next(mut p: Part) -> bool needs { std.sys.Fs } {
+    try { p.reader.next(p.fd, PIECE, mut p.tape)? } catch { std.sys.IoError { .. } => { p.failed = true; false }, jyt.json.Broken { .. } => false }
+}
+
+/// What is known at the end of a part
+pub struct Ended { priv reader: jyt.json.Reader, priv failed: bool }
+
+pub fn Part.end(move p: Part) -> Ended { let Part { reader, failed, .. } = move p; Ended { reader: move reader, failed } }
+
+/// Each part starts to learn from nothing, so a large file has larger ones. The size comes from the
+/// file alone: what an outline says must not differ between computers.
+priv fn Source.part_size(s: Source) -> u64 { std.num.max(PART, (s.size + MOST_PARTS - 1) / MOST_PARTS) }
+
+/// How many parts a file with one value on each line has
+pub fn Source.count_parts(s: Source) -> u64 { std.num.max((s.size + s.part_size() - 1) / s.part_size(), 1) }
+
+pub fn Source.part(s: Source, n: u64) -> Part {
+    let size = s.part_size()
+    let p = Part { fd: s.fd, tape: jyt.tape.Tape.new(), reader: jyt.json.Reader.new(true), failed: false }
+    p.tape.rows.reserve(PIECE / 8)
+    p.reader.go(n * size, if n + 1 == s.count_parts() { std.u64.MAX } else { (n + 1) * size }, mut p.tape)
+    p
+}
+
+/// Take note of the end of each part, in the order of the file. The answer is what its line numbers
+/// count from.
+pub fn Source.ended(mut s: Source, e: Ended) -> u64 fails { Fault } {
+    if e.failed { fail unreadable(s.file) }
+    // In a part behind the first, line 1 is the end of the line before it
+    let before = if s.parts == 0 { 0 } else { s.lines - 1 }
+    s.reader.add_broken(e.reader, before)
+    s.lines += e.reader.count
+    s.parts += 1
+    before
+}
+
+/// How many lines the parts have that were read so far
+pub fn Source.count_lines(s: Source) -> u64 { s.lines }
 
 /// Put the next piece into `tape`. The answer is false when there is none. JSON with less than `piece`
 /// bytes comes in one.

@@ -36,19 +36,19 @@ priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
     .Some(move ask)
 }
 
-priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
+priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { jyt.outline.Refused } {
     let a = jyt.outline.outline(ask)?
     std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), names: a.names.clone() })
 }
 
-priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
+priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { jyt.schema.Unusable, jyt.outline.Refused } {
     let s = jyt.schema.show(ask)?
     let .Some(a) = s.outline else { return "{\"value\":${s.value}}" }
     std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         try {

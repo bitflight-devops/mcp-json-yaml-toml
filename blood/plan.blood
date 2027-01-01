@@ -30,7 +30,11 @@ pub const MOST_KINDS: u64 = 256
 /// text must be one kind, so this is the same limit as the one for the escapes.
 pub const LONGEST_KIND: u64 = jyt.json.SPELLED
 priv const PRESENT: u64 = 90
-priv const SAVED: f64 = 0.15
+/// Logs that changed their format name the kind in another field since then. So a field that most
+/// objects have counts if no other does, and the rest is split by a field of its own
+priv const MOSTLY: u64 = 50
+/// In ten logs, fields that name a kind saved 46 to 99 %, and others, such as a country, up to 28 %
+priv const SAVED: f64 = 0.4
 priv const APART: f64 = 0.25
 priv const DEEP: u64 = 3
 priv const MOST_FEATURES: u64 = 2000
@@ -56,23 +60,27 @@ pub fn Plan.show(p: Plan) -> str {
     out
 }
 
-/// Whether reading the file by `old` left out something that `new` asks for.
-pub fn Plan.misses(old: Plan, new: Plan) -> bool {
+/// Whether the file has to be read again by `new`. Early in the file, each difference is reason enough, and
+/// so are objects that share an ID. Once all of it is read, only what `old` did not tell apart is: where it
+/// told apart without need, what it found is still true, and a second pass takes as long as the first.
+pub fn Plan.misses(old: Plan, new: Plan, early: bool) -> bool {
     let known: Map<str, u64> = Map.new()
     for i in 0..old.places.len() { known.insert(old.places[i].path.clone(), i) }
     for place in new.places {
-        let .Some(at) = known.lookup_str(place.path) else { return true }
+        let .Some(at) = known.lookup_str(place.path) else { if early || place.special() { return true }; continue }
         let was = old.places[at]
-        if jyt.path.names(was.by) != jyt.path.names(place.by) || was.entries != place.entries { return true }
-        if jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
+        if place.special() && (was.entries != place.entries || jyt.path.names(was.by) != jyt.path.names(place.by)) { return true }
+        if early && jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
     }
-    old.special() != new.special()
+    early && old.count_special() != new.count_special()
 }
 
-/// How many places have kinds, or names that are data.
-priv fn Plan.special(p: Plan) -> u64 {
+/// Whether it has kinds, or names that are data
+priv fn Place.special(p: Place) -> bool { !p.by.is_empty() || p.entries }
+
+priv fn Plan.count_special(p: Plan) -> u64 {
     let n: u64 = 0
-    for x in p.places { if !x.by.is_empty() || x.entries { n += 1 } }
+    for x in p.places { if x.special() { n += 1 } }
     n
 }
 
@@ -149,8 +157,9 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
     if depth > MOST_DEPTH { return }
     let path = spot.path
     let skip = spot.skip
-    // A kind is not split again by a guess. It has a path that ends in select(...)
-    let field: Vec<str> = if !by.is_empty() { by.clone() } else if path.ends_with(")") { [] } else { choose(mut w, objects) }
+    // A kind is not split again by a guess. It has a path that ends in select(...). But the objects
+    // without the field can name their kind elsewhere
+    let field: Vec<str> = if !by.is_empty() { by.clone() } else if path.ends_with(")") && !path.ends_with(" == null)") { [] } else { choose(mut w, objects) }
     let names = by_name(w.tape, objects)
     if !field.is_empty() {
         let shared: Vec<str> = []
@@ -344,10 +353,10 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
     f.sets = move sets
 
     // A text says most surely what an object is, and then what stands in the object itself
-    for turn in [(1u64, true), (1, false), (2, true)] {
+    for turn in [(1u64, true, PRESENT), (1, false, PRESENT), (2, true, PRESENT), (1, true, MOSTLY)] {
         let of_turn: Vec<Candidate> = []
         for c in candidates { if c.path.len() == turn.0 { of_turn.push(Candidate { path: c.path.clone(), fits: if turn.1 { c.texts } else { c.fits }, texts: c.texts }) } }
-        let found = best_of(w, all, of_turn, turn.1, f, some, tops, rows)
+        let found = best_of(w, all, of_turn, turn.1, turn.2, f, some, tops, rows)
         if !found.is_empty() { return found }
     }
     []
@@ -393,7 +402,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, object: u64, above: Vec<str>, m
 }
 
 /// The field that says most about the others, or nothing if none says enough.
-priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, some: Vec<u32>, tops: Map<str, u64>, rows: Map<u64, u32>) -> Vec<str> {
+priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, present: u64, f: Features, some: Vec<u32>, tops: Map<str, u64>, rows: Map<u64, u32>) -> Vec<str> {
     let n = all.len()
     let best: Vec<str> = []
     let best_saved: f64 = 0.0
@@ -401,8 +410,9 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
     let best_whole = false
     for c in candidates {
         // Some objects may lack a text that speaks for itself, such as `type`. Another field has to be in all
-        if c.fits * 100 < n * PRESENT || (!(texts && c.path.len() == 1) && c.fits < n) { continue }
+        if c.fits * 100 < n * present || (!(texts && c.path.len() == 1) && c.fits < n) { continue }
         let groups: Map<u64, u32> = Map.new()
+        let names: Vec<str> = []
         let of: Vec<u32> = []
         let most = std.num.min(MOST_KINDS, n / 2)
         for o in all {
@@ -410,12 +420,15 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
             if find(rows, o, c.path) is .Some(at) {
                 let type = w.tape.rows[at].type
                 if type is .String || (!texts && type is .Number | .Boolean) { h = w.tape.hash(at) }
+                if type is .String && groups.lookup(h) is .None { names.push(std.text.from_utf8_lossy(w.tape.value(at))) }
             }
             let g = groups.lookup(h) ?? groups.len().to_u32()
             if g.to_u64() == groups.len() { if groups.len() == most { break }; groups.insert(h, g) }
             of.push(g)
         }
         if of.len() < n || groups.len() < 2 { continue }
+        // Texts that differ only in their digits are dates, versions, or IDs, and no names of kinds
+        if !names.is_empty() && jyt.shapes.count(names) * 2 <= names.len() { continue }
         // The names beside a field that stands deeper count: they can differ with it
         let own = if c.path.len() > 1 { NONE } else { (tops.lookup_str(c.path[0]) ?? 0).to_u32() }
         let t = Table.new(f, of, groups.len(), some.len())
@@ -486,6 +499,20 @@ priv fn Table.apart(t: Table) -> f64 {
 
 priv struct Flat { at: Map<str, u64>, path: Vec<Vec<str>>, hash: Vec<Vec<u64>>, text: Vec<u64>, numbers: Vec<bool> }
 
+/// Whether a text starts with a date such as `2026-01-31`. Records of one time need not belong together.
+pub fn dated(text: [u8]) -> bool {
+    if text.len < 10 { return false }
+    for i in 0..10 { if (if i == 4 || i == 7 { text[i] != '-' } else { text[i] < '0' || text[i] > '9' }) { return false } }
+    true
+}
+
+/// Whether a value is a number that somebody could add up, and not an ID by its name.
+priv fn adds_up(t: jyt.tape.Tape, at: u64) -> bool {
+    if !(t.rows[at].type is .Number) { return false }
+    let name = std.text.from_utf8_lossy(t.key(at))
+    !(name == "id" || name == "number" || name.ends_with("_id") || name.ends_with("Id") || name.ends_with("ID"))
+}
+
 priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut f: Flat) {
     let end = t.after(object)
     let child = object + 1
@@ -507,9 +534,9 @@ priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut
             while f.hash[i].len() < record { f.hash[i].push(0) }
             if f.hash[i].len() == record {
                 f.hash[i].push(t.hash(child))
-                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
-                if row.type is .Number { f.numbers[i] = true }
-                if row.type is .Object { let r = child + 1; while r < t.after(child) { if t.rows[r].type is .Number { f.numbers[i] = true; break }; r = t.after(r) } }
+                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() && !dated(t.slice(row.text)) { f.text[i] += 1 }
+                if adds_up(t, child) { f.numbers[i] = true }
+                if row.type is .Object { let r = child + 1; while r < t.after(child) { if adds_up(t, r) { f.numbers[i] = true; break }; r = t.after(r) } }
             }
         }
         if row.type is .Object && path.len() < DEEP { flatten(t, child, path, record, mut f) }
@@ -533,7 +560,7 @@ priv fn repeats(t: jyt.tape.Tape, objects: Vec<u32>, returning: Set<str>, spot: 
     for i in 0..n { flatten(t, objects[i].to_u64(), [], i, mut f) }
     let distinct: Vec<u64> = []
     for h in mut f.hash {
-        while h.len() < n { h.push(0) }
+        for _ in h.len()..n { h.push(0) }
         let s: Set<u64> = Set.new()
         for x in h { let _ = s.insert(x) }
         distinct.push(s.len())
@@ -556,8 +583,7 @@ priv fn repeats(t: jyt.tape.Tape, objects: Vec<u32>, returning: Set<str>, spot: 
             let covered = false
             for s in same { if starts(f.path[q], s) { covered = true } }
             if covered { continue }
-            let holds = true
-            for i in 0..n { if f.hash[q][i] != f.hash[q][of[i].to_u64()] { holds = false; break } }
+            let holds = for i in 0..n { if f.hash[q][i] != f.hash[q][of[i].to_u64()] { break false } } else { true }
             if holds { same.push(f.path[q].clone()) }
         }
         if same.is_empty() { continue }

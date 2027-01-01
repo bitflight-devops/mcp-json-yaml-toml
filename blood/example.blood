@@ -1,0 +1,145 @@
+/// Records as examples. A copy keeps what the largest example shows, and it can be written shorter.
+namespace jyt.example
+
+/// Bytes of a text, items of a list, and names of an object that a copy keeps
+priv const TEXT: u64 = 60
+pub const ITEMS: u64 = 20
+priv const NAMES: u64 = 120
+/// Values that one copy keeps at most
+priv const MOST: u64 = 2_000
+/// Bytes that all copies of a file take at most
+priv const ROOM: u64 = 8_388_608
+priv const CUT: str = "…"
+
+/// How much of a copy to write. An object or list below `depth` is written as its size.
+@derive(Copy)
+pub struct Size { pub text: u64, pub items: u64, pub names: u64, pub depth: u64 }
+
+/// The end of the first `most` bytes of a text, without half a character. As JSON, which the values of a
+/// tape are and its names are not, the text has no half escape either.
+priv fn cut(text: [u8], most: u64, json: bool) -> u64 {
+    if text.len <= most { return text.len }
+    let at: u64 = 0
+    loop {
+        let c = text[at]
+        let next = at + (if json && c == '\\' { if text[at + 1] == 'u' { 6 } else { 2 } } else if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 })
+        if next > most { return at }
+        at = next
+    }
+}
+
+priv fn put(mut text: std.bytes.Bytes, part: [u8], most: u64, json: bool = true) -> jyt.tape.Span {
+    let start = text.len().to_u32()
+    let end = cut(part, most, json)
+    text.push_bytes(part[0..end])
+    if end < part.len { text.push_str(CUT) }
+    jyt.tape.Span { start, end: text.len().to_u32() }
+}
+
+/// Copy a value. The answer is its row in `into`. What is left out of a list or an object is a row of
+/// the type `Leave` at its end, and its text says how many.
+pub fn copy(from: jyt.tape.Tape, at: u64, mut into: jyt.tape.Tape) -> u32 {
+    let start = into.rows.len()
+    part(from, at, mut into, start + MOST)
+    start.to_u32()
+}
+
+priv fn part(from: jyt.tape.Tape, at: u64, mut into: jyt.tape.Tape, until: u64) {
+    let row = from.rows[at]
+    let place = into.rows.len()
+    let key = put(mut into.text, from.key(at), 4 * TEXT, false)
+    let none = jyt.tape.Span { start: 0, end: 0 }
+    if !row.type.holds() {
+        let text = put(mut into.text, from.slice(row.text), TEXT)
+        into.rows.push(jyt.tape.Row { type: row.type, key, text, next: place.to_u32() + 1 })
+        return
+    }
+    into.rows.push(jyt.tape.Row { type: row.type, key, text: none, next: 0 })
+    let most = if row.type is .List { ITEMS } else { NAMES }
+    let count: u64 = 0
+    let left: u64 = 0
+    let end = from.after(at)
+    let child = at + 1
+    while child < end {
+        if count < most && into.rows.len() < until { part(from, child, mut into, until) } else { left += 1 }
+        count += 1
+        child = from.after(child)
+    }
+    if left > 0 {
+        let text = put(mut into.text, std.bytes.of_str("$left"), TEXT)
+        into.rows.push(jyt.tape.Row { type: .Leave, key: none, text, next: into.rows.len().to_u32() + 1 })
+    }
+    into.rows[place].next = into.rows.len().to_u32()
+}
+
+pub fn room(t: jyt.tape.Tape) -> bool { t.text.len() + t.rows.len() * 24 < ROOM }
+
+/// How many values of an object or list say nothing: null, and empty ones that could hold something
+pub fn gaps(t: jyt.tape.Tape, at: u64) -> u64 {
+    let n: u64 = 0
+    for i in at + 1..t.after(at) {
+        let row = t.rows[i]
+        if row.type is .Null || (row.type.holds() && t.after(i) == i + 1) { n += 1 }
+    }
+    n
+}
+
+/// Copy a copy to another tape, whole.
+pub fn move_to(from: jyt.tape.Tape, at: u32, mut into: jyt.tape.Tape) -> u32 {
+    let start = at.to_u64()
+    let place = into.rows.len().to_u32()
+    for i in start..from.after(start) {
+        let row = from.rows[i]
+        let key = put(mut into.text, from.slice(row.key), std.u64.MAX)
+        let text = put(mut into.text, from.slice(row.text), std.u64.MAX)
+        into.rows.push(jyt.tape.Row { type: row.type, key, text, next: row.next - at + place })
+    }
+    place
+}
+
+/// A copy as JSON that is not longer than `longest`, except for a few names. What is cut says so: what
+/// stands deep goes first, then names and texts.
+pub fn write(t: jyt.tape.Tape, at: u32, size: Size, longest: u64) -> str {
+    let now = size
+    loop {
+        let out = std.bytes.Bytes.new()
+        value(t, at.to_u64(), now, 0, mut out)
+        if out.len() <= longest || now.names <= 4 { return std.text.from_utf8_lossy(out.view_of()) }
+        if now.depth > 1 { now.depth = std.num.min(now.depth - 1, 5) } else { now.names = now.names * 2 / 3; now.text = std.num.max(now.text * 2 / 3, 12) }
+    }
+}
+
+priv fn value(t: jyt.tape.Tape, at: u64, size: Size, depth: u64, mut out: std.bytes.Bytes) {
+    let row = t.rows[at]
+    if !row.type.holds() {
+        let text = t.slice(row.text)
+        if !(row.type is .String) { out.push_bytes(text); return }
+        out.push_byte('"')
+        let _ = put(mut out, text, if size.text < TEXT { size.text } else { std.u64.MAX })
+        out.push_byte('"')
+        return
+    }
+    let object = row.type is .Object
+    let end = t.after(at)
+    let child = at + 1
+    let all: u64 = 0
+    while child < end {
+        all += if t.rows[child].type is .Leave { std.num.parse_u64(std.text.from_utf8_lossy(t.value(child))) ?? 0 } else { 1 }
+        child = t.after(child)
+    }
+    out.push_byte(if object { '{' } else { '[' })
+    if depth == size.depth && all > 0 { out.push_str(if object { "$CUT $all names" } else { "$CUT $all items" }) } else {
+        let most = if object { size.names } else { size.items }
+        let shown: u64 = 0
+        child = at + 1
+        while child < end && shown < most && !(t.rows[child].type is .Leave) {
+            if shown > 0 { out.push_byte(',') }
+            if object { std.json.push_str_bytes(mut out, t.key(child)); out.push_byte(':') }
+            value(t, child, size, depth + 1, mut out)
+            shown += 1
+            child = t.after(child)
+        }
+        if shown < all { out.push_str("${if shown > 0 { "," } else { "" }}\"$CUT ${all - shown} more\"${if object { ":\"\"" } else { "" }}") }
+    }
+    out.push_byte(if object { '}' } else { ']' })
+}

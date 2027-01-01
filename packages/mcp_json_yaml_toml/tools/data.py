@@ -66,8 +66,10 @@ def data(
 
     Use before you read from a file that is large or that you do not know. The outline
     has one line for each path: its type, how often it occurs, and its values, or how many
-    and how long they are. If objects differ, such as the records of a log, it describes
-    each kind of them. It does not return the data: read values with your own tools. Use
+    and how long they are. If objects differ, it describes each kind of them. For a JSON
+    Lines log, it reads every record and shows each kind of them: how many there are, a
+    real record of each form and the lines it stands in, and the values of the fields.
+    Read the values that you need with your own tools. Use
     jq 1.7 or Python for JSON, Python's tomllib for TOML, and
     yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,
     for long integers in JSON, and without that flag for some merge keys. The paths work in

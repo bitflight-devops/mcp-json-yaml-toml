@@ -32,10 +32,12 @@ pub struct Tape {
     pub base: u64
     /// The number of the line that `text` starts in
     pub line: u64
+    /// The line of each value, if the file has one value on each line
+    pub lines: Vec<u64>
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), yaml: false, base: 0, line: 1 }
+    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), yaml: false, base: 0, line: 1, lines: [] }
 }
 
 @inline
@@ -66,6 +68,13 @@ pub fn Tape.after(t: Tape, at: u64) -> u64 {
 pub fn Tape.place(t: Tape, at: u64) -> u64 {
     let row = t.rows[at]
     if row.text.start < SIDE { row.text.start.to_u64() } else if row.key.start < SIDE { row.key.start.to_u64() } else { 0 }
+}
+
+/// The text from the start of a value to the end of its line
+pub fn Tape.rest_of_line(t: Tape, at: u64) -> [u8] from { t } {
+    let text = t.text.view_of()
+    let start = t.place(at)
+    text[start..std.bytes.find_byte(text, start, text.len, '\n')]
 }
 
 /// The line of the file in which a key stands, or 0 if the reader does not know it. A key with a

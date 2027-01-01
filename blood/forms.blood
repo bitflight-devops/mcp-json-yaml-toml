@@ -1,0 +1,209 @@
+/// The forms that the objects of one place take: which fields they have, and whether each is an
+/// object, a list, or a simple value.
+namespace jyt.forms
+
+priv const MOST: u64 = 64
+/// Forms that lack at most this many fields of a larger one are described with it
+priv const OPTIONAL: u64 = 2
+/// Objects that are looked at to find an example in which each field holds something
+priv const TRIES: u64 = 256
+priv const NONE: u32 = 0xffff_ffff
+
+/// A field with what it holds, as one number
+@inline
+pub fn field(node: u32, type: jyt.tape.Type) -> u32 { node * 3 + (match type { .Object => 1, .List => 2, _ => 0 }) }
+
+priv fn node_of(field: u32) -> u32 { field / 3 }
+
+/// The same field at another node
+priv fn moved(field: u32, node: u32) -> u32 { node * 3 + field % 3 }
+
+priv struct Form {
+    hash: u64
+    /// In the order of the numbers
+    fields: Vec<u32>
+    count: u64
+    /// Lines
+    first: u64
+    last: u64
+    /// A record, as in `jyt.example`, and how many of its values say nothing
+    example: u32
+    gaps: u64
+    tries: u64
+    /// Fields that are missing or null in some of these objects
+    not_always: Vec<u32>
+}
+
+/// How much of the forms to write: at most `most` of them, each with an example of at most `longest` characters
+@derive(Copy)
+pub struct Room { pub most: u64, pub size: jyt.example.Size, pub longest: u64 }
+
+pub struct Forms {
+    priv all: Vec<Form>
+    /// Objects of further forms, and whether some of them can have one of the forms in `all`
+    priv more: u64
+    priv more_known: bool
+    priv recent: u64
+}
+
+pub fn Forms.new() -> Forms { Forms { all: [], more: 0, more_known: false, recent: 0 } }
+
+@overflow(wrap)
+priv fn hash_of(fields: [u32]) -> u64 {
+    // The order of the fields does not count
+    let h: u64 = 1
+    for f in fields { h += jyt.tape.mix(f.to_u64() + 1, 0x51_7c_c1_b7) }
+    h
+}
+
+/// Count an object, and keep a copy of it in `examples` if more of its fields hold something than in
+/// the example that its form has.
+pub fn Forms.add(mut f: Forms, fields: [u32], line: u64, tape: jyt.tape.Tape, at: u64, mut examples: jyt.tape.Tape) {
+    let .Some(i) = f.find(hash_of(fields), fields, line) else { f.more += 1; return }
+    f.all[i].count += 1
+    f.all[i].last = line
+    if f.all[i].gaps == 0 || f.all[i].tries == TRIES { return }
+    f.all[i].tries += 1
+    let gaps = jyt.example.gaps(tape, at)
+    if gaps < f.all[i].gaps && jyt.example.room(examples) { f.all[i].example = jyt.example.copy(tape, at, mut examples); f.all[i].gaps = gaps }
+}
+
+priv fn Forms.find(mut f: Forms, hash: u64, fields: [u32], line: u64) -> Option<u64> {
+    if f.recent < f.all.len() && f.all[f.recent].hash == hash { return .Some(f.recent) }
+    for i in 0..f.all.len() { if f.all[i].hash == hash { f.recent = i; return .Some(i) } }
+    if f.all.len() == MOST { return .None }
+    let sorted = fields.to_vec()
+    sorted.sort()
+    f.recent = f.all.len()
+    f.all.push(Form { hash, fields: move sorted, count: 0, first: line, last: line, example: NONE, gaps: std.u64.MAX, tries: 0, not_always: [] })
+    .Some(f.recent)
+}
+
+/// Add the forms of later lines. `names` has this side's node for each of the other side's, or `NONE`.
+pub fn Forms.join(mut f: Forms, other: Forms, before: u64, names: Vec<u32>, from: jyt.tape.Tape, mut into: jyt.tape.Tape) {
+    let known = f.all.len()
+    let found: Set<u64> = Set.new()
+    f.more += other.more
+    for o in other.all {
+        let fields: Vec<u32> = []
+        for x in o.fields { if names[node_of(x).to_u64()] != NONE { fields.push(moved(x, names[node_of(x).to_u64()])) } }
+        let .Some(i) = f.find(hash_of(fields), fields, before + o.first) else { f.more += o.count; continue }
+        let _ = found.insert(f.all[i].hash)
+        f.all[i].count += o.count
+        f.all[i].last = before + o.last
+        if o.example != NONE && o.gaps < f.all[i].gaps && jyt.example.room(into) { f.all[i].example = jyt.example.move_to(from, o.example, mut into); f.all[i].gaps = o.gaps }
+    }
+    if other.more_known || (other.more > 0 && f.all[0..known].any({ x => !found.contains(x.hash) })) { f.more_known = true }
+}
+
+/// How many fields of `all` are not in `some`, or nothing if `some` has others.
+priv fn lacks(some: Vec<u32>, all: Vec<u32>) -> Option<Vec<u32>> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    for f in all { if i < some.len() && some[i] == f { i += 1 } else { out.push(f) } }
+    if i == some.len() { .Some(move out) } else { .None }
+}
+
+/// The forms, with those that lack only a few fields counted in the larger one, in the order of the file
+priv fn Forms.groups(f: Forms) -> Vec<Form> {
+    let order = [i for i in 0..f.all.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => if f.all[a].fields.len() == f.all[b].fields.len() { a.cmp(b) } else { f.all[b].fields.len().cmp(f.all[a].fields.len()) } })
+    let out: Vec<Form> = []
+    for i in order {
+        let form = f.all[i]
+        let found = for g in 0..out.len() {
+            let .Some(left) = lacks(form.fields, out[g].fields) else { continue }
+            if left.len() > OPTIONAL { continue }
+            out[g].count += form.count
+            out[g].first = std.num.min(out[g].first, form.first)
+            out[g].last = std.num.max(out[g].last, form.last)
+            for x in left { if !out[g].not_always.contains(x) { out[g].not_always.push(x) } }
+            break true
+        } else { false }
+        if !found { out.push(Form { hash: form.hash, fields: form.fields.clone(), count: form.count, first: form.first, last: form.last, example: form.example, gaps: form.gaps, tries: 0, not_always: [] }) }
+    }
+    out.sort_by({ (a: Form, b: Form) -> std.Ordering => a.first.cmp(b.first) })
+    out
+}
+
+/// Whether each of these objects has this field, and not as null. Nothing if that is not known.
+pub fn Forms.always(f: Forms, node: u32) -> Option<bool> {
+    if f.more > 0 { return .None }
+    for x in f.all { if !x.fields.any({ f => node_of(f) == node }) { return .Some(false) } }
+    .Some(true)
+}
+
+/// The first line that has one of these objects
+pub fn Forms.first(f: Forms) -> u64 {
+    let first = std.u64.MAX
+    for x in f.all { first = std.num.min(first, x.first) }
+    first
+}
+
+/// The example of each form, or none if there are more than `most` forms
+pub fn Forms.examples(f: Forms, most: u64) -> Vec<u32> {
+    let groups = f.groups()
+    if groups.len() > most { [] } else { [g.example for g in groups if g.example != NONE] }
+}
+
+/// The most frequent forms in the order of the file, a line for each, with `before` in front of it.
+/// `name` gives the path of a field.
+pub fn Forms.show(f: Forms, examples: jyt.tape.Tape, room: Room, before: str, name: |u32| -> str, mut out: Vec<str>) {
+    if room.most == 0 { return }
+    let groups = f.groups()
+    let order = [i for i in 0..groups.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => if groups[a].count == groups[b].count { a.cmp(b) } else { groups[b].count.cmp(groups[a].count) } })
+    let rest: u64 = f.more
+    for i in room.most..groups.len() { rest += groups[order[i]].count }
+    order.truncate(room.most)
+    order.sort()
+    for i in order {
+        let g = groups[i]
+        let line = "$before${g.count}x in ${jyt.across.lines_of(g.first, g.last)}"
+        if !g.not_always.is_empty() {
+            let names = ""
+            let more: u64 = 0
+            for x in g.not_always {
+                let text = " ${name(node_of(x))}"
+                if more == 0 && (names.is_empty() || names.len() + text.len() <= room.longest) { names.push(text) } else { more += 1 }
+            }
+            line.push(",$names${if more > 0 { " and $more more" } else { "" }} not always set")
+        }
+        if g.example != NONE { line.push(": ${jyt.example.write(examples, g.example, room.size, room.longest)}") }
+        out.push(move line)
+    }
+    if rest > 0 { out.push("$before${rest}x in further forms${if f.more_known { ", or in one of these" } else { "" }}") }
+}
+
+/// Whether these objects have a form that the records `beside` do not show. The objects stand at `path`
+/// in a record, and `names` has the nodes of their fields.
+pub fn Forms.tells_more(f: Forms, examples: jyt.tape.Tape, beside: Vec<u32>, path: str, names: Map<str, u32>) -> bool {
+    let groups = f.groups()
+    if groups.len() == 1 && groups[0].not_always.is_empty() { return false }
+    let way: Vec<str> = []
+    for step in jyt.path.read(path) ?? [] { if step is .Name(name) { way.push(name.clone()) } else { return !groups.is_empty() } }
+    for g in groups {
+        let shown = for e in beside { if g.is_in(examples, e, way, names) { break true } } else { false }
+        if !shown { return true }
+    }
+    false
+}
+
+/// Whether a record has an object of exactly this form at `path`
+priv fn Form.is_in(g: Form, t: jyt.tape.Tape, record: u32, path: Vec<str>, names: Map<str, u32>) -> bool {
+    if !g.not_always.is_empty() { return false }
+    let .Some(at) = t.find(record.to_u64(), path) else { return false }
+    if !(t.rows[at].type is .Object) { return false }
+    let count: u64 = 0
+    let child = at + 1
+    while child < t.after(at) {
+        let type = t.rows[child].type
+        if !(type is .Null) {
+            let .Some(node) = names.lookup_bytes(t.key(child)) else { return false }
+            if !g.fields.contains(field(node, type)) { return false }
+            count += 1
+        }
+        child = t.after(child)
+    }
+    count == g.fields.len()
+}

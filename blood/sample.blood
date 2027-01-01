@@ -23,13 +23,15 @@ pub struct Parts { pub file: u64, pub count: u64, pub size: u64 }
 pub fn Parts.start(p: Parts, i: u64) -> u64 { p.file / p.count * i }
 
 pub fn Parts.hold(p: Parts, at: u64) -> bool {
+    if p.count == 0 { return false }
     let gap = std.num.max(p.file / p.count, 1)
     at / gap < p.count && at % gap < p.size
 }
 
-pub struct Sample { pub tape: jyt.tape.Tape, priv open: Vec<u32> }
+pub struct Sample { pub tape: jyt.tape.Tape, priv open: Vec<u32>, priv most: u64 }
 
-pub fn Sample.new() -> Sample { Sample { tape: jyt.tape.Tape.new(), open: [] } }
+/// A sample for a file that has one in each of its `parts` takes its share of the room.
+pub fn Sample.new(parts: u64 = 1) -> Sample { Sample { tape: jyt.tape.Tape.new(), open: [], most: MOST / parts } }
 
 priv fn put(mut text: std.bytes.Bytes, part: [u8]) -> jyt.tape.Span {
     let start = text.len().to_u32()
@@ -72,7 +74,17 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, wh
 /// the caller wants to know the kinds by them.
 pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64, whole: str) {
     s.tape.yaml = from.yaml
-    if s.tape.rows.len() < MOST { s.write(from, at, 0, whole) }
+    if s.tape.rows.len() < s.most { s.write(from, at, 0, whole) }
+}
+
+/// Add the whole values of another sample.
+pub fn Sample.join(mut s: Sample, other: Sample) {
+    let rows = s.tape.rows.len().to_u32()
+    let text = s.tape.text.len().to_u32()
+    s.tape.text.push_bytes(other.tape.text)
+    for r in other.tape.rows {
+        s.tape.rows.push(jyt.tape.Row { type: r.type, key: .{ start: r.key.start + text, end: r.key.end + text }, text: .{ start: r.text.start + text, end: r.text.end + text }, next: r.next + rows })
+    }
 }
 
 /// An object or list that goes on behind its piece.

@@ -51,7 +51,7 @@ it equally, its schema could not be used, or only a part of it was checked.
 ### The shape of a data file
 
 **Outline**:
-A summary of a data file with each label path once, and with the types, the count, the size, and a few values of what is there. It describes what the file holds, not what a schema allows.
+A summary of a data file: each label path with its types, its count, and a few of its values. For a log, it has a real record of each form in place of the paths. It describes what the file holds, not what a schema allows.
 _Avoid_: map, collection, keys
 
 **Key path**:
@@ -67,6 +67,10 @@ _Avoid_: map, collection
 **Kind**:
 The records of a data file that have the same value in one field, such as all lines of a log with `"type": "user"`. An outline describes each kind separately.
 _Avoid_: shape, variant
+
+**Form**:
+The records of one kind that have the same fields, of which the same ones hold an object or a list. One or two fields that some of them lack make no form of their own. An outline shows a real record of each form.
+_Avoid_: shape, variant, layout
 
 ### Where a schema comes from
 

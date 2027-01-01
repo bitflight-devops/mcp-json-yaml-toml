@@ -1,0 +1,207 @@
+/// What a field does over the lines of a log, whatever kind its records are of: whether it rises, and
+/// in which lines each of its values stands. How that is counted, joined, and said.
+namespace jyt.across
+
+priv const MOST: u64 = 12
+/// A longer text is no time and no version
+priv const LONGEST: u64 = 64
+
+/// A value, and the lines in which it stands
+priv struct Stretch { hash: u64, text: str, type: jyt.tape.Type, count: u64, first: u64, last: u64 }
+
+priv fn Stretch.show(s: Stretch) -> str { if s.type is .String { "\"${s.text}\"" } else { s.text.clone() } }
+
+/// The order of the numbers, or of the texts, that a field has
+priv struct Order {
+    number: bool
+    count: u64
+    /// The value at the start, the lowest and the highest one, and the latest one
+    start: jyt.numbers.Kept
+    low: jyt.numbers.Kept
+    top: jyt.numbers.Kept
+    end: jyt.numbers.Kept
+    /// How often a value is below the one before it, and how often it is the same
+    back: u64
+    same: u64
+    /// Whether it is certain that the values do not rise, or whether the order of these texts says nothing
+    none: bool
+}
+
+priv fn Order.new(number: bool) -> Order {
+    Order { number, count: 0, start: jyt.numbers.Kept.new(), low: jyt.numbers.Kept.new(), top: jyt.numbers.Kept.new(), end: jyt.numbers.Kept.new(), back: 0, same: 0, none: false }
+}
+
+/// What decides where a text stands in the order of texts. In a time such as `10:05:30.5Z`, that is what stands
+/// before the `Z`, without zeros at the end of the fraction: a `Z` stands after a point and after each digit, but
+/// `10:05:30Z` is the earlier time. This looks at one text alone. A rule for two of them could order three texts
+/// in a circle, and then texts that only rise would not be all different.
+priv fn placed(t: [u8]) -> [u8] from { t } {
+    if t.len < 2 || t[t.len - 1] != 'Z' || !digit(t[t.len - 2]) { return t }
+    let end = t.len - 1
+    let start = end
+    while start > 0 && digit(t[start - 1]) { start -= 1 }
+    if start < 2 || t[start - 1] != '.' || !digit(t[start - 2]) { return t[0..end] }
+    while end > start && t[end - 1] == '0' { end -= 1 }
+    t[0..if end == start { start - 1 } else { end }]
+}
+
+priv fn Order.compare(o: Order, text: [u8], worth: Option<f64>, with: jyt.numbers.Kept) -> std.Ordering { if o.number { with.against(text, worth) } else { std.bytes.cmp(placed(text), placed(with.text)) } }
+
+/// Steps back in a part of a log after which its values are known not to rise
+priv const FALLS: u64 = 1000
+
+/// Whether the number in which two texts differ has more digits in the second one, so that `job-10` stands
+/// before `job-9` in the order of texts. The fraction of a second has no more of them for being larger.
+priv fn grows(a: [u8], b: [u8]) -> bool {
+    let start: u64 = 0
+    let time = false
+    for i in 0..std.num.min(a.len, b.len) {
+        if a[i] == ':' { time = true }
+        if a[i] != b[i] { break }
+        if !digit(a[i]) { start = i + 1 }
+    }
+    digits(b, start) > digits(a, start) && !(time && start > 0 && a[start - 1] == '.')
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn digits(t: [u8], from: u64) -> u64 {
+    let end = from
+    while end < t.len && digit(t[end]) { end += 1 }
+    end - from
+}
+
+/// Count how the next value follows the latest one.
+priv fn Order.follow(mut o: Order, text: [u8], worth: Option<f64>) -> std.Ordering {
+    let step = o.compare(text, worth, o.end)
+    if step is .Equal { o.same += 1 }
+    if step is .Less { o.back += 1; if !o.number && grows(o.end.text, text) { o.none = true } }
+    step
+}
+
+priv fn Order.note(mut o: Order, text: [u8], worth: Option<f64>) {
+    o.count += 1
+    if o.none { return }
+    if text.len > LONGEST { o.none = true; return }
+    if o.count == 1 { o.start.set(text, worth); o.low.set(text, worth); o.top.set(text, worth); o.end.set(text, worth); return }
+    let step = o.follow(text, worth)
+    if step is .Equal { return }
+    if step is .Less {
+        if o.back == FALLS && o.back * 5 > o.count { o.none = true }
+        if o.compare(text, worth, o.low) is .Less { o.low.set(text, worth) }
+    } else if o.compare(text, worth, o.top) is .Greater { o.top.set(text, worth) }
+    o.end.set(text, worth)
+}
+
+priv fn Order.join(mut o: Order, other: Order) {
+    if other.count == 0 { return }
+    o.none = o.none || other.none
+    if !o.none {
+        if o.count == 0 { o.start = other.start.clone(); o.low = other.low.clone(); o.top = other.top.clone() } else {
+            let _ = o.follow(other.start.text, other.start.worth)
+            if o.compare(other.low.text, other.low.worth, o.low) is .Less { o.low = other.low.clone() }
+            if o.compare(other.top.text, other.top.worth, o.top) is .Greater { o.top = other.top.clone() }
+        }
+        o.end = other.end.clone()
+    }
+    o.count += other.count
+    o.back += other.back
+    o.same += other.same
+}
+
+/// Whether the values rise, apart from a few steps back
+priv fn Order.rises(o: Order) -> bool { !o.none && o.back * 50 <= o.count && !(o.compare(o.low.text, o.low.worth, o.top) is .Equal) }
+
+/// Whether each value is above the one before it
+priv fn Order.strict(o: Order) -> bool { !o.none && o.back + o.same == 0 }
+
+priv fn Order.quote(o: Order, k: jyt.numbers.Kept) -> str { let t = std.text.from_utf8_lossy(k.text.view_of()); if o.number { t } else { "\"$t\"" } }
+
+priv fn Order.from_to(o: Order) -> str { "from ${o.quote(o.low)} to ${o.quote(o.top)}" }
+
+pub struct Across {
+    pub path: str
+    pub count: u64
+    priv numbers: Order
+    priv texts: Order
+    /// The values, if they are few
+    priv values: Vec<Stretch>
+    priv many: bool
+    priv recent: u64
+}
+
+pub fn Across.new(move path: str) -> Across { Across { path, count: 0, numbers: Order.new(true), texts: Order.new(false), values: [], many: false, recent: 0 } }
+
+pub fn Across.note(mut a: Across, text: [u8], type: jyt.tape.Type, mark: jyt.field.Mark, line: u64) {
+    a.count += 1
+    if !a.many { a.list(text, type, mark.hash, line) }
+    if type is .Number { a.numbers.note(text, mark.worth) }
+    if type is .String { a.texts.note(text, .None) }
+}
+
+priv fn Across.list(mut a: Across, text: [u8], type: jyt.tape.Type, hash: u64, line: u64) {
+    if !(a.recent < a.values.len() && a.values[a.recent].hash == hash) {
+        a.recent = a.values.len()
+        for i in 0..a.values.len() { if a.values[i].hash == hash { a.recent = i; break } }
+        if a.recent == a.values.len() {
+            if a.recent == MOST || text.len > LONGEST { a.many = true; a.values = []; return }
+            a.values.push(Stretch { hash, text: std.text.from_utf8_lossy(text), type, count: 0, first: line, last: line })
+        }
+    }
+    a.values[a.recent].count += 1
+    a.values[a.recent].last = line
+}
+
+/// Add what the same field does in later lines.
+pub fn Across.join(mut a: Across, other: Across, before: u64) {
+    a.count += other.count
+    a.numbers.join(other.numbers)
+    a.texts.join(other.texts)
+    if other.many { a.many = true }
+    for v in other.values {
+        if a.many { break }
+        let found = false
+        for i in 0..a.values.len() { if a.values[i].hash == v.hash { a.values[i].count += v.count; a.values[i].last = before + v.last; found = true } }
+        if found { continue }
+        if a.values.len() == MOST { a.many = true; break }
+        a.values.push(Stretch { hash: v.hash, text: v.text.clone(), type: v.type, count: v.count, first: before + v.first, last: before + v.last })
+    }
+    if a.many { a.values = [] }
+}
+
+pub fn lines_of(first: u64, last: u64) -> str { if first == last { "line $first" } else { "lines $first to $last" } }
+
+/// Whether `show` is about the types of the values, because these differ and the values are no short list
+pub fn Across.by_type(a: Across, types: jyt.types.Types) -> bool { types.differ() && (a.many || types.simple() < types.all()) }
+
+/// What the field does over the `lines` of the file, or nothing if that is not worth a line. `types` has the
+/// types of its values. `alone` says that all records are of one kind: then its page has the values anyway.
+pub fn Across.show(a: Across, types: jyt.types.Types, lines: u64, alone: bool) -> str {
+    if a.by_type(types) {
+        if alone { return "" }
+        return types.over_lines("; ", { t =>
+            let order = if !a.many { "" } else if t is .Number { a.numbers.show(true) } else if t is .String { a.texts.show(true) } else { "" }
+            if order.is_empty() { order } else { ", which $order" }
+        })
+    }
+    if !a.many && a.values.len() > 1 {
+        let order = [i for i in 0..a.values.len()]
+        order.sort_by({ (x: u64, y: u64) -> std.Ordering => a.values[x].first.cmp(a.values[y].first) })
+        let moves = false
+        for v in a.values { if (v.last - v.first) * 4 < lines * 3 { moves = true } }
+        if moves { return std.text.join(["${a.values[i].show()} ${a.values[i].count}x in ${lines_of(a.values[i].first, a.values[i].last)}" for i in order], ", ") }
+        return if alone { "" } else { std.text.join(["${a.values[i].show()}:${a.values[i].count}" for i in order], " ") }
+    }
+    if !a.many { return "" }
+    let none = types.of(.Null) == 0
+    if a.numbers.count == 0 { a.texts.show(none) } else { a.numbers.show(none) }
+}
+
+/// Whether it is certain that no value comes twice, because they only rise
+pub fn Across.unique(a: Across, types: jyt.types.Types) -> bool { a.many && types.of(.Null) == 0 && (if a.numbers.count == 0 { a.texts.strict() } else { a.texts.count == 0 && a.numbers.strict() }) }
+
+/// `all` is whether there are no other values, such as `null`.
+priv fn Order.show(o: Order, all: bool) -> str {
+    if !o.rises() { return "" }
+    "rises with the lines ${o.from_to()}, and ${if o.back == 0 { "never goes back" } else if o.back == 1 { "goes back once" } else { "goes back ${o.back} times" }}${if all && o.strict() { ", all different" } else { "" }}"
+}

@@ -19,6 +19,7 @@ pub struct Distinct {
     /// Every value so far was longer than the one before, or as long and later in the alphabet.
     /// Then all are different, however many there are.
     priv rising: bool
+    priv first: std.bytes.Bytes
     priv last: std.bytes.Bytes
 }
 
@@ -26,8 +27,16 @@ pub struct Distinct {
 @derive(Copy, std.Eq, std.Show)
 pub struct Count { pub number: u64, pub exact: bool }
 
+/// An estimate has three digits that count.
+pub fn Count.about(c: Count) -> str {
+    if c.exact { return "${c.number}" }
+    let unit: u64 = 1
+    while c.number / unit >= 1000 { unit *= 10 }
+    "about ${c.number / unit * unit}"
+}
+
 pub fn Distinct.new(most: u64) -> Distinct {
-    Distinct { table: [], used: 0, most, registers: [], added: 0, rising: true, last: std.bytes.Bytes.new() }
+    Distinct { table: [], used: 0, most, registers: [], added: 0, rising: true, first: std.bytes.Bytes.new(), last: std.bytes.Bytes.new() }
 }
 
 @overflow(wrap)
@@ -38,12 +47,18 @@ priv fn Distinct.register(mut d: Distinct, h: u64) {
     if d.registers[place] < rank { d.registers[place] = rank }
 }
 
+/// Change to an estimate.
+priv fn Distinct.estimate(mut d: Distinct, mut spare: u64) {
+    if !d.registers.is_empty() { return }
+    spare += d.table.len()
+    d.registers = Vec.filled<u8>(REGISTERS, 0)
+    for h in std.mem.take(mut d.table) { if h != 0 { d.register(h) } }
+}
+
 priv fn Distinct.grow(mut d: Distinct, mut spare: u64) {
     let size = if d.table.is_empty() { 64 } else { d.table.len() * 2 }
     if d.used >= d.most || (size > 1024 && size > spare) {
-        spare += d.table.len()
-        d.registers = Vec.filled<u8>(REGISTERS, 0)
-        for h in std.mem.take(mut d.table) { if h != 0 { d.register(h) } }
+        d.estimate(mut spare)
         return
     }
     spare = spare + d.table.len() - std.num.min(size, spare + d.table.len())
@@ -62,21 +77,47 @@ priv fn Distinct.put(mut d: Distinct, h: u64) -> bool {
     }
 }
 
+/// Whether a text comes after another: it is longer, or as long and later in the alphabet.
+priv fn above(text: [u8], last: [u8]) -> bool { text.len > last.len || (text.len == last.len && std.bytes.cmp(text, last) is .Greater) }
+
+priv fn Distinct.fall(mut d: Distinct) {
+    d.rising = false
+    d.first = std.bytes.Bytes.new()
+    d.last = std.bytes.Bytes.new()
+}
+
+/// Add the values of another count, which all come behind those of this one.
+pub fn Distinct.join(mut d: Distinct, other: Distinct, mut spare: u64) {
+    if other.added == 0 { return }
+    if d.rising {
+        if other.rising && (d.added == 0 || above(other.first, d.last)) {
+            if d.added == 0 { d.first.push_bytes(other.first) }
+            d.last.clear()
+            d.last.push_bytes(other.last)
+        } else { d.fall() }
+    }
+    d.added += other.added
+    for h in other.table { if h != 0 { let _ = d.hold(h, mut spare) } }
+    if other.registers.is_empty() { return }
+    d.estimate(mut spare)
+    for i in 0..REGISTERS { d.registers[i] = std.num.max(d.registers[i], other.registers[i]) }
+}
+
 /// Count a value by its hash. `spare` is the room that all fields share. The answer is true if the
 /// value is new, and false if it is known or if that is no longer certain.
 pub fn Distinct.add(mut d: Distinct, hash: u64, text: [u8], mut spare: u64) -> bool {
     d.added += 1
     if d.rising {
-        let last = d.last.view_of()
-        if text.len <= LONGEST && (d.added == 1 || text.len > last.len || (text.len == last.len && std.bytes.cmp(text, last) is .Greater)) {
+        if text.len <= LONGEST && (d.added == 1 || above(text, d.last)) {
+            if d.added == 1 { d.first.push_bytes(text) }
             d.last.clear()
             d.last.push_bytes(text)
-        } else {
-            d.rising = false
-            d.last = std.bytes.Bytes.new()
-        }
+        } else { d.fall() }
     }
-    let h = std.num.max(hash, 1)
+    d.hold(std.num.max(hash, 1), mut spare)
+}
+
+priv fn Distinct.hold(mut d: Distinct, h: u64, mut spare: u64) -> bool {
     if d.registers.is_empty() {
         if d.used * 8 >= d.table.len() * 5 { d.grow(mut spare) }
         if d.registers.is_empty() {
@@ -88,6 +129,19 @@ pub fn Distinct.add(mut d: Distinct, hash: u64, text: [u8], mut spare: u64) -> b
     d.register(h)
     false
 }
+
+/// Whether a value is there, by its hash. Only for a count that is exact
+pub fn Distinct.has(d: Distinct, hash: u64) -> bool {
+    if d.table.is_empty() { return false }
+    let h = std.num.max(hash, 1)
+    let mask = d.table.len() - 1
+    let at = h & mask
+    while d.table[at] != 0 { if d.table[at] == h { return true }; at = (at + 1) & mask }
+    false
+}
+
+/// The hashes of all values, or nothing if they were too many to keep
+pub fn Distinct.hashes(d: Distinct) -> Option<Vec<u64>> { if d.registers.is_empty() { .Some([h for h in d.table if h != 0]) } else { .None } }
 
 pub fn Distinct.count(d: Distinct) -> Count {
     if d.rising { return Count { number: d.added, exact: true } }

@@ -26,7 +26,7 @@ CORE_NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
 CORE_PATH = Path(__file__).parent.parent / "binaries" / CORE_NAME
 
-# Measured: 6 s for a log of 1 GB
+# Measured: 2 s for a log of 350 MB, on 4 cores
 CORE_SECONDS = 290
 
 

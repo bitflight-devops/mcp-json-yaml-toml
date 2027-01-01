@@ -8,8 +8,8 @@ priv const FIRST_ROOM: u64 = 7_200
 /// A longer line or name is cut
 priv const LONG: u64 = 2_000
 
-pub fn cut(move text: str) -> str {
-    if text.len() > LONG { "${text[0..text.floor_char_boundary(LONG)]} ... (cut)" } else { move text }
+pub fn cut(move text: str, longest: u64 = LONG) -> str {
+    if text.len() > longest { "${text[0..text.floor_char_boundary(longest)]} ... (cut)" } else { move text }
 }
 
 pub struct Names { pub text: std.bytes.Bytes, pub count: u64, pub pages: u64, priv used: u64, priv want: u64 }
