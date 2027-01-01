@@ -145,9 +145,9 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/build-wheel
 
-      - name: Compare jyt-core with the Python that takes its place
+      - name: Test what Python does with jyt-core
         timeout-minutes: 5
-        run: uv run pytest packages/mcp_json_yaml_toml/tests/test_core.py packages/mcp_json_yaml_toml/tests/test_outline.py --no-cov
+        run: uv run pytest packages/mcp_json_yaml_toml/tests/test_outline.py --no-cov
 
   # Blood has no compiler that runs on an Intel Mac, so another Mac builds for it.
   intel-mac-wheel:

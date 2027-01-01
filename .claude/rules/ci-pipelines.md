@@ -36,7 +36,7 @@ push to main
     → release job: starts auto-publish.yml for the tested commit
       → build: git-cliff picks the version, by the rules in cliff.toml
                git-cliff writes the notes from the commits
-               uv build, for the source and for the wheel that runs everywhere
+               uv build, for the wheel that runs everywhere but has no outline
       → wheels: a wheel with jyt-core for each system that has one
       → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
@@ -61,6 +61,8 @@ The tag is the only place that holds the version. `hatch-vcs` reads it for the p
 The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
+
+A release has no source package. Without Blood, it would give a wheel without `jyt-core` on a system that has one.
 
 `wheels` uses no cache, because a job that runs the newest dependencies could have written to it.
 
