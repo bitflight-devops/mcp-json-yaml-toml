@@ -23,7 +23,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
-- Before you settle the design of a hard part, look at how other projects solve it, and compare.
+- Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
 - Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
@@ -66,6 +66,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
 | A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
+| A feature names the projects it was compared with    | `pull-request.yml` checks the links. Review reads the comparison    |
 | A schema that was guessed is marked as a guess       | The required field `SchemaInfo.guessed`                             |
 
 ## Agent skills
