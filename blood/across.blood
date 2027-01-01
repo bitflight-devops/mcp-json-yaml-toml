@@ -18,8 +18,9 @@ priv struct Order {
     /// Lines
     first: u64
     last: u64
-    /// The value at the start, the highest one, and the latest one
+    /// The value at the start, the lowest and the highest one, and the latest one
     start: jyt.numbers.Kept
+    low: jyt.numbers.Kept
     top: jyt.numbers.Kept
     end: jyt.numbers.Kept
     /// How often a value is below the one before it
@@ -30,7 +31,7 @@ priv struct Order {
 }
 
 priv fn Order.new(number: bool) -> Order {
-    Order { number, count: 0, first: 0, last: 0, start: jyt.numbers.Kept.new(), top: jyt.numbers.Kept.new(), end: jyt.numbers.Kept.new(), back: 0, none: false }
+    Order { number, count: 0, first: 0, last: 0, start: jyt.numbers.Kept.new(), low: jyt.numbers.Kept.new(), top: jyt.numbers.Kept.new(), end: jyt.numbers.Kept.new(), back: 0, none: false }
 }
 
 priv fn Order.compare(o: Order, text: [u8], worth: Option<f64>, with: jyt.numbers.Kept) -> std.Ordering { if o.number { with.against(text, worth) } else { std.bytes.cmp(text, with.text) } }
@@ -44,10 +45,14 @@ priv fn Order.note(mut o: Order, text: [u8], worth: Option<f64>, line: u64) {
     o.last = line
     if o.none { return }
     if text.len > LONGEST { o.none = true; return }
-    if o.count == 1 { o.start.set(text, worth); o.top.set(text, worth); o.end.set(text, worth); return }
+    if o.count == 1 { o.start.set(text, worth); o.low.set(text, worth); o.top.set(text, worth); o.end.set(text, worth); return }
     let step = o.compare(text, worth, o.end)
     if step is .Equal { return }
-    if step is .Less { o.back += 1; if o.back == FALLS && o.back * 5 > o.count { o.none = true } } else if o.compare(text, worth, o.top) is .Greater { o.top.set(text, worth) }
+    if step is .Less {
+        o.back += 1
+        if o.back == FALLS && o.back * 5 > o.count { o.none = true }
+        if o.compare(text, worth, o.low) is .Less { o.low.set(text, worth) }
+    } else if o.compare(text, worth, o.top) is .Greater { o.top.set(text, worth) }
     o.end.set(text, worth)
 }
 
@@ -57,8 +62,9 @@ priv fn Order.join(mut o: Order, other: Order, before: u64) {
     o.last = before + other.last
     o.none = o.none || other.none
     if !o.none {
-        if o.count == 0 { o.start = other.start.clone(); o.top = other.top.clone() } else {
+        if o.count == 0 { o.start = other.start.clone(); o.low = other.low.clone(); o.top = other.top.clone() } else {
             if o.compare(other.start.text, other.start.worth, o.end) is .Less { o.back += 1 }
+            if o.compare(other.low.text, other.low.worth, o.low) is .Less { o.low = other.low.clone() }
             if o.compare(other.top.text, other.top.worth, o.top) is .Greater { o.top = other.top.clone() }
         }
         o.end = other.end.clone()
@@ -68,11 +74,11 @@ priv fn Order.join(mut o: Order, other: Order, before: u64) {
 }
 
 /// Whether the values rise, apart from a few steps back
-priv fn Order.rises(o: Order) -> bool { !o.none && o.back * 50 <= o.count && !(o.compare(o.start.text, o.start.worth, o.top) is .Equal) }
+priv fn Order.rises(o: Order) -> bool { !o.none && o.back * 50 <= o.count && !(o.compare(o.low.text, o.low.worth, o.top) is .Equal) }
 
 priv fn Order.quote(o: Order, k: jyt.numbers.Kept) -> str { let t = std.text.from_utf8_lossy(k.text.view_of()); if o.number { t } else { "\"$t\"" } }
 
-priv fn Order.from_to(o: Order) -> str { "from ${o.quote(o.start)} to ${o.quote(o.top)}" }
+priv fn Order.from_to(o: Order) -> str { "from ${o.quote(o.low)} to ${o.quote(o.top)}" }
 
 pub struct Across {
     /// The node whose kinds have the field

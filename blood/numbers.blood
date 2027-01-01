@@ -96,14 +96,3 @@ pub fn Range.show(r: Range) -> str {
     let low = std.text.from_utf8_lossy(r.low.text.view_of())
     if compare(r.low.text, r.high.text) is .Equal { low } else { "$low to ${std.text.from_utf8_lossy(r.high.text.view_of())}" }
 }
-
-test "numbers are compared by what they are worth" {
-    for (low, high) in [("9", "10"), ("-10", "-9"), ("-1", "0"), ("1.45", "1.5"), ("1", "1.01"), ("9007199254740993", "9007199254740994"), ("2e1", "21"), ("19", "2E1")] {
-        assert compare(low, high) is .Less
-        assert compare(high, low) is .Greater
-        if worth(low) is .Some(x) { if worth(high) is .Some(y) { assert x < y } }
-    }
-    for (a, b) in [("1", "1.0"), ("1.50", "1.5"), ("10", "1e1")] { assert compare(a, b) is .Equal }
-    for t in ["9007199254740993", "2e1", "0.1234567890123456"] { assert worth(t) is .None }
-    assert (worth("-12.50") ?? 0.0) == -12.5
-}

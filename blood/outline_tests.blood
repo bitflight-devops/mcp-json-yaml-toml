@@ -343,6 +343,24 @@ test "different values are counted exactly while they are few, and nearly when t
     }
 } }
 
+test "a range goes from the smallest to the largest number, whatever their length and however they are written" { provide { std.tasks.PoolTasks } {
+    for (numbers, middle, range) in [
+        (["10", "9", "100", "99"], "12.", "9 to 100")
+        (["-9", "-10", "0", "-0.5"], "-0.3", "-10 to 0")
+        (["1.5", "1.45", "1.05", "1.1"], "1.3", "1.05 to 1.5")
+        (["21", "2E0", "3e1", "19"], "12.", "2E0 to 3e1")
+        // An f64 takes the first two for the same number
+        (["9007199254740993", "9007199254740992", "20000000000000000000", "9007199254741993"], "90071992547415", "9007199254740992 to 20000000000000000000")
+        (["-9007199254740992", "-9007199254740993", "-9007199254740000", "-9007199254740001"], "-90071992547405", "-9007199254740993 to -9007199254740000")
+    ] {
+        let text = ""
+        for n in numbers { text.push("{\"v\": $n}\n") }
+        for i in 10..90u64 { text.push("{\"v\": $middle$i}\n") }
+        let values = told("/a.jsonl", text, Ask { file: "" })?.text.split("\n  values: .v ")[1]
+        assert values.replace(", all different", "") == "$range\n"
+    }
+} }
+
 test "values that rise are all different, however many they are, until one comes again" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..200_000u64 { text.push("{\"id\": $i}\n") }
@@ -351,6 +369,18 @@ test "values that rise are all different, however many they are, until one comes
     text.push("{\"id\": 7}\n")
     assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".id" })?.text, ".id").starts_with("number, 200001x, about ")
     assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .id: rises with the lines from 0 to 199999, and goes back once\n")
+} }
+
+test "a field that rises and goes back has its smallest value, also if that is not the first" { provide { std.tasks.PoolTasks } {
+    let times = ""
+    for i in 0..100u64 { times.push("{\"at\": \"2026-01-01T${if i == 0 { "10:05" } else { "10:${i / 2 + 10}" }}:${i % 2}0Z\"}\n") }
+    let late = "$times".replace("10:05:00", "23:05:00")
+    assert told("/a.jsonl", late, Ask { file: "" })?.text.contains("\n  .at: rises with the lines from \"2026-01-01T10:10:10Z\" to \"2026-01-01T23:05:00Z\", and goes back once\n")
+    // The smallest one stands in the second part of the file
+    let text = ""
+    let pad = std.text.repeat("x", 100)
+    for i in 1_000..61_000u64 { text.push("{\"at\": ${if i == 50_000 { 5 } else { i }}, \"note\": \"$pad\"}\n") }
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .at: rises with the lines from 5 to 60999, and goes back once\n")
 } }
 
 test "a time is no ID, and the number of an issue is nothing to add up" { provide { std.tasks.PoolTasks } {
