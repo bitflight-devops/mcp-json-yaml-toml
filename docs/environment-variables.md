@@ -13,6 +13,19 @@ The server reads these variables when it starts. [Change the settings of the ser
 
 `YQ_BINARY_PATH`, `YQ_VERSION`, `GITHUB_TOKEN`, and `GH_TOKEN` decide which yq program the server runs and how it downloads it. [The yq program that the server runs](yq-wrapper.md#environment-variables) describes them.
 
+## Certificates
+
+When the server downloads yq, a schema, or a schema catalog, it trusts the certificates of the operating system, the public ones in [certifi](https://github.com/certifi/python-certifi), and those that you name here. Each variable adds certificates and takes none away, so neither one limits the server to the certificates that it names.
+
+| Variable        | Default | Effect                                                                                                                                                  |
+| --------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SSL_CERT_FILE` | None    | A PEM file with more certificates, such as the CA certificate of a proxy that signs the connections. The server passes over a file that it cannot read. |
+| `SSL_CERT_DIR`  | None    | Folders with more certificates in PEM files, separated by `:`, or by `;` on Windows. The names of the files do not matter.                              |
+
+The downloads go through the proxy that `HTTPS_PROXY` names, except those from the hosts in `NO_PROXY`.
+
+If you start the server with `uvx`, uv first downloads the server itself, and has [its own rules for certificates](https://docs.astral.sh/uv/concepts/authentication/certificates/).
+
 ## Logging
 
 | Variable              | Default                                               | Effect                                                                                                                                                    |

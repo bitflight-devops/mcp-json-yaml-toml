@@ -20,6 +20,7 @@ from urllib.request import url2pathname
 
 import httpx
 
+from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.config_file import (
@@ -181,9 +182,7 @@ def download_json(url: str) -> Schema:
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
-    with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=DOWNLOAD_SECONDS
-    ) as response:
+    with open_download(url, timeout=DOWNLOAD_SECONDS) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes():
             body += chunk
