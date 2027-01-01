@@ -526,6 +526,11 @@ def test_address_when_a_shared_catalog_cannot_be_read_then_the_web_counts_and_sa
     for text in told, printed:
         assert f"{NOT_READ}{PRODUCT}#HEAD:.schemas/catalog.json: " in text
 
+    valid = json.dumps({"$schema": ADDRESS, "id": "7"})
+    write(shop / "data/orders/a.json", valid)
+    assert validate(shop)["schema_check"] == "valid"
+    assert hook_report(shop) == ""
+
 
 def test_address_when_the_side_file_cannot_be_read_then_not_checked(
     shop: Path, web: dict[str, str]

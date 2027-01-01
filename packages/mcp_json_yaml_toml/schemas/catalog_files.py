@@ -168,7 +168,8 @@ def read_catalog(place: SchemaInfo, git_lookup: GitLookup) -> Catalog:
     try:
         if file:
             return Catalog(place, read_project_catalog(file))
-        side_file = side_file_of(place)
+        # Only the catalog that the side file is for can be left out
+        side_file = side_file_of(place) if can_extend(place) else None
         if side_file and find_file(side_file, git_lookup)[1]:
             return Catalog(place)
     except UnusableSchemaError as e:

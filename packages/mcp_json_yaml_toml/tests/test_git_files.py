@@ -496,6 +496,7 @@ UNUSABLE = {
     "no-such-repository": ("none.git", "does not appear to be a git repository"),
     "no-catalog": ("bare.git", "there is no such file"),
     "no-catalog-in-a-folder": ("orders.git#v1:contracts", "there is no such file"),
+    "no-second-catalog": ("side.git#HEAD:.schemas/a.json", "there is no such file"),
     "a-folder": ("orders.git#v1:folder.json", "it is a folder"),
     "a-link": ("orders.git#v1:link.json", "it is a symbolic link"),
     "a-broken-catalog": (
@@ -523,6 +524,7 @@ def test_file_when_an_address_does_not_lead_to_its_schema_then_each_check_says_w
     (host.work / "orders/link.json").symlink_to("contracts/order.schema.json")
     host.publish("orders", {**ORDERS, "folder.json/a": ""}, "v1")
     host.publish("bare", {"README": ""})
+    host.publish("side", {SIDE_FILE: extends()})
     host.publish("broken", {".schemas/catalog.json": '{"schemas": ['})
     outside = entry("Order", "../../a.json", "**")
     host.publish("outside", {".schemas/catalog.json": catalog(outside)})
