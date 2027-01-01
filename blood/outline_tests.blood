@@ -113,6 +113,20 @@ test "what is wrong in a file is named with its line" {
     assert refused("/a.json", "", Ask { file: "" })?.starts_with("refused: ")
 }
 
+test "a key path to names that are data lists every name, over as many pages as it needs" {
+    for count in [130u64, 1_000] {
+        let text = "{\"settings\": {"
+        for i in 0..count { if i > 0 { text.push(", ") }; text.push("\"option_$i\": {\"type\": \"string\"}") }
+        text.push("}}")
+        let all = ""
+        let pages = told("/a.json", text, Ask { file: "", key_path: ".settings" })?.pages
+        for p in 1..pages + 1 { all.push("${told("/a.json", text, Ask { file: "", key_path: ".settings", page: p })?.text}\n") }
+        let named = std.text.split_whitespace(all)
+        for i in 0..count { assert named.any(|n| n == ".option_$i") }
+        assert (pages > 1) == (count == 1_000)
+    }
+}
+
 test "a page is never too long, and no name is lost" {
     // Objects with other names each. If they had the same ones, one line would describe them all
     let text = "{"
