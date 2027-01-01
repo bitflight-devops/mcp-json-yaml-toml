@@ -141,8 +141,9 @@ test "thousands of links are all asked for, and take one sentence" {
     assert a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which is not here. This is so for other links too."]
     let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(link.clone(), "no answer") for link in links] })?
     assert a.needs.is_empty() && a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which could not be used: no answer. This is so for other links too."]
+    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}, {\"items\": {\"$$ref\": \"b.json\"}}]}"
+    assert checked("/a.json", "[1, 2]", schema, Ask { file: "", address: at("s") })?.needs == [at("b"), at("c")]
     // Another reason is another sentence
-    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}, {\"$$ref\": \"b.json\"}]}"
     let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(at("b"), "no answer"), (at("c"), "no JSON")] })?
     assert a.undecided.len() == 2 && a.undecided[0].ends_with("no answer.") && a.undecided[1].ends_with("no JSON.")
 }
