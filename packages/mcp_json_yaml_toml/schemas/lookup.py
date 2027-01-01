@@ -6,7 +6,7 @@ reader that stops early reads no file and asks no repository for the rest.
 
 from __future__ import annotations
 
-from collections import ChainMap
+import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING
@@ -21,11 +21,11 @@ from mcp_json_yaml_toml.schemas.git_files import (
     without_login,
 )
 from mcp_json_yaml_toml.schemas.loading import (
-    files_by_address,
     match_from_top,
     names_folder,
     normalize_schema_url,
     parse_catalog,
+    read_own_files,
     resolve_reference,
     try_load_local_schema,
 )
@@ -133,6 +133,13 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
             break
 
 
+def is_address(url: str) -> bool:
+    """Tell whether a schema can have a text as its $id, unlike a path or a Git address."""
+    # One letter and a colon begin a path on Windows
+    has_scheme = re.match(r"[a-z][a-z0-9+.-]+:", url, re.IGNORECASE)
+    return bool(has_scheme) and not url.startswith(("file:", PREFIX))
+
+
 def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     """Name the project's file for each schema whose address is the $id of one.
 
@@ -141,17 +148,27 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     Args:
         schemas: The schemas.
         folder: The folder whose project counts.
+
+    Returns:
+        The schemas. One has a problem if a file that cannot be read could be it, so that
+        no other schema takes its place.
     """
-    if all(schema.url.startswith(("file:", PREFIX)) for schema in schemas):
+    if not any(is_address(schema.url) for schema in schemas):
         return schemas
-    files = ChainMap(
-        # As for a path in the catalog, which can be a link
-        *(files_by_address(c.resolve().parent) for c in project_catalogs(folder))
-    )
-    return [
-        replace(schema, file=str(files.get(normalize_schema_url(schema.url), "")))
-        for schema in schemas
-    ]
+    projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
+
+    def with_own_file(schema: SchemaInfo) -> SchemaInfo:
+        if schema.problem or not is_address(schema.url):
+            return schema
+        for own in projects:
+            if file := own.by_address.get(normalize_schema_url(schema.url)):
+                return replace(schema, file=str(file))
+            if own.unread:
+                problem = f"{own.unread}, and it could hold the schema of this address"
+                return replace(schema, problem=problem)
+        return schema
+
+    return [with_own_file(schema) for schema in schemas]
 
 
 def catalog_to_edit(folder: Path) -> Path | None:

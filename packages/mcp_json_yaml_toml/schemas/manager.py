@@ -39,7 +39,6 @@ from mcp_json_yaml_toml.schemas.git_files import (
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     NAMES_A_PART,
-    declared_id,
     extract_schema_url_from_content,
     is_url,
     match_in_any_folder,
@@ -141,6 +140,12 @@ def shown_address(uri: str) -> str:
         return uri
     address, mark, _ = without_login(uri).partition("?")
     return f"{address}{mark}..." if mark else address
+
+
+def declared_id(schema: Schema) -> str:
+    """Get the URL or URN that a schema gives itself, but not a relative one."""
+    schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
+    return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
 
 
 def local_path(uri: str) -> Path:
@@ -418,13 +423,13 @@ class SchemaManager:
         """
         if schema.problem:
             raise UnusableSchemaError(schema.problem)
-        if schema.file:
-            return Path(schema.file)
         if address := parse_git_address(schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
             return self.git_files.read(address, deadline).file
         if names_part(schema.url):
             raise UnusableSchemaError(NAMES_A_PART)
+        if schema.file:
+            return Path(schema.file)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
             if schema.source in CATALOG_SOURCES and not file_exists(path):
@@ -438,8 +443,7 @@ class SchemaManager:
             if schema.source != "project":
                 raise
             raise UnusableSchemaError(
-                f"{e}. No readable JSON file beside the catalog has this address as its "
-                "$id"
+                f"{e}. No JSON file beside the catalog has this address as its $id"
             ) from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:

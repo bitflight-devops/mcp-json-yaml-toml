@@ -19,7 +19,8 @@ from mcp_json_yaml_toml.tools.hook import check_changed_files
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-pytestmark = pytest.mark.integration
+# The names and the order of files depend on the operating system
+pytestmark = pytest.mark.e2e
 
 EXAMPLES = json.loads(
     Path(__file__).with_name("schema_examples.json").read_text("utf-8")
@@ -111,6 +112,27 @@ def test_find_when_the_project_has_the_schema_then_names_its_file(
     assert (found["url"], found["file"], found["used"]) == (ADDRESS, own_file, True)
 
 
+def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_addresses(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    entries = [
+        {"name": url, "url": url, "fileMatch": ["app.json"]}
+        for url in (ADDRESS, "gone.json")
+    ]
+    files = {
+        ".schemas/catalog.json": {"schemas": entries},
+        ".schemas/broken.json": "{",
+        "app.json": {},
+    }
+    repository = write_repository(tmp_path, files)
+
+    found = data_schema("find", str(repository / "app.json"))["schemas"]
+
+    blamed = {row["name"]: "broken.json" in row.get("problem", "") for row in found}
+    assert blamed == {ADDRESS: True, "gone.json": False}
+
+
 def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
     tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -123,20 +145,7 @@ def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schema
     assert f"({ADDRESS}, in {own_file})" in capsys.readouterr().out
 
 
-def test_validate_when_the_schema_is_no_utf8_then_no_other_schema_takes_its_place(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    serve({ADDRESS: {"type": "object"}}, tmp_path, mocker)
-    repository = write_repository(tmp_path, OWN_FILES)
-    own_file = repository / ".schemas" / "settings.json"
-    own_file.write_text(own_file.read_text("utf-8"), "utf-16")
-
-    checked = data_schema("validate", str(repository / "app.json"))
-
-    assert checked["schema_info"]["file"] == str(own_file)
-
-
-def test_validate_when_the_folder_cannot_be_listed_then_gets_the_schema_from_the_web(
+def test_validate_when_the_folder_cannot_be_listed_then_no_other_schema_takes_over(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     serve({ADDRESS: {"type": "object"}}, tmp_path, mocker)
@@ -145,7 +154,20 @@ def test_validate_when_the_folder_cannot_be_listed_then_gets_the_schema_from_the
 
     checked = data_schema("validate", str(repository / "app.json"))
 
-    assert checked["schema_check"] == "valid"
+    assert checked["schema_check"] == "not checked"
+    assert f"{repository / '.schemas'} cannot be listed" in checked["schema_message"]
+
+
+def test_validate_when_only_the_catalog_is_broken_then_checks_a_file_that_names_its_schema(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({ADDRESS: {"type": "array"}}, tmp_path, mocker)
+    files = {".schemas/catalog.json": "{", "app.json": {"$schema": ADDRESS}}
+    repository = write_repository(tmp_path, files)
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_check"] == "invalid"
 
 
 def test_hook_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(

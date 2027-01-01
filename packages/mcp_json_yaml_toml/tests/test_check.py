@@ -21,13 +21,13 @@ CATALOG = {
     "one": (["several/*"], "port.json"),
     "two": (["several/*"], "other.json"),
     "gone": (["gone/*"], "gone.json"),
-    "empty": (["empty/*"], "empty.json"),
+    "empty": (["empty/*"], "../contracts/empty.json"),
     "far": (["far/*"], "https://127.0.0.1:9/far.json"),
 }
 FILES = {
     ".gitattributes": "off.json -check-data\n",
     ".schemas/port.json": PORT,
-    ".schemas/empty.json": "",
+    "contracts/empty.json": "",
     ".schemas/whole.json": '{"$defs": {"port": {"type": "object"}}}',
     "nested/.schemas/catalog.json": "{",
     "nested/a.json": "{}",

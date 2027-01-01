@@ -145,57 +145,6 @@
       }
     },
     {
-      "name": "a broken file with the address is not replaced by the web",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings.json",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/any-name.json": "{\"$id\": \"https://schemas.example.com/settings.json\",, }",
-        "app.json": {}
-      },
-      "web": {
-        "https://schemas.example.com/settings.json": {
-          "type": "object"
-        }
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "not checked",
-        "schema": ".schemas/any-name.json"
-      }
-    },
-    {
-      "name": "a broken file that is only named like the address does not hide a whole one",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings.json",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/any-name.json": {
-          "$id": "https://schemas.example.com/settings.json",
-          "type": "array"
-        },
-        ".schemas/settings.json": "{",
-        "app.json": {}
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "invalid",
-        "schema": ".schemas/any-name.json"
-      }
-    },
-    {
       "name": "a file that is no JSON file does not count, whatever it holds",
       "files": {
         ".schemas/catalog.json": {
@@ -275,7 +224,7 @@
       "expected": {
         "check": "not checked",
         "schema": "https://schemas.example.com/setings.json",
-        "says": "No readable JSON file beside the catalog has this address as its $id"
+        "says": "No JSON file beside the catalog has this address as its $id"
       }
     },
     {
@@ -386,109 +335,6 @@
       }
     },
     {
-      "name": "a broken file that only links to the address is not the schema",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings.json",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/a-other.json": "{\"$id\": \"https://schemas.example.com/other.json\", \"$ref\": \"https://schemas.example.com/settings.json\",, }",
-        ".schemas/shop.json": {
-          "$id": "https://schemas.example.com/settings.json",
-          "type": "array"
-        },
-        "app.json": {}
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "invalid",
-        "schema": ".schemas/shop.json"
-      }
-    },
-    {
-      "name": "a broken file with a longer address is not the schema",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/v2.json": "{\"$id\": \"https://schemas.example.com/settings-v2.json\",, }",
-        "app.json": {}
-      },
-      "web": {
-        "https://schemas.example.com/settings": {
-          "type": "object"
-        }
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "valid",
-        "schema": "https://schemas.example.com/settings"
-      }
-    },
-    {
-      "name": "a broken file without the address does not count for its name",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings.json",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/settings.json": "{\"$id\": \"https://mine.example.com/settings.json\",, }",
-        "app.json": {}
-      },
-      "web": {
-        "https://schemas.example.com/settings.json": {
-          "type": "object"
-        }
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "valid",
-        "schema": "https://schemas.example.com/settings.json"
-      }
-    },
-    {
-      "name": "http and https are the same address, also in a broken file",
-      "files": {
-        ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "https://schemas.example.com/settings.json",
-              "fileMatch": ["app.json"]
-            }
-          ]
-        },
-        ".schemas/shop.json": "{\"$id\": \"http://schemas.example.com/settings.json\",, }",
-        "app.json": {}
-      },
-      "web": {
-        "https://schemas.example.com/settings.json": {
-          "type": "object"
-        }
-      },
-      "file": "app.json",
-      "expected": {
-        "check": "not checked",
-        "schema": ".schemas/shop.json"
-      }
-    },
-    {
       "name": "a file that ends in .jsonschema counts too",
       "files": {
         ".schemas/catalog.json": {
@@ -574,6 +420,359 @@
       "expected": {
         "check": "invalid",
         "schema": "part/.schemas/settings.json"
+      }
+    },
+    {
+      "name": "a broken file beside the catalog could be the schema, so the web does not count",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/any-name.json": "{\"$id\": \"https://schemas.example.com/settings.json\",, }",
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": "https://schemas.example.com/settings.json",
+        "says": "any-name.json cannot be read"
+      }
+    },
+    {
+      "name": "a broken file does not hide a whole one with the address",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-broken.json": "{",
+        ".schemas/shop.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/shop.json"
+      }
+    },
+    {
+      "name": "a list beside the catalog is no schema, whatever it holds",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-list.json": [
+          {
+            "$id": "https://schemas.example.com/settings.json"
+          }
+        ],
+        ".schemas/shop.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/shop.json"
+      }
+    },
+    {
+      "name": "a schema inside another file does not count",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/bundle.json": {
+          "$id": "https://schemas.example.com/bundle.json",
+          "$defs": {
+            "settings": {
+              "$id": "https://schemas.example.com/settings.json",
+              "type": "array"
+            }
+          }
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "valid",
+        "schema": "https://schemas.example.com/settings.json"
+      }
+    },
+    {
+      "name": "id is the address of a schema only in old drafts",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-record.json": {
+          "id": "https://schemas.example.com/settings.json",
+          "owner": "shop"
+        },
+        ".schemas/shop.json": {
+          "$schema": "http://json-schema.org/draft-04/schema#",
+          "id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/shop.json"
+      }
+    },
+    {
+      "name": "http and https are the same address",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/shop.json": {
+          "$id": "http://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/shop.json"
+      }
+    },
+    {
+      "name": "an address that names a part of a schema does not lead to the whole file",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json#port",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/shop.json": {
+          "$schema": "http://json-schema.org/draft-04/schema#",
+          "id": "https://schemas.example.com/settings.json#port",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": ".schemas/shop.json",
+        "says": "only a whole schema"
+      }
+    },
+    {
+      "name": "the name of a file fits an address with a query",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json?v=2",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-old.json": {
+          "$id": "https://schemas.example.com/settings.json?v=2",
+          "type": "object"
+        },
+        ".schemas/settings.json": {
+          "$id": "https://schemas.example.com/settings.json?v=2",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.json"
+      }
+    },
+    {
+      "name": "the name of a file fits the last part of a URN",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "urn:example:settings",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-old.json": {
+          "$id": "urn:example:settings",
+          "type": "object"
+        },
+        ".schemas/settings.json": {
+          "$id": "urn:example:settings",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.json"
+      }
+    },
+    {
+      "name": "the name of a file fits an address without an ending",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-old.json": {
+          "$id": "https://schemas.example.com/settings",
+          "type": "object"
+        },
+        ".schemas/settings.jsonschema": {
+          "$id": "https://schemas.example.com/settings",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.jsonschema"
+      }
+    },
+    {
+      "name": "capital letters come first in the order of names",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/B.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        ".schemas/a.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "object"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/B.json"
+      }
+    },
+    {
+      "name": "a broken file is not blamed for a path that leads nowhere",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "gone.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/broken.json": "{",
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": "gone.json",
+        "says": "there is no such file"
       }
     }
   ]
