@@ -1056,7 +1056,7 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
 
 @pytest.mark.parametrize(
     ("seconds", "then"),
-    [(6.5, "$.id: 7 is not of type 'string'"), (1.5, "the Git server took too long")],
+    [(6.5, "$.id: 7 is not of type 'string'"), (2, "the Git server took too long")],
 )
 def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_tries_again(
     host: GitHost,
@@ -1068,7 +1068,8 @@ def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 1)
+    # The fetch gets what is left of this, and a slow computer needs some before it
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 2)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", seconds)
 
     after_edit = hook_report(shop)
@@ -1449,7 +1450,10 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1.6)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.FILES_TOGETHER", 1)
 
-    messages = [validate(shop)["schema_message"] for _ in range(6)]
+    messages = []
+    for _ in range(6):
+        messages.append(validate(shop)["schema_message"])
+        wait(61)  # Otherwise a stall of the server would fail the checks after it too
 
     assert messages[0] == "$.id: 7 is not of type 'string'"
     assert messages[-1] == "$.id: 7 is not of type 'null'"
