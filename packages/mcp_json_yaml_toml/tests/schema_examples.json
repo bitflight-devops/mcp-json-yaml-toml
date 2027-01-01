@@ -227,7 +227,7 @@
       "expected": {
         "check": "not checked",
         "schema": "https://schemas.example.com/setings.json",
-        "says": "No readable JSON file beside the catalog has this address as its $id"
+        "says": "No source and no readable JSON file has this address in "
       }
     },
     {
@@ -558,13 +558,13 @@
       }
     },
     {
-      "name": "http, https, and a # at the end make no difference",
+      "name": "http, https, capital letters in the host, and a # at the end make no difference",
       "files": {
         ".schemas/catalog.json": {
           "schemas": [
             {
               "name": "Settings",
-              "url": "http://schemas.example.com/settings.json",
+              "url": "http://Schemas.Example.com/settings.json",
               "fileMatch": ["app.json"]
             }
           ]

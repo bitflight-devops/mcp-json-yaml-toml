@@ -11,9 +11,11 @@ import pytest
 ROOT = Path(__file__).parents[3]
 CONFIG = ROOT / "cliff.toml"
 SCRIPT = ROOT / ".github/scripts/release_note.py"
+NEXT_VERSION = ROOT / ".github/scripts/next_version.py"
 TEMPLATE = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
 REPOSITORY = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 PROGRAMS = Path(sys.executable).parent
+PATH = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
 WHY = "A long file stopped the server with `RecursionError`.\n\nIt returns the first page now."
 
@@ -31,18 +33,26 @@ class Repository:
 
     def run(self, *command: str | Path) -> str:
         return subprocess.run(
-            command, cwd=self.path, check=True, capture_output=True, encoding="utf-8"
+            command,
+            cwd=self.path,
+            env={**os.environ, "PATH": PATH},
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
         ).stdout.strip()
 
     def commit(self, message: str) -> str:
         self.run(*GIT, "commit", "--allow-empty", "-m", message)
         return self.run(*GIT, "rev-parse", "HEAD")
 
-    def git_cliff(self, *args: str | Path) -> str:
-        return self.run(PROGRAMS / "git-cliff", "--config", CONFIG, *args)
+    def next_version(self) -> str:
+        return self.run(sys.executable, NEXT_VERSION)
 
     def notes(self) -> str:
-        return self.git_cliff("--bump", "--unreleased")
+        tag = self.next_version()
+        return self.run(
+            PROGRAMS / "git-cliff", "--config", CONFIG, "--unreleased", "--tag", tag
+        )
 
 
 @pytest.fixture
@@ -55,11 +65,10 @@ def check(tmp_path: Path, title: str, body: str | None) -> str:
     event.write_text(
         json.dumps({"pull_request": {"title": title, "body": body}}), encoding="utf-8"
     )
-    path = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
     result = subprocess.run(
         [sys.executable, SCRIPT],
         cwd=ROOT,
-        env={**os.environ, "PATH": path, "GITHUB_EVENT_PATH": str(event)},
+        env={**os.environ, "PATH": PATH, "GITHUB_EVENT_PATH": str(event)},
         check=False,
         capture_output=True,
         encoding="utf-8",
@@ -78,10 +87,10 @@ def check(tmp_path: Path, title: str, body: str | None) -> str:
         (["perf(a): b"], "v1.2.4"),
         (['Revert "feat(a): b (#1)" (#2)\n\nThis reverts commit 1234567.'], "v1.2.4"),
         (["feat(a): b", "fix(a): b"], "v1.3.0"),
-        (["feat(a)!: b"], "v2.0.0"),
-        (["docs(a)!: b"], "v2.0.0"),
-        (["refactor: b\n\nWhy.\n\nBREAKING CHANGE: c"], "v2.0.0"),
-        (["refactor: b\n\nWhy.\nBREAKING CHANGE: c"], "v2.0.0"),
+        (["feat(a)!: b"], "v1.3.0"),
+        (["docs(a)!: b"], "v1.3.0"),
+        (["refactor: b\n\nWhy.\n\nBREAKING CHANGE: c"], "v1.3.0"),
+        (["refactor: b\n\nWhy.\nBREAKING CHANGE: c"], "v1.3.0"),
         (["feat(a): b\nWhy."], "v1.3.0"),
         (["fix(a): do not write BREAKING CHANGE: into a title"], "v1.2.4"),
     ],
@@ -92,7 +101,7 @@ def test_release_rules_when_commits_follow_a_tag_then_their_types_pick_the_versi
     for message in messages:
         repository.commit(message)
 
-    assert repository.git_cliff("--bumped-version") == version
+    assert repository.next_version() == version
 
 
 def test_release_rules_when_commits_do_not_say_why_then_notes_give_their_bodies(
@@ -108,7 +117,7 @@ def test_release_rules_when_commits_do_not_say_why_then_notes_give_their_bodies(
 
     notes = repository.notes()
 
-    assert f"({REPOSITORY}/compare/v1.2.3...v2.0.0)" in notes
+    assert f"({REPOSITORY}/compare/v1.2.3...v1.3.0)" in notes
     assert (
         "#### Read `<b>` & c\n\nIt broke.\n\n- One\n- Two\n\nNote: more\n\n"
         f"([#7]({REPOSITORY}/pull/7))"

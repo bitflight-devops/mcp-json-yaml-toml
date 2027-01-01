@@ -36,6 +36,10 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.catalog_files import (
+    SIDE_FILE_SCHEMA,
+    side_file_validator,
+)
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
@@ -113,7 +117,7 @@ def address_of(schema: SchemaInfo) -> str:
 
 
 def place_of(url: str, file: str) -> str:
-    """Get the address of a schema, and the file of the project that has it, if any."""
+    """Get the address of a schema, and the file that has it, if one is known."""
     return f"{url}, in {file}" if file else url
 
 
@@ -237,6 +241,7 @@ SEARCH_NOTES = {
     "old_copies_used": "An old copy was used, because a refresh failed",
     "unknown_keys": "Keys that this server does not know have no effect",
     "catalogs_not_trusted": "Catalogs that are not trusted",
+    "catalogs_not_read": "Catalogs that could say where the schema is, and could not be read",
 }
 
 
@@ -249,12 +254,12 @@ def search_note(notes: SearchNotes) -> str:
     return " ".join(f"{SEARCH_NOTES[about]}: {text}." for about, text in listed.items())
 
 
-def unread_state(catalogs: list[SchemaInfo]) -> str:
-    """Say of a side file that it names catalogs that could not be read."""
-    listed = list_places([f"{catalog.url}: {catalog.problem}" for catalog in catalogs])
+def unread_state(places: list[SchemaInfo]) -> str:
+    """Say of a side file that it names catalogs or folders that could not be read."""
+    listed = list_places([f"{place.url}: {place.problem}" for place in places])
     return (
-        "names catalogs that could not be read, and a file that needs one of them is "
-        f"not checked: {listed.rstrip('.')}"
+        "names catalogs or folders that could not be read, and a file that needs one of "
+        f"them is not checked: {listed.rstrip('.')}"
     )
 
 
@@ -641,6 +646,9 @@ def read_validator(schema_path: Path) -> SchemaValidator:
         UnusableSchemaError: If the file cannot be read or is not a valid schema.
         YQBinaryNotFoundError: If there is no yq to read the schema with.
     """
+    if schema_path == SIDE_FILE_SCHEMA:
+        # The check of a side file has to find what its reader refuses
+        return SchemaValidator(side_file_validator())
     schema = read_schema(schema_path)
     try:
         return build_validator(schema)
