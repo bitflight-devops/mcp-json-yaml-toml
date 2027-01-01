@@ -16,7 +16,7 @@ The server makes these requests. Each one tells the other side your IP address a
 
 The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. For a Git repository, that time is one hour, and a full commit ID needs no new download. If the download fails, the server uses the saved copy. It does not delete a copy because of its age.
 
-If you run `mcp-json-yaml-toml refresh`, or an agent uses the action `refresh`, the server asks at once for each copy that it saved with its address, for all projects on this computer. A full commit ID needs no request then either. To take an address from the web out, delete the copy and the `.url` file beside it. For a tag or branch of a Git repository, one file holds the address, and [the output names it](docs/schema-choice.md#get-new-versions-now) if the address cannot be fetched. A check that needs the address later saves it again.
+If you run `mcp-json-yaml-toml refresh`, or an agent uses the action `refresh`, the server asks at once for each copy that it saved with its address, for all projects on this computer. A full commit ID needs no request then either. To end the requests for an address from the web, delete the copy and the `.url` file beside it. For a tag or branch of a Git repository, delete the one file that [the output names](docs/schema-choice.md#get-new-versions-now) if the address cannot be fetched. Other files in the folder of that file hold the address of the repository too. A check that needs the address later saves it again.
 
 The check after each edit makes these requests too. Once the server runs, a check downloads nothing if all of these are true:
 

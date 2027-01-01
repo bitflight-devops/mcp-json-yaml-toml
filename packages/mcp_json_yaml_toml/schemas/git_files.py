@@ -572,9 +572,13 @@ class GitFiles:
             raise UnusableSchemaError(NOT_AN_ADDRESS)
         # Not folder_for, because what is only there for this session is not saved
         base = self.cache / digest(address.repository)
-        return fetch_newest(
+        commit = fetch_newest(
             base, address, pointer.commit, since, deadline, save_until=deadline
         )
+        with self.folder_lock:
+            # A session that could not write the cache before has older copies of its own
+            self.folder = self.cache
+        return commit
 
     def read_file(
         self, base: Path, address: GitAddress, deadline: float
@@ -1015,7 +1019,7 @@ def fetch_newest(
     # Last, so that the known commit counts until then. Another process can have asked
     # later and finished earlier
     saved = read_pointer(file)
-    if saved.is_newer_than(found.asked):
+    if saved.is_newer_than(found.asked) and is_whole(base, saved.commit, deadline):
         return saved.commit
     if not found.keep_in(file, save_until):
         raise OutOfTimeError(TOOK_TOO_LONG, 0)

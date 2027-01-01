@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -67,7 +68,8 @@ SCHEMA = "contracts/order.schema.json"
 
 WAY_OUT = (
     "To end the requests for an address until a check needs it again, delete the file that "
-    "stays, and the .url file beside it if there is one."
+    "stays, and the .url file beside it if there is one. Files that need it can then "
+    "stay unchecked until it can be fetched."
 )
 
 
@@ -447,6 +449,27 @@ def test_refresh_when_the_copy_of_a_dead_address_was_deleted_then_it_is_not_aske
     assert web.asked == []
 
 
+def test_refresh_when_a_copy_is_deleted_during_the_request_then_its_address_stays_away(
+    shop: Path, web: Web, manager: SchemaManager
+) -> None:
+    web.texts[ORDER] = id_is("string")
+    in_the_file(shop, ORDER)
+    web.texts[ORDER] = id_is("boolean")
+    saved = download_path(manager.cache_dir, ORDER)
+    holder = saved.with_suffix(ADDRESS)
+
+    def delete_both() -> None:
+        saved.unlink()
+        holder.unlink()
+
+    web.first[ORDER] = delete_both
+
+    refresh()
+
+    assert not holder.exists()
+    assert not saved.exists()
+
+
 @pytest.mark.parametrize("ending", [".json", ADDRESS])
 def test_refresh_when_a_saved_file_cannot_be_read_then_it_is_named_and_others_are_new(
     shop: Path, web: Web, manager: SchemaManager, ending: str
@@ -721,7 +744,7 @@ def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_count
     saved = host.publish("orders", ORDERS, "v2")
     extend(shop, V2)
     validate(shop)
-    host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
     make_folder = tempfile.TemporaryDirectory
 
     def refuse_the_cache(**options: Any) -> tempfile.TemporaryDirectory[str]:
@@ -733,12 +756,16 @@ def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_count
     manager.git_files = GitFiles(manager.git_files.cache)
     in_the_session = validate(shop)
 
+    refused = refresh()
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", make_folder)
     reply = refresh()
 
-    assert reply["new"] == {}
-    assert "Read-only file system" in reply["not_fetched"][V2]
-    assert f"This one stays: commit {saved}" in reply["not_fetched"][V2]
+    assert refused["new"] == {}
+    assert "Read-only file system" in refused["not_fetched"][V2]
+    assert f"This one stays: commit {saved}" in refused["not_fetched"][V2]
     assert saved in in_the_session["schema_info"]["url"]
+    assert new in reply["new"][V2]
+    assert new in validate(shop)["schema_info"]["url"]
 
 
 def test_refresh_when_a_server_is_silent_then_the_reply_comes_in_time_and_names_it(
@@ -974,6 +1001,32 @@ def test_refresh_when_another_one_asked_later_then_both_name_the_commit_in_use(
     assert commit in validate(shop)["schema_info"]["url"]
 
 
+def test_refresh_when_the_commit_of_a_later_request_is_damaged_then_it_does_not_count(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    earlier = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    keep_files_of = git_files.keep_files_of
+    later = []
+
+    def release_and_damage(*args: Any) -> None:
+        if not later:
+            later.append(host.publish("orders", {SCHEMA: id_is("null")}, "v2"))
+            refresh()
+            [(file, _)] = manager.git_files.saved()
+            shutil.rmtree(git_files.git_folder(file.parent, later[0]) / "objects")
+        keep_files_of(*args)
+
+    monkeypatch.setattr(git_files, "keep_files_of", release_and_damage)
+
+    reply = refresh()
+
+    assert earlier in reply["new"][V2]
+    assert validate(shop)["schema_message"] == breaks("boolean")
+
+
 def test_refresh_when_the_disk_is_slower_than_the_reply_then_nothing_is_saved_after_it(
     shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1023,9 +1076,10 @@ def test_refresh_when_git_is_slower_than_the_reply_then_no_commit_is_saved_after
 def test_refresh_when_an_answer_comes_just_before_the_reply_then_it_is_not_saved_after_it(
     shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    web.texts[ORDER] = id_is("string")
-    in_the_file(shop, ORDER)
-    web.texts[ORDER] = id_is("boolean")
+    for address in (RETURN, ORDER):
+        web.texts[address] = id_is("string")
+        in_the_file(shop, address)
+        web.texts[address] = id_is("boolean")
     saved = download_path(manager.cache_dir, ORDER)
     before = saved.read_bytes()
     replied = threading.Event()
@@ -1037,14 +1091,15 @@ def test_refresh_when_an_answer_comes_just_before_the_reply_then_it_is_not_saved
         return replace(part, target)
 
     monkeypatch.setattr(Path, "replace", replace_slowly)
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 1)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 2)
     # In the part of the time in which no save may start
-    web.first[ORDER] = lambda: time.sleep(0.8)
+    web.first[ORDER] = lambda: time.sleep(1.8)
 
     reply = refresh()
     replied.set()
     wait_for_what_goes_on()
 
+    assert list(reply["new"]) == [RETURN]
     assert list(reply["not_fetched"]) == [ORDER]
     assert saved.read_bytes() == before
 
