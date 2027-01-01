@@ -173,10 +173,55 @@ test "a byte order mark and line ends of Windows are no fault" {
     }
 }
 
-test "a path that gives more in jq than is counted says so" {
+test "a path that gives more than is counted says so" {
     let a = told("/a.json", "{\"a\": [{\"x\": [1, 2]}, {\"x\": {\"p\": 3}}], \"b\": [[4]]}", Ask { file: "" })?
-    assert line(a.text, ".a[].x[]") == "number, 2x: 1 1x, 2 1x. In jq, this path also gives the named fields of .a[].x, which are not counted here"
+    assert line(a.text, ".a[].x[]") == "number, 2x: 1 1x, 2 1x. In jq and yq, this path also gives the named fields of .a[].x, which are not counted here"
     assert line(a.text, ".b[][]") == "number, 1x: 4"
+}
+
+test "a step into values of several types carries a ?, and the caller can give it back" {
+    let text = "{\"jobs\": [{\"needs\": {\"pipeline\": 3}}, {\"needs\": {\"pipeline\": 4}}, {\"needs\": [\"x\", \"y\"]}]}"
+    let a = told("/a.json", text, Ask { file: "" })?
+    assert line(a.text, ".jobs[].needs.pipeline?") == "number, 2x: 3 1x, 4 1x"
+    // Both tools go into a list and into an object with `[]`, so the items of a list need no mark
+    assert line(a.text, ".jobs[].needs[]") == "string, 2x: \"x\" 1x, \"y\" 1x. In jq and yq, this path also gives the named fields of .jobs[].needs, which are not counted here"
+    for key in [".jobs[].needs.pipeline", ".jobs[].needs.pipeline?"] { assert text_of("/a.json", text, key)? == ".jobs[].needs.pipeline?  number, 2x: 3 1x, 4 1x\n" }
+    // A number in brackets goes only into a list, and `[]` only into a list or an object
+    assert text_of("/a.json", "{\"r\": [[1, 2], {\"k\": 1}]}", ".r[][0]")? == ".r[][0]?  number, 1x: 1\n"
+}
+
+test "a step into a null carries no ?, because both tools give null there" {
+    let a = told("/a.json", "{\"r\": [{\"tags\": [\"a\"]}, {\"tags\": \"b\"}, {\"tags\": null}, {\"opt\": {\"k\": 1}}, {\"opt\": null}]}", Ask { file: "" })?
+    assert line(a.text, ".r[].opt.k") == "number, 1x: 1"
+    // jq iterates neither a text nor a null
+    assert line(a.text, ".r[].tags[]?") == "string, 1x: \"a\""
+}
+
+test "a step that the tools give a null of their own for carries a ?, also where one type stands there" {
+    // Both give null for a name that an object has not, and jq iterates no null
+    let a = told("/a.json", "[{\"a\": [1]}, {\"b\": 2}]", Ask { file: "" })?
+    assert line(a.text, ".[].a") == "list, 1x (of 2)"
+    assert line(a.text, ".[].a[]?") == "number, 1x: 1"
+}
+
+test "a step out of the items of a list beside objects carries a ?, because the fields come too" {
+    let a = told("/a.json", "{\"r\": [[{\"p\": 1}], {\"q\": [2]}]}", Ask { file: "" })?
+    assert line(a.text, ".r[][].p?") == "number, 1x: 1"
+    // The one object of .r[] has .q, so nothing is missing below it
+    assert line(a.text, ".r[].q?[]") == "number, 1x: 2"
+}
+
+test "a select(...) asks for its field with a ?, because a list may stand beside the objects" {
+    let text = "["
+    for i in 0..30u64 { text.push(if i % 3 == 0 { "{\"type\": \"order\", \"id\": $i, \"price\": 1.50}, " } else { "{\"type\": \"click\", \"id\": $i, \"x\": 1}, " }) }
+    for i in 0..10u64 { text.push("[$i], ") }
+    text.push("null]")
+    let a = told("/a.json", text, Ask { file: "" })?
+    assert line(a.text, ".[] | select(.type? == \"click\")") == "20x; holds: .x"
+    assert line(a.text, ".[].type?") == "string, 30x: \"click\" 20x, \"order\" 10x"
+    assert line(a.text, ".[] | select(.type? == \"click\").x") == "number, 20x: 1"
+    // The objects of one kind are objects, so their own fields need no mark
+    assert text_of("/a.json", text, ".[] | select(.type? == \"order\").price")? == ".[] | select(.type? == \"order\").price  number, 10x: 1.50\n"
 }
 
 /// A list that needs more than one piece of the file
@@ -273,7 +318,8 @@ test "kinds are found at any length of a list, also if they take turns" {
         let text = "{\"r\": [\"head\""
         for i in 1..count { text.push(if i >= 16 && i % 4 == 2 { ", {\"type\": \"error\", \"message\": \"m$i\"}" } else { ", {\"type\": \"order\", \"total\": $i, \"c\": 1}" }) }
         text.push("]}")
-        assert line(told("/a.yaml", text, Ask { file: "" })?.text, ".r[] | select(.type == \"error\")").ends_with("x; holds: .message")
+        // A text stands at the head of that list, so select(...) asks for its field with a mark
+        assert line(told("/a.yaml", text, Ask { file: "" })?.text, ".r[] | select(.type? == \"error\")").ends_with("x; holds: .message")
     }
 }
 
