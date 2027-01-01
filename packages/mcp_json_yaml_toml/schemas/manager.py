@@ -126,15 +126,20 @@ def is_url(reference: str) -> bool:
 HIDDEN = "..."
 
 
+def names_a_host(uri: str) -> bool:
+    """Tell an address with a host from a path and a file URL."""
+    scheme, _, rest = uri.partition(":")
+    return rest.startswith("//") and scheme.lower() != "file"
+
+
 def shown_address(uri: str) -> str:
     """Get the address of a catalog without what can be a secret.
 
     That is a login, a query, and what comes after an unescaped "#" in a query.
     """
-    scheme, mark = uri.partition("://")[:2]
-    if not mark or scheme.lower() == "file":
+    if not names_a_host(uri):
         return uri
-    unclear = f"{scheme}{mark}{HIDDEN}"
+    unclear = f"{uri.partition(':')[0]}://{HIDDEN}"
     try:
         parts = urlsplit(uri)
         host, port = parts.hostname or "", parts.port
@@ -840,14 +845,15 @@ class SchemaManager:
         Raises:
             ValueError: If the URI can be no address of a catalog.
         """
-        if "://" not in uri:
-            if uri.lower().startswith(("http:", "https:")):
+        scheme, _, rest = uri.partition(":")
+        if not rest.startswith("//"):
+            if scheme.lower() in {"http", "https"}:
                 raise ValueError("A web address starts with https:// or http://")
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
             saved = config.custom_catalogs.get(name, "")
             # The caller may know only the form without the login
-            if hides_a_part(uri):
+            if names_a_host(uri) and hides_a_part(uri):
                 if uri != shown_address(saved):
                     raise ValueError(
                         f"{shown_address(uri)} stands for an address that is not saved as "

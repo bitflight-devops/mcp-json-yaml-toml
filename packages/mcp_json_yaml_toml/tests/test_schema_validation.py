@@ -693,6 +693,7 @@ def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_
         ("https://c.example/c.json?...", "stands for an address"),
         ("https://...", "stands for an address"),
         ("https://new:hunter2@c.example/c.json?...", "stands for an address"),
+        ("https:/new:hunter2@c.example/c.json?next=https://d.example", "https://"),
         ("https:/new:hunter2@c.example/c.json", "starts with https://"),
     ],
 )
@@ -709,6 +710,20 @@ def test_add_catalog_when_the_address_cannot_be_one_then_keeps_the_saved_one(
 
     assert "hunter2" not in str(error.value)
     assert load_config(manager.config_path).custom_catalogs == {"team": saved}
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_add_catalog_when_a_path_looks_like_a_shown_address_then_loads_the_file(
+    tmp_path: Path,
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    named = catalog.rename(tmp_path / "catalog.json#...")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    saved = manager.add_custom_catalog("acme", str(named))
+
+    assert manager.load_catalog(saved) is not None
 
 
 @pytest.mark.integration
