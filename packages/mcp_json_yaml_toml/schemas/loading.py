@@ -261,10 +261,12 @@ def local_path(uri: str) -> Path:
         return Path(uri)
     # An empty part means the whole schema. Python before 3.14 takes it as the name's end
     text = uri.removeprefix("file://").removesuffix("#")
+    # On Windows, the URL of a file in WSL or on a network drive starts with a host
+    place = text if text.startswith("/") else f"//{text}"
     try:
-        path = Path(url2pathname(text))
+        path = Path(url2pathname(place))
     except (OSError, ValueError):  # From Python 3.14, for file:////server/share
-        path = Path(unquote(text))
+        path = Path(unquote(place))
     # A person can write a file URL without escapes
     return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
 

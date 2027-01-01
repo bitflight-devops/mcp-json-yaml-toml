@@ -24,10 +24,10 @@ class SchemaInfo:
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
             name it. Empty if nothing is known against it, and then replies leave it
             out.
-        named_by: The address, with the full commit, of the catalog in another
-            repository whose entry names this schema or catalog. Empty for the
-            project's own catalog and for any other source, and then replies leave it
-            out.
+        named_by: The shared catalog whose entry names this schema, or the side file that
+            names this catalog. It is a path on this computer, or an address with the
+            full commit. Empty for an entry of the project's own catalog and for any
+            other source, and then replies leave it out.
     """
 
     name: str

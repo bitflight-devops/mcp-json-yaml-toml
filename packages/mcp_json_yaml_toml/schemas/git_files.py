@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
+S = TypeVar("S")
 T = TypeVar("T")
 
 PREFIX = "git+"
@@ -198,14 +199,6 @@ def split_address(url: str) -> GitAddress:
     ref, _, path = place.removesuffix("#").partition(":")
     path = posixpath.normpath(unquote(path) or CATALOG_PATH)
     return GitAddress(repository, unquote(ref) or "HEAD", path)
-
-
-def leads_to_catalog(url: str) -> bool:
-    """Tell whether an entry of a catalog names another catalog, and not a schema."""
-    return (
-        url.startswith(PREFIX)
-        and PurePosixPath(split_address(url).path).name == "catalog.json"
-    )
 
 
 def parse_git_address(url: str) -> GitAddress | None:
@@ -453,12 +446,8 @@ class GitLookup:
         self.old_copies: dict[str, str] = {}
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
-        """Do what ``at_commit`` does for several schemas or catalogs at the same time."""
-        # Most searches find one schema, and it is seldom in a repository
-        if len(schemas) <= 1:
-            return [self.at_commit(schema) for schema in schemas]
-        with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
-            return list(executor.map(self.at_commit, schemas))
+        """Do what ``at_commit`` does for several schemas at the same time."""
+        return together(self.at_commit, schemas)
 
     def find(
         self, place: SchemaInfo, address: GitAddress
@@ -479,7 +468,7 @@ class GitLookup:
         return replace(place, url=str(copy.address)), copy.file
 
     def at_commit(self, schema: SchemaInfo) -> SchemaInfo:
-        """Fetch a schema or catalog, if it is in a Git repository.
+        """Fetch a schema, if it is in a Git repository.
 
         Returns:
             The same with the full commit in its URL. If it cannot be read, the same with
@@ -498,6 +487,15 @@ class GitLookup:
         except UnusableSchemaError as e:
             return replace(schema, url=str(address), problem=str(e))
         return found if file else replace(found, problem=NOT_IN_COMMIT)
+
+
+def together(read: Callable[[S], T], places: list[S]) -> list[T]:
+    """Read several places at the same time, because each can wait for its server."""
+    # Most searches read one, and it is seldom in a repository
+    if len(places) <= 1:
+        return [read(place) for place in places]
+    with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
+        return list(executor.map(read, places))
 
 
 def copy_name(path: str) -> str:
@@ -789,8 +787,8 @@ __all__ = [
     "GitFiles",
     "GitLookup",
     "digest",
-    "leads_to_catalog",
     "parse_git_address",
     "shown_url",
+    "together",
     "without_login",
 ]

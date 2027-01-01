@@ -14,6 +14,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -22,7 +23,14 @@ import httpx
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
-from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_PATH, SIDE_FILE_SCHEMA
+from mcp_json_yaml_toml.schemas.catalog_files import (
+    SIDE_FILE_PATH,
+    SIDE_FILE_SCHEMA,
+    extended_by,
+    holds_catalog,
+    read_catalog,
+    written_in,
+)
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
     file_exists,
@@ -37,9 +45,8 @@ from mcp_json_yaml_toml.schemas.git_files import (
     GitFiles,
     GitLookup,
     digest,
-    leads_to_catalog,
     parse_git_address,
-    without_login,
+    together,
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -299,102 +306,57 @@ def catalog_schemas(
         yield schema, entry.fileMatch
 
 
-def named_catalog(
-    entry: SchemaEntry, catalog: SchemaInfo, name: Path, named_by: str
-) -> SchemaInfo | None:
-    """Get the catalog that an entry of another one leads to for a file, if it does.
-
-    Without patterns, nobody knows for which files it was meant. Then the catalog with
-    the entry is returned with that problem.
-    """
-    if not entry.fileMatch:
-        entry_name = entry.name or without_login(entry.url)
-        problem = (
-            f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
-            'which says for which files. "**" stands for all files'
-        )
-        return replace(catalog, problem=problem)
-    if any(match_from_top(name, pattern) for pattern in entry.fileMatch):
-        return replace(catalog, name=entry.name, url=entry.url, named_by=named_by)
-    return None
-
-
-def read_project_catalog(file: Path) -> list[SchemaEntry]:
-    """Read the entries of a catalog that a project keeps.
-
-    Raises:
-        UnusableSchemaError: If the file is not a catalog.
-    """
-    raw_catalog = try_load_local_schema(file)
-    catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
-    if catalog is None:
-        raise UnusableSchemaError(
-            "this file is not a catalog in the format of SchemaStore.org"
-        )
-    return catalog.schemas
-
-
 def match_catalogs(
     name: Path, project_catalog: Path, git_lookup: GitLookup
 ) -> list[SchemaInfo]:
-    """Find the schemas of a file in a project's catalog, or in those that it leads to.
+    """Find the schemas of a file in a project's catalog, or in those that it extends.
 
     The schemas of all catalogs at the same distance count alike. Only if none fits, the
-    catalogs that they name for the file are read.
+    catalogs that they extend for the file are read.
 
     Args:
         name: Path of the file from the folder that the patterns start in.
-        project_catalog: The project's own catalog.
+        project_catalog: The project's own catalog. Its side file can be there alone.
         git_lookup: Reads the catalogs in other repositories.
     """
     url = project_catalog.as_uri()
     catalogs = [
         SchemaInfo("The project schema associations", url, "catalog", guessed=False)
     ]
-    known = set()
+    known: set[str] = set()
     while catalogs:
+        read: list[SchemaInfo] = []
         schemas: list[tuple[SchemaInfo, list[str]]] = []
-        further: dict[str, SchemaInfo] = {}
-        for catalog in catalogs:
+        for catalog, entries in together(
+            partial(read_catalog, git_lookup=git_lookup), catalogs
+        ):
             if catalog.problem:
                 return [catalog]
             if catalog.url in known:
                 continue
             known.add(catalog.url)
-            address = parse_git_address(catalog.url)
-            named_by = catalog.url if address else ""
-            try:
-                file = (
-                    git_lookup.find(catalog, address)[1] if address else project_catalog
-                )
-                if not file:
-                    return [replace(catalog, problem=NOT_IN_COMMIT)]
-                entries = read_project_catalog(file)
-            except UnusableSchemaError as e:
-                return [replace(catalog, problem=str(e))]
-            for entry in entries:
-                if not leads_to_catalog(entry.url):
-                    url = (
-                        address.beside(entry.url)
-                        if address
-                        else resolve_reference(entry.url, project_catalog)
-                    )
-                    is_local = address and url.lower().startswith("file:")
-                    problem = ON_THIS_COMPUTER if is_local else ""
-                    schema = replace(
-                        catalog,
-                        name=entry.name,
-                        url=url,
-                        problem=problem,
-                        named_by=named_by,
-                    )
-                    schemas.append((schema, entry.fileMatch))
-                elif named := named_catalog(entry, catalog, name, named_by):
-                    further.setdefault(named.url, named)
+            read.append(catalog)
+            schemas += [
+                (named_in(catalog, entry), entry.fileMatch) for entry in entries
+            ]
         if found := best_matches(name, schemas, match_from_top):
             return found
-        catalogs = git_lookup.at_commits(list(further.values()))
+        catalogs = extended_by(read, name, git_lookup)
     return []
+
+
+def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
+    """Get the schema that an entry of a project's or a shared catalog names."""
+    # Readers look into the project's own catalog first, so it is not named
+    named_by = written_in(catalog.url) if catalog.named_by else ""
+    schema = replace(catalog, name=entry.name, named_by=named_by)
+    address = parse_git_address(catalog.url)
+    if not address:
+        url = resolve_reference(entry.url, local_path(catalog.url))
+        return replace(schema, url=url)
+    url = address.beside(entry.url)
+    is_local = url.lower().startswith("file:")
+    return replace(schema, url=url, problem=ON_THIS_COMPUTER if is_local else "")
 
 
 def match_project_associations(
@@ -409,10 +371,9 @@ def match_project_associations(
     """
     path = file_path.resolve()
     for folder in path.parents:
-        catalog = folder / CATALOG_PATH
-        if file_exists(catalog):
+        if holds_catalog(folder):
             name = path.relative_to(folder)
-            if found := match_catalogs(name, catalog, git_lookup):
+            if found := match_catalogs(name, folder / CATALOG_PATH, git_lookup):
                 return found
         if (folder / ".git").exists():
             break

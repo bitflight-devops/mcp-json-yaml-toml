@@ -1,14 +1,249 @@
 """The two files of a catalog: its list of schemas, and the side file with the rest.
 
 The list is in the format of SchemaStore.org. The side file has what that format has no
-place for.
+place for, such as the other catalogs that count too.
 """
 
 from __future__ import annotations
 
+import os
+import posixpath
+from dataclasses import dataclass, replace
+from functools import cache, partial
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+from urllib.parse import unquote
 
-__all__ = ["SIDE_FILE_PATH", "SIDE_FILE_SCHEMA"]
+from jsonschema import Draft202012Validator
+
+from mcp_json_yaml_toml.json_text import load_json_with_comments
+from mcp_json_yaml_toml.json_utils import load_json
+from mcp_json_yaml_toml.schemas.config_file import file_exists
+from mcp_json_yaml_toml.schemas.git_files import (
+    CATALOG_PATH,
+    parse_git_address,
+    together,
+    without_login,
+)
+from mcp_json_yaml_toml.schemas.loading import (
+    local_path,
+    match_from_top,
+    parse_catalog,
+    try_load_local_schema,
+)
+from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+
+if TYPE_CHECKING:
+    from mcp_json_yaml_toml.schemas.git_files import GitLookup
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
+
+__all__ = [
+    "SIDE_FILE_PATH",
+    "SIDE_FILE_SCHEMA",
+    "extended_by",
+    "holds_catalog",
+    "read_catalog",
+    "written_in",
+]
 
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
+
+EVERY_FILE = ["**"]
+
+
+class Extended(NamedTuple):
+    """Another catalog that a side file names.
+
+    Attributes:
+        catalog: Its address or path, as it is written.
+        files: The patterns of the files that it counts for.
+    """
+
+    catalog: str
+    files: list[str]
+
+
+@dataclass(frozen=True)
+class SideFile:
+    """What a side file says.
+
+    Attributes:
+        extends: The other catalogs.
+    """
+
+    extends: list[Extended]
+
+
+def holds_catalog(folder: Path) -> bool:
+    """Tell whether a project's folder has a catalog, a side file, or both."""
+    return any(file_exists(folder / path) for path in (CATALOG_PATH, SIDE_FILE_PATH))
+
+
+def read_catalog(
+    place: SchemaInfo, git_lookup: GitLookup
+) -> tuple[SchemaInfo, list[SchemaEntry]]:
+    """Read the entries of a catalog, which has none if only its side file is there.
+
+    Returns:
+        The place, with the full commit if it is in a Git repository, and its entries. If
+        it cannot be read, the place has the problem.
+    """
+    if place.problem:
+        return place, []
+    try:
+        place, file = find_file(place, git_lookup)
+        if file:
+            return place, read_project_catalog(file)
+        side_file = side_file_of(place)
+        if side_file and find_file(side_file, git_lookup)[1]:
+            return place, []
+    except UnusableSchemaError as e:
+        return replace(place, problem=str(e)), []
+    return replace(place, problem="there is no such file"), []
+
+
+def read_project_catalog(file: Path) -> list[SchemaEntry]:
+    """Read the entries of a catalog that a project keeps.
+
+    Raises:
+        UnusableSchemaError: If the file is not a catalog.
+    """
+    raw_catalog = try_load_local_schema(file)
+    catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
+    if catalog is None:
+        raise UnusableSchemaError(
+            "this file is not a catalog in the format of SchemaStore.org"
+        )
+    return catalog.schemas
+
+
+def extended_by(
+    catalogs: list[SchemaInfo], name: Path, git_lookup: GitLookup
+) -> list[SchemaInfo]:
+    """Get the catalogs that others extend for a file.
+
+    Args:
+        catalogs: The other ones, as ``read_catalog`` returns them.
+        name: Path of the file from the folder that the patterns start in.
+        git_lookup: Reads the side files in other repositories.
+
+    Returns:
+        Each catalog once. A side file that cannot be read stands for those that it would
+        name, with its problem.
+    """
+    found: dict[str, SchemaInfo] = {}
+    for places in together(partial(read_extends, git_lookup=git_lookup), catalogs):
+        for place, files in places:
+            if any(match_from_top(name, pattern) for pattern in files):
+                found.setdefault(place.url, place)
+    return list(found.values())
+
+
+def read_extends(
+    catalog: SchemaInfo, git_lookup: GitLookup
+) -> list[tuple[SchemaInfo, list[str]]]:
+    """Read which catalogs another one extends, each with the patterns of its files."""
+    side_file = side_file_of(catalog)
+    if not side_file:
+        return []
+    try:
+        side_file, file = find_file(side_file, git_lookup)
+        if not file:
+            return []
+        said = parse_side_file(file.read_bytes())
+    except (OSError, UnusableSchemaError) as e:
+        return [(replace(side_file, problem=str(e)), EVERY_FILE)]
+    return [(extended_place(text, side_file), files) for text, files in said.extends]
+
+
+def side_file_of(catalog: SchemaInfo) -> SchemaInfo | None:
+    """Get the place of the side file of a catalog, if it can have one.
+
+    Only ``.schemas/catalog.json`` can. Another catalog in that folder shares its own
+    entries and nothing else, and in another folder a config.json can be any file.
+    """
+    if not catalog.url.endswith((f"/{CATALOG_PATH}", f":{CATALOG_PATH}")):
+        return None
+    url = catalog.url.removesuffix(CATALOG_PATH) + SIDE_FILE_PATH
+    return replace(catalog, name="The side file", url=url)
+
+
+def find_file(
+    place: SchemaInfo, git_lookup: GitLookup
+) -> tuple[SchemaInfo, Path | None]:
+    """Find a file on this computer or in a Git repository, as ``GitLookup.find`` does."""
+    if address := parse_git_address(place.url):
+        return git_lookup.find(place, address)
+    file = local_path(place.url)
+    return place, file if file_exists(file) else None
+
+
+@cache
+def side_file_validator() -> Draft202012Validator:
+    """Get the validator for the form of a side file."""
+    return Draft202012Validator(load_json(SIDE_FILE_SCHEMA.read_bytes()))
+
+
+def parse_side_file(content: bytes) -> SideFile:
+    """Read the content of a side file. A key that its schema does not have is left out.
+
+    Raises:
+        UnusableSchemaError: If it does not fit its schema otherwise.
+    """
+    try:
+        data = load_json_with_comments(content)
+    except ValueError as e:
+        raise UnusableSchemaError(f"it is not valid JSON: {e}") from e
+    for error in side_file_validator().iter_errors(data):
+        if error.validator != "additionalProperties":
+            raise UnusableSchemaError(f"{error.json_path}: {error.message}")
+    return SideFile([
+        Extended(named, EVERY_FILE)
+        if isinstance(named, str)
+        else Extended(named["catalog"], named.get("files", EVERY_FILE))
+        for named in data.get("extends", [])
+    ])
+
+
+def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
+    """Get the catalog that a text in a side file names, or its problem."""
+    place = replace(
+        side_file, name="An extended catalog", named_by=written_in(side_file.url)
+    )
+    try:
+        return replace(place, url=extended_url(text, side_file.url))
+    except UnusableSchemaError as e:
+        return replace(place, url=without_login(text), problem=str(e))
+
+
+def extended_url(text: str, side_file: str) -> str:
+    """Get the address of the catalog that a text in a side file names.
+
+    Raises:
+        UnusableSchemaError: If it must not be used.
+    """
+    if address := parse_git_address(text):
+        return str(replace(address, path=catalog_at(address.path)))
+    if base := parse_git_address(side_file):
+        return base.beside(catalog_at(text))
+    folder = local_path(side_file).resolve().parent
+    path = Path(os.path.normpath(folder / unquote(catalog_at(text))))
+    top = next((p for p in folder.parents if (p / ".git").exists()), None)
+    if top and not path.is_relative_to(top):
+        raise UnusableSchemaError(
+            f"it leads out of the repository {top}, to {path}. A catalog in another "
+            "repository has an address in the form "
+            "git+https://host/team/repository.git#version:path"
+        )
+    return path.as_uri()
+
+
+def catalog_at(path: str) -> str:
+    """Get the path of a catalog from its own path or from that of a project's folder."""
+    return path if path.endswith(".json") else posixpath.join(path, CATALOG_PATH)
+
+
+def written_in(url: str) -> str:
+    """Name a file by its path if it is on this computer, or else by its address."""
+    return str(local_path(url)) if url.startswith("file://") else url
