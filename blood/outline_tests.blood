@@ -232,3 +232,19 @@ test "the list of names says where it ends if there are too many to know" {
     let a = told("/a.json", text, Ask { file: "", key_path: "m", page: 2 })?
     assert a.notes.len() == 1 && a.notes[0].starts_with("Only the first ") && a.notes[0].ends_with(" names are listed.")
 }
+
+test "records that come late in a list tell kinds apart like the lines of a log do" {
+    let records: Vec<str> = []
+    for i in 0..64 { records.push("{\"type\": \"start\", \"host\": \"h$i\", \"port\": $i}") }
+    for i in 0..1500 { records.push(if i % 2 == 0 { "{\"type\": \"order\", \"total\": $i, \"customer\": {\"id\": ${i % 9}}}" } else { "{\"type\": \"error\", \"message\": \"m$i\"}" }) }
+    let log = told("/a.jsonl", std.text.join(records, "\n"), Ask { file: "" })?.text
+    let list = told("/a.json", "[${std.text.join(records, ", ")}]", Ask { file: "" })?.text
+    for (kind, holds) in [("start", "64x; holds: .host .port"), ("order", "750x; holds: .total .customer"), ("error", "750x; holds: .message")] {
+        assert line(log, "select(.type == \"$kind\")") == holds
+        assert line(list, ".[] | select(.type == \"$kind\")") == holds
+    }
+}
+
+test "no name is taken for another whose path ends like it" {
+    assert line(told("/a.jsonl", "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n", Ask { file: "" })?.text, ".[\"foo\\\"]\"]") == "string, 1x (of 2): \"q\""
+}

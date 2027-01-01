@@ -111,7 +111,7 @@ We did not compare the places that their errors name.
 
 ### A YAML reader that follows `yq`
 
-The outline reads YAML with Blood's own library. `yaml.blood` adds what was missing: it applies merge keys, and it gives a line that is not indented enough more spaces and reads the file again. [`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml), a program in Blood with the MIT license, has a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. We have only read it.
+The outline reads YAML with Blood's own library. `yaml.blood` adds what was missing: it applies merge keys, it takes each number that `yq` takes, such as `1_000` and `0b11`, and it gives a line that is not indented enough more spaces and reads the file again. [`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml), a program in Blood with the MIT license, has a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. We have only read it.
 
 ## The first part
 

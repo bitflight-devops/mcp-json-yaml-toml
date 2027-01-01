@@ -3,7 +3,11 @@ namespace jyt.sample
 
 /// A longer text is kept as its first bytes, one more than this.
 pub const SHORT: u64 = 64
+/// Of a longer list, some items are kept: the first ones, and others from all over it
+priv const FIRST: u64 = 16
 priv const ITEMS: u64 = 64
+/// Objects are what a plan is about, so more of them are kept
+priv const OBJECTS: u64 = 2048
 priv const DEPTH: u64 = 48
 
 /// Values that it holds at most, which is 11 MB
@@ -44,11 +48,15 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, wh
     s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: .{ start: 0, end: 0 }, next: place.to_u32() + 1 })
     let end = from.after(at)
     let child = at + 1
-    let items: u64 = 0
-    while depth < DEPTH && child < end && (row.kind is .Object || items < ITEMS) {
-        s.write(from, child, depth + 1, whole)
+    // Which ones is as good as chance, so it cannot fall in step with an order in the list
+    let count: u64 = 0
+    if row.kind is .List { let item = child; while item < end { count += 1; item = from.after(item) } }
+    let most = if child < end && from.rows[child].kind.holds() { OBJECTS } else { ITEMS }
+    let i: u64 = 0
+    while depth < DEPTH && child < end && s.tape.rows.len() < MOST {
+        if row.kind is .Object || count <= most || i < FIRST || (jyt.tape.mix(i, count) >> 32) % count < most { s.write(from, child, depth + 1, whole) }
         child = from.after(child)
-        items += 1
+        i += 1
     }
     s.tape.rows[place].next = s.tape.rows.len().to_u32()
 }

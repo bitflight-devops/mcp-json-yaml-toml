@@ -88,6 +88,10 @@ pub struct Describe {
     pub unsure: u64
     /// The field that the caller names to tell kinds apart. Its last name is enough here.
     priv field: str
+    /// The key path as the caller wrote it
+    pub asked: Vec<jyt.path.Step>
+    /// Whether a number behind a point fits both items and names in the file
+    pub both: bool
     /// Objects that a select(...) of the key path leaves out, because they were too large to see its field
     pub unclear: u64
     /// How many items those lists have that are not whole in one piece, if the key path counts from
@@ -104,7 +108,7 @@ pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, pa
     let d = Describe {
         nodes: [], plan, places, checks: [], steps, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
-        field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, unclear: 0, lengths: Map.new(), counts: false
+        field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: false, unclear: 0, lengths: Map.new(), counts: false
     }
     let _ = d.new_node(move root, NONE)
     d.nodes[0].keys = jyt.distinct.Distinct.new(MOST_KEYS)
@@ -255,11 +259,11 @@ priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
     }
 }
 
-/// Whether a path is `...` + `.name`. Any other path is found by a search.
+/// Whether a path is `...` + `.name`. Any other path, such as `...["a name"]`, is found by a search.
 @inline
 priv fn ends_with_name(path: str, name: [u8]) -> bool {
     let p: [u8] = path
-    p.len > name.len && p[p.len - name.len - 1] == '.' && std.bytes.eq(p[p.len - name.len..], name)
+    p.len > name.len && p[p.len - 1] != ']' && p[p.len - name.len - 1] == '.' && std.bytes.eq(p[p.len - name.len..], name)
 }
 
 /// A name that is data, for the first time. The sample gets enough of them to see that they are.
@@ -382,6 +386,9 @@ priv fn Describe.fits(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, 
         d.nodes[0].place = d.places.lookup_str(path) ?? NONE
         d.nodes[0].path = move path
         return true
+    }
+    if step < d.asked.len() && !d.both && d.asked[step] is .Number(name) {
+        d.both = if object { d.steps[step] is .Item(_) && std.bytes.eq(tape.key(at), name) } else { d.steps[step] is .Name(_) && (std.num.parse_i64(name) ?? -1) == i }
     }
     match d.steps[step] {
         .Name(name) => object && std.bytes.eq(tape.key(at), name),

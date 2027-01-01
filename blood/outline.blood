@@ -59,6 +59,7 @@ priv fn first_plan(fd: std.os.Fd, mut s: jyt.source.Source, lines: bool, parts: 
 priv fn read(fd: std.os.Fd, mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut steps: Vec<jyt.path.Step>, mut lengths: Map<u64, u64>, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
     let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), ask.page, parts, by)
     d.lengths = lengths.clone()
+    d.asked = jyt.path.read(ask.key_path) ?? []
     loop {
         let more = s.next(fd)?
         if more { d.feed(s.tape) }
@@ -165,6 +166,7 @@ priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Ve
     if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
     if d.full { out.push("There are more paths than the 20000 that are described.") }
     if d.deep { out.push("What is nested more than 64 levels deep is not described.") }
+    if d.both { out.push("The number in this key path fits items of lists here and names of objects. This outline is about the first of them that the file has, and not about the others. For those, write [0] or [\"0\"].") }
     if d.unsure > 0 { out.push("$LATE: ${d.unsure}. They count as the kind null.") }
     if d.unclear > 0 { out.push("$LATE: ${d.unclear}. They are left out.") }
     out

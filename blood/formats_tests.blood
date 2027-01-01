@@ -148,6 +148,13 @@ test "a number behind a point can be an item in one step and a name in the next"
     assert line(text_of("/a.json", text, "items.0.responses.200")?, ".items[0].responses[\"200\"].d") == "string, 1x: \"x\""
 }
 
+test "a number in a key path that fits items and names is about the first kind, and says so" {
+    let found = told("/a.json", "[[\"b\", \"c\"], {\"0\": \"a\"}, {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
+    assert found.text == ".[][0]  string, 1x: \"b\"\n"
+    assert found.notes.len() == 1 && found.notes[0].starts_with("The number in this key path fits items of lists here and names of objects.")
+    assert told("/a.json", "[[1], [2]]", Ask { file: "", key_path: ".[].0" })?.notes == []
+}
+
 test "a value in select(...) fits however the file writes it" {
     assert line(text_of("/a.jsonl", "{\"t\": \"\\u00e9\", \"k\": 1}\n{\"t\": \"e\", \"k\": 2}\n", "select(.t == \"é\").k")?, "select(.t == \"é\").k") == "number, 1x: 1"
     assert line(text_of("/a.jsonl", "{\"t\": 1.0, \"k\": 1}\n{\"t\": 2, \"k\": 2}\n", "select(.t == 1).k")?, "select(.t == 1).k") == "number, 1x: 1"
@@ -162,6 +169,15 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
         let path = ".[] | select($fits)"
         assert line(whole, path).starts_with("30x; holds: .")
         assert line(text_of("/a.yaml", text, path)?, path).starts_with("object, 30x")
+    }
+}
+
+test "a number in YAML is what yq takes for one" {
+    for text in ["1_000", "1_0.5", "-0x1F", "0X1F", "+0x1", "0b11", "-0b11", "017", "0o17", "0O17", "0xffffffffffffffff", "-0x8000000000000000", "1_", ".5", "1.", "1.e3", "+.5", "1e3", "0x_1", "089", "99999999999999999999999", "-0", ".inf", "-.INF", ".nan"] {
+        assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "number, 1x: $text"
+    }
+    for text in ["0x1234567890abcdef1234", "-0x8000000000000001", "_1", "._5", "0x", "1:30", "12e", "0b12", "1.5.2", "1,000", "inf", "0x1p4", "1e400", "1-2", "-a", "2001-01-01"] {
+        assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "string, 1x: \"$text\""
     }
 }
 

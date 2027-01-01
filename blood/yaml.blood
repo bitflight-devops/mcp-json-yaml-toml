@@ -173,14 +173,47 @@ priv fn Walk.scalar(mut w: Walk, id: yaml.NodeId, key: [u8]) {
     if w.doc.is_null(id) { w.tape.simple(.Null, key, "null"); return }
     if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }); return }
     let text = w.doc.as_bytes(id) ?? ""
-    let number = w.doc.as_i64(id) is .Some(_) || w.doc.as_u64(id) is .Some(_) || w.doc.as_f64(id) is .Some(_) || (w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None && long_integer(text))
+    let plain = w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None
+    // The library has the numbers of YAML 1.2. yq also takes those of Go, such as 1_000 and 0b11
+    let number = if plain && text.len > 0 && (std.text.is_ascii_digit(text[0]) || text[0] == '+' || text[0] == '-') && !infinite(text) { number_of_go(text) }
+        else { w.doc.as_i64(id) is .Some(_) || w.doc.as_u64(id) is .Some(_) || w.doc.as_f64(id) is .Some(_) }
     w.tape.simple(if number { .Number } else { .String }, key, text)
 }
 
-/// An integer with more digits than 64 bits hold
-priv fn long_integer(text: [u8]) -> bool {
-    let from: u64 = if text.len > 0 && (text[0] == '-' || text[0] == '+') { 1 } else { 0 }
-    if text.len < from + 19 { return false }
-    for c in text[from..] { if !std.text.is_ascii_digit(c) { return false } }
-    true
+/// A sign and `.inf`
+priv fn infinite(text: [u8]) -> bool { text.len == 5 && text[1] == '.' && !std.text.is_ascii_digit(text[2]) }
+
+/// Whether `go-yaml` 4, which reads YAML in `yq`, takes a text that starts with a digit or a sign for a number.
+priv fn number_of_go(text: [u8]) -> bool {
+    let kept = std.bytes.Bytes.new()
+    for c in text { if c != '_' { kept.push_byte(c) } }
+    let t = kept.view_of()
+    let at: u64 = if t[0] == '+' || t[0] == '-' { 1 } else { 0 }
+    let rest = t[at..]
+    if rest.len > 2 && rest[0] == '0' && !std.text.is_ascii_digit(rest[1]) && rest[1] != '.' && rest[1] != 'e' && rest[1] != 'E' {
+        // In another base it has to fit into 64 bits. An address with more digits is a text
+        let base: u8 = match rest[1] { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => { return false } }
+        return try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { _ => false }
+    }
+    decimal(rest) && (std.num.parse_f64(std.text.from_utf8_lossy(rest)) ?? std.f64.INFINITY) < std.f64.INFINITY
+}
+
+/// Digits, with at most one point, and then an exponent if there is one
+priv fn decimal(t: [u8]) -> bool {
+    let at: u64 = 0
+    let digits = pass_digits(t, mut at)
+    if at < t.len && t[at] == '.' { at += 1; digits += pass_digits(t, mut at) }
+    if digits == 0 { return false }
+    if at < t.len && (t[at] == 'e' || t[at] == 'E') {
+        at += 1
+        if at < t.len && (t[at] == '+' || t[at] == '-') { at += 1 }
+        if pass_digits(t, mut at) == 0 { return false }
+    }
+    at == t.len
+}
+
+priv fn pass_digits(t: [u8], mut at: u64) -> u64 {
+    let start = at
+    while at < t.len && std.text.is_ascii_digit(t[at]) { at += 1 }
+    at - start
 }
