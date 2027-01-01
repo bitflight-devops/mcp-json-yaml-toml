@@ -73,7 +73,7 @@ The repository allows only squash merges, and the squash commit gets the title a
 
 ## Compared Projects — `.github/workflows/pull-request.yml`
 
-For a title with the type `feat`, the same job fails when the section `## Compared with` has no Markdown link with a full commit ID to another repository, or when a server answers that such a page does not exist. It cannot tell whether the project solves the hard part. Review does that.
+For a title with the type `feat`, the same job fails when the section `## Compared with` has no Markdown link with a full commit ID to another repository, or when a server answers that such a page does not exist. It cannot tell whether the project solves the hard part. The audit in `docs/agents/audit-description.md` does that.
 
 ## Quality Gates — `.github/workflows/test.yml`
 
