@@ -150,6 +150,22 @@ test "a value that fits several forms is told which ones" {
 /// A schema for objects that need 50 long names
 priv fn needy(c: str) -> str { "{\"required\": [${std.text.join(["\"${c.repeat(40)}$i\"" for i in 0..50], ", ")}]}" }
 
+test "a name or a limit is listed once, also if several rules ask for it" {
+    let (b, bc, no_b) = ("{\"required\": [\"b\"]}", "{\"required\": [\"b\", \"c\"]}", "{\"not\": {\"required\": [\"b\"]}}")
+    for (rule, value, want) in [
+        ("{\"oneOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"d\"]}]}", "{\"b\": 1, \"c\": 1, \"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object with \"b\" and \"c\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"allOf\": [$no_b, $no_b]}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"not\": {\"allOf\": [$b, $b]}}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"x\", \"y\", \"z\"]}]}", "{}", ".a lacks names, and the schema requires \"b\" and \"c\" or \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $b]}, {\"allOf\": [{\"required\": [\"c\"]}, {\"required\": [\"c\"]}]}]}", "{}", ".a has none of \"b\" and \"c\", and the schema requires one of them."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc], \"minProperties\": 1}, {\"required\": [\"x\", \"y\", \"z\"], \"minProperties\": 1}]}", "{}", ".a is an object, and the schema takes an object with \"b\" and \"c\" or an object with \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"additionalProperties\": false, \"allOf\": [{\"additionalProperties\": false}]}, {\"required\": [\"x\", \"y\"]}]}", "{\"b\": 1}", ".a is an object, and the schema takes an object without \"b\" or an object with \"x\" and \"y\"."),
+        ("{\"anyOf\": [{\"allOf\": [{\"required\": [\"w\"]}, {\"properties\": {\"k\": $b}}, {\"properties\": {\"k\": $b}}]}, {\"required\": [\"v\"], \"properties\": {\"k\": {\"required\": [\"y\", \"z\"]}}}]}", "{\"k\": {}}", ".a is an object, and the schema takes an object with \"w\" and with \"b\" in .k or an object with \"v\" and with \"y\" in .k and with \"z\" in .k."),
+        ("{\"anyOf\": [{\"allOf\": [{\"minLength\": 3}, {\"minLength\": 3}]}, {\"allOf\": [{\"maxLength\": 1}, {\"maxLength\": 1}]}]}", "\"xy\"", ".a is \"xy\", and the schema takes a string with at least 3 characters or a string with at most 1 character."),
+        ("{\"not\": {\"required\": [\"b\"], \"$$ref\": \"#/properties/n\"}}, \"n\": $b", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
+    ] { assert of(rule, value)? == want }
+}
+
 test "a schema that asks for a lot still gets a sentence that somebody can read" {
     let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}]}", "{}")?
     assert text.contains("bb9\", and 10 more and 30 other changes or an object with \"cc") && text.ends_with("cc9\", and 10 more and 30 other changes.")
