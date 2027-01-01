@@ -26,17 +26,12 @@ ADDRESS = "https://schemas.example.com/settings.json"
 
 
 def write_shared_folder(
-    tmp_path: Path,
-    mocker: MockerFixture,
-    owners: dict[str, int],
-    mode: int = FOR_EVERYONE,
+    tmp_path: Path, mocker: MockerFixture, *names: str, mode: int = FOR_EVERYONE
 ) -> Path:
     """Write a file of mine below a folder that has a catalog.
 
     Args:
-        owners: The owners of ".schemas" and ".git" in the folder "shared", and of that
-            folder, if it is not the administrator. Without an owner for ".git", the
-            folder is no repository.
+        names: The names of the folders in it: ".schemas", and ".git" for a repository.
         mode: The rights of that folder.
     """
     mocker.patch(
@@ -45,19 +40,8 @@ def write_shared_folder(
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    mocker.patch("os.getuid", return_value=ME)
-    known = {"shared": ADMINISTRATOR, **owners}
-
-    def find_owner(path: Path) -> int:
-        if path.name not in known:
-            raise FileNotFoundError(path)
-        return known[path.name]
-
-    mocker.patch(
-        "mcp_json_yaml_toml.schemas.shared_folders.owner_of", side_effect=find_owner
-    )
     shared = tmp_path / "shared"
-    for name in owners.keys() - {"shared"}:
+    for name in names:
         (shared / name).mkdir(parents=True)
     shared.chmod(mode)
     entry = {"name": "Own", "url": ADDRESS, "fileMatch": ["**/app.json"]}
@@ -73,6 +57,38 @@ def write_shared_folder(
     return shared / "mine" / "app.json"
 
 
+def write_with_owners(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    owners: dict[str, int],
+    mode: int = FOR_EVERYONE,
+) -> Path:
+    """Do what ``write_shared_folder`` does, with an owner for each folder in it."""
+    mocker.patch("os.getuid", return_value=ME)
+
+    def find_owner(path: Path) -> int:
+        if path.name not in owners:
+            raise FileNotFoundError(path)
+        return owners[path.name]
+
+    mocker.patch(
+        "mcp_json_yaml_toml.schemas.shared_folders.owner_of", side_effect=find_owner
+    )
+    return write_shared_folder(tmp_path, mocker, *owners, mode=mode)
+
+
+@pytest.mark.e2e
+def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_shared_folder(tmp_path, mocker, ".schemas")
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "invalid"
+    assert "catalogs_not_used" not in checked
+
+
 @pytest.mark.parametrize(
     "owners",
     [
@@ -85,7 +101,7 @@ def write_shared_folder(
 def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_used(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, owners)
+    app = write_with_owners(tmp_path, mocker, owners)
 
     by_pattern = data_schema("validate", str(app))
     by_name = data_schema("validate", str(app.with_name("named.json")))
@@ -107,7 +123,7 @@ def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_us
 def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, owners)
+    app = write_with_owners(tmp_path, mocker, owners)
 
     found = data_schema("find", str(app))
 
@@ -119,8 +135,7 @@ def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
     ("owners", "mode"),
     [
         ({".schemas": ME}, FOR_EVERYONE),
-        ({".schemas": ADMINISTRATOR, "shared": ANOTHER}, FOR_EVERYONE),
-        ({".schemas": ANOTHER, "shared": ANOTHER}, FOR_EVERYONE),
+        ({".schemas": ADMINISTRATOR}, FOR_EVERYONE),
         ({".schemas": ANOTHER}, 0o777),
         ({".schemas": ANOTHER}, 0o1775),
         ({".schemas": ANOTHER, ".git": ME}, 0o755),
@@ -128,7 +143,6 @@ def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
     ids=[
         "mine",
         "of-an-administrator",
-        "of-the-owner-of-the-folder",
         "in-an-open-folder",
         "in-a-folder-of-a-team",
         "in-a-repository",
@@ -137,7 +151,7 @@ def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
 def test_validate_when_the_catalog_can_be_trusted_then_it_counts(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], mode: int
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, owners, mode)
+    app = write_with_owners(tmp_path, mocker, owners, mode)
 
     checked = data_schema("validate", str(app))
 
@@ -148,7 +162,7 @@ def test_validate_when_the_catalog_can_be_trusted_then_it_counts(
 def test_validate_when_another_user_made_a_repository_there_then_mine_above_counts(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, {".schemas": ANOTHER, ".git": ANOTHER})
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER, ".git": ANOTHER})
     shared = app.parents[1]
     (tmp_path / ".schemas").mkdir()
     for name in ("catalog.json", "settings.json"):
@@ -162,7 +176,7 @@ def test_validate_when_another_user_made_a_repository_there_then_mine_above_coun
 def test_validate_when_another_user_made_a_repository_there_then_mine_can_extend_others(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, {".schemas": ANOTHER, ".git": ANOTHER})
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER, ".git": ANOTHER})
     (app.parents[1] / ".schemas").rename(tmp_path / ".schemas")
     side_file = app.parent / ".schemas" / "config.json"
     side_file.parent.mkdir()
@@ -173,10 +187,38 @@ def test_validate_when_another_user_made_a_repository_there_then_mine_can_extend
     assert checked["schema_check"] == "invalid"
 
 
+def test_validate_when_another_user_put_only_a_side_file_there_then_it_is_not_read(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER})
+    catalog = app.parents[1] / ".schemas" / "catalog.json"
+    catalog.with_name("config.json").write_text('{"extends": ["../no"]}', "utf-8")
+    catalog.unlink()
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schemas_found"] == 0
+    assert list(checked["catalogs_not_used"]) == [str(catalog)]
+
+
+def test_validate_when_my_side_file_extends_the_one_of_another_user_then_says_why_not(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER})
+    side_file = app.parent / ".schemas" / "config.json"
+    side_file.parent.mkdir()
+    side_file.write_text('{"extends": ["../.."]}', "utf-8")
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "not checked"
+    assert f"it belongs to user {ANOTHER}" in checked["schema_message"]
+
+
 def test_validate_when_the_catalog_goes_away_during_the_search_then_it_is_not_used(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, {".schemas": ANOTHER})
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER})
     mocker.patch(
         "mcp_json_yaml_toml.schemas.shared_folders.owner_of",
         side_effect=FileNotFoundError,

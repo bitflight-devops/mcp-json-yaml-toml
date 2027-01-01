@@ -21,9 +21,11 @@ def distrust(path: Path) -> str:
     """Say why a file or a folder must not decide about the files of this user.
 
     That is so if another user added it to a place such as /tmp. There, the sticky bit
-    keeps what each user adds from all others but the owner of the place. In a folder
-    without it, whoever can add something can also replace the files of this user, so the
-    owner proves nothing.
+    keeps what each user adds from the others. In a folder without it, whoever can add
+    something can also replace the files of this user, so the owner proves nothing.
+
+    The owner of the place does not count, because a sandbox can show one number for all
+    other users.
 
     Returns:
         Empty text if it can be trusted. On Windows, no folder has the sticky bit.
@@ -31,13 +33,17 @@ def distrust(path: Path) -> str:
     place = path.parent
     for_everyone = stat.S_ISVTX | stat.S_IWOTH
     try:
-        if place.stat().st_mode & for_everyone != for_everyone:
-            return ""
+        rights = place.stat().st_mode
+    except OSError:  # Then nothing can be read from there
+        return ""
+    if rights & for_everyone != for_everyone:
+        return ""
+    try:
         owner = owner_of(path)
-        if owner in {0, os.getuid(), owner_of(place)}:
-            return ""
-    except OSError:  # Its owner can take it away at any time
-        return f"its owner is not known, and everyone can add files to {place}"
+    except OSError as e:  # Its owner can take it away and put it back at any time
+        return f"its owner is not known ({e}), and everyone can add files to {place}"
+    if owner in {0, os.getuid()}:
+        return ""
     return f"it belongs to user {owner}, and everyone can add files to {place}"
 
 

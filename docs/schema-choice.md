@@ -80,7 +80,7 @@ A project can give its files schemas in `.schemas/catalog.json`, in the [format 
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
-In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you, to an administrator, or to the owner of the folder around it. `validate` names each catalog that it left out in `catalogs_not_used`. On Windows, the server cannot tell such folders apart, and uses each one.
+In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you or to an administrator. `validate` names each catalog that it left out in `catalogs_not_used`. On Windows, the server cannot tell such folders apart, and uses each one.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
 
