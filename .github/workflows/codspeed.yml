@@ -26,8 +26,6 @@ jobs:
     # Not ubuntu-latest: a new system image could change every result at once
     runs-on: ubuntu-24.04
     env:
-      # Authenticated download of the yq release (5000 requests/hour vs 60/hour)
-      GITHUB_TOKEN: ${{ github.token }}
       UV_PYTHON: "3.13"
     steps:
       - name: Checkout code
@@ -41,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      # yq runs too slowly under CPU simulation, so only the pure Python benchmarks run here
+      # The benchmarks of the tools need jyt-core, which this job does not build
       - name: Run benchmarks
         uses: CodSpeedHQ/action@v5.8.3
         with:
@@ -68,6 +66,11 @@ jobs:
 
       - name: Install dependencies
         run: uv sync
+
+      # The command reads files with it
+      - name: Build jyt-core
+        if: matrix.program == 'check'
+        uses: ./.github/actions/build-wheel
 
       # As users get it, but with the locked dependencies, so that only a commit changes the result
       - name: Install the program
