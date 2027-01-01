@@ -23,6 +23,9 @@ priv struct Open { row: u32, object: bool, from: u64, comma: bool }
 /// Each level that is open takes memory, and no data is nested this deep
 pub const MOST_LEVELS: u64 = 10_000
 
+/// Names are kept until the end, and no outline can show a longer one
+priv const MOST_KEY: u64 = 65_536
+
 /// What should have been at a byte of the piece.
 priv struct Expected { what: str, at: u64 }
 
@@ -197,6 +200,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
                 if !whole && cut_off(bytes, from) { r.at = from; return }
                 fail fault(bytes, from, "a key in quotes")
             }
+            if at - from > MOST_KEY { fail Expected { what: "a key of at most $MOST_KEY bytes", at: from } }
             key = key_span(bytes, from + 1, at - 1, mut side)
             skip(bytes, mut at, relaxed, whole)
             if at >= bytes.len || bytes[at] != ':' {

@@ -289,3 +289,10 @@ test "a long text is no name of a kind, and the objects with it are counted" {
         assert line(whole, "select(.type == \"user\")") == "30x; holds: .text"
     }
 }
+
+test "a key that no outline can show is refused, with its line" {
+    let long = std.text.repeat("k", 70_000)
+    let a = told("/a.jsonl", "{\"a\": 1}\n{\"$long\": 1}\n{\"a\": 2}\n", Ask { file: "" })?
+    assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
+    assert a.notes[0].starts_with("Line 2 is left out, because it cannot be read: expected a key of at most 65536 bytes")
+}
