@@ -237,6 +237,21 @@ test "a step behind a wildcard carries a ?, because yq gives the values of other
     assert text_of("/a.yaml", "- {t: a*, x: {p: 1}}\n- {t: ab, x: [1]}\n", ".[] | select(.t == \"a*\").x.p")? == ".[] | select(.t == \"a*\").x?.p?  number, 1x: 1\n"
 }
 
+test "a step behind a select(...) carries a ? if yq lets other records through too" {
+    // It compares how a value is written, so the text "1" counts as the number
+    for (number, text) in [("1", "\"1\""), ("true", "\"true\""), ("null", "\"null\"")] {
+        let file = "- {c: $number, v: {p: 1}}\n- {c: $text, v: [2]}\n- {c: b, v: {p: 3}}\n"
+        let a = told("/a.yaml", file, Ask { file: "", by: ".c" })?
+        assert line(a.text, ".[] | select(.c == $number).v?.p?") == "number, 1x: 1"
+        assert line(a.text, ".[] | select(.c == \"b\").v.p") == "number, 1x: 3"
+        assert text_of("/a.yaml", file, ".[] | select(.c == $number).v.p")? == ".[] | select(.c == $number).v?.p?  number, 1x: 1\n"
+        assert text_of("/a.yaml", file, ".[] | select(.c == \"b\").v.p")? == ".[] | select(.c == \"b\").v.p  number, 1x: 3\n"
+    }
+    // The field can be a wildcard itself, or the place of an item where a list stands
+    assert text_of("/a.yaml", "- {\"k*\": a, v: {p: 1}}\n- {\"k*\": b, kx: a, v: [1]}\n", ".[] | select(.[\"k*\"] == \"a\").v.p")? == ".[] | select(.[\"k*\"] == \"a\").v?.p?  number, 1x: 1\n"
+    assert text_of("/a.yaml", "- {\"2\": a, v: 1}\n- [0, 0, a]\n", ".[] | select(.[\"2\"] == \"a\").v")? == ".[] | select(.[\"2\"]? == \"a\").v?  number, 1x: 1\n"
+}
+
 test "a step out of the items of a list beside objects carries a ?, because the fields come too" {
     let a = told("/a.json", "{\"r\": [[{\"p\": 1}], {\"q\": [2]}]}", Ask { file: "" })?
     assert line(a.text, ".r[][].p?") == "number, 1x: 1"

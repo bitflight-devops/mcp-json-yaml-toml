@@ -70,9 +70,10 @@ def data(
     each kind of them. It does not return the data: read values with your own tools. Use
     jq 1.7 or Python for JSON, Python's tomllib for TOML, and
     yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,
-    for long integers in JSON, and without that flag for some merge keys. The paths work in
-    jq and yq as they stand, and as key_path. yq reads * and ? in a key as wildcards, even
-    in quotes. Check the file with data_schema.
+    for long integers in JSON, and without that flag for some merge keys. Each path
+    is also a key_path, and nearly all work in jq and yq as they stand. yq reads * and ? in
+    a key as wildcards, even in quotes, and needs "!!map" for "object" and "!!seq" for
+    "array" in select(...). Check the file with data_schema.
 
     Output contract: Returns {"success": bool, "result": str, "page": int, "pages": int, ...}.
     Side effects: None (read-only).
