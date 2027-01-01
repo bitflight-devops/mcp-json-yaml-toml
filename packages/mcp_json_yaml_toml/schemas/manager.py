@@ -32,6 +32,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
     file_exists,
     load_config,
     replace_file,
+    retry_while_in_use,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
     FETCH_SECONDS,
@@ -96,6 +97,9 @@ MAX_CACHE_STEM_CHARS = 50
 
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
+
+# The ending of the file with the address of the download that is beside it
+ADDRESS = ".url"
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
@@ -288,6 +292,29 @@ def download_path(cache_dir: Path, url: str) -> Path:
     return cache_dir / f"{stem}-{digest(url)}.json"
 
 
+def save_download(path: Path, url: str, content: bytes) -> None:
+    """Save what was downloaded, with its address beside it.
+
+    Raises:
+        OSError: If it cannot be written.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # First, so that each download that is saved can be asked for again
+    replace_file(path.with_suffix(ADDRESS), url.encode(), holds_secret=True)
+    replace_file(path, content)
+
+
+def read_saved(path: Path) -> Schema:
+    """Read a schema or catalog that was downloaded.
+
+    Raises:
+        OSError: If the file cannot be read.
+        ValueError: If it is damaged.
+    """
+    saved: Schema = load_json(retry_while_in_use(path.read_bytes))
+    return saved
+
+
 def is_cache_valid(path: Path) -> bool:
     """Check if a cached file is valid and not expired."""
     try:
@@ -478,8 +505,9 @@ class SchemaManager:
                 asked any more. Without it, this search has FETCH_SECONDS.
             looks_for_catalogs: Whether to find out which of the catalogs and folders
                 that the file itself names cannot be used, if it is a side file.
-            for_everyone: Whether to leave out what is outside the project, so that
-                somebody else with the same files gets the same schema.
+            for_everyone: Whether to leave out what is outside the project, and the copies
+                that only this computer has, so that somebody else with the same files gets
+                the same schema.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -686,8 +714,8 @@ class SchemaManager:
         catalog_path = self.catalog_cache_path(uri)
         if is_cache_valid(catalog_path):
             try:
-                cached: Schema = load_json(catalog_path.read_bytes())
-            except ValueError:
+                cached = read_saved(catalog_path)
+            except (OSError, ValueError):
                 pass  # Invalid cache, re-fetch
             else:
                 return cached
@@ -699,14 +727,13 @@ class SchemaManager:
             except DOWNLOAD_ERRORS as e:
                 self.failed_catalog_requests[uri] = (time.monotonic(), e)
             else:
-                self.write_cache(catalog_path, catalog)
+                self.write_cache(catalog_path, uri, catalog)
                 return catalog
 
         try:
-            stale: Schema = load_json(catalog_path.read_bytes())
+            return read_saved(catalog_path)
         except (OSError, ValueError):
             return None
-        return stale
 
     def catalog_cache_path(self, url: str) -> Path:
         """Get the cache path for a catalog URL."""
@@ -714,11 +741,10 @@ class SchemaManager:
             return self.catalog_path
         return download_path(self.cache_dir, url)
 
-    def write_cache(self, path: Path, content: Schema | None) -> None:
+    def write_cache(self, path: Path, url: str, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
         try:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            replace_file(path, dump_json(content).encode())
+            save_download(path, url, dump_json(content).encode())
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
@@ -767,7 +793,7 @@ class SchemaManager:
         cache_path = download_path(self.cache_dir, url)
         if is_cache_valid(cache_path):
             try:
-                cached: Schema = load_json(cache_path.read_bytes())
+                cached = read_saved(cache_path)
             except (OSError, ValueError):
                 pass
             else:
@@ -775,15 +801,13 @@ class SchemaManager:
 
         try:
             schema = download_unless_failed(url, self.failed_downloads)
-            self.write_cache(cache_path, schema)
+            self.write_cache(cache_path, url, schema)
         except DOWNLOAD_ERRORS as e:
             if cache_path.exists():
                 try:
-                    stale: Schema = load_json(cache_path.read_bytes())
+                    return read_saved(cache_path)
                 except (OSError, ValueError):
                     pass
-                else:
-                    return stale
             raise UnusableSchemaError(
                 f"{download_problem(e)} (the next try is a minute after a failed one)"
             ) from e
@@ -852,7 +876,7 @@ class SchemaManager:
                 config.custom_cache_dirs.append(dir_str)
 
     def add_custom_catalog(self, name: str, uri: str) -> str:
-        """Add a custom schema catalog, and forget any copy that was downloaded before.
+        """Add a custom schema catalog. Its next use asks the server for it again.
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
@@ -883,6 +907,7 @@ class SchemaManager:
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
+        # The next use then asks the server, and if that fails, the saved list counts
         with contextlib.suppress(OSError):
-            self.catalog_cache_path(uri).unlink(missing_ok=True)
+            os.utime(self.catalog_cache_path(uri), (0, 0))
         return uri

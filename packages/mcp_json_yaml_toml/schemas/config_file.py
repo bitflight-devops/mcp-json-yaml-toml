@@ -122,17 +122,22 @@ def explain_failed_save(path: Path) -> Generator[None]:
         ) from e
 
 
-def replace_file(path: Path, content: bytes) -> None:
+def replace_file(path: Path, content: bytes, *, holds_secret: bool = False) -> None:
     """Write a file in one step, so that a reader finds the old content or the new.
 
     A file that the system refuses to replace, because it is a mount of its own, is
     written in place instead. A reader can then find a part of the content, and a
     crash in that moment leaves a part of it in the file.
 
+    Args:
+        path: The file. If it is there, its permissions stay.
+        content: What to write.
+        holds_secret: Whether only the owner can read the file if it is a new one.
+
     Raises:
         OSError: If the file cannot be written.
     """
-    with written_beside(path, content) as part:
+    with written_beside(path, content, 0o600 if holds_secret else 0o666) as part:
         if path.exists():
             shutil.copymode(path, part)
         try:
@@ -153,8 +158,15 @@ def add_file(path: Path, content: bytes) -> None:
 
 
 @contextlib.contextmanager
-def written_beside(path: Path, content: bytes) -> Generator[Path]:
+def written_beside(
+    path: Path, content: bytes, permissions: int = 0o666
+) -> Generator[Path]:
     """Write content to a file next to a path, so that it can move there in one step.
+
+    Args:
+        path: Where the file will go.
+        content: What to write.
+        permissions: Those of the file, without what the umask takes away.
 
     Yields:
         The file. Its content is on the disk, because the path could otherwise lead to an
@@ -162,6 +174,7 @@ def written_beside(path: Path, content: bytes) -> Generator[Path]:
     """
     part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
     try:
+        part.touch(permissions)
         part.write_bytes(content)
         write_to_disk(part)
         yield part

@@ -346,9 +346,10 @@ class GitFiles:
 
     A folder for each repository holds a Git folder for each commit, the files that were
     read from it, which files a folder of it has and which file is absent, the contents by
-    the id that Git gives them, and a file for each tag or branch with the commit that it
-    led to. Each of them appears in one step, with its content on the disk, so processes
-    that share the cache need a lock only to replace a Git folder that lost a part.
+    the id that Git gives them, and a file for each tag or branch with its address and the
+    commit that it led to. Each of them appears in one step, with its content on the disk,
+    so processes that share the cache need a lock only to replace a Git folder that lost a
+    part.
     """
 
     def __init__(self, cache: Path) -> None:
@@ -507,13 +508,14 @@ class GitFiles:
         Returns:
             The commit, and why a refresh failed or empty text.
         """
-        known, asked = read_pointer(base / digest(address.ref))
+        pointer = read_pointer(base / digest(address.ref))
+        known = pointer.commit
         if COMMIT_ID.fullmatch(address.ref):
             # The id can be the one of a tag, which leads to a commit with another id
             return known or address.ref, ""
         if not known:
             return self.refresh(base, address, known, deadline), ""
-        if is_recent(asked):
+        if pointer.is_newer_than(an_hour_ago()):
             return known, ""
         try:
             return self.refresh(base, address, known, refresh_deadline), ""
@@ -532,24 +534,47 @@ class GitFiles:
                 were read from it are fetched too.
             deadline: When ``time.monotonic`` reaches this, Git is stopped.
         """
-        pointer = base / digest(address.ref)
-        # A slow server can need several searches until the files are there too
-        unfinished = pointer.with_suffix(".next")
+        return self.unless_failed(
+            address.source,
+            lambda: fetch_newest(base, address, known, an_hour_ago(), deadline),
+            deadline,
+        )
 
-        def refresh() -> str:
-            commit, asked = read_pointer(unfinished)
-            if not is_recent(asked) or not is_whole(base, commit, deadline):
-                asked = time.time()
-                commit = fetch(base, address, deadline)
-                replace_file(unfinished, f"{commit} {asked}".encode())
-            keep_files_of(base, known, commit, deadline)
-            # Last, so that the known commit counts until then. Another process can have
-            # asked later and finished earlier
-            if not asked < read_pointer(pointer)[1] <= time.time():
-                replace_file(pointer, f"{commit} {asked}".encode())
-            return commit
+    def saved(self) -> Iterator[tuple[Path, Pointer]]:
+        """Find the tags and branches whose commits are saved.
 
-        return self.unless_failed(address.source, refresh, deadline)
+        Yields:
+            The file for each one, and what it says. Not for the ID of a commit, which
+            never leads to another one.
+        """
+        for file in self.cache.glob("*/*"):
+            if file.suffix or not file.is_file():
+                continue
+            pointer = read_pointer(file)
+            ref = split_address(pointer.source, "").ref
+            if pointer.commit and not COMMIT_ID.fullmatch(ref):
+                yield file, pointer
+
+    def ask_again(self, pointer: Pointer, since: float, deadline: float) -> str:
+        """Fetch the commit that a tag or branch leads to now, because somebody asked.
+
+        Args:
+            pointer: What ``saved`` found.
+            since: An answer counts only if the server was asked after this ``time.time``.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+
+        Raises:
+            OSError: If this computer cannot save it.
+            UnusableSchemaError: If the repository cannot be read.
+        """
+        address = split_address(pointer.source, "")
+        # Not folder_for, because what is only there for this session is not saved
+        base = self.cache / digest(address.repository)
+        commit = fetch_newest(base, address, pointer.commit, since, deadline)
+        with self.folder_lock:
+            # It is another one if nothing could be saved when this session began
+            self.folder = self.cache
+        return commit
 
     def read_file(
         self, base: Path, address: GitAddress, deadline: float
@@ -907,22 +932,62 @@ def is_whole(base: Path, commit: str, deadline: float) -> bool:
     return done.returncode == 0
 
 
-def is_recent(asked: float) -> bool:
-    """Tell whether an answer still counts. The clock can have been ahead then."""
-    return 0 <= time.time() - asked < MAX_AGE_SECONDS
+def an_hour_ago() -> float:
+    """Get the time since which an answer counts for a check."""
+    return time.time() - MAX_AGE_SECONDS
 
 
-def read_pointer(pointer: Path) -> tuple[str, float]:
-    """Read which commit a ref led to, and when the server was asked for it.
+@dataclass(frozen=True)
+class Pointer:
+    """What the cache has for a ref. It is empty if the ref was never fetched.
 
-    Returns:
-        Empty text and 0 if the ref was never fetched.
+    Attributes:
+        commit: The commit that the ref led to.
+        asked: When the server was asked for it, by ``time.time``.
+        source: The address of the repository and the ref, as ``GitAddress.source``.
     """
+
+    commit: str = ""
+    asked: float = 0.0
+    source: str = ""
+
+    def is_newer_than(self, since: float) -> bool:
+        """Tell whether the server was asked after a time. The clock can have been ahead."""
+        return since < self.asked <= time.time()
+
+    def keep_in(self, file: Path) -> None:
+        """Write it in one step."""
+        replace_file(file, f"{self.commit} {self.asked} {self.source}".encode())
+
+
+def read_pointer(file: Path) -> Pointer:
+    """Read what the cache has for a ref."""
     try:
-        commit, asked = retry_while_in_use(pointer.read_bytes).decode().split()
-        return commit, float(asked)
+        text = retry_while_in_use(file.read_bytes).decode()
+        commit, asked, source = text.split(maxsplit=2)
+        return Pointer(commit, float(asked), source)
     except (OSError, ValueError):
-        return "", 0.0
+        return Pointer()
+
+
+def fetch_newest(
+    base: Path, address: GitAddress, known: str, since: float, deadline: float
+) -> str:
+    """Do what ``GitFiles.refresh`` does, unless the server was asked after ``since``."""
+    file = base / digest(address.ref)
+    # A slow server can need several searches until the files are there too
+    unfinished = file.with_suffix(".next")
+    found = read_pointer(unfinished)
+    if not found.is_newer_than(since) or not is_whole(base, found.commit, deadline):
+        asked = time.time()
+        found = Pointer(fetch(base, address, deadline), asked, address.source)
+        found.keep_in(unfinished)
+    keep_files_of(base, known, found.commit, deadline)
+    # Last, so that the known commit counts until then. Another process can have asked
+    # later and finished earlier
+    if not read_pointer(file).is_newer_than(found.asked):
+        found.keep_in(file)
+    return found.commit
 
 
 def fetch(base: Path, address: GitAddress, deadline: float) -> str:

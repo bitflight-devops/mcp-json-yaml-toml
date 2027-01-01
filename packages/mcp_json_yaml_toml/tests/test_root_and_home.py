@@ -48,7 +48,7 @@ LEFT_OUT = (
     "What assigns a schema to this file is not in its project, and the check leaves that "
     "out: "
 )
-ONLY_HERE = (
+OUTSIDE = (
     "What assigns this schema to the file is not in its project, and the commit check "
     "leaves that out: "
 )
@@ -277,7 +277,7 @@ def home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture(params=["above", "home"])
 def outside(shop: Path, home: Path, request: pytest.FixtureRequest) -> Path:
-    """A folder that only this computer has: the one with the repository, or the home."""
+    """A folder outside the project: the one with the repository, or the home."""
     return shop.parent if request.param == "above" else home
 
 
@@ -298,7 +298,7 @@ def test_outside_when_it_has_a_schema_then_this_computer_uses_it_and_check_names
     assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["source"] == "computer"
     assert checked["outside_the_project"] == {url: f"named by {named_by}"}
-    assert hook_report(shop).startswith(f"{ONLY_HERE}{url}: named by {named_by}.\n")
+    assert hook_report(shop).startswith(f"{OUTSIDE}{url}: named by {named_by}.\n")
     assert told == left_out(shop, f"{url}, named by {named_by}") + for_others[1]
     assert exit_code == for_others[0] == 0
 
