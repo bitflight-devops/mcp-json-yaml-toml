@@ -7,6 +7,9 @@ pub const PAGE: u64 = 20_000
 priv const FOOT: u64 = 500
 /// For what the fields that many kinds have are like
 priv const COMMON: u64 = 6_000
+/// For the fields whose texts stand in another, and how many of them there are at most
+priv const LINKS: u64 = 4_000
+priv const MOST_LINKS: u64 = 8
 /// For one line of values, so that a page has room for it
 priv const LINE: u64 = 3_000
 /// For the names of all fields of a kind that the first page shortens
@@ -253,7 +256,10 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
     if !links.is_empty() {
         out.push("")
         out.push("Texts of one field that stand in another, each counted once$of:")
-        out.append_move(move links)
+        let room = LINKS
+        let shown: u64 = 0
+        for l in links { if shown < MOST_LINKS && l.len() <= room { room -= l.len(); shown += 1; out.push(l.clone()) } }
+        if shown < links.len() { out.push("  and ${links.len() - shown} more fields") }
     }
     [jyt.names.cut(l.clone(), LONGEST) for l in out]
 }

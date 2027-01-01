@@ -103,17 +103,24 @@ pub fn Kept.against(k: Kept, text: [u8], worth: Option<f64>) -> std.Ordering {
     compare(text, k.text)
 }
 
-/// The smallest and the largest number so far, as they stand in the file
-pub struct Range { pub low: Kept, pub high: Kept }
+/// A longer number, such as a key for encryption, is no quantity. 2^256 has 78 digits
+priv const LONGEST: u64 = 80
 
-pub fn Range.new() -> Range { Range { low: Kept.new(), high: Kept.new() } }
+/// The smallest and the largest number so far, as they stand in the file, or `long` if one is too long
+pub struct Range { priv low: Kept, priv high: Kept, priv long: bool }
+
+pub fn Range.new() -> Range { Range { low: Kept.new(), high: Kept.new(), long: false } }
 
 pub fn Range.note(mut r: Range, text: [u8], worth: Option<f64>) {
+    if text.len > LONGEST { r.long = true; return }
     if r.low.text.is_empty() { r.low.set(text, worth); r.high.set(text, worth); return }
     if r.low.against(text, worth) is .Less { r.low.set(text, worth) } else if r.high.against(text, worth) is .Greater { r.high.set(text, worth) }
 }
 
-pub fn Range.join(mut r: Range, other: Range) { if !other.low.text.is_empty() { r.note(other.low.text, other.low.worth); r.note(other.high.text, other.high.worth) } }
+pub fn Range.join(mut r: Range, other: Range) {
+    r.long = r.long || other.long
+    if !other.low.text.is_empty() { r.note(other.low.text, other.low.worth); r.note(other.high.text, other.high.worth) }
+}
 
 /// How many whole numbers there are from the smallest to the largest, if both are whole and short enough
 pub fn Range.spread(r: Range) -> Option<f64> {
@@ -123,9 +130,10 @@ pub fn Range.spread(r: Range) -> Option<f64> {
 }
 
 /// Whether the smallest and the largest number are whole
-pub fn Range.whole(r: Range) -> bool { whole(r.low.text) == r.low.text.len() && whole(r.high.text) == r.high.text.len() }
+pub fn Range.whole(r: Range) -> bool { !r.long && whole(r.low.text) == r.low.text.len() && whole(r.high.text) == r.high.text.len() }
 
-pub fn Range.show(r: Range) -> str {
+pub fn Range.show(r: Range) -> Option<str> {
+    if r.long { return .None }
     let low = std.text.from_utf8_lossy(r.low.text.view_of())
-    if compare(r.low.text, r.high.text) is .Equal { low } else { "$low to ${std.text.from_utf8_lossy(r.high.text.view_of())}" }
+    .Some(if compare(r.low.text, r.high.text) is .Equal { low } else { "$low to ${std.text.from_utf8_lossy(r.high.text.view_of())}" })
 }

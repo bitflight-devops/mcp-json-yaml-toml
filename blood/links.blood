@@ -5,8 +5,6 @@ namespace jyt.links
 priv const ENOUGH: u64 = 20
 /// Fields that are compared with each other. Of 14 seconds for a log with 9,500 of them, this took 12
 priv const FIELDS: u64 = 1_000
-/// Lines at most
-priv const LINES: u64 = 8
 /// Texts that are looked up before all are
 priv const FIRST: u64 = 16
 /// Texts of all fields together
@@ -47,6 +45,7 @@ priv fn Link.beats(l: Link, size: u64, b: Link, its: u64) -> bool {
     l.both > b.both || (l.both == b.both && size < its)
 }
 
+/// A line for each, those that say most first
 pub fn lines(d: jyt.describe.Describe) -> Vec<str> {
     let ids = all(d)
     if ids.len() > FIELDS { return [] }
@@ -73,7 +72,6 @@ pub fn lines(d: jyt.describe.Describe) -> Vec<str> {
         let size = ids[l.from].set.count().number
         let other = ids[l.to].set.count().number
         if links.any({ m => m.from == l.to && m.to == l.from && (if m.once == l.once { size > other || (size == other && l.from > l.to) } else { m.once }) }) { continue }
-        if out.len() == LINES { break }
         out.push("  ${ids[l.from].path}: ${if l.both == size { "all $size" } else { "${l.both} of $size" }} in ${ids[l.to].path}, which has $other${if l.once { "" } else { ", some more than once" }}")
     }
     out

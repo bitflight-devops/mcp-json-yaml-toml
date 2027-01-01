@@ -15,21 +15,22 @@ priv const CUT: str = "…"
 @derive(Copy)
 pub struct Size { pub text: u64, pub items: u64, pub names: u64, pub depth: u64 }
 
-/// The end of the first `most` bytes of a text as JSON, without half a character or half an escape.
-priv fn cut(text: [u8], most: u64) -> u64 {
+/// The end of the first `most` bytes of a text, without half a character. As JSON, which the values of a
+/// tape are and its names are not, the text has no half escape either.
+priv fn cut(text: [u8], most: u64, json: bool) -> u64 {
     if text.len <= most { return text.len }
     let at: u64 = 0
     loop {
         let c = text[at]
-        let next = at + (if c == '\\' { if text[at + 1] == 'u' { 6 } else { 2 } } else if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 })
+        let next = at + (if json && c == '\\' { if text[at + 1] == 'u' { 6 } else { 2 } } else if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 })
         if next > most { return at }
         at = next
     }
 }
 
-priv fn put(mut text: std.bytes.Bytes, part: [u8], most: u64) -> jyt.tape.Span {
+priv fn put(mut text: std.bytes.Bytes, part: [u8], most: u64, json: bool = true) -> jyt.tape.Span {
     let start = text.len().to_u32()
-    let end = cut(part, most)
+    let end = cut(part, most, json)
     text.push_bytes(part[0..end])
     if end < part.len { text.push_str(CUT) }
     jyt.tape.Span { start, end: text.len().to_u32() }
@@ -46,7 +47,7 @@ pub fn copy(from: jyt.tape.Tape, at: u64, mut into: jyt.tape.Tape) -> u32 {
 priv fn part(from: jyt.tape.Tape, at: u64, mut into: jyt.tape.Tape, until: u64) {
     let row = from.rows[at]
     let place = into.rows.len()
-    let key = put(mut into.text, from.key(at), 4 * TEXT)
+    let key = put(mut into.text, from.key(at), 4 * TEXT, false)
     let none = jyt.tape.Span { start: 0, end: 0 }
     if !row.type.holds() {
         let text = put(mut into.text, from.slice(row.text), TEXT)

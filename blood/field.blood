@@ -220,8 +220,8 @@ pub fn Field.values_in_log(f: Field, most: u64) -> (str, u64) {
         order.truncate(most)
         return ("${std.text.join(["${literal(f.values[i].text, f.values[i].type)}:${f.values[i].count}" for i in order], " ")}$more", f.values.len())
     }
-    if numbers { return ("${f.range.show()}${if f.unique() { ", all different" } else { "" }}", RANGE) }
-    if f.types.of(.String) == 0 { return ("", NUMBER) }
+    if numbers { if f.range.show() is .Some(range) { return ("$range${if f.unique() { ", all different" } else { "" }}", RANGE) } }
+    if f.types.of(.String) == 0 && !numbers { return ("", NUMBER) }
     let c = f.distinct.count()
     let like = f.shapes.show()
     ("${if c.exact && c.number == simple { "all different" } else { "${c.about()} different" }}${if like.is_empty() { "" } else { " like $like" }}", if like.is_empty() { NUMBER } else { RANGE })
