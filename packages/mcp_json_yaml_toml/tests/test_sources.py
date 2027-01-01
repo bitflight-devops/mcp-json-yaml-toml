@@ -1,8 +1,9 @@
-"""Tests for the key `sources`, which says in which folder the schemas with an address are."""
+"""Tests for the files that have the address of a schema, by `sources` or by their `$id`."""
 
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -16,7 +17,9 @@ from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
     SECRET,
+    SETTINGS,
     SIDE_FILE,
+    SLOW_ANSWER,
     associate,
     catalog,
     entry,
@@ -482,10 +485,9 @@ def test_source_when_no_folder_has_the_address_then_says_where_it_looked(
     host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     order = entry("Order", f"{COMPANY}oder.json", "data/orders/*")
-    content = {"$id": f"{COMPANY}oder.json"}
     files = {
         ".schemas/catalog.json": catalog(),
-        ".schemas/order.json": json.dumps(content),
+        ".schemas/order.json": with_id(f"{COMPANY}order.json", "string"),
     }
     repositories = [
         f"{address}#{host.publish(name, files)}:.schemas"
@@ -499,14 +501,345 @@ def test_source_when_no_folder_has_the_address_then_says_where_it_looked(
     for text in message, printed:
         assert (
             "No source and no readable JSON file has this address in "
-            f"{shop / '.schemas'}. No source has it in {', '.join(repositories)}."
+            f"{', '.join([str(shop / '.schemas'), *repositories])}."
         ) in text
     for text in message, told, printed:
         assert "the server answered HTTP 404" in text
         assert repositories[-1] in text
 
 
-NOT_READ = "Catalogs that could say where the schema is, and could not be read: "
+URN = "urn:example:product:order"
+OWN_ORDER = ".schemas/order.json"
+
+
+def with_id(address: str, value_type: str) -> str:
+    return json.dumps({"$id": address} | json.loads(id_is(value_type)))
+
+
+def standard_form(address: str = ADDRESS) -> dict[str, str]:
+    """Get the files of a repository whose schema is found by its $id."""
+    return {
+        ".schemas/catalog.json": catalog(entry("Order", address, "data/orders/*")),
+        OWN_ORDER: with_id(address, "string"),
+    }
+
+
+def inode(file: Path) -> int:
+    """Get what changes if a file is written again, as the cache does it."""
+    return file.stat().st_ino
+
+
+def read_only_catalogs(shop: Path) -> None:
+    """Let the cache have the shared catalogs, and not the schemas beside them."""
+    write(shop / "data/other.json", "{}")
+    validate(shop, "data/other.json")
+
+
+@pytest.mark.parametrize("named_in", ["call", "file", "catalog"])
+@pytest.mark.parametrize("address", [ADDRESS, URN])
+def test_shared_schema_when_its_id_is_the_address_then_both_repositories_get_the_same_answer(
+    host: GitHost,
+    shop: Path,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    address: str,
+    named_in: str,
+) -> None:
+    web[address] = id_is("integer")
+    # An older version has the same address, and comes first in the order of the names
+    files = standard_form(address) | {".schemas/old.json": with_id(address, "boolean")}
+    commit = host.publish("product", files)
+    product = host.work / "product"
+    (product / ".git").mkdir()
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    content = {"$schema": address, "id": 7} if named_in == "file" else {"id": 7}
+    places = {
+        product: str(product / OWN_ORDER),
+        shop: f"{PRODUCT}#{commit}:{OWN_ORDER}",
+    }
+
+    for project, place in places.items():
+        path = write(project / "data/orders/a.json", json.dumps(content))
+        called = data_schema(
+            "validate", path, schema_url=address if named_in == "call" else None
+        )
+        exit_code = check_files([path])
+
+        assert called["schema_check"] == "invalid"
+        assert called["schema_message"] == BROKEN
+        assert called["schema_info"]["file"] == place
+        assert exit_code == 1
+        for text in hook_report(project), capsys.readouterr().out:
+            assert f"breaks its schema ({address}, in {place}): {BROKEN}" in text
+
+
+@pytest.mark.parametrize("broken", ["order", "template"])
+def test_shared_schema_when_a_file_is_broken_then_only_its_name_is_not_checked(
+    host: GitHost, shop: Path, web: dict[str, str], broken: str
+) -> None:
+    web[ADDRESS] = id_is("string")
+    files = {".schemas/catalog.json": catalog(), f".schemas/{broken}.json": '{"$id": '}
+    commit = host.publish("product", files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop)
+
+    message = validate(shop)["schema_message"]
+
+    if broken == "template":
+        assert message == BROKEN
+    else:
+        assert f"{PRODUCT}#{commit}:{OWN_ORDER} cannot be read (" in message
+        assert "), and could be this schema. The file is not checked" in message
+
+
+@pytest.mark.parametrize("name", ["catalog", "config"])
+def test_shared_schema_when_a_file_of_the_catalog_is_broken_then_it_could_not_be_the_schema(
+    host: GitHost, shop: Path, name: str
+) -> None:
+    address = f"urn:example:{name}"
+    files = {".schemas/catalog.json": catalog(), SIDE_FILE: side_file()}
+    files |= {f".schemas/{name}.json": "{", OWN_ORDER: with_id(address, "string")}
+    host.publish("product", files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop, address)
+
+    assert validate(shop)["schema_message"] == BROKEN
+
+
+def test_shared_schema_when_it_is_a_link_then_only_its_name_is_not_checked(
+    host: GitHost, shop: Path, web: dict[str, str]
+) -> None:
+    web[ADDRESS] = web[f"{START}person.json"] = id_is("string")
+    link = host.work / "product" / OWN_ORDER
+    link.parent.mkdir(parents=True)
+    link.symlink_to("../contracts/order.json")
+    files = {
+        ".schemas/catalog.json": catalog(),
+        "contracts/order.json": with_id(ADDRESS, "string"),
+    }
+    commit = host.publish("product", files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    name_in_file(shop)
+    by_name = validate(shop)["schema_message"]
+    name_in_file(shop, f"{START}person.json")
+
+    assert (
+        f"{PRODUCT}#{commit}:{OWN_ORDER} cannot be read (it is a symbolic link, and "
+        "links are not followed), and could be this schema"
+    ) in by_name
+    assert validate(shop)["schema_message"] == BROKEN
+
+
+@pytest.mark.parametrize(
+    ("file", "is_used"),
+    [
+        (".schemas/order.JSONC", True),
+        (".schemas/old/order.json", False),
+        (".schemas/order.txt", False),
+        ("order.json", False),
+    ],
+)
+def test_shared_schema_when_it_is_not_in_the_folder_of_the_catalog_then_the_web_counts(
+    host: GitHost, shop: Path, web: dict[str, str], file: str, is_used: bool
+) -> None:
+    web[ADDRESS] = id_is("string")
+    files = {".schemas/catalog.json": catalog(ORDER), file: with_id(ADDRESS, "boolean")}
+    host.publish("product", files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    message = validate(shop)["schema_message"]
+
+    assert message == (BROKEN.replace("string", "boolean") if is_used else BROKEN)
+
+
+def test_shared_schema_when_the_catalog_is_in_the_top_folder_then_its_files_count(
+    host: GitHost, shop: Path
+) -> None:
+    typing_error = entry("Person", f"{COMPANY}persn.json", "data/persons/*")
+    files = {
+        "schemas.json": catalog(ORDER, typing_error),
+        "order.json": with_id(ADDRESS, "string"),
+    }
+    commit = host.publish("product", files)
+    write(shop / SIDE_FILE, side_file(None, f"{PRODUCT}#main:schemas.json"))
+    write(shop / "data/persons/b.json", "{}")
+
+    checked = validate(shop)
+    missing = validate(shop, "data/persons/b.json")["schema_message"]
+
+    assert checked["schema_message"] == BROKEN
+    assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:order.json"
+    assert f"has this address in {shop / '.schemas'}, {PRODUCT}#{commit}." in missing
+
+
+def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
+    host: GitHost, shop: Path, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    others = {
+        f".schemas/{n}.json": with_id(f"{COMPANY}{n}.json", "null") for n in range(40)
+    }
+    more = {SIDE_FILE: side_file(), ".schemas/empty.json": ""}
+    host.publish("product", standard_form() | others | more)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    read_only_catalogs(shop)
+    asked = host.was_asked_for("product")
+    before = host.log.read_text("utf-8")
+
+    first = validate(shop)["schema_message"]
+    asked_first = host.was_asked_for("product")
+    programs = host.log.read_text("utf-8").removeprefix(before)
+    host.rename("product", "gone")
+    before = host.log.read_text("utf-8")
+    name_in_file(shop, f"{COMPANY}7.json")
+    again = validate(shop)
+    after = host.log.read_text("utf-8")
+    copies = {file: inode(file) for file in (tmp_path / "cache/git").rglob("*.json")}
+    start_manager(tmp_path, mocker)
+    in_a_new_process = validate(shop)
+
+    assert first == BROKEN
+    assert asked_first == asked + 1
+    assert programs.count("built-in: git cat-file") == 1
+    assert again["schema_message"] == BROKEN.replace("string", "null")
+    assert in_a_new_process == again
+    assert "catalogs_not_read" not in again
+    assert after == before
+    assert " fetch " not in host.log.read_text("utf-8").removeprefix(before)
+    assert copies == {file: inode(file) for file in copies}
+
+
+def test_shared_schema_when_the_branch_moved_on_then_the_commit_of_the_catalog_counts(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, f"{PRODUCT}#main"))
+    read_only_catalogs(shop)
+    host.publish("product", {OWN_ORDER: with_id(ADDRESS, "boolean")})
+
+    checked = validate(shop)
+
+    assert checked["schema_message"] == BROKEN
+    assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:{OWN_ORDER}"
+
+
+def test_shared_schema_when_two_repositories_have_it_then_both_are_named(
+    host: GitHost, shop: Path
+) -> None:
+    files = [
+        f"{address}#{host.publish(name, standard_form())}:{OWN_ORDER}"
+        for name, address in (("product", PRODUCT), ("people", PEOPLE))
+    ]
+    write(shop / SIDE_FILE, side_file(None, PRODUCT, PEOPLE))
+
+    message = validate(shop)["schema_message"]
+
+    assert (
+        "two catalogs at the same distance have this address: "
+        f"{files[0]} and {files[1]}. The file is not checked"
+    ) in message
+
+
+def test_shared_schema_when_two_catalogs_are_in_its_folder_then_it_counts_once(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("product", standard_form() | {".schemas/public.json": catalog()})
+    public = f"{PRODUCT}#main:.schemas/public.json"
+    write(shop / SIDE_FILE, side_file(None, PRODUCT, public))
+
+    assert validate(shop)["schema_message"] == BROKEN
+
+
+def test_shared_folders_when_their_repositories_are_slow_then_they_are_read_together(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = [f"component-{n}" for n in range(5)]
+    for name in names:
+        files = {".schemas/own.json": with_id(f"{COMPANY}{name}.json", "string")}
+        host.publish(name, {".schemas/catalog.json": catalog(), **files})
+    write(shop / SIDE_FILE, side_file(None, *(f"git+{HOST}/{n}.git" for n in names)))
+    read_only_catalogs(shop)
+    name_in_file(shop, f"{COMPANY}component-4.json")
+    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2.4)
+
+    assert validate(shop)["schema_message"] == BROKEN
+
+
+@pytest.mark.parametrize("is_on_the_web", [True, False])
+def test_shared_folder_when_it_cannot_be_read_then_the_web_counts_and_each_reply_says_so(
+    host: GitHost,
+    shop: Path,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    is_on_the_web: bool,
+) -> None:
+    if is_on_the_web:
+        web[ADDRESS] = id_is("string")
+    commit = host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    read_only_catalogs(shop)
+    host.rename("product", "gone")
+    name_in_file(shop)
+
+    message, told, printed = all_checks(shop, capsys)
+
+    folder = f"{PRODUCT}#{commit}:.schemas"
+    before = host.log.read_text("utf-8")
+    [(place, why)] = validate(shop)["catalogs_not_read"].items()
+    assert " fetch " in before
+    assert " fetch " not in host.log.read_text("utf-8").removeprefix(before)
+    assert place == folder
+    assert "does not appear to be a git repository" in why
+    for text in told, printed:
+        assert f"{NOT_READ}{folder}: " in text
+    if is_on_the_web:
+        assert message == BROKEN
+    else:
+        assert f"has this address in {shop / '.schemas'}." in message
+
+
+def test_find_when_a_shared_folder_has_the_schema_then_its_row_names_the_file(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    [row] = find(shop)["schemas"]
+
+    assert row["file"] == f"{PRODUCT}#{commit}:{OWN_ORDER}"
+
+
+def test_find_when_a_shared_folder_cannot_be_read_then_the_reply_names_it(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    read_only_catalogs(shop)
+    host.rename("product", "gone")
+
+    found = data_schema("find", str(shop))
+
+    assert [row["url"] for row in found["schemas"]] == [ADDRESS]
+    assert list(found["catalogs_not_read"]) == [f"{PRODUCT}#{commit}:.schemas"]
+
+
+def test_shared_folder_when_the_cache_lost_a_part_of_it_then_it_is_fetched_again(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    host.publish("product", standard_form() | {SIDE_FILE: side_file()})
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    read_only_catalogs(shop)
+    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    damaged.unlink()
+    without_the_commit = validate(shop)["schema_message"]
+    shutil.rmtree(manager.git_files.cache)
+
+    assert without_the_commit == BROKEN
+    assert validate(shop)["schema_message"] == BROKEN
+
+
+NOT_READ = "Places that could have the schema, and could not be read: "
 
 
 def test_address_when_a_shared_catalog_cannot_be_read_then_the_web_counts_and_says_so(

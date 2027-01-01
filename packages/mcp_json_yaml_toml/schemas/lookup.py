@@ -7,6 +7,7 @@ reader that stops early reads no file and asks no repository for the rest.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
@@ -225,7 +226,7 @@ class Catalogs:
         self.folder = self.place if self.is_folder else self.place.parent
         self.git_lookup = git_lookup
         self.side_files: dict[str, SideFile] = {}
-        self.own_files = cache(read_own_files)
+        self.own_files = cache(partial(read_own_files, git_lookup=git_lookup))
         self.known: list[Level] = []
         self.walk = self.find_levels()
 
@@ -350,10 +351,11 @@ class Catalogs:
             if not catalog.is_there:
                 told = self.git_lookup.told["catalogs_not_read"]
                 told[written_in(catalog.place.url)] = catalog.place.problem
-        return [
-            self.find_in_source(side, address) or self.find_own(catalog, address)
-            for catalog, side in zip(there, self.sides(there), strict=True)
-        ]
+        in_sources = [self.find_in_source(side, address) for side in self.sides(there)]
+        found = list(zip([c.place.url for c in there], in_sources, strict=True))
+        # Before the search in each, because a folder can wait for its server
+        together(self.own_files, list({url for url, one in found if not one}))
+        return [one or self.find_own(url, address) for url, one in found]
 
     def find_in_source(self, side: SideFile, address: str) -> Beside | None:
         """Find the file that a source gives for an address. None if no source fits."""
@@ -379,30 +381,49 @@ class Catalogs:
             missing=f"sources in {place} leads to {file}, and there is no such file"
         )
 
-    def find_own(self, catalog: Catalog, address: str) -> Beside:
-        """Find the file beside a catalog on this computer that has an address as its $id."""
-        if parse_git_address(catalog.place.url):
+    def find_own(self, catalog: str, address: str) -> Beside:
+        """Find the file that has an address as its $id, beside the catalog with a URL."""
+        own = self.own_files(catalog)
+        shared = parse_git_address(catalog)
+        if shared and own.unlisted:
+            # A host that does not answer must not stop the files with a public schema
+            told = self.git_lookup.told["catalogs_not_read"]
+            told[folder_of(catalog)] = own.unlisted
             return Beside()
-        own = self.own_files(local_path(catalog.place.url))
+        if own.unlisted:
+            return Beside(problem=f"{own.unlisted}, and could be this schema")
         file = own.find(address)
-        if problem := own.unlisted or own.unread.get(file):
-            return Beside(problem=f"{problem}, and could be this schema")
-        return Beside(str(file) if file else "")
+        if not file:
+            return Beside()
+        place = str(replace(shared, path=str(file)) if shared else file)
+        if file in own.unread:
+            why = own.unread[file]
+            return Beside(
+                problem=f"{place} cannot be read ({why}), and could be this schema"
+            )
+        return Beside(place)
 
     def looked_in(self) -> str:
         """Say in which folders no file has an address, after a search in all of them."""
-        folders: dict[bool, dict[str, None]] = {False: {}, True: {}}
-        for level in self.known:
-            for catalog in level.catalogs:
-                if catalog.is_there:
-                    url = catalog.place.url
-                    folder = written_in(url.rpartition("/")[0])
-                    folders[url.startswith(PREFIX)][folder] = None
-        texts = {
-            "No source and no readable JSON file has this address in": folders[False],
-            "No source has it in": folders[True],
+        folders = {
+            folder_of(catalog.place.url): None
+            for level in self.known
+            for catalog in level.catalogs
+            if catalog.is_there and not self.own_files(catalog.place.url).unlisted
         }
-        return ". ".join(f"{text} {', '.join(at)}" for text, at in texts.items() if at)
+        if not folders:
+            return ""
+        text = "No source and no readable JSON file has this address in"
+        return f"{text} {', '.join(folders)}"
+
+
+def folder_of(catalog: str) -> str:
+    """Name the folder of the catalog with a URL, as ``written_in`` names a file."""
+    address = parse_git_address(catalog)
+    if not address:
+        return str(local_path(catalog).parent)
+    folder = posixpath.dirname(address.path)
+    return str(replace(address, path=folder)) if folder else address.source
 
 
 def catalog_to_edit(folder: Path) -> Path | None:

@@ -40,7 +40,7 @@ from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART, local_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterator
 
     from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes
 
@@ -109,12 +109,11 @@ FILES_TOGETHER = 50
 
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
+LINK = "120000"
+IS_A_LINK = "it is a symbolic link, and links are not followed"
+
 # What a commit has at a path instead of a file, by the mode that Git gives it
-NO_FILES = {
-    "040000": "it is a folder",
-    "120000": "it is a symbolic link, and links are not followed",
-    "160000": "it is a submodule",
-}
+NO_FILES = {"040000": "it is a folder", LINK: IS_A_LINK, "160000": "it is a submodule"}
 
 # A path can start with a mark that means something to Git. Its cleanup deletes what no
 # branch leads to, and the commits here have no branch. Before version 2.29, Git knows
@@ -354,6 +353,9 @@ class GitFiles:
         self.folder_lock = threading.Lock()
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failures: dict[str, Failure] = {}
+        self.folders: dict[
+            tuple[GitAddress, re.Pattern[str]], dict[str, Path | None]
+        ] = {}
 
     def read(
         self, address: GitAddress, deadline: float, refresh_deadline: float = math.inf
@@ -432,18 +434,76 @@ class GitFiles:
         try:
             base = self.folder_for(address.repository)
             is_kept = file_exists(base / address.ref / copy_name(address.path))
-            return is_kept or self.is_in_commit(base, address, deadline)
+            return is_kept or bool(self.look(find_blob, base, address, deadline))
         except OSError as e:
             raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
 
-    def is_in_commit(self, base: Path, address: GitAddress, deadline: float) -> bool:
-        """Look into a commit for a file, and fetch the commit again if it is damaged."""
+    def read_folder(
+        self, folder: GitAddress, ending: re.Pattern[str], deadline: float
+    ) -> dict[str, Path | None]:
+        """Get the files right in a folder of a commit, and fetch those that are missing.
+
+        A commit never changes, so Git is only asked again if a copy is gone.
+
+        Args:
+            folder: The folder, with a commit id as its ref. Without a path, the top one.
+            ending: The files whose names fit it count.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+
+        Returns:
+            The copy for the path of each file. None for a symbolic link.
+
+        Raises:
+            UnusableSchemaError: If the commit or a file cannot be read.
+        """
+        files = self.folders.get((folder, ending))
+        if files is None or not all(map(file_exists, filter(None, files.values()))):
+            try:
+                base = self.folder_for(folder.repository)
+                files = self.keep_folder(base, folder, ending, deadline)
+            except OSError as e:
+                raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
+            self.folders[folder, ending] = files
+        return files
+
+    def keep_folder(
+        self, base: Path, folder: GitAddress, ending: re.Pattern[str], deadline: float
+    ) -> dict[str, Path | None]:
+        """Do what ``read_folder`` does, whether or not the copies are there."""
+        files: dict[str, Path | None] = {}
+        missing: dict[Path, str] = {}
+        listed = self.look(list_folder, base, folder, deadline)
+        for path, (mode, blob) in listed.items():
+            if not ending.search(path):
+                continue
+            if mode == LINK:
+                files[path] = None
+            elif mode not in NO_FILES:
+                copy = files[path] = base / folder.ref / copy_name(path)
+                if not file_exists(copy):
+                    missing[copy] = blob
+        if missing:
+            self.unless_failed(
+                str(folder),
+                lambda: keep_files(base, folder.ref, missing, deadline),
+                deadline,
+            )
+        return files
+
+    def look(
+        self,
+        into: Callable[[Path, GitAddress, float], T],
+        base: Path,
+        address: GitAddress,
+        deadline: float,
+    ) -> T:
+        """Look into a commit, and fetch it again if it is damaged."""
         repository = git_folder(base, address.ref)
         try:
-            return bool(find_blob(repository, address, deadline))
+            return into(repository, address, deadline)
         except MissingCommitError:
             self.refresh(base, address, address.ref, deadline)
-            return bool(find_blob(repository, address, deadline))
+            return into(repository, address, deadline)
 
     def find_commit(
         self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
@@ -679,13 +739,36 @@ def fetch_contents(
         run = functools.partial(git_output, repository, objects=objects)
         for start in range(0, len(blobs), FILES_TOGETHER):
             together = blobs[start : start + FILES_TOGETHER]
-            end = deadline
-            if len(together) > 1:
-                run("fetch", *options, "origin", *together, deadline=deadline)
-                end = local_deadline(deadline)
-            # A single file had no fetch before this. Git then fetches it here
-            for blob in together:
-                add_file(contents / blob, run("cat-file", "blob", blob, deadline=end))
+            if len(together) == 1:
+                # Git fetches the content here, without another program for that
+                args = ("cat-file", "blob", *together)
+                add_file(contents / together[0], run(*args, deadline=deadline))
+                continue
+            run("fetch", *options, "origin", *together, deadline=deadline)
+            # One program for all, because on Windows each start takes long
+            printed = run(
+                "cat-file",
+                "--batch",
+                deadline=local_deadline(deadline),
+                asks="\n".join(together).encode(),
+            )
+            for blob, content in split_contents(printed):
+                add_file(contents / blob, content)
+
+
+def split_contents(printed: bytes) -> Iterator[tuple[str, bytes]]:
+    """Split what ``git cat-file --batch`` prints for files that the repository has.
+
+    Yields:
+        The id of each content, and the content.
+    """
+    start = 0
+    while start < len(printed):
+        end_of_line = printed.index(b"\n", start)
+        blob, _, size = printed[start:end_of_line].decode().split()
+        end = end_of_line + 1 + int(size)
+        yield blob, printed[end_of_line + 1 : end]
+        start = end + 1  # A line break follows
 
 
 @contextlib.contextmanager
@@ -718,13 +801,10 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
         for file in (base / old).iterdir()
         if not file_exists(copies / file.name)
     }
-    repository = git_folder(base, new)
-    args = ("ls-tree", "-r", "-z", "--full-tree", new)
     blobs = {}
-    for line in git_output(repository, *args, deadline=deadline).split(b"\0")[:-1]:
-        place, _, path = line.partition(b"\t")
-        mode, _, blob = place.decode().split()
-        name = copy_name(path.decode(errors="replace"))
+    listed = list_tree(git_folder(base, new), "-r", new, deadline=deadline)
+    for path, (mode, blob) in listed.items():
+        name = copy_name(path)
         if name in wanted and mode not in NO_FILES:
             blobs[copies / name] = blob
     keep_files(base, new, blobs, deadline)
@@ -846,26 +926,61 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     """Get the id of the content that a file has in a commit, or empty text without one.
 
     Raises:
-        MissingCommitError: If Git cannot read the commit in the cache.
         UnusableSchemaError: If something else than a file is at the path.
     """
-    if not repository.is_dir():
-        raise MissingCommitError(f"commit {address.ref} is not on this computer")
-    args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
-    done = run_git(repository, *args, deadline=local_deadline(deadline))
-    if done.returncode:
-        raise MissingCommitError(git_error(done.stderr))
-    listed = done.stdout
-    if not listed:
-        return ""
-    mode, _, blob = listed.partition(b"\t")[0].decode().split()
+    args = (address.ref, "--", address.path)
+    listed = list_tree(repository, *args, deadline=deadline)
+    mode, blob = next(iter(listed.values()), ("", ""))
     if mode in NO_FILES:
         raise UnusableSchemaError(f"in commit {address.ref}, {NO_FILES[mode]}")
     return blob
 
 
+def list_folder(
+    repository: Path, folder: GitAddress, deadline: float
+) -> dict[str, tuple[str, str]]:
+    """List what is right in a folder of a commit, as ``list_tree`` does."""
+    place = ("--", f"{folder.path}/") if folder.path else ()
+    return list_tree(repository, folder.ref, *place, deadline=deadline)
+
+
+def list_tree(
+    repository: Path, *args: str, deadline: float
+) -> dict[str, tuple[str, str]]:
+    """List what a commit in the cache has.
+
+    Args:
+        repository: The Git folder of the commit.
+        args: What ``git ls-tree`` takes, such as the commit.
+        deadline: As for ``find_blob``. There is always some time, because no server is
+            asked.
+
+    Returns:
+        The mode that Git gives to each path, and the id of the content.
+
+    Raises:
+        MissingCommitError: If Git cannot read the commit.
+    """
+    if not repository.is_dir():
+        raise MissingCommitError(f"commit {repository.stem} is not on this computer")
+    command = ("ls-tree", "-z", "--full-tree", *args)
+    done = run_git(repository, *command, deadline=local_deadline(deadline))
+    if done.returncode:
+        raise MissingCommitError(git_error(done.stderr))
+    listed = {}
+    for line in done.stdout.split(b"\0")[:-1]:
+        place, _, path = line.partition(b"\t")
+        mode, _, blob = place.decode().split()
+        listed[path.decode(errors="replace")] = mode, blob
+    return listed
+
+
 def git_output(
-    repository: Path, *args: str, deadline: float, objects: Path | None = None
+    repository: Path,
+    *args: str,
+    deadline: float,
+    objects: Path | None = None,
+    asks: bytes = b"",
 ) -> bytes:
     """Run a Git command in a repository of the cache, and return what it prints.
 
@@ -874,12 +989,13 @@ def git_output(
         args: The command.
         deadline: When ``time.monotonic`` reaches this, Git is stopped.
         objects: The folder for what Git fetches, if it is not the one of the repository.
+        asks: What the command reads from its input.
 
     Raises:
         OutOfTimeError: If it takes longer than until the deadline.
         UnusableSchemaError: If Git is missing or fails.
     """
-    done = run_git(repository, *args, deadline=deadline, objects=objects)
+    done = run_git(repository, *args, deadline=deadline, objects=objects, asks=asks)
     if done.returncode:
         # The settings can replace an address by one with a login
         named = ("remote", "get-url", "origin")
@@ -905,7 +1021,11 @@ def git_error(printed: bytes) -> str:
 
 
 def run_git(
-    repository: Path, *args: str, deadline: float, objects: Path | None = None
+    repository: Path,
+    *args: str,
+    deadline: float,
+    objects: Path | None = None,
+    asks: bytes = b"",
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a Git command until a deadline, without a way to ask anybody anything."""
     seconds = deadline - time.monotonic()
@@ -926,12 +1046,18 @@ def run_git(
     slow = ("-c", f"http.lowSpeedTime={int(seconds) + 1}")
     command = [git, *GIT_ARGS, *slow, f"--git-dir={repository}", *args]
     # Not pipes, because on Windows Python waits for each program that holds one
-    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+    with (
+        tempfile.TemporaryFile() as output,
+        tempfile.TemporaryFile() as errors,
+        tempfile.TemporaryFile() as questions,
+    ):
+        questions.write(asks)
+        questions.seek(0)
         process = subprocess.Popen(
             command,
             cwd=repository.parent,
             env=git_environment(objects),
-            stdin=subprocess.DEVNULL,
+            stdin=questions,
             stdout=output,
             stderr=errors,
             # SSH asks its questions on the terminal of its session
@@ -990,6 +1116,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 __all__ = [
     "FETCH_SECONDS",
+    "IS_A_LINK",
     "NOT_IN_COMMIT",
     "ON_THIS_COMPUTER",
     "PREFIX",
