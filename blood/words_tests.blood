@@ -36,7 +36,8 @@ test "a sentence names the line, the path, the value, and what the schema takes"
         ("{\"type\": [\"integer\", \"null\", \"array\"]}", "1.50", ".a is 1.50, and the schema takes a whole number, a list, or null."),
         ("{\"type\": [\"integer\", \"number\"]}", "{}", ".a is an object, and the schema takes a number."),
         ("{\"enum\": [\"x\", 1, null]}", "\"y\"", ".a is \"y\", and the schema takes \"x\", 1, or null."),
-        ("{\"const\": {\"k\": 1}}", "[]", ".a is a list, and the schema takes an object."),
+        ("{\"const\": {\"k\": 1}}", "{\"k\": 2}", ".a is an object, and the schema takes {\"k\": 1}."),
+        ("{\"enum\": [[1, \"b\"], {}, {\"k\": \"${"b".repeat(90)}\"}]}", "5", ".a is 5, and the schema takes [1, \"b\"], {}, or a certain object."),
         ("{\"minimum\": 1}", "0", ".a is 0, and the schema takes a number of at least 1."),
         ("{\"exclusiveMaximum\": 1e3}", "1000", ".a is 1000, and the schema takes a number below 1e3."),
         ("{\"multipleOf\": 0.1}", "0.15", ".a is 0.15, and the schema takes a multiple of 0.1."),
@@ -53,6 +54,19 @@ test "a sentence names the line, the path, the value, and what the schema takes"
         ("{\"dependentRequired\": {\"b\": [\"c\"]}}", "{\"b\": 1}", ".a does not have \"c\", which the schema requires beside \"b\"."),
         ("{\"dependentSchemas\": {\"b\": false}}", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
         ("false", "1", ".a is not allowed by the schema."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a sentence names nothing that does not fit" {
+    for (rule, value, want) in [
+        ("{\"anyOf\": [{\"type\": \"number\", \"allOf\": [{\"type\": \"integer\"}]}, {\"type\": \"boolean\"}]}", "\"x\"", ".a is \"x\", and the schema takes a whole number or true or false."),
+        ("{\"anyOf\": [{\"allOf\": [{\"enum\": [1, 2]}, {\"enum\": [2, 3]}]}, {\"type\": \"boolean\"}]}", "\"x\"", ".a is \"x\", and the schema takes 2 or true or false."),
+        ("{\"anyOf\": [{\"enum\": [1, \"b\"], \"type\": \"string\"}, {\"type\": \"boolean\"}]}", "5", ".a is 5, and the schema takes \"b\" or true or false."),
+        ("{\"contains\": {\"allOf\": [{\"enum\": [1, 2]}, {\"enum\": [2, 3]}]}}", "[1]", ".a has no item that is 2, and the schema requires one."),
+        ("{\"contains\": {\"allOf\": [{\"type\": [\"string\", \"number\"]}, {\"type\": \"integer\"}]}}", "[\"b\"]", ".a has no item that is a whole number, and the schema requires one."),
+        ("{\"contains\": {\"type\": \"integer\", \"minimum\": 3}}", "[3.5]", ".a has no item that is a whole number of at least 3, and the schema requires one."),
+        ("{\"contains\": {\"type\": \"object\", \"properties\": {\"b\": {\"type\": \"null\"}}}}", "[{\"b\": 1}]", ".a has 0 items that fit this form, and the schema takes at least 1: an object."),
+        ("{\"contains\": {\"anyOf\": [{\"enum\": [1, 2], \"minimum\": 2}, {\"type\": \"null\"}]}}", "[1]", ".a has 0 items that fit this form, and the schema takes at least 1: 1 or 2 or null."),
     ] { assert of(rule, value)? == want }
 }
 
