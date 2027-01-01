@@ -180,6 +180,12 @@ pub fn Schema.allows_all(s: Schema, n: u32) -> bool {
     node.from == node.until
 }
 
+/// The rules of a node
+pub fn Schema.steps_of(s: Schema, n: u32) -> [Step] from { s } {
+    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    s.steps[node.from.to_u64()..node.until.to_u64()]
+}
+
 /// The node that a link by scope leads to: the one of the first schema around it that has the name.
 pub fn Schema.in_scope(s: Schema, scope: Vec<u32>, name: u32, otherwise: u32) -> u32 {
     for base in scope { if s.scopes.lookup((name.to_u64() << 32) | base.to_u64()) is .Some(node) { return node } }

@@ -197,8 +197,9 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     let (faults, doubts) = (c.run.found.faults.len(), c.run.found.doubts.len())
     match c.run.whole(c.schema, t, at) { .Fits => { return }, .Unsure => { seen.open_parts += 1 }, .Breaks => { seen.broken_parts += 1 } }
     if !tells { return }
+    let new = c.run.found.faults[faults..].to_vec()
+    if !new.is_empty() { jyt.words.of_faults(mut seen.faults, mut c.run, c.schema, t, at, part, new[0..], faults) }
     let found = c.run.found
-    if found.faults.len() > faults { jyt.words.of_faults(mut seen.faults, c.schema, t, at, part, found.faults[faults..], faults) }
     for i in doubts..found.doubts.len() {
         let said = jyt.words.of_doubt(c.schema, t, at, part, found.doubts[i])
         let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
@@ -299,7 +300,8 @@ priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let run = jyt.check.Run.new(rules)
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()
-    jyt.words.of_faults(mut seen.faults, rules, t, 0, .Schema, run.found.faults[0..], 0)
+    let faults = run.found.faults.clone()
+    jyt.words.of_faults(mut seen.faults, mut run, rules, t, 0, .Schema, faults[0..], 0)
     faults_of(seen, run.found)
 }
 

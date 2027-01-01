@@ -462,7 +462,7 @@ test "a file that takes too many steps is told what was found until then" {
     let (schema, line) = costly(38)
     let a = checked("/a.jsonl", "1\n${line.repeat(30)}2\n", schema)?
     assert a.verdict == .Some("invalid")
-    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 32 does not fit the schema, and the check took too many steps to say why."]
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 32 is 2, and the schema takes a string."]
     assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
     assert !a.summary.contains("older version")
 }
@@ -498,7 +498,7 @@ test "a fault is known by what the schema asks for, and not by the rule that ask
     for (more, always, want) in [
         ("{\"properties\": {\"a\": {\"minimum\": 9}}}", "{\"properties\": {\"a\": {\"minimum\": 5}}}", "takes a number of at least 9."),
         ("{\"properties\": {\"a\": {\"multipleOf\": 5}}}", "{\"properties\": {\"a\": {\"minimum\": 5}}}", "takes a multiple of 5."),
-        ("{\"properties\": {\"a\": {\"type\": \"string\"}}}", "{\"properties\": {\"a\": {\"type\": \"object\"}}}", "takes a string."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\"}}}", "{\"properties\": {\"a\": {\"type\": [\"object\", \"string\"]}}}", "takes a string."),
         ("{\"required\": [\"b\"]}", "{\"required\": [\"c\"]}", "does not have \"b\", which the schema requires."),
         ("{\"properties\": {\"a\": {\"minimum\": 5}}}", "{\"if\": {\"required\": [\"big\"]}, \"else\": {\"properties\": {\"a\": {\"minimum\": 5}}}}", ""),
     ] {

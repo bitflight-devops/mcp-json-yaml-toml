@@ -211,7 +211,10 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     // What is only about the closest form around here stays that, also if this one is the only one that can be meant
     let sure = if chosen is .Some(c) { c.only && (c.typed != .Some(at) || typed.is_some()) } else { true }
     if until - from > 1 && (sure || !only) { r.chosen = .Some(.{ of: until - from, only, typed }) }
-    let answer = walk(mut r, s, t, .Tell, s.lists[(from + best).to_u64()], at)
+    let form = s.lists[(from + best).to_u64()]
+    r.forms.push((at, form))
+    let answer = walk(mut r, s, t, .Tell, form, at)
+    r.forms.truncate(r.forms.len() - 1)
     r.chosen = chosen
     if answer is .Breaks { answer } else { fault(mut r, s, t, at, place, .Hidden { long: r.left == 0 }) }
 }
@@ -225,7 +228,10 @@ priv fn forms_of(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, w
     let hidden: u32 = 0
     for i in 0..which.len() {
         if forms.len() == room || r.left == 0 { return (forms, (which.len() - i).to_u32() + hidden) }
-        let found = apart(mut r, s, t, .Tell, s.lists[(from + which[i]).to_u64()], at)
+        let form = s.lists[(from + which[i]).to_u64()]
+        r.forms.push((at, form))
+        let found = apart(mut r, s, t, .Tell, form, at)
+        r.forms.truncate(r.forms.len() - 1)
         if found.faults.is_empty() { hidden += 1; continue }
         if forms.any({ (k: Form) -> bool => same_faults(s, k.faults, found.faults) }) { continue }
         forms.push(Form { index: which[i], more: found.more_faults, faults: move found.faults })
@@ -237,7 +243,7 @@ priv fn forms_of(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, w
 /// whether that is so.
 @inline(never)
 priv fn tell_value(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, looks: Vec<Look>, from: u32, others: Vec<u32>, room: u64, at: u64) -> bool {
-    let .Some(f) = no_value(s, t, place, looks, at) else { return false }
+    let .Some(f) = no_value(r, s, t, place, looks, at) else { return false }
     if others.is_empty() || f.at != at { let _ = fault(mut r, s, t, f.at, place, f.broken.clone()); return true }
     let (rest, more) = forms_of(mut r, s, t, from, others, room, at)
     let _ = fault(mut r, s, t, at, place, .NoForm { more, only: true, forms: [Form { index: looks[0].index, faults: [f.clone()], more: 0 }], others: move rest })
@@ -271,7 +277,7 @@ priv fn same_faults(s: jyt.rules.Schema, a: Vec<Fault>, b: Vec<Fault>) -> bool {
 /// If all forms that can be meant fix the value of the same name, and the value has none of these, that one
 /// fault says more than any other.
 @inline(never)
-priv fn no_value(s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, looks: Vec<Look>, at: u64) -> Option<Fault> {
+priv fn no_value(r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, looks: Vec<Look>, at: u64) -> Option<Fault> {
     let missed = missed_by_all(looks)
     for f in looks[0].fixed {
         if !missed.contains(f.name) { continue }
@@ -286,7 +292,7 @@ priv fn no_value(s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, 
                 row = own.after(row)
             }
         } }
-        return .Some(Fault { at: f.at ?? at, place, broken: .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } }, chosen: .None, times: 1 })
+        return .Some(Fault { at: f.at ?? at, place, broken: .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } }, chosen: .None, forms: r.forms.clone(), times: 1 })
     }
     .None
 }
