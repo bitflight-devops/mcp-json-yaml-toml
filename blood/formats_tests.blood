@@ -51,8 +51,8 @@ test "a line that is not indented enough is read, and named" {
     let a = told("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [1,\n2\n]\n", Ask { file: "" })?
     assert line(a.text, ".x.a") == "string, 1x: \"one two\""
     assert line(a.text, ".x.b[]") == "number, 2x: 1 1x, 2 1x"
-    assert a.notes.len() == 1 && a.notes[0].contains(": line 3, 5, 6. It is read here as yq reads it")
-    assert told("/a.yaml", "x: [\n0,\n# a\n]\ny: ['a\n# b', 1,\n2]\n", Ask { file: "" })?.notes[0].contains(": line 2, 4, 6, 7. It is read")
+    assert a.notes.len() == 1 && a.notes[0].ends_with(": line 3, 5, 6.")
+    assert told("/a.yaml", "x: [\n0,\n# a\n]\ny: ['a\n# b', 1,\n2]\n", Ask { file: "" })?.notes[0].ends_with(": line 2, 4, 6, 7.")
     assert refused("/a.yaml", "a: 1\n b: 2\n", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
 }
 
@@ -70,7 +70,7 @@ test "a bracket is found behind thousands of others that only stand in a text" {
     for text in ["a: |\n${"  see [x\n".repeat(8000)}", "a:\n${"- say [x\n".repeat(8000)}", "a:\n${"- b: |\n   {x\n  c: [1,\n   2]\n".repeat(1000)}"] {
         let n = std.bytes.count_byte(std.bytes.of_str(text), '\n')
         let a = told("/a.yaml", "${text}y: [\n1\n]\n", Ask { file: "" })?
-        assert line(a.text, ".y[]") == "number, 1x: 1" && a.notes[0].contains(": line ${n + 2}, ${n + 3}.")
+        assert line(a.text, ".y[]") == "number, 1x: 1" && a.notes[0].ends_with(": line ${n + 2}, ${n + 3}.")
         assert refused("/a.yaml", "${text}y: [\n  1\n", Ask { file: "" })? == "refused: Line ${n + 1} cannot be read: the [ at column 4 is never closed."
     }
 }

@@ -517,7 +517,7 @@ NOT_INDENTED = (
             "a.yaml",
             "a: [1,\n2]\n",
             "a: [1,\n2]\nb: [1,\n2]\n",
-            [f"{NOT_INDENTED} 2, 4. It is read here as yq reads it."],
+            [f"{NOT_INDENTED} 2, 4."],
             id="under-another-key",
         ),
         pytest.param(

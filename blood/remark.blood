@@ -117,7 +117,7 @@ priv fn Odd.text(o: Odd, k: Kind) -> Vec<Note> {
     let ids = [id.clone() for (_, _, id) in k.first]
     for id in k.rest.items_view() { ids.push(id.clone()) }
     [Note { ids: move ids, text: match k.about {
-        .Indent => "Not indented enough for YAML 1.2, so some programs refuse the file: $lines. It is read here as yq reads it.",
+        .Indent => "Not indented enough for YAML 1.2, so some programs refuse the file: $lines.",
         .Merge => "The value of a << is neither an object nor a list of objects, so nothing is merged there: $lines. It is read here as the value of a key with the name <<.",
         .Key => "A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.",
         .Break => newer("a line break inside {...}", lines),

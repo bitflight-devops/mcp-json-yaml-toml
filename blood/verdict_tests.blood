@@ -150,7 +150,7 @@ test "what was as odd in the older version is not said again" {
     assert since("/a.toml", both, "\n$both")?.notes.is_empty()
     // Of several under the same key, the new one is the one whose item had none
     assert since("/a.toml", "a = [1, 07:32]\n", "a = [07:32,\n07:32]\n")?.notes[0].ends_with(": line 1.")
-    assert since("/a.yaml", "- k: 1\n- k: [1,\n2]\n", "- k: [1,\n2]\n- k: [1,\n2]\n")?.notes[0].contains(": line 2. ")
+    assert since("/a.yaml", "- k: 1\n- k: [1,\n2]\n", "- k: [1,\n2]\n- k: [1,\n2]\n")?.notes[0].ends_with(": line 2.")
 }
 
 test "a value with a tag that YAML defines is checked, and one with another tag is not" {
