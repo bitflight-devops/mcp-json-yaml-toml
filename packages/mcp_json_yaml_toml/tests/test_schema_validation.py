@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -23,7 +24,6 @@ from mcp_json_yaml_toml.tests.search import find_schemas
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -1249,23 +1249,26 @@ def test_validate_when_downloaded_schema_is_not_json_then_says_so(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("days_old", [0, 365])
-def test_validate_when_cached_schema_cannot_be_read_then_says_so(
-    tmp_path: Path, mocker: MockerFixture, days_old: int
+@pytest.mark.parametrize("damage", [Path.touch, Path.mkdir])
+def test_validate_when_the_saved_copy_of_a_schema_is_damaged_then_names_it(
+    tmp_path: Path, mocker: MockerFixture, days_old: int, damage: Callable[[Path], None]
 ) -> None:
     answer_http(mocker, refuse_connection)
     url = "https://a.example/s.json"
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    unreadable = download_path(manager.cache_dir, url)
-    unreadable.mkdir(parents=True)
+    damaged = download_path(manager.cache_dir, url)
+    damaged.parent.mkdir()
+    damage(damaged)
     changed = time.time() - days_old * 86400
-    os.utime(unreadable, (changed, changed))
+    os.utime(damaged, (changed, changed))
     config = tmp_path / "app.json"
     config.write_text(json.dumps({"$schema": url, "port": 1}), encoding="utf-8")
 
     result = data_schema("validate", str(config))
 
-    assert "The schema cannot be used. " in result["schema_message"]
+    assert result["schema_message"].startswith("The schema cannot be used. ")
+    assert f"\nThe saved copy of the schema is {damaged}.\n" in result["schema_message"]
 
 
 DEAD_LINK_AFTER_PORT = """{

@@ -275,6 +275,9 @@ test "a schema that cannot be used is said before anything is checked" {
         let a = checked("/a.json", "{\"name\": 1}", schema)?
         assert a.verdict == .Some("not checked") && a.faults.is_empty()
         assert std.text.join(a.undecided, "|") == want
+        // One with an address is a copy, and the fault can be that of the copy
+        let saved = checked("/a.json", "{\"name\": 1}", schema, Ask { file: "", address: at("s") })?
+        assert std.text.join(saved.undecided, "|") == "$want|The saved copy of the schema is /s.json."
     }
 }
 
@@ -359,7 +362,7 @@ test "a file is checked when each linked schema is there, or the reason why it i
         assert "${a.verdict ?? ""}: ${std.text.join(a.faults, "|")}${std.text.join(a.undecided, "|")}" == want
     }
     let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
-    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2."]
+    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2. The saved copy of the schema is /e.json."]
 }
 
 test "a linked schema that is no correct schema is a part that was not checked" {
@@ -370,7 +373,7 @@ test "a linked schema that is no correct schema is a part that was not checked" 
     ] {
         let a = checked("/a.json", "{\"a\": 1, \"b\": 1}", "{\"properties\": {\"a\": {\"$$ref\": \"w.json\"}, \"b\": {\"type\": \"string\"}}}", Ask { file: "", address: at("s"), linked: [(at("w"), "/w.json")] }, wrong)?
         assert a.verdict == .Some("invalid") && a.faults == ["Line 1: .b is 1, and the schema takes a string."]
-        assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/w.json, which could not be used: it breaks the rules of JSON Schema. $why."]
+        assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/w.json, which could not be used: it breaks the rules of JSON Schema. $why. The saved copy of the schema is /w.json."]
     }
     // A file without a version has the one of the schema that links to it
     for (version, verdict) in [("http://json-schema.org/draft-04/schema#", "valid"), ("http://json-schema.org/draft-07/schema#", "not checked")] {

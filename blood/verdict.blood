@@ -356,6 +356,9 @@ priv fn compare(path: str, document: Option<u64>, mut c: Check, mut old: Old) ->
     if c.run.found.since.is_empty() && old.lines.is_empty() && old.remarks.is_empty() { [.New] } else { [.Same, .Place, .New] }
 }
 
+/// Only a schema from the web has an address, and its file is the copy that was saved here
+priv fn copy_at(path: str) -> str { "The saved copy of the schema is $path" }
+
 pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     let any = jyt.json.read("true") ?? jyt.tape.Tape.new()
     let undecided: Vec<str> = []
@@ -377,8 +380,8 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         let given = try {
             let t = jyt.schema.read(path)?
             let faults = misfits(t, version_of(t) ?? version)
-            if faults.is_empty() { jyt.rules.Given.Tape(move t) } else { jyt.rules.Given.Missing("it breaks the rules of JSON Schema. ${faults[0][0..faults[0].len() - 1]}") }
-        } catch { jyt.schema.Unusable { text } => .Missing(text[0..text.len() - 1].clone()) }
+            if faults.is_empty() { jyt.rules.Given.Tape(move t) } else { jyt.rules.Given.Missing("it breaks the rules of JSON Schema. ${faults[0]} ${copy_at(path)}") }
+        } catch { jyt.schema.Unusable { text } => .Missing("$text ${copy_at(path)}") }
         documents.push(jyt.rules.Document { address: address.clone(), given: move given })
     }
     for (address, why) in ask.missing { documents.push(jyt.rules.Document { address: address.clone(), given: .Missing(why.clone()) }) }
@@ -386,6 +389,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     // Such as the answer of a server that has no schema at the address
     let empty = given && schema.allows_all(0)
     if empty { undecided.push("The schema cannot be used. It has no rule that a file could break.") }
+    if ask.schema is .Some(path) && !undecided.is_empty() && !ask.address.is_empty() { undecided.push("${copy_at(path)}.") }
     let run = jyt.check.Run.new(schema)
     let c = Check { schema: move schema, run: move run, given: given && !empty }
     let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, remarks: jyt.since.Since.new(), too_many: false, unclear: "" }
