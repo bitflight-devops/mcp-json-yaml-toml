@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import hashlib
+import json
 import math
 import mmap
 import os
@@ -340,10 +341,10 @@ class GitFiles:
     """Reads files in Git repositories, and keeps what it fetched.
 
     A folder for each repository holds a Git folder for each commit, the files that were
-    read from it, their contents by the id that Git gives them, and a file for each tag
-    or branch with the commit that it led to. Each of them appears in one step, with its
-    content on the disk, so processes that share the cache need a lock only to replace a
-    Git folder that lost a part.
+    read from it, which files a folder of it has and which file is absent, the contents by
+    the id that Git gives them, and a file for each tag or branch with the commit that it
+    led to. Each of them appears in one step, with its content on the disk, so processes
+    that share the cache need a lock only to replace a Git folder that lost a part.
     """
 
     def __init__(self, cache: Path) -> None:
@@ -353,9 +354,6 @@ class GitFiles:
         self.folder_lock = threading.Lock()
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failures: dict[str, Failure] = {}
-        self.folders: dict[
-            tuple[GitAddress, re.Pattern[str]], dict[str, Path | None]
-        ] = {}
 
     def read(
         self, address: GitAddress, deadline: float, refresh_deadline: float = math.inf
@@ -443,8 +441,6 @@ class GitFiles:
     ) -> dict[str, Path | None]:
         """Get the files right in a folder of a commit, and fetch those that are missing.
 
-        A commit never changes, so Git is only asked again if a copy is gone.
-
         Args:
             folder: The folder, with a commit id as its ref. Without a path, the top one.
             ending: The files whose names fit it count.
@@ -456,20 +452,30 @@ class GitFiles:
         Raises:
             UnusableSchemaError: If the commit or a file cannot be read.
         """
-        files = self.folders.get((folder, ending))
-        if files is None or not all(map(file_exists, filter(None, files.values()))):
-            try:
-                base = self.folder_for(folder.repository)
-                files = self.keep_folder(base, folder, ending, deadline)
-            except OSError as e:
-                raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
-            self.folders[folder, ending] = files
-        return files
+        try:
+            base = self.folder_for(folder.repository)
+            return self.keep_folder(base, folder, ending, deadline)
+        except OSError as e:
+            raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
 
     def keep_folder(
         self, base: Path, folder: GitAddress, ending: re.Pattern[str], deadline: float
     ) -> dict[str, Path | None]:
-        """Do what ``read_folder`` does, whether or not the copies are there."""
+        """Do what ``read_folder`` does, and keep the list for the next process."""
+        name = digest(f"{folder.path}/{ending.pattern}")
+        kept = base / folder.ref / f"{name}.list"
+        # A commit never changes, and on Windows each start of a program takes long
+        files = read_list(kept)
+        if files is None:
+            files = self.fetch_folder(base, folder, ending, deadline)
+            names = {path: copy.name if copy else "" for path, copy in files.items()}
+            remember(kept, json.dumps(names).encode())
+        return files
+
+    def fetch_folder(
+        self, base: Path, folder: GitAddress, ending: re.Pattern[str], deadline: float
+    ) -> dict[str, Path | None]:
+        """Ask Git which files a folder of a commit has, and fetch what is missing."""
         files: dict[str, Path | None] = {}
         missing: dict[Path, str] = {}
         listed = self.look(list_folder, base, folder, deadline)
@@ -563,8 +569,13 @@ class GitFiles:
         """Get the copy of a file from a commit that is in the cache."""
         file = base / address.ref / copy_name(address.path)
         if not file_exists(file):
+            # As in keep_folder, Git is not asked again
+            absent = file.with_name(f"{file.name}.absent")
+            if file_exists(absent):
+                return None
             blob = find_blob(git_folder(base, address.ref), address, deadline)
             if not blob:
+                remember(absent, b"")
                 return None
             self.unless_failed(
                 str(address),
@@ -699,6 +710,24 @@ def together(read: Callable[[S], T], places: list[S]) -> list[T]:
         return [read(place) for place in places]
     with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
         return list(executor.map(read, places))
+
+
+def read_list(kept: Path) -> dict[str, Path | None] | None:
+    """Read which copies there are for a folder of a commit. None if one of them is gone."""
+    try:
+        names = json.loads(retry_while_in_use(kept.read_bytes))
+    except (OSError, ValueError):
+        return None
+    files = {
+        path: kept.with_name(name) if name else None for path, name in names.items()
+    }
+    return files if all(map(file_exists, filter(None, files.values()))) else None
+
+
+def remember(file: Path, answer: bytes) -> None:
+    """Keep what Git answered about a commit. This only saves time, so it can fail."""
+    with contextlib.suppress(OSError):
+        replace_file(file, answer)
 
 
 def copy_name(path: str) -> str:
