@@ -1,0 +1,54 @@
+/// How many lines of a log are the same as an earlier one. Every line is compared, wherever it stands.
+namespace jyt.twice
+
+/// Many hashes are counted in shares, each on a core of its own in a table that fits in its cache
+priv const MANY: u64 = 65_536
+priv const SHARES: u64 = 16
+
+pub struct Lines { priv hashes: Vec<u64>, priv given_up: bool }
+
+pub fn Lines.new() -> Lines { Lines { hashes: [], given_up: false } }
+
+/// `spare` is the room that all counts share, in numbers of 64 bits.
+pub fn Lines.add(mut l: Lines, text: [u8], mut spare: u64) {
+    if l.room(1, mut spare) { l.hashes.push(std.hash.xxh64(text, 0)) }
+}
+
+pub fn Lines.join(mut l: Lines, others: Lines, mut spare: u64) {
+    if others.given_up { spare += l.hashes.len(); l.given_up = true; l.hashes = [] }
+    if l.room(others.hashes.len(), mut spare) { l.hashes.append_copy(others.hashes) }
+}
+
+priv fn Lines.room(mut l: Lines, more: u64, mut spare: u64) -> bool {
+    if l.given_up { return false }
+    if more > spare { spare += l.hashes.len(); l.given_up = true; l.hashes = []; return false }
+    spare -= more
+    true
+}
+
+/// Nothing if there were too many lines to compare
+pub fn Lines.again(l: Lines) -> Option<u64> needs { std.tasks.Tasks } {
+    if l.given_up { return .None }
+    if l.hashes.len() < MANY { return .Some(in_share(l.hashes, 0, 1)) }
+    let again: u64 = 0
+    for n in std.tasks.for_n_bounded(SHARES, SHARES, { share => in_share(l.hashes, share, SHARES) }) { again += n }
+    .Some(again)
+}
+
+priv fn in_share(hashes: Vec<u64>, share: u64, shares: u64) -> u64 {
+    let count: u64 = 0
+    for h in hashes { if h % shares == share { count += 1 } }
+    let size: u64 = 64
+    while size < count * 2 { size *= 2 }
+    let table = Vec.filled<u64>(size, 0)
+    let again: u64 = 0
+    for h in hashes {
+        if h % shares != share { continue }
+        // 0 is an empty place
+        let mine = std.num.max(h, 1)
+        let at = (h / shares) & (size - 1)
+        while table[at] != 0 && table[at] != mine { at = (at + 1) & (size - 1) }
+        if table[at] == 0 { table[at] = mine } else { again += 1 }
+    }
+    again
+}

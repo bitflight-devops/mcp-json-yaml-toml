@@ -95,7 +95,7 @@ priv fn many(line_of: fn(u64) -> str) -> str { let out = ""; for i in 0..40u64 {
 
 test "a number, a boolean, or a field inside tells kinds apart if no text does" { provide { std.tasks.PoolTasks } {
     let number = many({ i => if i % 2 == 0 { "{\"op\": 1, \"a\": $i}" } else { "{\"op\": 2, \"b\": $i}" } })
-    assert text_of("/a.jsonl", number)?.starts_with("40 records, one on each line, of 2 kinds by .op, which is a guess.")
+    assert text_of("/a.jsonl", number)?.starts_with("40 records, one on each line and all different, of 2 kinds by .op, which is a guess.")
     let inside = many({ i => if i % 2 == 0 { "{\"h\": {\"is\": \"q\"}, \"a\": $i}" } else { "{\"h\": {\"is\": \"r\"}, \"b\": $i}" } })
     assert text_of("/a.jsonl", inside)?.contains(" of 2 kinds by .h.is, which is a guess.")
     let text = many({ i => if i % 2 == 0 { "{\"op\": 1, \"is\": \"q\", \"a\": $i}" } else { "{\"op\": 2, \"is\": \"r\", \"b\": $i}" } })
@@ -224,7 +224,7 @@ test "a text that is written in two ways is one value" { provide { std.tasks.Poo
     for _ in 0..30 { text.push("{\"type\": \"a/\u{e9}\", \"x\": 1}\n{\"type\": \"a\\/\\u00e9\", \"y\": 1}\n{\"type\": \"b\\n\", \"z\": 1}\n") }
     let whole = told("/a.jsonl", text, Ask { file: "", by: ".type" })?.text
     assert whole.contains(" of 2 kinds by .type.")
-    assert block(whole, "select(.type == \"a/\u{e9}\")") == "select(.type == \"a/\u{e9}\")  60x\n  30x in lines 1 to 88: {\"type\":\"a/\u{e9}\",\"x\":1}\n  30x in lines 2 to 89: {\"type\":\"a/\u{e9}\",\"y\":1}"
+    assert block(whole, "select(.type == \"a/\u{e9}\")") == "select(.type == \"a/\u{e9}\")  60x, 58 of which repeat an earlier one exactly\n  30x in lines 1 to 88: {\"type\":\"a/\u{e9}\",\"x\":1}\n  30x in lines 2 to 89: {\"type\":\"a/\u{e9}\",\"y\":1}"
     assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".type" })?.text, ".type") == "string, 90x: \"a/\u{e9}\" 60x, \"b\\n\" 30x"
     // Half a character is none, so it stays as the file has it
     assert line(text_of("/a.json", "{\"a\": \"x\\ud800\"}")?, ".a") == "string, 1x: \"x\\ud800\""
@@ -291,7 +291,7 @@ test "a file named .json with a value on each line is read as lines, and no othe
 test "a file named .json is read as lines also if its first line is longer than a piece" { provide { std.tasks.PoolTasks } {
     // The second value comes after pieces of the first one were counted, and none of them may count twice
     let a = told("/a.json", "${long_list("{\"a\": ", "0")}}\n{\"b\": 1}\n{\"b\": 2}\n", Ask { file: "" })?
-    assert a.text.starts_with("3 records, one on each line.")
+    assert a.text.starts_with("3 records, one on each line and all different.")
     assert block(a.text, ".").contains("\n  1x in line 1: {\"a\":[") && block(a.text, ".").ends_with("\n  2x in lines 2 to 3: {\"b\":1}")
     assert a.notes.len() == 1 && a.notes[0].contains("read as JSON Lines")
 } }

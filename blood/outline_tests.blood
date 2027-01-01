@@ -360,6 +360,29 @@ test "a time is no ID, and the number of an issue is nothing to add up" { provid
     }
 } }
 
+test "records that stand in a log more than once are counted, wherever they are" { provide { std.tasks.PoolTasks } {
+    let text = ""
+    for i in 0..60_000u64 { text.push("{\"at\": $i, \"load\": ${i % 7}}\n") }
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.starts_with("60000 records, one on each line and all different.")
+    // One right behind itself, and the first one again at the end of the file
+    let more = "{\"at\": 70000}\n{\"at\": 70000}\n$text{\"at\": 0, \"load\": 0}\n"
+    assert told("/a.jsonl", more, Ask { file: "" })?.text.contains(" 2 of them repeat an earlier one exactly.")
+    // Of two kinds, only one has records that repeat
+    let kinds = ""
+    for i in 0..600u64 { kinds.push(if i % 2 == 0 { "{\"op\": \"ping\", \"from\": ${i % 8}}\n" } else { "{\"op\": \"send\", \"size\": $i}\n" }) }
+    let page = told("/a.jsonl", kinds, Ask { file: "" })?.text
+    assert page.contains(" 296 of them repeat an earlier one exactly, and each kind says how many.")
+    assert line(page, "select(.op == \"ping\")") == "300x, 296 of which repeat an earlier one exactly" && line(page, "select(.op == \"send\")") == "300x"
+} }
+
+test "a field whose values never repeat is told from one whose values do" { provide { std.tasks.PoolTasks } {
+    let text = ""
+    // Each of 4 hosts counts its jobs for itself
+    for i in 0..4_000u64 { text.push("{\"host\": \"h${i % 4}\", \"job\": ${i / 4 * 371 % 1000 + 1}, \"run\": ${i * 2741 % 4000 + 1}, \"took\": ${i * 2741 % 4000}.5}\n") }
+    let values = block(told("/a.jsonl", text, Ask { file: "" })?.text, ".")
+    assert values.contains(".job 1 to 1000;") && values.contains(".run 1 to 4000, all different;") && values.ends_with(".took 0.5 to 3999.5")
+} }
+
 priv const KINDS: [str; 12] = ["build", "call", "drop", "edit", "fail", "grow", "hold", "init", "join", "kill", "link", "move"]
 
 /// Records of 12 kinds that are too wide for one page. Each kind has an object of its own, with 30 long texts
@@ -369,7 +392,7 @@ priv fn wide() -> str {
     for i in 0..1_200u64 {
         let kind = KINDS[i % 12]
         out.push("{\"type\": \"$kind\", \"$kind\": {")
-        for f in 0..30u64 { out.push("\"f$f\": \"${std.text.repeat("x", 50)}$i\", ") }
+        for f in 0..30u64 { out.push("\"f$f\": \"${std.text.repeat("x", 90)}$i\", ") }
         out.push("\"state\": \"${if i % 5 == 0 { "open" } else { "closed" }}\", ${if i % 7 == 0 { "\"note\": 1, " } else { "" }}\"said\": [{\"as\": \"text\", \"text\": \"m$i\"}, {\"as\": \"call\", \"tool\": {\"name\": \"n$i\"}}]}}\n")
     }
     out
@@ -386,7 +409,7 @@ priv fn kinds_of_wide() -> Vec<str> needs { std.tasks.Tasks } fails { Refused, s
 test "a page that is too short for all records still names each field" { provide { std.tasks.PoolTasks } {
     for kind in kinds_of_wide()? {
         assert kind.contains("{${std.text.join(["f$f" for f in 0..30u64], " ")} state ")
-        assert kind.contains("note?") && kind.contains("said[]{as as=\"text\"(text) as=\"call\"(tool{name})}")
+        assert kind.contains("note?") && kind.contains("said[]{as as=\"text\"(text!) as=\"call\"(tool{name!})}")
     }
 } }
 

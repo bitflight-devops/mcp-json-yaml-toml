@@ -1,7 +1,7 @@
 /// The names of all fields below an object in one line, such as `id body?{tags[] user{login}}`. Nothing
 /// else tells so much about a wide object in so little room.
 ///
-/// `?` marks a field that some of these objects do not have, and `{…}` an object that did not fit.
+/// `?` marks a field that some of these objects do not have, `!` one whose values never repeat, and `{…}` an object that did not fit.
 /// `type="text"(...)` has what only the objects of one kind have, and `<9 names>` stands for names that are data.
 namespace jyt.tree
 
@@ -52,7 +52,7 @@ priv fn names(d: jyt.describe.Describe, at: u32, open: Set<u32>, most: u64) -> s
             if c.field.seen() == 0 { continue }
             if used > most { left += 1; continue }
             let name = jyt.path.below("", .Name(keys[i].clone()))
-            let text = "${name.strip_prefix(".") ?? name}${if c.field.seen() < h.field.objects() { "?" } else { "" }}${inside(d, fields[i], open)}"
+            let text = "${name.strip_prefix(".") ?? name}${if c.field.seen() < h.field.objects() { "?" } else { "" }}${if c.field.unique() { "!" } else { "" }}${inside(d, fields[i], open)}"
             used += text.len() + 1
             out.push(move text)
         }

@@ -82,6 +82,9 @@ pub fn Range.note(mut r: Range, text: [u8], worth: Option<f64>) {
 
 pub fn Range.join(mut r: Range, other: Range) { if !other.low.text.is_empty() { r.note(other.low.text, other.low.worth); r.note(other.high.text, other.high.worth) } }
 
+/// Whether the smallest and the largest number are whole
+pub fn Range.whole(r: Range) -> bool { whole(r.low.text) == r.low.text.len() && whole(r.high.text) == r.high.text.len() }
+
 pub fn Range.show(r: Range) -> str {
     let low = std.text.from_utf8_lossy(r.low.text.view_of())
     if compare(r.low.text, r.high.text) is .Equal { low } else { "$low to ${std.text.from_utf8_lossy(r.high.text.view_of())}" }

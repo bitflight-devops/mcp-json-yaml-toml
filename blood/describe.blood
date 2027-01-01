@@ -7,7 +7,8 @@ namespace jyt.describe
 
 pub const NONE: u32 = 0xffff_ffff
 priv const MOST_NODES: u64 = 20_000
-/// Numbers of 64 bits that all counts and claims may hold together, which is 128 MB
+/// Numbers of 64 bits that the counts and claims of a file may hold together, which is 128 MB. The parts
+/// of a log that are read at the same time have as many together once more.
 priv const SPARE: u64 = 16_777_216
 priv const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
@@ -46,6 +47,9 @@ pub struct Node {
     /// The node whose kinds can all have this field
     pub family: u32
     pub forms: jyt.forms.Forms
+    priv lines: jyt.twice.Lines
+    /// How many records of a kind are the same as an earlier one. Nothing if that is not known.
+    pub again: Option<u64>
     /// Its place in `Describe.across`
     pub across: u32
 }
@@ -114,15 +118,16 @@ pub struct Describe {
     priv fields: Vec<u32>
 }
 
-priv fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = [], records: bool = false, samples: u64 = 1) -> Describe {
+priv fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = [], records: bool = false, samples: u64 = 1, spare: u64 = SPARE) -> Describe {
     let places: Map<str, u32> = Map.new()
     for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
     let root = jyt.path.write(steps)
     let d = Describe {
-        nodes: [], plan, places, claims: [], steps, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
+        nodes: [], plan, places, claims: [], steps, spine: [], serial: 0, spare, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(samples), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
-        records, examples: jyt.tape.Tape.new(), across: [], across_at: Map.new(), line: 0, fields: []
+        records, examples: jyt.tape.Tape.new(), across: [], across_at: Map.new()
+        line: 0, fields: []
     }
     let _ = d.new_node(move root, NONE, "", 0, 0)
     d.nodes[0].keys = jyt.distinct.Distinct.new(MOST_KEYS)
@@ -137,7 +142,7 @@ priv fn Describe.new_node(mut d: Describe, move path: str, above: u32, move insi
         path, above, field: jyt.field.Field.new(d.records)
         names: Map.new(), route: [], kinds: Map.new(), more_kinds: 0, long_kinds: 0, items: NONE
         keys: jyt.distinct.Distinct.new(jyt.distinct.MOST), first_names: "", more_names: 0, place, claim: NONE, serial: 0
-        inside, level, family, forms: jyt.forms.Forms.new(), across: NONE
+        inside, level, family, forms: jyt.forms.Forms.new(), lines: jyt.twice.Lines.new(), again: .None, across: NONE
     })
     if place != NONE {
         // These names have a node before the first value comes, so that a search finds them
@@ -286,6 +291,7 @@ priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
         i += 1
     }
     if !d.records { return }
+    if d.nodes[holder.to_u64()].level == 0 { d.nodes[holder.to_u64()].lines.add(tape.rest_of_line(at), mut d.spare) }
     d.nodes[holder.to_u64()].forms.add(d.fields[mine..], d.line, tape, at, mut d.examples)
     d.fields.truncate(mine)
 }
@@ -622,6 +628,7 @@ priv fn Describe.join_node(mut d: Describe, to: u32, next: Describe, from: u32, 
 
 priv fn Node.join(mut n: Node, next: Node, mut spare: u64) {
     n.field.join(next.field, mut spare)
+    n.lines.join(next.lines, mut spare)
     n.more_kinds += next.more_kinds
     n.long_kinds += next.long_kinds
     n.keys.join(next.keys, mut spare)
@@ -708,7 +715,7 @@ priv fn values(mut s: jyt.source.Source, parts: jyt.sample.Parts, asked: Vec<jyt
 }
 
 priv fn one_part(s: jyt.source.Source, n: u64, plans: Plans) -> (Describe, jyt.source.Ended) needs { std.sys.Fs } {
-    let d = Describe.new(plans.now.clone(), [], 0, NO_PARTS, plans.by, true, s.count_parts())
+    let d = Describe.new(plans.now.clone(), [], 0, NO_PARTS, plans.by, true, s.count_parts(), SPARE / GROUP)
     let p = s.part(n)
     while p.next() { d.feed(p.tape) }
     (move d, (move p).end())
@@ -730,5 +737,6 @@ priv fn records(mut s: jyt.source.Source, known: jyt.sample.Sample, mut plans: P
             if plans.change(mut d, first <= GROUP) { return .None }
         }
     }
+    for i in 0..d.nodes.len() { if d.nodes[i].level == 0 { d.nodes[i].again = d.nodes[i].lines.again() } }
     .Some(move d)
 }

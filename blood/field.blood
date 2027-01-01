@@ -3,9 +3,6 @@
 namespace jyt.field
 
 /// Different values that are counted one by one
-/// How little a text tells that has no values: see `Field.in_log`
-priv const RANGE: u64 = 1000
-priv const NUMBER: u64 = 2000
 priv const LISTED: u64 = 64
 /// A value is rare until it came more often than this
 priv const RARE: u64 = 8
@@ -24,6 +21,13 @@ priv const SHORT: u64 = 60
 priv const FEW: u64 = 12
 priv const FEW_NUMBERS: u64 = 6
 priv const SHORT_IN_LOG: u64 = 48
+/// How little a text tells that has no values: see `Field.in_log`
+priv const RANGE: u64 = 1000
+priv const NUMBER: u64 = 2000
+/// With fewer values, that all differ says little
+priv const ENOUGH: u64 = 20
+/// Bytes that an ID has at most
+priv const LONGEST_ID: u64 = 80
 
 priv struct Value { hash: u64, count: u64, text: str, type: jyt.tape.Type }
 
@@ -128,6 +132,12 @@ pub fn Field.objects(f: Field) -> u64 { f.types[0] }
 /// Whether it has only texts, too many to list, of which at least a fifth is a repetition
 pub fn Field.returns(f: Field) -> bool { f.many && f.types[2] == f.seen && f.distinct.count().number * 5 <= f.seen * 4 }
 
+/// Whether its values are like IDs, and none came twice
+pub fn Field.unique(f: Field) -> bool {
+    let c = f.distinct.count()
+    c.exact && c.number == f.simple() && c.number >= ENOUGH && f.longest <= LONGEST_ID && (f.types[2] == c.number || (f.types[3] == c.number && f.range.whole()))
+}
+
 priv fn Field.simple(f: Field) -> u64 { f.types[2] + f.types[3] + f.types[4] + f.types[5] }
 
 priv fn Field.all_short(f: Field, most: u64) -> bool {
@@ -202,7 +212,7 @@ pub fn Field.in_log(f: Field, most: u64) -> (str, u64) {
         order.truncate(most)
         return ("${std.text.join(["${literal(f.values[i].text, f.values[i].type)}:${f.values[i].count}" for i in order], " ")}$more", f.values.len())
     }
-    if numbers { return (f.range.show(), RANGE) }
+    if numbers { return ("${f.range.show()}${if f.unique() { ", all different" } else { "" }}", RANGE) }
     if f.types[2] == 0 { return ("", NUMBER) }
     let c = f.distinct.count()
     let like = f.shapes.show()

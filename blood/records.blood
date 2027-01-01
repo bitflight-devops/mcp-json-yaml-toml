@@ -79,7 +79,8 @@ priv fn part(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
 
 priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Set<u32>) -> Vec<str> {
     let n = d.nodes[k.to_u64()]
-    let head = "${jyt.path.shown(n.path)}  ${n.field.seen()}x${d.repeats(n)}"
+    let again = if k > 0 && n.again is .Some(x) && x > 0 { ", $x of which repeat an earlier one exactly" } else { "" }
+    let head = "${jyt.path.shown(n.path)}  ${n.field.seen()}x$again${d.repeats(n)}"
     if level.forms.most == 0 && level.names == 0 { return [move head] }
     let b = Block { level: level.clone(), lines: [], values: [], parts: 0, records: n.forms.examples(level.forms.most) }
     let lines: Vec<str> = [move head]
@@ -105,6 +106,9 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Set
     let out: Vec<str> = []
     let objects = root.field.objects()
     let first = "${root.field.seen()} records, one on each line"
+    let again: Option<u64> = if objects == root.field.seen() && root.more_kinds + root.long_kinds == 0 { .Some(0) } else { .None }
+    for k in kinds { again = if again is .Some(x) { if d.nodes[k.to_u64()].again is .Some(y) { .Some(x + y) } else { .None } } else { .None } }
+    if again == .Some(0) { first.push(" and all different") }
     if objects < root.field.seen() { first.push(", of which $objects are objects") }
     if root.kinds.is_empty() { first.push(". No field tells kinds apart.") } else {
         let p = d.plan.places[root.place.to_u64()]
@@ -112,6 +116,7 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Set
         for n in d.nodes { if n.level == 0 && !n.kinds.is_empty() { parts.push("${n.kinds.len() - (if n.kinds.contains_str("null") { 1 } else { 0 })} kinds by ${jyt.path.names(d.by(n))}") } }
         first.push(", of ${std.text.join(parts, ", and without that ")}${if p.given { "" } else { ", which is a guess" }}.")
     }
+    if again is .Some(n) && n > 0 { first.push(" $n of them repeat an earlier one exactly${if kinds.len() > 1 { ", and each kind says how many" } else { "" }}.") }
     first.push(if root.kinds.is_empty() { " Below is a real record of each form that they have" } else { " Below is each kind with its number, a real record of each form that it has" })
     first.push(", and the values of the fields. … marks what is cut.")
     out.push(move first)
@@ -183,7 +188,7 @@ pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     }
 
     let text = std.text.join(head, "\n")
-    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what some lack, [] a list, and {…} names that did not fit.") }
+    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what some lack, ! values that never repeat, [] a list, and {…} names that did not fit.") }
     text.push("\n")
     used = 0
     let later: Vec<str> = []
