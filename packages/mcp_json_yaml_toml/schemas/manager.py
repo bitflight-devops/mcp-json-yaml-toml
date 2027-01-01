@@ -908,7 +908,7 @@ class SchemaManager:
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
-        # So old that the next use asks the server, and that it still counts if this fails
+        # The next use then asks the server, and if that fails, the saved list counts
         with contextlib.suppress(OSError):
             os.utime(self.catalog_cache_path(uri), (0, 0))
         return uri

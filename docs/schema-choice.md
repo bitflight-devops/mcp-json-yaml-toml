@@ -225,7 +225,7 @@ If such a file has no explicit schema, it is `not checked`, and `schema_message`
 
 #### Versions
 
-A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one.
+A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one. To get a release from the last minutes, [ask for it](#get-new-versions-now).
 
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
@@ -365,7 +365,7 @@ The server uses the first of these that there is:
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
 2. The schema as the server downloaded it, if that was less than 24 hours ago.
 3. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
-4. A new download. If it fails, the last one, however old it is.
+4. A new download. If it fails, the last one, however old it is. To download without the wait for the 24 hours, [ask for new versions](#get-new-versions-now).
 
 The server looks for copies at every check. A copy that you add, edit, or delete counts at once, unless something before it in this order counts.
 
@@ -382,4 +382,38 @@ The server skips a copy that is not JSON, for example one that is half saved, an
 
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy. That has no effect while the file or the project names a schema for the file.
 
-A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours.
+A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours. [A refresh](#get-new-versions-now) fetches new versions of them too.
+
+## Get new versions now
+
+If somebody released a schema a minute ago, you do not have to wait until the server looks for it. Run this command:
+
+```bash
+mcp-json-yaml-toml refresh
+```
+
+It asks for everything that this computer has saved from the web and from other Git repositories, for all your projects:
+
+```text
+New: git+https://git.example.com/orders.git#v2: commit ff3ee540ceb0195ef9377d9b60243f9b37b862ac, before commit 042524b570263fbf51f5eb74faa8384c46f2708d
+New: https://schemas.example.com/order.json: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json
+3 saved addresses: 2 new, 1 unchanged.
+```
+
+If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can do the same with the action [`refresh`](tools.md#refresh). A running server uses the new versions from its next check on.
+
+An address counts as new if the server there sends something else than what was saved. If one cannot be fetched, the saved copy stays, and the command ends with exit code 1. The others are fetched all the same:
+
+```text
+Could not be fetched: https://schemas.example.com/order.json: the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json
+3 saved addresses: 2 unchanged, 1 not fetched.
+```
+
+If none of your files needs that address any more, delete the file that the line names. The next refresh then leaves the address out.
+
+A refresh does not ask for these:
+
+- A schema, a list, or a repository that this computer never used. The first check that needs it fetches it.
+- A Git address with a full commit ID, because it always leads to the same files.
+- The copies in the directories from `add_dir`, `scan`, and `MCP_SCHEMA_CACHE_DIRS`, and in extensions. A copy in a directory that you named still counts before what the server downloads, as [the order above](#local-copies-of-schemas) says.
+- A download from a release of this server that did not save the address yet. The server downloads it again at the first check that needs it more than 24 hours later, and saves the address then.
