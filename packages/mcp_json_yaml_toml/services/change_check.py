@@ -285,7 +285,7 @@ def introduce(
     return replace(
         finding,
         about_schema=note,
-        implied_schema=found.schemas[0].url if note else "",
+        implied_schema=address_of(found.schemas[0]) if note else "",
         about_search=search_note(found.notes),
     )
 

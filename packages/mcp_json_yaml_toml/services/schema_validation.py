@@ -40,7 +40,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
-from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -76,11 +76,9 @@ MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters. These come before
-# the errors, and there can be three lists of places
 MAX_DESCRIPTION_CHARS = 200
 MAX_PLACES = 3
-MAX_LIST_CHARS = 450
+MAX_PLACE_CHARS = 300
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
@@ -234,14 +232,9 @@ def implied_note(
     if unavailable and names_unavailable:
         lines.append(
             "A list of schemas could not be loaded, so the file can have another schema: "
-            f"{list_unavailable(unavailable)}"
+            f"{list_places(name_problems(unavailable))}"
         )
     return "\n".join(lines)
-
-
-def list_unavailable(unavailable: dict[str, str]) -> str:
-    """List the lists of schemas that could not be loaded, each with the reason."""
-    return list_places({shown_address(uri): why for uri, why in unavailable.items()})
 
 
 SEARCH_NOTES = {
@@ -252,26 +245,25 @@ SEARCH_NOTES = {
 
 def search_note(notes: SearchNotes) -> str:
     """Say what a reader has to know about a search. Empty if there is nothing."""
-    return " ".join(
-        f"{SEARCH_NOTES[about]}: {list_places(places)}."
+    listed = {
+        about: list_places([f"{place}: {text}" for place, text in places.items()])
         for about, places in notes.items()
-    )
+    }
+    return " ".join(f"{SEARCH_NOTES[about]}: {text}." for about, text in listed.items())
 
 
 def unread_state(catalogs: list[SchemaInfo]) -> str:
     """Say of a side file that it names catalogs that could not be read."""
-    listed = list_places({catalog.url: catalog.problem for catalog in catalogs})
+    listed = list_places([f"{catalog.url}: {catalog.problem}" for catalog in catalogs])
     return (
         "names catalogs that could not be read, and a file that needs one of them is "
         f"not checked: {listed.rstrip('.')}"
     )
 
 
-def list_places(places: dict[str, str]) -> str:
-    """List the first places, each with what to say about it, and count the others."""
-    first = list(places.items())[:MAX_PLACES]
-    share = MAX_LIST_CHARS // max(len(first), 1)
-    listed = [cut_middle(f"{place}: {text}", share) for place, text in first]
+def list_places(places: list[str]) -> str:
+    """List the first places, each with what is said about it, and count the others."""
+    listed = [cut_middle(place, MAX_PLACE_CHARS) for place in places[:MAX_PLACES]]
     if len(places) > MAX_PLACES:
         listed.append(f"and {len(places) - MAX_PLACES} more")
     return "; ".join(listed)
@@ -744,7 +736,7 @@ __all__ = [
     "find_problems_and_gap",
     "format_errors",
     "implied_note",
-    "list_unavailable",
+    "list_places",
     "missed_schema",
     "no_schema_message",
     "parse_content_for_validation",

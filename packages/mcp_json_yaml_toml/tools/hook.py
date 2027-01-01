@@ -17,7 +17,13 @@ from mcp_json_yaml_toml.services.change_check import (
     check_file,
     start_time,
 )
-from mcp_json_yaml_toml.services.findings import CheckedFile, full_report, reminder
+from mcp_json_yaml_toml.services.findings import (
+    MAX_FILE_CHARS,
+    CheckedFile,
+    full_report,
+    reminder,
+    shorten,
+)
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 
 __all__ = ["check_changed_files"]
@@ -25,7 +31,6 @@ __all__ = ["check_changed_files"]
 
 # Claude Code cuts text over 10,000 characters to a short preview
 MAX_REPORT_CHARS = 9000
-MAX_FILE_CHARS = 3000
 MAX_NAMES_CHARS = 500
 
 # The hook of Pi and OMP waits 25 seconds. Git and a download can take 18 of them, and one
@@ -101,8 +106,3 @@ def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
         return full_report(checked.findings)
     # An edit that failed leaves the file as it was
     return "" if checked.edited == edited else reminder(checked.findings)
-
-
-def shorten(text: str, limit: int) -> str:
-    """Cut text to a length, and say so."""
-    return text if len(text) <= limit else f"{text[:limit]}... (cut)"

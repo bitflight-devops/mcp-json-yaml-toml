@@ -266,12 +266,13 @@ def test_report_when_another_schema_gives_the_same_errors_then_it_is_told(
     assert f"{STORE}/v2.json" in second
 
 
-def test_report_when_many_lists_cannot_be_read_then_still_names_the_first_error(
+def test_report_when_much_comes_before_the_errors_then_still_names_the_first_one(
     project: Path, manager: SchemaManager, mocker: MockerFixture
 ) -> None:
     long = "x" * 2000
-    path = write(project / f"{'data/' * 20}version.json", "{}")
-    write(manager.catalog_path, catalog(PUBLIC[0] | {"description": long}))
+    path = write(project / f"{'data/' * 20}linked.yaml", "b: 1\n---\na: 1\n")
+    linked = entry("linked", f"{STORE}/linked.json", "linked.yaml")
+    write(manager.catalog_path, catalog(linked | {"description": long}))
     for n in range(4):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team.example/{long}/{n}")
     notes: SearchNotes = {
@@ -287,7 +288,49 @@ def test_report_when_many_lists_cannot_be_read_then_still_names_the_first_error(
 
     report = hook_report(path)
 
-    assert BROKEN in report
+    assert "was not fully checked" in report
+    assert "document 0: $.b: 1 is not of type 'string'" in report
+
+
+def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
+    project: Path,
+) -> None:
+    for name in ("a", "b"):
+        uri = f"https://team.example/file?path={name}"
+        data_schema("add_catalog", name=name, uri=uri)
+    path = write(project / "data/version.json", "{}")
+
+    for text in (hook_report(path), data_schema("validate", path)["not_searched"]):
+        assert text.count("https://team.example/file?...: no route") == 2
+
+
+def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
+    project: Path,
+) -> None:
+    target = write(project / "data/version.json", "{}")
+    link = project / "link.json"
+    link.symlink_to(target)
+
+    told = hook_report(str(link))
+
+    assert told.startswith(f"The file {link} associated schema version.json is implied")
+    [found] = data_schema("find", str(link))["schemas"]
+    assert found["used"]
+
+
+def test_report_when_a_file_of_the_project_becomes_the_schema_then_it_is_told(
+    project: Path,
+) -> None:
+    path = write(project / "data/version.json", "{}")
+    hook_report(path)
+    own = SCHEMA | {"$id": f"{STORE}/version.json"}
+    write(project / ".schemas/catalog.json", catalog())
+    file = write(project / ".schemas/own.json", json.dumps(own))
+    write(Path(path), "{ }")
+
+    told = hook_report(path)
+
+    assert f": {STORE}/version.json, in {file}\n" in told
 
 
 def test_report_when_the_schema_has_a_dead_link_and_errors_then_the_note_is_there_once(

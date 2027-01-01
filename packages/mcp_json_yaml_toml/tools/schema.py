@@ -49,7 +49,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     check_documents,
     check_lines,
     implied_note,
-    list_unavailable,
+    list_places,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
@@ -208,7 +208,7 @@ def check_with_found_schema(
     note = implied_note(path, found, unavailable, names_unavailable=False)
     fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     if note and unavailable:
-        fields["not_searched"] = list_unavailable(unavailable)
+        fields["not_searched"] = list_places(name_problems(unavailable))
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
