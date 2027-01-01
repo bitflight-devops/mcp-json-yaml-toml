@@ -36,7 +36,7 @@ push to main
     → release job: starts auto-publish.yml for the tested commit
       → build: next_version.py picks the version, by the rules in cliff.toml
                write_notes.py writes the notes from the commits, with git-cliff
-               uv build, for the wheel that runs everywhere but has no outline
+               uv build, for the wheel that runs everywhere but has no jyt-core
       → wheels: a wheel with jyt-core for each system that has one
       → bundle: scripts/pack_bundle.sh, in its own job, so that no npm package can change what goes to PyPI
       → publish: compares the names of all wheels with a list, then uv publish (PyPI)
@@ -68,7 +68,7 @@ A release has no source package. Without Blood, it would give a wheel without `j
 
 `publish` uploads nothing unless it has one wheel of this version for each system, and the one without `jyt-core`. So a job that builds for the wrong system, or the wrong version, stops the release with nothing on PyPI. Correct the cause in a new commit, because a re-run of `publish` gets the same wheels. For a new system, add a job to `wheels` and the name of its wheel to the list in `publish`.
 
-`publish` uploads the wheel without `jyt-core` last, in a call of its own, because `uv publish` sorts the files that it gets. While a system has no wheel of the new version, `pip` and `uv` install the version before. With the wheel that runs everywhere, they would install the new version without an outline.
+`publish` uploads the wheel without `jyt-core` last, in a call of its own, because `uv publish` sorts the files that it gets. While a system has no wheel of the new version, `pip` and `uv` install the version before. With the wheel that runs everywhere, they would install the new version without `jyt-core`, and it could neither show nor check a file.
 
 `wheels` uses no cache, because a job that runs the newest dependencies could have written to it.
 
@@ -117,9 +117,3 @@ A pull request skips `platform`, so a fault of the server on macOS or Windows ca
 ## Publishing — `.github/workflows/auto-publish.yml`
 
 Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build`, `wheels`, and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
-
-## Dependency Updates — `.github/workflows/yq-update.yml`
-
-Triggers: weekly cron (Monday 9:00 UTC), manual dispatch.
-
-Updates the pinned yq version and opens a pull request. See `yq-wrapper.md`.

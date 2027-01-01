@@ -3,8 +3,11 @@ paths:
   - "blood/**"
   - "hatch_build.py"
   - "scripts/*.sh"
+  - "scripts/update_json_schema_tests.py"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/services/change_check.py"
   - "packages/mcp_json_yaml_toml/services/file_check.py"
+  - "packages/mcp_json_yaml_toml/services/findings.py"
   - "packages/mcp_json_yaml_toml/tests/test_linked_schemas.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
@@ -25,7 +28,11 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `main_tests.blood` makes whole calls, with arguments and standard input. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. For a check, Python adds the schema that counts, the download of linked schemas, and one time limit for both. `test_linked_schemas.py`, `test_schema_validation.py`, and `test_check.py` test these. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `main_tests.blood` makes whole calls, with arguments and standard input. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. For a check, Python adds the schema that counts, the download of linked schemas, and one time limit for both. `test_linked_schemas.py`, `test_schema_validation.py`, and `test_check.py` test these. `test_change_check.py` tests the check after an edit, for which Python also gets the last commit from Git and remembers what it reported. Break the code on purpose to see that a new test notices.
+
+For a check, `blood/` has the official tests of JSON Schema too, in `official_tests.blood`. They say only whether a value fits. So a rule also needs a test of its own for what they leave out: the sentence, in `words_tests.blood`, and what a date, a tag, or another open value does to it, in `unsure_tests.blood`. What differs between versions of JSON Schema is in `versions_tests.blood`, and the answer about a whole file in `verdict_tests.blood`.
+
+`scripts/update_json_schema_tests.py` writes the files in `blood/json_schema_tests/`. For newer official tests, change `COMMIT` in it, run it, and correct the counts in `official_tests.blood`.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
