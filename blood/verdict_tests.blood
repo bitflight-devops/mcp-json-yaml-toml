@@ -582,6 +582,22 @@ test "one kind of fault does not hide the others" {
     assert a.summary == "Not listed, because the older version has the same: 100 faults."
 }
 
+/// So many keys that are there twice, and lines that only TOML 1.1 allows
+priv fn twice(n: u64) -> str { "{${std.text.join(["\"k$i\": {\"a\": 1, \"a\": 2}" for i in 0..n], ",\n")}}" }
+priv fn commas(n: u64) -> str { std.text.join(["k$i = {a = 1,}\n" for i in 0..n], "") }
+
+test "a note has other numbers if it is about something else, and not if only its lines are others" {
+    for (name, one, other, same) in [
+        ("/a.json", twice(7), "\n\n${twice(7)}", true), ("/a.json", twice(7), twice(8), false),
+        ("/a.toml", commas(12), "\n\n${commas(12)}", true), ("/a.toml", commas(12), commas(13), false),
+        ("/a.yaml", "{{ a }}: 1\n", "b: 1\n{{ c }}: 1\n", true),
+    ] {
+        let (a, b) = (checked(name, one, "")?, checked(name, other, "")?)
+        assert a.note_ids.len() == a.notes.len() && a.notes.len() > 0
+        assert (a.note_ids == b.note_ids) == same
+    }
+}
+
 test "the print is the same for the same findings, and another for others" {
     let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.print
     for (text, same) in [

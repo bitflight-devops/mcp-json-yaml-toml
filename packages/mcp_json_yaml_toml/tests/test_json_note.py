@@ -460,6 +460,82 @@ def test_check_when_an_edit_repeats_a_key_then_says_so_once(
     assert edit(path, twice) == f"{path}: {REPEATED_KEY}"
 
 
+N_TWICE = '{"n": 1, "n": 2}'
+TWICE = "is there twice in one object: see line"
+NO_SECONDS = "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line"
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "then", "told"),
+    [
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1}',
+            '{"n": 1, "m": 1,\n"m": 2}',
+            [f".m {TWICE} 2."],
+            id="another-key",
+        ),
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1}',
+            '{"n": 1, "n": 2, "m": 1,\n"m": 2}',
+            [f".m {TWICE} 2."],
+            id="one-more-key",
+        ),
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1, "m": 2}',
+            '{"n": 1, "m": 1, "m": 2}',
+            [],
+            id="one-key-less",
+        ),
+        pytest.param("a.json", N_TWICE, f"\n\n{N_TWICE}", [], id="key-moved"),
+        pytest.param(
+            "a.json",
+            f"[{N_TWICE}]",
+            f"[{N_TWICE},\n{N_TWICE}]",
+            [f".[0].n {TWICE} 1.", f".[1].n {TWICE} 2."],
+            id="the-key-in-one-more-item",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\n",
+            "a = 1\nb = 07:45\n",
+            [f"{NO_SECONDS} 2."],
+            id="another-line",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\n",
+            "a = 07:32\nb = 07:45\n",
+            [f"{NO_SECONDS} 1, 2."],
+            id="one-more-line",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\nb = 07:45\n",
+            "\n\nb = 07:45\n",
+            [],
+            id="one-line-less",
+        ),
+        pytest.param(
+            "a.yaml",
+            "{{ a }}: 1\n",
+            "{{ b }}: 1\n{{ c }}: 1\n",
+            [],
+            id="sentence-without-a-line",
+        ),
+    ],
+)
+def test_check_when_a_note_is_about_something_else_then_only_that_one_is_told(
+    tmp_path: Path, name: str, first: str, then: str, told: list[str]
+) -> None:
+    path = tmp_path / name
+
+    assert edit(path, first)
+    assert edit(path, then).splitlines() == [f"{path}: {text}" for text in told]
+
+
 def test_check_when_the_last_commit_had_a_key_twice_then_says_nothing(
     committed: Callable[[str], Path],
 ) -> None:

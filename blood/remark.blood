@@ -70,7 +70,11 @@ pub fn Remarks.line(mut r: Remarks, text: [u8], about: About, line: u64, at: u64
 priv const MOST_KEYS: u64 = 5
 priv const MOST_LINES: u64 = 10
 
-priv struct Kind { about: About, first: Vec<(str, u64)>, count: u64 }
+/// `first` has the path, the line, and the `Remark.id` of each, and `rest` is the sum of the other ids
+priv struct Kind { about: About, first: Vec<(str, u64, u64)>, count: u64, rest: u64 }
+
+/// A sentence, and the `Remark.id` of all that it is about
+pub struct Note { pub text: str, pub ids: Vec<u64> }
 
 /// The first remarks of each kind, and how many there are
 pub struct Odd {
@@ -84,26 +88,31 @@ pub fn Odd.new() -> Odd { Odd { kinds: [], more: false } }
 /// Whether another key that is there twice is only counted, so that nobody needs its path
 pub fn Odd.is_full(o: Odd) -> bool { o.kinds.any({ (k: Kind) -> bool => k.about is .Twice && k.first.len() == MOST_KEYS }) }
 
-pub fn Odd.add(mut o: Odd, about: About, path: str, line: u64) {
+@overflow(wrap)
+pub fn Odd.add(mut o: Odd, about: About, path: str, line: u64, id: u64 = 0) {
     let i = for i in 0..o.kinds.len() { if o.kinds[i].about == about { break i } } else { o.kinds.len() }
-    if i == o.kinds.len() { o.kinds.push(Kind { about, first: [], count: 0 }) }
+    if i == o.kinds.len() { o.kinds.push(Kind { about, first: [], count: 0, rest: 0 }) }
     let n = o.kinds[i].first.len()
     if !(about is .Twice) && n > 0 && o.kinds[i].first[n - 1].1 == line { return }
     o.kinds[i].count += 1
-    if n < (if about is .Twice { MOST_KEYS } else { MOST_LINES }) { o.kinds[i].first.push((jyt.path.short(path), line)) }
+    if n < (if about is .Twice { MOST_KEYS } else { MOST_LINES }) { o.kinds[i].first.push((jyt.path.short(path), line, id)) } else { o.kinds[i].rest += id }
 }
 
 priv fn newer(what: str, lines: str) -> str { "TOML 1.1 allows $what, and TOML 1.0 does not: $lines." }
 
-priv fn Odd.text(o: Odd, k: Kind) -> Vec<str> {
+priv fn Odd.text(o: Odd, k: Kind) -> Vec<Note> {
     let left = if k.count > k.first.len() { "${k.count - k.first.len()}" } else { "" }
     if k.about is .Twice {
-        let out = ["${path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}." for (path, line) in k.first]
-        if !left.is_empty() { out.push("${if o.more { "More than " } else { "" }}$left further keys are twice in one object.") }
+        let out = [Note { text: "${path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.", ids: [id] } for (path, line, id) in k.first]
+        if !left.is_empty() { out.push(Note { text: "${if o.more { "More than " } else { "" }}$left further keys are twice in one object.", ids: [k.rest] }) }
         return out
     }
-    let lines = "line ${std.text.join(["$line" for (_, line) in k.first], ", ")}${if left.is_empty() { "" } else { " and ${if o.more { "more than " } else { "" }}$left more" }}"
-    [match k.about {
+    let lines = "line ${std.text.join(["$line" for (_, line, _) in k.first], ", ")}${if left.is_empty() { "" } else { " and ${if o.more { "more than " } else { "" }}$left more" }}"
+    let ids = [id for (_, _, id) in k.first]
+    if !left.is_empty() { ids.push(k.rest) }
+    // The sentence about such a key names none, so that another one is no news
+    if k.about is .Key { ids = [2] }
+    [Note { ids: move ids, text: match k.about {
         .Indent => "Not indented enough for YAML 1.2, so some programs refuse the file: $lines. It is read here as yq reads it.",
         .Merge => "The value of a << is neither an object nor a list of objects, so nothing is merged there: $lines. It is read here as the value of a key with the name <<.",
         .Key => "A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.",
@@ -113,15 +122,15 @@ priv fn Odd.text(o: Odd, k: Kind) -> Vec<str> {
         .Minutes => newer("a time without seconds", lines),
         .Unread => "The file was not read: it has more than ${jyt.source.MOST_WHOLE} bytes.",
         _ => "The file is too large to look for names that are twice in one object.",
-    }]
+    } }]
 }
 
 /// Which keys are there twice
-pub fn Odd.twice(o: Odd) -> Vec<str> { for k in o.kinds { if k.about is .Twice { return o.text(k) } }; [] }
+pub fn Odd.twice(o: Odd) -> Vec<Note> { for k in o.kinds { if k.about is .Twice { return o.text(k) } }; [] }
 
 /// What else is odd
-pub fn Odd.notes(o: Odd) -> Vec<str> {
-    let out: Vec<str> = []
+pub fn Odd.notes(o: Odd) -> Vec<Note> {
+    let out: Vec<Note> = []
     for k in o.kinds { if !(k.about is .Twice) { out.append_move(o.text(k)) } }
     out
 }

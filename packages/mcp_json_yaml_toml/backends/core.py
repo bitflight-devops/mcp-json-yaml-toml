@@ -99,6 +99,7 @@ class FileReport:
     comment: int | None
     comma: int | None
     notes: list[str]
+    note_ids: list[list[int]]
     print: str
 
 

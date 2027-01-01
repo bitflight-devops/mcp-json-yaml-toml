@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import TYPE_CHECKING, NamedTuple
 
 from mcp_json_yaml_toml.schemas.messages import (
@@ -37,12 +39,12 @@ class Odd(NamedTuple):
     Attributes:
         comment: Whether a ``.json`` file has comments, and its schema does not allow it.
         comma: The same for trailing commas.
-        notes: How many other sentences there were.
+        notes: What the other sentences were about, by the numbers in ``note_ids``.
     """
 
     comment: bool = False
     comma: bool = False
-    notes: int = 0
+    notes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,9 +126,15 @@ def tell_odd(path: Path, report: FileReport, known: Odd) -> tuple[str, Odd]:
         None if known.comma else report.comma,
     )
     said = [f"{path} {note}"] if note else []
-    if len(report.notes) > known.notes:
-        said += [f"{path}: {text}" for text in report.notes]
-    odd = Odd(report.comment is not None, report.comma is not None, len(report.notes))
+    ids = tuple(chain.from_iterable(report.note_ids))
+    # Two things can have the same number, such as the same key twice in two items
+    new = Counter(ids) - Counter(known.notes)
+    said += [
+        f"{path}: {text}"
+        for text, about in zip(report.notes, report.note_ids, strict=True)
+        if any(number in new for number in about)
+    ]
+    odd = Odd(report.comment is not None, report.comma is not None, ids)
     return "\n".join(said), odd
 
 
