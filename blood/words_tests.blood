@@ -65,9 +65,67 @@ test "a sentence names nothing that does not fit" {
         ("{\"contains\": {\"allOf\": [{\"enum\": [1, 2]}, {\"enum\": [2, 3]}]}}", "[1]", ".a has no item that is 2, and the schema requires one."),
         ("{\"contains\": {\"allOf\": [{\"type\": [\"string\", \"number\"]}, {\"type\": \"integer\"}]}}", "[\"b\"]", ".a has no item that is a whole number, and the schema requires one."),
         ("{\"contains\": {\"type\": \"integer\", \"minimum\": 3}}", "[3.5]", ".a has no item that is a whole number of at least 3, and the schema requires one."),
-        ("{\"contains\": {\"type\": \"object\", \"properties\": {\"b\": {\"type\": \"null\"}}}}", "[{\"b\": 1}]", ".a has 0 items that fit this form, and the schema takes at least 1: an object."),
-        ("{\"contains\": {\"anyOf\": [{\"enum\": [1, 2], \"minimum\": 2}, {\"type\": \"null\"}]}}", "[1]", ".a has 0 items that fit this form, and the schema takes at least 1: 1 or 2 or null."),
+        ("{\"contains\": {\"type\": \"object\", \"properties\": {\"b\": {\"type\": \"null\"}}}}", "[{\"b\": 1}]", ".a has no item that is an object whose \"b\" is null, if it has that name, and the schema requires one."),
+        ("{\"contains\": {\"anyOf\": [{\"enum\": [1, 2], \"minimum\": 2}, {\"type\": \"null\"}]}}", "[1]", ".a has no item that is 2 or null, and the schema requires one."),
     ] { assert of(rule, value)? == want }
+}
+
+test "a value or type that another rule for the same place refuses is not named" {
+    let some = "{\"anyOf\": [{\"enum\": [\"q\", 1]}, {\"type\": \"integer\"}]}"
+    for (schema, data, want) in [
+        // one schema has both rules
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"enum\": [\"b\", null]}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"bcd\"], \"maxLength\": 1}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [1, 7], \"minimum\": 5}}}", "{\"a\": 1}", ".a is 1, and the schema takes 7."),
+        // a link or a list of schemas leads to one of them
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"$$ref\": \"#/definitions/some\"}}, \"definitions\": {\"some\": $some}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"q\"."),
+        ("{\"properties\": {\"a\": {\"allOf\": [{\"type\": \"string\"}, $some]}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"q\"."),
+        ("{\"properties\": {\"a\": {\"not\": {\"type\": \"number\"}, \"type\": [\"number\", \"string\"]}}}", "{\"a\": null}", ".a is null, and the schema takes a string."),
+        ("{\"properties\": {\"a\": {\"type\": [\"string\", \"number\"], \"anyOf\": [{\"type\": \"string\"}, {\"type\": \"null\"}]}}}", "{\"a\": true}", ".a is true, and the schema takes a string."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"anyOf\": [${needing("b")}, ${needing("c")}]}}}", "{\"a\": {}}", ".a is an object, and the schema takes a string."),
+        // schemas for the object around it
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"c\"]}}, \"allOf\": [{\"patternProperties\": {\"^a\": {\"enum\": [\"c\", \"d\"]}}}]}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"c\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"c\"]}}, \"if\": {\"required\": [\"k\"]}, \"then\": {\"additionalProperties\": {\"type\": \"null\"}, \"properties\": {\"k\": {}, \"a\": {\"const\": \"c\"}}}}", "{\"a\": \"z\", \"k\": 1}", ".a is \"z\", and the schema takes \"c\"."),
+        ("{\"properties\": {\"a\": {\"items\": {\"enum\": [1, 2]}}}, \"dependentSchemas\": {\"a\": {\"properties\": {\"a\": {\"prefixItems\": [{}, {\"const\": 2}]}}}}}", "{\"a\": [1, 3]}", ".a[1] is 3, and the schema takes 2."),
+        // the form around it that the value is meant as
+        ("{\"properties\": {\"a\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"b\": {\"enum\": [1, null]}}, \"additionalProperties\": {\"type\": \"null\"}, \"allOf\": [{\"properties\": {\"b\": {\"type\": \"null\"}}}]}, {\"type\": \"null\"}]}}}", "{\"a\": {\"b\": 3}}", ".a.b is 3, and the schema takes null."),
+        ("{\"properties\": {\"a\": {\"if\": {\"$$ref\": \"http://x.y/z.json\"}, \"then\": {\"enum\": [\"z\", \"bcd\"], \"minLength\": 2}, \"else\": {\"const\": \"c\"}}}}", "{\"a\": \"z\"}", ".a is \"z\", and the closest of 2 forms in the schema takes \"bcd\"."),
+        // nothing is left, or nothing of this type
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"enum\": [1, null]}}}", "{\"a\": \"z\"}", ".a is not allowed by the schema."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"minimum\": 5, \"enum\": [\"b\", 7]}}}", "{\"a\": 1}", ".a is 1, and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"required\": [\"b\"], \"minProperties\": 2}}}", "{\"a\": {}}", ".a is an object, and the schema takes a string."),
+        // a value that the object does not have yet
+        ("{\"properties\": {\"kind\": {\"type\": \"string\"}}, \"oneOf\": [${kind("b")}, {\"properties\": {\"kind\": {\"const\": 1}}, \"required\": [\"kind\"]}]}", "{}", "does not have \"kind\", which the schema requires to be \"b\"."),
+    ] { assert std.text.join(said(schema, data)?, " ") == "${if data == "{}" { "The file " } else { "Line 1: " }}$want" }
+}
+
+test "what an item of a list needs is said completely, or the sentence says that there is more" {
+    let named = "{\"required\": [\"name\", \"b\"], \"properties\": {\"name\": {\"const\": \"x\"}, \"b\": {}, \"c\": {\"type\": \"null\"}}}"
+    for (rule, value, want) in [
+        ("\"contains\": {\"required\": [\"name\"], \"properties\": {\"name\": {\"const\": \"x\"}}}", "[{\"name\": \"y\"}]", "has no item that is an object with \"name\" that is \"x\", and the schema requires one"),
+        ("\"contains\": $named, \"minContains\": 2", "[{\"name\": \"x\", \"b\": 1}]", "has 1 item that fits this form, and the schema takes at least 2: an object with \"name\" that is \"x\" and \"b\" whose \"c\" is null, if it has that name"),
+        ("\"contains\": {\"type\": \"string\"}, \"minContains\": 2", "[1]", "has 0 items that fit this form, and the schema takes at least 2: a string"),
+        ("\"contains\": {\"required\": [\"name\"], \"additionalProperties\": {\"type\": \"null\"}}", "[{\"name\": 1}]", "has no item that is an object with \"name\" that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"required\": [\"b\"], \"properties\": {\"b\": {\"required\": [\"c\"]}}}", "[{}]", "has no item that is an object with \"b\" that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"properties\": {\"b\": {\"const\": 1}}, \"allOf\": [{\"properties\": {\"b\": {\"type\": \"null\"}}}]}", "[{\"b\": 1}]", "has no item that is an object that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"uniqueItems\": true}", "[[1, 1]]", "has no item that is a value that fits certain rules, and the schema requires one"),
+    ] { assert std.text.join(said("{$rule}", value)?, " ") == "The file $want." }
+}
+
+test "a name that another rule refuses is not named" {
+    for (schema, data, want) in [
+        ("{\"properties\": {\"a\": false, \"b\": {}}, \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        ("{\"properties\": {\"a\": false}, \"additionalProperties\": false}", "{\"c\": 1}", "no names here"),
+        ("{\"properties\": {\"a\": {}, \"b\": {}}, \"allOf\": [{\"properties\": {\"a\": false}}], \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        ("{\"patternProperties\": {\"^a\": false, \"^b\": {}}, \"additionalProperties\": false}", "{\"c\": 1}", "only names that match ^b"),
+        ("{\"properties\": {\"a\": {}, \"b\": {}}, \"propertyNames\": {\"pattern\": \"^[bc]\"}, \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        // a name is a text
+        ("{\"propertyNames\": {\"enum\": [\"a\", null, 2]}}", "{\"c\": 1}", "only the name \"a\""),
+        ("{\"propertyNames\": {\"anyOf\": [{\"const\": \"a\"}, {\"type\": \"integer\"}, {\"pattern\": \"^z\"}]}}", "{\"c\": 1}", "only the name \"a\" or a name that matches ^z"),
+        ("{\"propertyNames\": {\"anyOf\": [{\"enum\": [\"c\", \"bcd\"], \"minLength\": 2}, {\"const\": \"z\"}]}}", "{\"c\": 1}", "only the name \"bcd\""),
+        ("{\"propertyNames\": {\"enum\": [\"a\", \"b\"]}, \"properties\": {\"a\": false}}", "{\"c\": 1}", "only the name \"b\""),
+    ] { assert said(schema, data)? == ["Line 1: .c is not allowed by the schema, which takes $want."] }
+    assert said("{\"propertyNames\": {\"enum\": [null, 2]}}", "{\"c\": 1}")? == ["Line 1: .c is not allowed by the schema."]
 }
 
 test "a sentence is the same in every version" {
@@ -314,8 +372,12 @@ test "what the schema forbids is named as it stands in the file" {
         ("{\"enum\": [\"b\", \"c\"]}", "\"b\"", ".a is \"b\", and the schema takes anything but \"b\" or \"c\"."),
         ("{\"properties\": {\"b\": {\"type\": \"string\"}}}", "{}", ".a is an object of a form that the schema does not take."),
         ("${"{\"allOf\": [".repeat(3)}{\"const\": 1}${"]}".repeat(3)}", "1", ".a is 1, and the schema takes anything but 1."),
-        ("${"{\"allOf\": [".repeat(4)}{\"const\": 1}${"]}".repeat(4)}", "1", ".a is 1 of a form that the schema does not take."),
+        ("${"{\"allOf\": [".repeat(4)}{\"maxLength\": 1}${"]}".repeat(4)}", "\"x\"", ".a is \"x\" of a form that the schema does not take."),
         ("{}", "1", ".a is not allowed by the schema."),
+        // what is forbidden twice is asked for
+        ("{\"not\": {\"type\": \"string\"}}", "1", ".a is 1, and the schema takes a string."),
+        ("{\"anyOf\": [{\"not\": {\"type\": \"string\"}}, {\"const\": \"b\"}]}", "1", ".a is 1 of a form that the schema does not take."),
+        ("{\"type\": \"object\", \"properties\": {\"b\": {\"not\": {\"const\": 1}}}}", "{\"b\": 2}", ".a is an object of a form that the schema does not take."),
     ] { assert of("{\"not\": $inner}", value)? == want }
 }
 

@@ -30,6 +30,10 @@ pub struct Run {
     /// Steps that may still be taken for a value, and for all of this walk through the file
     priv left: u64
     priv all: u64
+    /// Steps that all walks took so far
+    priv spent: u64
+    /// Steps that are left for what the sentences say
+    priv to_say: u64
     /// How many rules want to know what the others looked at, and that: rows of names and items
     priv track: u64
     priv marks: Vec<u32>
@@ -51,6 +55,8 @@ pub struct Run {
     priv look: Look
     /// For the faults that are found next
     priv chosen: Option<Chosen>
+    /// As in `Fault`
+    priv forms: Vec<(u64, u32)>
     /// Forms that are listed inside each other
     priv listed: u64
     priv engines: Vec<Option<jyt.pattern.Engine>>
@@ -71,9 +77,10 @@ priv const MOST_STEPS: u64 = 4_000_000
 priv const STEPS_EACH: u64 = 1_000
 /// Steps for a whole file. The slowest schemas found need 10 seconds for them
 priv const MOST_IN_FILE: u64 = 100_000_000
-/// And this many more for each byte of it. Records of a log take a step for 7 bytes, so the check of a file of any size
-/// comes to its end. With 2, a file of 200 MB with the slowest schema is done before Python stops waiting
-priv const STEPS_FOR_BYTE: u64 = 2
+/// Or this many for each byte of it, if that is more, so that a file of any size comes to its end. Of all test files of
+/// SchemaStore that fit their schema, one for `vector.json` needs the most, 11. The smallest useful flow for
+/// `kestra-0.19.0.json` needs 38
+priv const STEPS_FOR_BYTE: u64 = 64
 /// Steps that it takes to note a fault or a doubt
 priv const FAULT: u64 = 8
 /// Steps for a mark. They also say how much memory the marks can need
@@ -92,7 +99,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
+    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, spent: 0, to_say: MOST_TO_SAY, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, forms: [], listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -103,8 +110,10 @@ pub fn Run.begin(mut r: Run, stage: jyt.since.Stage, bytes: u64) {
     r.found = nothing(MOST_KEPT, 0)
     r.found.since = move since
     r.found.since.begin(stage)
-    // An older version takes up to three more walks
-    r.all = (MOST_IN_FILE + STEPS_FOR_BYTE * bytes) / (if stage is .Alone { 1 } else { 4 })
+    r.to_say = MOST_TO_SAY
+    // The walks that only compare share the steps for one, and the one that tells what is wrong has all of its own
+    let most = std.num.max(MOST_IN_FILE, STEPS_FOR_BYTE * bytes)
+    r.all = if stage is .Alone | .New { most } else { most - std.num.min(r.spent, most) }
 }
 
 /// Whether a walk through a file took all steps, so that some of it was left out
@@ -124,7 +133,7 @@ pub fn Run.whole(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64) -> 
     let answer = top(mut r, s, t, .Ask, at)
     if answer is .Fits { return .Fits }
     r.marks.clear()
-    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden { long: r.left == 0 }, chosen: .None, times: 1 }) }
+    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden { long: r.left == 0 }, chosen: .None, forms: [], times: 1 }) }
     if r.found.said > 0 { .Breaks } else { undecided(mut r, t, at, s.nodes[0].place) }
 }
 
@@ -134,6 +143,7 @@ priv fn top(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, at: u
     r.left = steps
     let answer = walk(mut r, s, t, mode, 0, at)
     r.all -= steps - r.left
+    r.spent += steps - r.left
     answer
 }
 
@@ -150,7 +160,7 @@ priv fn fault(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, place:
         .Weigh => { if broken is .Type(_) { r.look.refuses = true } else if broken is .Never { r.look.never = true } },
         .Tell => {
             work(mut r, FAULT + if broken is .Const | .Enum | .Twice(_) | .Values { .. } { weight(t, at) } else { 0 })
-            add_fault(mut r.found, s, t, Fault { at, place, broken: move broken, chosen: r.chosen, times: 1 })
+            add_fault(mut r.found, s, t, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), times: 1 })
         },
     }
     .Breaks
@@ -477,6 +487,7 @@ priv fn missing(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.ru
 priv fn put_at(mut faults: Vec<Fault>, at: u64) {
     for f in mut faults {
         f.at = at
+        for form in mut f.forms { form.0 = at }
         f.broken = match std.mem.replace(mut f.broken, .Never) {
             .NoForm { forms, others, more, only } => {
                 for form in mut forms { put_at(mut form.faults, at) }
@@ -493,6 +504,7 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
     let worst: Answer = .Fits
     // Rows of another table would be taken for rows of this one
     let known = std.mem.take(mut r.known)
+    let forms = std.mem.take(mut r.forms)
     let i = at + 1
     while i < t.after(at) {
         if is_out(mut r, t, at, place, mut worst) { break }
@@ -503,7 +515,9 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
         if answer is .Breaks {
             let faults: Vec<Fault> = []
             if r.mode is .Tell { faults = apart(mut r, s, name, .Tell, n, 0).faults; put_at(mut faults, i) }
+            r.forms = forms.clone()
             let _ = fault(mut r, s, t, i, place, .Name(move faults))
+            r.forms.clear()
         }
         if answer is .Unsure && r.mode is .Doubt | .Tell {
             let found = apart(mut r, s, name, .Doubt, n, 0)
@@ -516,6 +530,7 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
         i = t.after(i)
     }
     r.known = move known
+    r.forms = move forms
     worst
 }
 
@@ -631,7 +646,9 @@ priv fn branch(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     if one is .Breaks && two is .Breaks {
         // Nobody knows which of the two is meant
         let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false }))
+        r.forms.push((at, then))
         let answer = node(mut r, s, t, then, at)
+        r.forms.truncate(r.forms.len() - 1)
         r.chosen = chosen
         return answer
     }

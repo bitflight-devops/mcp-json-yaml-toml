@@ -26,7 +26,7 @@ pub struct Answer {
     /// Why the file cannot be read, or which lines cannot
     pub broken: Vec<str> = []
     /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
-    /// the file has none or nothing of it can be read
+    /// JSON or the document that was asked for has none, or nothing of the file can be read
     pub verdict: Option<str> = .None
     /// How many lines or documents do not fit, and what is not listed because the older version had it
     pub summary: str = ""
@@ -177,10 +177,10 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
         }
     }
     seen.empty = !seen.holds && s.is_blank()
-    if seen.empty && !seen.lines && !(s.format is .Document) {
-        // To a program that reads YAML, an empty file is null, and to one that reads TOML, it is a table
+    if !seen.holds && !seen.lines && !(s.format is .Document) && s.others == 0 {
+        // To a program that reads YAML, such a file is null, and to one that reads TOML, it is a table
         seen.parts = 1
-        if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .File, tells) }
+        if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .Without(s.instead()), tells) }
     }
     if !seen.holds && s.format is .Document { s.found_nothing() catch { jyt.source.Fault { text } => { seen.nothing = move text } } }
     seen.schema_named = s.schema_named.clone()
@@ -202,8 +202,9 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     let (faults, doubts) = (c.run.found.faults.len(), c.run.found.doubts.len())
     match c.run.whole(c.schema, t, at) { .Fits => { return }, .Unsure => { seen.open_parts += 1 }, .Breaks => { seen.broken_parts += 1 } }
     if !tells { return }
+    let new = c.run.found.faults[faults..].to_vec()
+    if !new.is_empty() { jyt.words.of_faults(mut seen.faults, mut c.run, c.schema, t, at, part, new[0..], faults) }
     let found = c.run.found
-    if found.faults.len() > faults { jyt.words.of_faults(mut seen.faults, c.schema, t, at, part, found.faults[faults..], faults) }
     for i in doubts..found.doubts.len() {
         let said = jyt.words.of_doubt(c.schema, t, at, part, found.doubts[i])
         let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
@@ -304,7 +305,8 @@ priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let run = jyt.check.Run.new(rules)
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()
-    jyt.words.of_faults(mut seen.faults, rules, t, 0, .Schema, run.found.faults[0..], 0)
+    let faults = run.found.faults.clone()
+    jyt.words.of_faults(mut seen.faults, mut run, rules, t, 0, .Schema, faults[0..], 0)
     faults_of(seen, run.found)
 }
 
@@ -336,8 +338,8 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             s.exchange(mut old.lines)
             // Under another schema, the older version may have been right
             if stage is .Same && seen.schema_named != old.schema_named { old.unclear = "names another schema" }
-            if !(stage is .New) && c.run.is_out() { old.unclear = "and this one take too many steps to compare" }
-            if !old.unclear.is_empty() && !(stage is .Alone) { c.run.found.since = jyt.since.Since.new() }
+            if !(stage is .Alone | .New) && c.run.is_out() { old.unclear = "and this one take too many steps to compare" }
+            if !old.unclear.is_empty() { c.run.found.since = jyt.since.Since.new() }
         }
     }?
 }

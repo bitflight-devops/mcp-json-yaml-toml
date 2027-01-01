@@ -54,6 +54,9 @@ pub fn Way.around(w: Way) -> u64 { w.stops[std.num.max(w.stops.len(), 2) - 2].ro
 /// The number of the value in the list or object around it
 pub fn Way.number(w: Way) -> u64 { w.stops[w.stops.len() - 1].number }
 
+/// The row of each value on the way, from the one at its start, and its number in the one around it
+pub fn Way.numbers(w: Way) -> Vec<(u64, u64)> { [(stop.row, stop.number) for stop in w.stops] }
+
 /// The row of the last object or list on the way that is an item of a list, or else of the value at its start
 pub fn Way.item(w: Way, t: jyt.tape.Tape) -> u64 {
     let i = w.stops.len() - 1
