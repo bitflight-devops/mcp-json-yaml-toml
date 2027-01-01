@@ -94,7 +94,7 @@ The server uses the first schema that it finds:
 1. The `schema_url` of the call.
 2. The schema that the file names, with `# yaml-language-server: $schema=...`, `# $schema: ...`, `#:schema ...`, or a `$schema` key.
 3. The project schema association that matches the path of the file, in `.schemas/catalog.json`. `.schemas/config.json` can name [the catalogs of other Git repositories](docs/schema-choice.md#schemas-in-other-repositories), so that several projects share them.
-4. What only your computer has: the user schema association that you saved for the file with `data_schema`, and then the match for the name of the file in a catalog that you added. The [check before a commit](docs/commit-hook.md) does not use it.
+4. What is outside the project: the user schema association that you saved for the file with `data_schema`, then the `.schemas` of the [folders above the repository and of your home folder](docs/schema-choice.md#folders-outside-the-project), and then the match for the name of the file in a catalog that you added. The [check before a commit](docs/commit-hook.md) does not use it.
 5. The match for the name of the file in an extension of VS Code or Cursor, or on SchemaStore.org.
 
 The schemas from 1 to 4 are explicit: somebody assigned them. A schema from 5 is only implied by the path of the file, and the reply says so. If several schemas fit equally, the reply lists them and the server uses none. See [how the server finds the schema of a file](docs/schema-choice.md).
