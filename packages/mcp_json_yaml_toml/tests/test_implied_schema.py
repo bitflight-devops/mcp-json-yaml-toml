@@ -305,11 +305,12 @@ def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("path", ["version.json", "data/../version.json"])
 def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
-    project: Path,
+    project: Path, path: str
 ) -> None:
-    link = project / "data/version.json"
-    link.parent.mkdir()
+    link = project / path
+    (project / "data").mkdir()
     link.symlink_to(write(project / "without-an-ending", "{}"))
 
     told = hook_report(str(link))
