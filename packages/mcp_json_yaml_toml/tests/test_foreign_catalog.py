@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -20,19 +20,20 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-ADMINISTRATOR, ME, ANOTHER, COLLEAGUE = 0, 1000, 2000, 3000
+ADMINISTRATOR, ME, ANOTHER = 0, 1000, 2000
+STICKY = 0o1777
 ADDRESS = "https://schemas.example.com/settings.json"
 
 
-def validate(
-    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], content: Any
-) -> dict[str, Any]:
-    """Check a file of mine below a folder with a catalog.
+def write_shared_folder(
+    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], mode: int = STICKY
+) -> Path:
+    """Write a file of mine below a folder that has a catalog.
 
     Args:
-        owners: The owners of "shared", the folder, and of ".schemas" and ".git" in it.
-            Without an owner for ".git", the folder is no repository.
-        content: What is in the file.
+        owners: The owners of ".schemas" and ".git" in that folder. Without one for
+            ".git", the folder is no repository.
+        mode: The rights of that folder.
     """
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
@@ -40,82 +41,78 @@ def validate(
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    mocker.patch("os.getuid", return_value=ME, create=True)
+    mocker.patch("os.getuid", return_value=ME)
     mocker.patch(
         "mcp_json_yaml_toml.schemas.lookup.owner_of",
         side_effect=lambda path: owners[path.name],
     )
     shared = tmp_path / "shared"
-    for name in owners.keys() - {"shared"}:
+    for name in owners:
         (shared / name).mkdir(parents=True)
+    shared.chmod(mode)
     entry = {"name": "Own", "url": ADDRESS, "fileMatch": ["**/app.json"]}
-    (shared / ".schemas" / "catalog.json").write_text(
-        json.dumps({"schemas": [entry]}), "utf-8"
-    )
-    (shared / ".schemas" / "settings.json").write_text(
-        json.dumps({"$id": ADDRESS, "type": "array"}), "utf-8"
-    )
-    app = shared / "mine" / "app.json"
-    app.parent.mkdir()
-    app.write_text(json.dumps(content), "utf-8")
-    return data_schema("validate", str(app))
+    files = {
+        ".schemas/catalog.json": {"schemas": [entry]},
+        ".schemas/settings.json": {"$id": ADDRESS, "type": "array"},
+        "mine/app.json": {},
+        "mine/named.json": {"$schema": ADDRESS},
+    }
+    (shared / "mine").mkdir()
+    for name, content in files.items():
+        (shared / name).write_text(json.dumps(content), "utf-8")
+    return shared / "mine" / "app.json"
 
 
 @pytest.mark.parametrize(
     "owners",
-    [
-        {"shared": ADMINISTRATOR, ".schemas": ANOTHER},
-        {"shared": ME, ".schemas": ANOTHER},
-        {"shared": ADMINISTRATOR, ".schemas": ANOTHER, ".git": ANOTHER},
-    ],
-    ids=["in-a-folder-for-all", "in-my-folder", "with-a-repository"],
+    [{".schemas": ANOTHER}, {".schemas": ANOTHER, ".git": ANOTHER}],
+    ids=["alone", "with-a-repository"],
 )
-def test_validate_when_another_user_put_the_catalog_there_then_says_so(
+def test_validate_when_another_user_put_the_catalog_there_then_it_does_not_count(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
 ) -> None:
-    checked = validate(tmp_path, mocker, owners, {})
+    app = write_shared_folder(tmp_path, mocker, owners)
 
-    assert checked["schema_check"] == "not checked"
-    catalog = tmp_path / "shared" / ".schemas" / "catalog.json"
-    assert catalog.as_uri() in checked["schema_message"]
-    assert "it belongs to another user" in checked["schema_message"]
+    by_pattern = data_schema("validate", str(app))
+    by_name = data_schema("validate", str(app.with_name("named.json")))
+
+    assert by_pattern["schema_check"] == "not checked"
+    assert by_name["schema_check"] == "valid"
+    assert catalog_to_edit(app.parent) is None
 
 
 @pytest.mark.parametrize(
-    "owners",
+    ("owners", "mode"),
     [
-        {"shared": ADMINISTRATOR, ".schemas": ME},
-        {"shared": ANOTHER, ".schemas": ADMINISTRATOR},
-        {"shared": COLLEAGUE, ".schemas": COLLEAGUE},
-        {"shared": ME, ".schemas": COLLEAGUE, ".git": ME},
+        ({".schemas": ME}, STICKY),
+        ({".schemas": ADMINISTRATOR}, STICKY),
+        ({".schemas": ANOTHER}, 0o777),
+        ({".schemas": ANOTHER, ".git": ME}, 0o755),
     ],
-    ids=["mine", "of-an-administrator", "of-the-owner", "in-my-repository"],
+    ids=["mine", "of-an-administrator", "in-a-folder-of-a-team", "in-a-repository"],
 )
-def test_validate_when_the_catalog_is_of_somebody_who_may_decide_then_uses_it(
-    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
+def test_validate_when_the_catalog_can_be_trusted_then_it_counts(
+    tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], mode: int
 ) -> None:
-    checked = validate(tmp_path, mocker, owners, {})
+    app = write_shared_folder(tmp_path, mocker, owners, mode)
+
+    checked = data_schema("validate", str(app))
 
     assert checked["schema_check"] == "invalid"
 
 
-def test_validate_when_my_file_names_its_schema_then_the_file_of_another_user_is_not_used(
+def test_validate_when_another_user_made_a_repository_there_then_mine_above_counts(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    owners = {"shared": ADMINISTRATOR, ".schemas": ANOTHER}
+    app = write_shared_folder(tmp_path, mocker, {".schemas": ANOTHER, ".git": ANOTHER})
+    shared = app.parents[1]
+    (tmp_path / ".schemas").mkdir()
+    for name in ("catalog.json", "settings.json"):
+        (shared / ".schemas" / name).rename(tmp_path / ".schemas" / name)
 
-    checked = validate(tmp_path, mocker, owners, {"$schema": ADDRESS})
+    checked = data_schema("validate", str(app))
 
-    assert checked["schema_check"] == "valid"
-    assert "file" not in checked["schema_info"]
-
-
-def test_catalog_to_edit_when_the_closest_is_of_another_user_then_is_not_that_one(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    validate(tmp_path, mocker, {"shared": ADMINISTRATOR, ".schemas": ANOTHER}, {})
-
-    assert catalog_to_edit(tmp_path / "shared" / "mine") is None
+    assert checked["schema_check"] == "invalid"
 
 
 def test_owner_of_when_my_link_leads_to_a_folder_of_the_administrator_then_it_is_mine(

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from pathlib import Path
@@ -39,9 +40,6 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
-
-
-PLANTED = "it belongs to another user, who put it in a folder of somebody else"
 
 
 class Fit(IntEnum):
@@ -123,46 +121,42 @@ def best_fit(
     return found
 
 
+def owner_of(path: Path) -> int:
+    """Get the number of the user who made a file, a folder, or a link."""
+    return path.lstat().st_uid
+
+
+def is_planted(path: Path) -> bool:
+    """Tell whether another user added a file or a folder to a place such as /tmp.
+
+    There, the sticky bit lets everyone add something, and keeps it from all others. In a
+    folder without it, whoever can add something can also replace the person's own files,
+    so the owner proves nothing.
+    """
+    is_for_all = path.parent.stat().st_mode & stat.S_ISVTX  # Never on Windows
+    return bool(is_for_all) and owner_of(path) not in {0, os.getuid()}
+
+
+def is_repository(folder: Path) -> bool:
+    """Tell whether a folder is the top of a Git repository."""
+    return (folder / ".git").exists() and not is_planted(folder / ".git")
+
+
 def project_catalogs(folder: Path) -> Iterator[Path]:
     """Find the catalogs for the files of a folder, the closest first.
 
-    A catalog applies below its project's folder, up to the top of a Git repository.
+    A catalog applies below its project's folder, up to the top of a Git repository. One
+    that another user put in a place such as /tmp does not count.
 
     Yields:
         The path of each catalog that exists.
     """
     for place in (folder, *folder.parents):
-        if file_exists(place / CATALOG_PATH):
-            yield place / CATALOG_PATH
-        if (place / ".git").exists():
+        catalog = place / CATALOG_PATH
+        if file_exists(catalog) and not is_planted(catalog.parent):
+            yield catalog
+        if is_repository(place):
             break
-
-
-def owner_of(path: Path) -> int:
-    """Get the number of the user who made a file, a folder, or a link."""
-    return path.lstat().st_uid  # On Windows, it is always 0
-
-
-def is_foreign(path: Path) -> bool:
-    """Tell whether another user put a file or a folder where neither is theirs.
-
-    Whoever owns a folder decides what is in it, and so does an administrator.
-    """
-    owner = owner_of(path)
-    return owner not in {0, owner_of(path.parent)} and owner != os.getuid()
-
-
-def is_planted(catalog: Path) -> bool:
-    """Tell whether another user put a catalog above the files of a person.
-
-    In a shared folder such as /tmp, anyone can do that. All who work in a repository can
-    add files to it.
-    """
-    repositories = (top / ".git" for top in catalog.parents if (top / ".git").exists())
-    repository = next(repositories, None)
-    if repository and not is_foreign(repository):
-        return False
-    return is_foreign(catalog.parent)
 
 
 def is_address(url: str) -> bool:
@@ -187,11 +181,7 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     """
     if not any(is_address(schema.url) for schema in schemas):
         return schemas
-    projects = [
-        read_own_files(catalog)
-        for catalog in project_catalogs(folder)
-        if not is_planted(catalog)
-    ]
+    projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
 
     def with_own_file(schema: SchemaInfo) -> SchemaInfo:
         if not is_address(schema.url):
@@ -214,9 +204,8 @@ def catalog_to_edit(folder: Path) -> Path | None:
         The closest one, or the place for one at the top of the Git repository. None
         without any of the two.
     """
-    top = next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
-    own = (catalog for catalog in project_catalogs(folder) if not is_planted(catalog))
-    return next(own, top and top / CATALOG_PATH)
+    top = next(filter(is_repository, (folder, *folder.parents)), None)
+    return next(project_catalogs(folder), top and top / CATALOG_PATH)
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
@@ -266,13 +255,7 @@ def catalog_steps(
     """
     url = project_catalog.as_uri()
     catalogs = [
-        SchemaInfo(
-            "The project schema associations",
-            url,
-            "project",
-            implied=False,
-            problem=PLANTED if is_planted(project_catalog) else "",
-        )
+        SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
     seen: set[str] = set()
     while catalogs:
