@@ -6,7 +6,7 @@ To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python fo
 
 | Tool                          | What it does                                                          |
 | ----------------------------- | --------------------------------------------------------------------- |
-| [`data`](#data)               | Shows the structure of a file, or the schema that it has              |
+| [`data`](#data)               | Shows the structure of a file, or a schema                            |
 | [`data_schema`](#data_schema) | Checks a file against its schema, and manages which schema a file has |
 | [`data_diff`](#data_diff)     | Compares the data of two files                                        |
 
@@ -46,20 +46,41 @@ If a file is not UTF-8 text, the result depends on the tool and the format:
 
 ## `data`
 
-Shows the structure of a file as an outline, or returns the schema that the file has. Use it before you read from a file that is large or that you do not know.
+Shows the structure of a file as an outline, or shows a schema: the one that the file has, or any other. Use it before you read from a file that is large or that you do not know.
 
 ### Parameters
 
-| Parameter        | Type    | Default  | Meaning                                                                                       |
-| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------- |
-| `file_path`      | string  | Required | The file                                                                                      |
-| `key_path`       | string  | None     | The [path of the part](#key-paths) to outline. Without it, the outline covers the whole file. |
-| `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details     |
-| `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                  |
-
-With `data_type` `schema`, the reply has the `schema`, and where it comes from in `schema_info`. If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
+| Parameter        | Type    | Default  | Meaning                                                                                                           |
+| ---------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `file_path`      | string  | Required | The file                                                                                                          |
+| `key_path`       | string  | None     | The [path of the part](#key-paths) to show. Without it, the reply covers the whole file or schema.                |
+| `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details                         |
+| `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                                      |
+| `schema_url`     | string  | None     | With `data_type` `schema`: shows this schema in place of the one that the file has. Then the file need not exist. |
 
 With `data_type` `meta`, the reply has the version and the uptime of the server. The call still needs a `file_path`, but the server does not read the file.
+
+### Schemas
+
+With `data_type` `schema`, the reply has the schema of the file. With a `schema_url`, it has that schema, such as one from [`find`](#find):
+
+```json
+{
+  "file_path": "package.json",
+  "data_type": "schema",
+  "schema_url": "https://www.schemastore.org/package.json"
+}
+```
+
+| Field                  | Meaning                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `schema`               | The schema, or the part of it at the `key_path`, if it has up to 9,500 characters                      |
+| `outline`              | An [outline](#outlines) of a longer schema. Then `schema` is `null`, and a `key_path` leads to a part. |
+| `title`, `description` | What the longer schema says about itself                                                               |
+| `schema_file`          | The file with the whole schema                                                                         |
+| `schema_info`          | [Where the schema comes from](#schema_info)                                                            |
+
+If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
 
 ### Outlines
 
@@ -98,7 +119,7 @@ The same rules apply to JSON, YAML, and TOML:
 | `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- For a path that matches nothing, `result` is `null`.
+- For a path that matches nothing in a file, `result` is `null`. In a schema, it gives an error.
 - A negative index before the start of a list gives an error. So does `[-1]` on an empty list or on a key that does not exist.
 - A key path is not a yq or `jq` expression.
 

@@ -35,7 +35,7 @@
   "tools": [
     {
       "name": "data",
-      "description": "Show the structure of a file, or the schema that it has"
+      "description": "Show the structure of a file, or a schema"
     },
     {
       "name": "data_schema",

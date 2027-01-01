@@ -104,7 +104,7 @@ The schemas from 1 to 5 are explicit: somebody assigned them. A schema from 6 is
 
 | Tool          | What it does                                                    |
 | ------------- | --------------------------------------------------------------- |
-| `data`        | Shows the structure of a file, or the schema that it has        |
+| `data`        | Shows the structure of a file, or a schema                      |
 | `data_schema` | Checks files against their schemas, and finds and saves schemas |
 | `data_diff`   | Compares two files, also in different formats                   |
 
