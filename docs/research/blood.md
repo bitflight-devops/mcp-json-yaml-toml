@@ -33,13 +33,13 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 
 ### Validators in Blood
 
-An earlier version of this page said that there is none, which was wrong. On 31 December 2026 we ran four of the five that we found with Blood 0.0.29 on the [official tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/b662859). All five have the MIT license and were less than two weeks old.
+An earlier version of this page said that there is none, which was wrong. On 31 December 2026 we ran four of the five that we found with Blood 0.0.29 on the [official tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/b662859). All five have the MIT license and were less than two weeks old. Hebilicious is written for Blood 0.0.21, and 0.0.29 refuses its calls of `.to_owned()` on a `u64`. We ran a copy without these calls, which change nothing, so the code behind the link does not give that result by itself.
 
 | Package                                                                                                                         | Versions of JSON Schema | Required tests passed                      | Lines  |
 | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------ | ------ |
 | [Blood-Libs/jsonschema](https://github.com/Blood-Libs/jsonschema/tree/0fcf9ad8a7ec6db8a77f07e6e7286fdcdef1add4)                 | Draft 4 to 2020-12      | All 1,036 of draft 7, all 1,402 of 2020-12 | 6,861  |
 | [Miskoto/blood-jsonschema](https://github.com/Miskoto/blood-jsonschema/tree/8326a14b906324d432ffe3d3b80487dae59c9c62)           | 2020-12                 | All 1,402                                  | 2,541  |
-| [Hebilicious/jsonschema-blood](https://github.com/Hebilicious/jsonschema-blood/tree/bde1caf5a0e5d50e7a187567c44383391bc44581)   | 2020-12                 | All 1,402, after we changed it to compile  | 5,259  |
+| [Hebilicious/jsonschema-blood](https://github.com/Hebilicious/jsonschema-blood/tree/bde1caf5a0e5d50e7a187567c44383391bc44581)   | 2020-12                 | All 1,402, in our changed copy             | 5,259  |
 | [BunhourLong/blood-json-schema](https://github.com/BunhourLong/blood-json-schema/tree/7accb0bb83e55d3b99e41981c079c9ee24b7234e) | 2020-12                 | 1,349 of 1,402                             | 11,169 |
 | [NusretOzates/blood-jsonschema](https://github.com/NusretOzates/blood-jsonschema/tree/ad7d15f)                                  | A part of it            | Not run                                    | 557    |
 
