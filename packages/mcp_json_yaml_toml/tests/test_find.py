@@ -377,6 +377,17 @@ def test_glob_when_a_name_has_a_backslash_then_it_fits() -> None:
     assert match_from_top(name, exact_glob(name))
 
 
+@pytest.mark.e2e
+@pytest.mark.skipif(os.name == "nt", reason="A backslash separates folders there")
+def test_find_when_a_name_has_a_backslash_then_says_what_else_the_entry_fits(
+    project: Path,
+) -> None:
+    step = find(project / "b\\c.json")["next"]["assign_for_everyone"]
+
+    assert step["entry"]["fileMatch"] == ["b?c.json"]
+    assert "The ? in its place also fits every other character" in step["notes"][-1]
+
+
 def test_find_when_there_is_no_repository_and_no_catalog_then_says_where_one_counts(
     tmp_path: Path,
 ) -> None:
@@ -456,7 +467,7 @@ def in_an_equal_entry(project: Path) -> None:
         (by_the_user, "user", ['action="disassociate"']),
         (in_the_file, "content", ["The file names its schema itself"]),
         (by_both, "user", ["The file names its", 'action="disassociate"']),
-        (in_an_equal_entry, None, ["as a new one: Equal (**/x/*.json). While two do"]),
+        (in_an_equal_entry, None, ["as a new one: Equal (**/x/*.json). While two"]),
     ],
 )
 def test_find_when_an_entry_would_not_count_then_says_what_keeps_it_from_that(
@@ -571,6 +582,19 @@ def test_associate_when_the_file_of_a_named_schema_is_missing_then_nothing_is_sa
 
     with pytest.raises(ToolError, match="'Built' cannot be used"):
         data_schema("associate", str(project / MANIFEST), schema_name="Built")
+
+    assert schema_info(project / MANIFEST)["source"] == "schemastore"
+
+
+def test_associate_when_an_extension_is_removed_then_its_schema_is_not_saved(
+    project: Path, extensions: Path
+) -> None:
+    install_extension(extensions, "1.0.0", "app.json")
+    assert find(project / "app.json")["schemas"]
+    (extensions / "acme.tool-1.0.0/tool.schema.json").unlink()
+
+    with pytest.raises(ToolError, match=r"'acme\.tool' cannot be used"):
+        data_schema("associate", str(project / MANIFEST), schema_name="acme.tool")
 
     assert schema_info(project / MANIFEST)["source"] == "schemastore"
 

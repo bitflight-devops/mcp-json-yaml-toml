@@ -2690,7 +2690,8 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
     assert order["used"]
     assert order["url"] == f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
     assert (order["source"], order["follows"]) == ("shared", "v1")
-    assert "write the text of follows" in listed["next"]["version"]
+    for reply in (listed, data_schema("find", str(shop))):
+        assert "write the text of follows" in reply["next"]["version"]
     assert asked_for_the_list == 0
     [bill] = searched["schemas"]
     at_commit = f"git+{HOST}/billing.git#{billing}:.schemas"
@@ -3019,3 +3020,91 @@ def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
         data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
 
     assert validate(shop)["schemas_found"] == 0
+
+
+def test_associate_when_a_shared_catalog_has_the_same_file_then_the_projects_counts(
+    host: GitHost, shop: Path
+) -> None:
+    own = Path(write(shop / "own.schema.json", id_is("string"))).as_uri()
+    host.publish(
+        "orders", {".schemas/catalog.json": catalog(entry("O", own, "x.json"))}
+    )
+    extend(shop, f"git+{HOST}/orders.git")
+    associate(shop, entry("O", own, "x.json"))
+
+    saved = data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
+
+    assert saved["schema_url"] == own
+
+
+def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_count(
+    shop: Path,
+) -> None:
+    missing = Path(shop.anchor) / "no-such-catalog.json"
+    extend(shop, os.path.relpath(missing, shop / ".schemas").replace(os.sep, "/"))
+    associate(shop, entry("Own", "https://example.com/own.json", "**"))
+
+    [found] = find(shop)["schemas"]
+
+    assert (found["name"], found["used"]) == ("Own", True)
+
+
+@pytest.mark.parametrize("file", ["README.md", "shared", "shared/own.json"])
+def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still_counts(
+    shop: Path, manager: SchemaManager, file: str
+) -> None:
+    """Its path can be a mistake, so a schema in its folder does not count either."""
+    extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
+    url = "https://example.com/own.json"
+    write(shop / file, json.dumps({"$id": url}))
+    write(manager.get_cache_path_for_url(url), id_is("string"))
+    associate(shop, entry("Own", url, "data/**"))
+
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+@pytest.mark.parametrize("refs", [("v1", "main"), ("main", "v1")])
+def test_file_when_two_refs_lead_to_one_commit_then_it_follows_the_first(
+    host: GitHost, shop: Path, refs: tuple[str, str]
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    orders = f"git+{HOST}/orders.git"
+    extend(shop, *(f"{orders}#{ref}" for ref in refs))
+    by_catalog = validate(shop)["schema_info"]
+    path = "contracts/order.schema.json"
+    associate(shop, *(entry(ref, f"{orders}#{ref}:{path}", "**") for ref in refs))
+    by_entry = validate(shop)["schema_info"]
+
+    assert [by_catalog["follows"], by_entry["follows"]] == [refs[0], refs[0]]
+    assert by_entry["name"] == refs[0]
+    [searched] = find(shop, "order")["schemas"]
+    assert (searched["used"], searched["follows"]) == (True, refs[0])
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ORDERS,
+        {
+            SIDE_FILE: extends("../more/catalog.json"),
+            "more/catalog.json": ORDERS[".schemas/catalog.json"],
+            "contracts/order.schema.json": id_is("string"),
+        },
+    ],
+    ids=["own-catalog", "catalog-that-it-extends"],
+)
+def test_associate_when_two_refs_lead_to_one_commit_then_the_refusal_names_both(
+    host: GitHost, shop: Path, files: dict[str, str]
+) -> None:
+    host.publish("orders", files, "v1")
+    orders = f"git+{HOST}/orders.git"
+    places = {"v1": "data/**", "main": "other/**"}
+    extend(
+        shop, *({"catalog": f"{orders}#{r}", "files": [f]} for r, f in places.items())
+    )
+
+    with pytest.raises(ToolError) as refused:
+        data_schema("associate", str(shop / "data/orders/a.json"), schema_name="Order")
+
+    for ref in places:
+        assert f"{orders}#{ref}:contracts/order.schema.json" in str(refused.value)

@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Fit,
     catalog_steps,
     decide,
+    each_once,
     project_catalogs,
     with_own_files,
 )
@@ -141,11 +142,10 @@ def make_survey(
         notes: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
-    linked = {
-        normalize_schema_url(address): found
-        for schema, found in zip(chosen, at_commits, strict=True)
-        for address in (checked_address(schema).url, found.url)
-    }
+    linked: dict[str, SchemaInfo] = {}
+    for schema, found in zip(chosen, at_commits, strict=True):
+        for address in (checked_address(schema).url, found.url):
+            linked.setdefault(normalize_schema_url(address), found)
     known = []
     for step in steps:
         for one in sorted(step.known, key=lambda known: -known.fit):
@@ -160,8 +160,7 @@ def make_survey(
         # The first one is what decides, and it says which catalog led there
         unread.setdefault(place.url, place)
     return Survey(
-        # Two versions can lead to the same commit
-        list({schema.url: schema for schema in at_commits}.values()),
+        each_once(at_commits),
         known,
         {one.schema.source for step in steps for one in step.known if one.fit},
         list(unread.values()),

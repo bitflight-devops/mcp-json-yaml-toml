@@ -110,14 +110,15 @@ def catalogs_by_distance(
     places = [
         SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
-    known: set[str] = set()
+    known: set[tuple[str, str]] = set()
     while places:
+        # Two refs at the same commit are two catalogs, because one can move on alone
         read = {
-            catalog.url: (catalog, entries)
+            (catalog.url, catalog.follows): (catalog, entries)
             for catalog, entries in together(
                 partial(read_catalog, git_lookup=git_lookup), places
             )
-            if catalog.url not in known
+            if (catalog.url, catalog.follows) not in known
         }
         known |= read.keys()
         yield list(read.values())
@@ -133,8 +134,11 @@ def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
     while places:
         catalog = places.pop(0)
         file = local_path(catalog.url)
-        is_there = file_exists(file) or holds_catalog(file.parent.parent)
-        # A missing one matters only to the files that no entry before it fits
+        side_file = side_file_of(catalog)
+        is_there = file_exists(file) or (
+            side_file is not None and file_exists(local_path(side_file.url))
+        )
+        # The path of a missing one can be a mistake, so its folder does not count either
         if catalog.url in found or not is_there:
             continue
         found[catalog.url] = file
@@ -199,11 +203,11 @@ def extended_by(
         Each catalog once. A side file that cannot be read stands for those that it would
         name, with its problem.
     """
-    found: dict[str, SchemaInfo] = {}
+    found: dict[tuple[str, str], SchemaInfo] = {}
     for places in together(partial(read_extends, git_lookup=git_lookup), catalogs):
         for place, files in places:
             if not name or any(match_from_top(name, pattern) for pattern in files):
-                found.setdefault(place.url, place)
+                found.setdefault((place.url, place.follows), place)
     return list(found.values())
 
 

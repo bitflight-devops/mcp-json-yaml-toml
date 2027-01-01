@@ -202,7 +202,7 @@ def match_from_top(path: PurePath, pattern: str) -> bool:
 
 
 def exact_glob(path: PurePath) -> str:
-    """Write the glob that matches only this path."""
+    """Write the glob of a path, which matches no other path that has no backslash."""
     glob = re.sub(r"[*?[]", r"[\g<0>]", path.as_posix()).replace("!(", "![(]")
     # A glob has no way to write the backslash that a name can have outside Windows
     return glob.replace("\\", "?")
