@@ -467,15 +467,32 @@ def test_associate_when_two_names_lead_to_one_schema_then_each_of_them_works(
     assert schema_info(project / MANIFEST)["source"] == "user"
 
 
+@pytest.mark.parametrize(
+    "url", ["../build/app.schema.json", "file:///gone/app.json", "urn:acme:gone"]
+)
 def test_associate_when_the_file_of_a_named_schema_is_missing_then_nothing_is_saved(
-    project: Path,
+    project: Path, url: str
 ) -> None:
-    associate(project, entry("Built", "../build/app.schema.json", "x.json"))
+    associate(project, entry("Built", url, "x.json"))
 
     with pytest.raises(ToolError, match="'Built' cannot be used"):
         data_schema("associate", str(project / MANIFEST), schema_name="Built")
 
     assert schema_info(project / MANIFEST)["source"] == "schemastore"
+
+
+def test_associate_when_the_schema_is_in_an_added_folder_then_its_name_works(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(write(project / "shared/app.schema.json", '{"required": ["id"]}'))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder.parent))
+    add_catalog(project, entry("App", "app.schema.json", "x.json"))
+
+    data_schema("associate", str(project / MANIFEST), schema_name="App")
+
+    checked = data_schema("validate", str(project / MANIFEST))
+    assert checked["schema_info"]["source"] == "user"
+    assert checked["schema_message"] == "$: 'id' is a required property"
 
 
 @pytest.mark.parametrize(

@@ -30,7 +30,11 @@ from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
 from mcp_json_yaml_toml.schemas.lookup import Fit
-from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
+from mcp_json_yaml_toml.schemas.manager import (
+    is_web_address,
+    name_problems,
+    shown_address,
+)
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.json_note import json_note
@@ -337,11 +341,13 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
             f"schema_url of one: {listed}"
         )
     [schema] = named.values()
-    # A path to a file that exists became a URL. Another one would start in the folder of
-    # the data file once it is saved
-    missing = "" if ":" in schema.url else "the file does not exist"
-    if problem := schema.problem or missing:
-        raise ToolError(f"'{name}' cannot be used ({address_of(schema)}): {problem}")
+    try:
+        # A download can fail now and work later
+        if not is_web_address(schema.url):
+            schema_manager.get_schema_path(schema)
+    except UnusableSchemaError as e:
+        message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
+        raise ToolError(message) from e
     return followed_url(schema)
 
 
