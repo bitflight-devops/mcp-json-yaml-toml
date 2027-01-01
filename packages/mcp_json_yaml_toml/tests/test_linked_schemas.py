@@ -116,6 +116,22 @@ def test_validate_when_the_schema_was_downloaded_then_its_links_start_from_its_a
     assert '.port is "80"' in result["schema_message"]
 
 
+def test_validate_when_the_version_is_a_schema_on_the_web_then_follows_its_rules(
+    server: SchemaServer, validate: Callable[..., dict[str, Any]]
+) -> None:
+    version = "https://json-schema.org/draft/2020-12"
+    server.schemas = {
+        "/own": {
+            "$schema": f"{version}/schema",
+            "$vocabulary": {f"{version}/vocab/validation": True},
+        }
+    }
+
+    for path, state in ("/own", "invalid"), ("/gone", "not checked"):
+        schema = {"$schema": server.address(path), "type": "string"}
+        assert validate(schema, 1)["schema_check"] == state
+
+
 def test_validate_when_a_link_is_gone_then_says_why_and_still_finds_other_faults(
     server: SchemaServer, validate: Callable[..., dict[str, Any]]
 ) -> None:

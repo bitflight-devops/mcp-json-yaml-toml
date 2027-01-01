@@ -38,11 +38,17 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
         .Name(faults) => "its name [${std.text.join([fault_text(s, t, g) for g in faults], "; ")}]",
         .Contains { found, least, most } => "contains $found, not $least to ${if most is .Some(n) { "$n" } else { "any" }}",
         .Not => "not that",
-        .NoForm { forms, tied } => "none of $tied [${std.text.join(["${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}" for g in forms], "; ")}]",
+        .NoForm { forms, others, more } => {
+            let all: Vec<str> = []
+            for g in forms { all.push("${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
+            for g in others { all.push("other ${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
+            "none of ${all.len() + more.to_u64()} [${std.text.join(all, "; ")}]"
+        },
         .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
+        .Hidden { .. } => "hidden",
         .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
     }
-    let chosen = if f.chosen is .Some(c) { if c.only { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
+    let chosen = if f.chosen is .Some(c) { if f.guessed().is_none() { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
     "${path(t, f.at)} $what (${place_text(s, f.place)}$chosen)${if f.times > 1 { " x${f.times}" } else { "" }}"
 }
 
@@ -51,7 +57,7 @@ priv fn doubt_text(s: jyt.rules.Schema, t: jyt.tape.Tape, d: Doubt) -> str {
         .Version(name) => "version $name", .Vocabulary(name) => "vocabulary $name",
         .Wants(w) => "wants ${match w { .Schema => "a schema", .Schemas => "schemas", .Object => "an object", .Type => "a type", .List => "a list", .Number => "a number", .Count => "a count", .Text => "a text", .Boolean => "true or false", .Itself => "itself" }}",
         .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
-        .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .NotAscii => "not ASCII", .TooLong => "too long" }}",
+        .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .TooLong => "too long" }}",
         .Date => "date", .Tag(name) => "tag $name", .Number => "number", .Unlike(_) => "unlike", .Divisor => "divisor", .Deep => "deep", .Long => "long", .Unseen => "unseen",
     }
     "${path(t, d.at)} $why (${place_text(s, d.place)})${if d.times > 1 { " x${d.times}" } else { "" }}"
@@ -124,6 +130,7 @@ test "a rule about the value itself says which one it is" {
         (r#""const": {"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, "const (#/const)"),
         (r#""const": true"#, "true", "false", "const (#/const)"),
         (r#""enum": [1, "a", null]"#, r#"1.0, "a", null"#, "false", "enum (#/enum)"),
+        (r#""enum": [2, 3, 4, 5, 6, 7, 8, 1, "ab", {"a": 1, "b": [2]}]"#, r#"1.0, "\u0061b", {"b": [2e0], "a": 1}"#, "1.5", "enum (#/enum)"),
         (r#""minimum": 2"#, r#"2, 3, "a""#, "1.9", "minimum (#/minimum)"),
         (r#""exclusiveMinimum": 2"#, "2.1", "2", "above (#/exclusiveMinimum)"),
         (r#""maximum": 2"#, "2, 1", "2.1", "maximum (#/maximum)"),
@@ -205,6 +212,9 @@ test "the first item that is there twice is said with the one that it repeats" {
     let long = "a".repeat(300)
     assert says(schema, "[\"$long\\n\", \"$long\\u000a\"]") == "breaks\n/0/1 the same as /0/0 (#/uniqueItems)"
     assert says("{\"const\": \"$long\\n\"}", "\"$long\\u000a\"") == "fits"
+    // Two numbers can differ behind more digits than a number of the computer has
+    assert says(schema, "[12345678901234567890123, 12345678901234567890124]") == "fits"
+    assert says(schema, "[12345678901234567890123, 12345678901234567890123.0]") == "breaks\n/0/1 the same as /0/0 (#/uniqueItems)"
     assert says(r#"{"uniqueItems": false}"#, "[1, 1]") == "fits"
 }
 

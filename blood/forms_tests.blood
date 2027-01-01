@@ -3,10 +3,10 @@ namespace jyt.check
 
 test "a value that fits no form is told what the only form of its type asks for" {
     let schema = r#"{"anyOf": [{"type": "string"}, {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["b"]}, {"type": "null"}]}"#
-    assert says(schema, r#"{"a": "x"}"#) == "breaks\n/0/a not integer (#/anyOf/1/properties/a/type, the only one of 3)\n/0 misses b (#/anyOf/1/required, the only one of 3)"
+    assert says(schema, r#"{"a": "x"}"#) == "breaks\n/0/a not integer (#/anyOf/1/properties/a/type, the only one of 3)\n/0 misses b (#/anyOf/1/required, the closest of 3)"
     // A form that takes none of the names cannot be meant, and neither can one that lists other values
     assert says(r#"{"anyOf": [{"properties": {"a": {"type": "integer"}}, "required": ["a"]}, {"properties": {"b": {"type": "integer"}}, "required": ["b"]}]}"#, r#"{"b": "x"}"#) == "breaks\n/0/b not integer (#/anyOf/1/properties/b/type, the only one of 2)"
-    assert says(r#"{"anyOf": [{"enum": [1, 2]}, {"enum": ["a", "b"]}]}"#, r#""c""#) == "breaks\n/0 enum (#/anyOf/1/enum, the only one of 2)"
+    assert says(r#"{"anyOf": [{"enum": [1, 2]}, {"enum": ["a", "b"]}]}"#, r#""c""#) == "breaks\n/0 none of 2 [1: /0 enum (#/anyOf/1/enum); other 0: /0 enum (#/anyOf/0/enum)] (#/anyOf)"
     assert says(r#"{"anyOf": [false, {"maxLength": 1}]}"#, r#""ab""#) == "breaks\n/0 max length (#/anyOf/1/maxLength, the only one of 2)"
     // One form is no choice
     assert says(r#"{"anyOf": [{"type": "string"}]}"#, "1") == "breaks\n/0 not string (#/anyOf/0/type)"
@@ -22,6 +22,9 @@ test "a value that no form takes is said with all that the forms take, and nothi
     assert says(schema, r#"{"kind": "d", "x": 1}"#) == "breaks\n/0/kind not a b 3 (#/oneOf)"
     assert says(schema, r#"{"x": 1, "y": 1}"#) == "breaks\n/0 misses #/oneOf/0/properties/kind, which is a b 3 (#/oneOf)"
     assert says(r#"{"anyOf": [{"const": "a"}, {"const": "b"}]}"#, r#""c""#) == "breaks\n/0 not a b (#/anyOf)"
+    // Of more forms than there is room for, those that say the same take none of it
+    let many = "{\"anyOf\": [${std.text.join(["{\"required\": [\"n${i % 3}\"]}" for i in 0..70], ", ")}]}"
+    assert says(many, "{}") == "breaks\n/0 none of 3 [0: /0 misses n0 (#/anyOf/0/required); 1: /0 misses n1 (#/anyOf/1/required); 2: /0 misses n2 (#/anyOf/2/required)] (#/anyOf)"
     // Forms inside a form belong to it, if each of them fixes the value
     let inner = r#"{"anyOf": [{"anyOf": [{"properties": {"kind": {"const": "a"}}}, {"properties": {"kind": {"const": "b"}}}OTHER]}, {"properties": {"kind": {"const": "c"}}}]}"#
     assert says(inner.replace("OTHER", ""), r#"{"kind": "d"}"#) == "breaks\n/0/kind not a b c (#/anyOf)"
@@ -63,7 +66,7 @@ test "what is wrong in a form inside a form is said as part of the one that is m
     // For the same value, the forms inside say how close the outer one is
     let inner = r#"{"anyOf": [{"properties": {"z": true}, "required": ["z"]}, {"anyOf": [{"properties": {"k": {"const": 1}, "a": {"type": "string"}}}, {"properties": {"k": {"const": 2}}, "required": ["b"]}]}]}"#
     assert says(inner, r#"{"k": 2}"#) == "breaks\n/0 misses b (#/anyOf/1/anyOf/1/required, the only one of 2)"
-    assert says(r#"{"anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}]}, {"type": "integer", "minimum": 5}]}"#, "3") == "breaks\n/0 minimum (#/anyOf/1/minimum, the only one of 2)"
+    assert says(r#"{"anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}]}, {"type": "integer", "minimum": 5}]}"#, "3") == "breaks\n/0 none of 2 [1: /0 minimum (#/anyOf/1/minimum); other 0: /0 none of 2 [0: /0 not string (#/anyOf/0/anyOf/0/type); 1: /0 not null (#/anyOf/0/anyOf/1/type)] (#/anyOf/0/anyOf)] (#/anyOf)"
     assert says(r#"{"anyOf": [{"anyOf": [{"properties": {"k": {"const": "a"}, "x": {"type": "null"}}}]}, {"properties": {"k": {"const": "b"}, "x": {"type": "string"}}}]}"#, r#"{"k": "a", "x": ""}"#) == "breaks\n/0/x not null (#/anyOf/0/anyOf/0/properties/x/type, the only one of 2)"
     assert says(r#"{"anyOf": [{"properties": {"a": true}, "required": ["y"]}, {"anyOf": [{"properties": {"a": true, "b": true}}], "required": ["x"]}]}"#, r#"{"a": 1, "b": 1}"#) == "breaks\n/0 misses x (#/anyOf/1/required, the closest of 2)"
 }

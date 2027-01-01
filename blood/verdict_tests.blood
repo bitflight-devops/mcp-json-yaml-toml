@@ -5,10 +5,10 @@ priv const PERSON: str = "{\"type\": \"object\", \"required\": [\"name\"], \"pro
 
 /// The answer about a file with this text, against a schema if there is one. `ask.before` holds the text of the
 /// older version, and not its path
-priv fn checked(name: str, text: str, schema: str, move ask: Ask = Ask { file: "" }) -> Answer fails { Refused, std.sys.IoError } {
+priv fn checked(name: str, text: str, schema: str, move ask: Ask = Ask { file: "" }, linked: str = "") -> Answer fails { Refused, std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.create_dir("/old")?
-        for (path, holds) in [(name.clone(), text.clone()), ("/b.json", "{\"$$ref\": \"d.json\"}"), ("/d.json", "{\"type\": \"string\"}"), ("/e.json", "{")] { std.sys.Fs.write(path, std.bytes.of_str(holds))? }
+        for (path, holds) in [(name.clone(), text.clone()), ("/b.json", "{\"$$ref\": \"d.json\"}"), ("/d.json", "{\"type\": \"string\"}"), ("/e.json", "{"), ("/w.json", linked.clone())] { std.sys.Fs.write(path, std.bytes.of_str(holds))? }
         if !schema.is_empty() { std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?; ask.schema = .Some("/s.json") }
         if ask.before is .Some(old) { std.sys.Fs.write("/old$name", std.bytes.of_str(old))?; ask.before = .Some("/old$name") }
         ask.file = name.clone()
@@ -263,7 +263,7 @@ test "a schema that cannot be used is said before anything is checked" {
         ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value, at column 1."),
         (" ", "The schema cannot be used. The schema is empty."),
         ("{\"message\": \"Not Found\"}", "The schema cannot be used. It has no rule that a file could break."),
-        ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", or \"string\"."),
+        ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", \"string\", or a list."),
         ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"required\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .required is true, and JSON Schema takes a list."),
         ("{\"$$schema\": \"https://json-schema.org/draft-04/schema#\", \"exclusiveMinimum\": 1}", "The schema cannot be used, because it breaks the rules of JSON Schema.|The schema does not have \"minimum\", which JSON Schema requires beside \"exclusiveMinimum\".|Line 1 of the schema: .exclusiveMinimum is 1, and JSON Schema takes true or false."),
         ("{\"$$schema\": \"http://json-schema.org/draft-06/schema#\", \"minimum\": 1, \"exclusiveMinimum\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .exclusiveMinimum is true, and JSON Schema takes a number."),
@@ -303,7 +303,7 @@ priv fn needs(schemas: str) -> str fails { Refused, std.sys.IoError, std.NotFoun
 
 test "every schema that the schema leads to is asked for, whatever is in the file" {
     for rule in [
-        "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
+        "\"$$schema\": \"x.json\"", "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
         "\"properties\": {\"z\": LINK}", "\"patternProperties\": {\"^z\": LINK}", "\"additionalProperties\": LINK", "\"properties\": {\"z\": true}, \"additionalProperties\": LINK", "\"propertyNames\": LINK", "\"dependentSchemas\": {\"z\": LINK}",
         "\"items\": LINK", "\"prefixItems\": [true, true, true, true, LINK]", "\"contains\": LINK", "\"unevaluatedItems\": LINK", "\"unevaluatedProperties\": LINK",
         "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": LINK}", "\"$$ref\": \"#a\", \"$$defs\": {\"b\": {\"$$anchor\": \"a\", \"not\": LINK}}", "\"$$ref\": \"#/x-parts/1\", \"x-parts\": [true, LINK]",
@@ -357,6 +357,23 @@ test "a file is checked when each linked schema is there, or the reason why it i
     }
     let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
     assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2."]
+}
+
+test "a linked schema that is no correct schema is a part that was not checked" {
+    for (wrong, why) in [
+        ("{\"anyOf\": []}", "Line 1 of the schema: .anyOf is a list with 0 items, and JSON Schema takes a list with at least 1 item"),
+        ("{\"$$defs\": {\"a\": {\"minLength\": -1}}}", "Line 1 of the schema: .[\"$$defs\"].a.minLength is -1, and JSON Schema takes a number of at least 0"),
+        ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"multipleOf\": 0}", "Line 1 of the schema: .multipleOf is 0, and JSON Schema takes a number above 0"),
+    ] {
+        let a = checked("/a.json", "{\"a\": 1, \"b\": 1}", "{\"properties\": {\"a\": {\"$$ref\": \"w.json\"}, \"b\": {\"type\": \"string\"}}}", Ask { file: "", address: at("s"), linked: [(at("w"), "/w.json")] }, wrong)?
+        assert a.verdict == .Some("invalid") && a.faults == ["Line 1: .b is 1, and the schema takes a string."]
+        assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/w.json, which could not be used: it breaks the rules of JSON Schema. $why."]
+    }
+    // A file without a version has the one of the schema that links to it
+    for (version, verdict) in [("http://json-schema.org/draft-04/schema#", "valid"), ("http://json-schema.org/draft-07/schema#", "not checked")] {
+        let a = checked("/a.json", "4", "{\"$$schema\": \"$version\", \"$$ref\": \"w.json\"}", Ask { file: "", address: at("s"), linked: [(at("w"), "/w.json")] }, "{\"minimum\": 3, \"exclusiveMinimum\": true}")?
+        assert a.verdict == .Some(verdict.clone())
+    }
 }
 
 test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
@@ -429,6 +446,27 @@ test "a file of YAML or TOML that is too large is not read" {
         assert a.verdict == .Some("not checked") && a.broken.is_empty() && a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
         assert a.notes == ["The file was not read: it has more than 268435456 bytes."]
     }
+}
+
+/// Lines of a file, of which each takes this many of 1000 parts of all steps, with a schema for them
+priv fn costly(parts: u64) -> (str, str) {
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(parts)}{}]}"
+    (schema, "\"${"a".repeat(1_600_000)}\"\n")
+}
+
+test "a file that takes too many steps is told what was found until then" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(28)}2\n", schema)?
+    assert a.verdict == .Some("invalid")
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 30 does not fit the schema, and the check took too many steps to say why."]
+    assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
+}
+
+test "an older version that takes too many steps is not compared" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(8)}2\n", schema, Ask { file: "", before: .Some("${line.repeat(8)}2\n") })?
+    assert a.faults[0] == "Line 1 is 1, and the schema takes a string."
+    assert a.summary.ends_with("It is not known which of these faults are new, because the older version and this one take too many steps to compare.")
 }
 
 test "a file that is too large to check is still read" {
