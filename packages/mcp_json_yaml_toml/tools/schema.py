@@ -49,6 +49,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     check_documents,
     check_lines,
     implied_note,
+    list_places,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
@@ -182,18 +183,19 @@ def check_with_found_schemas(
     schemas = found.schemas
     if len(schemas) == 1:
         return check_with_found_schema(
-            data, found, document_index, schema_manager, deadline
+            path, data, found, document_index, schema_manager, deadline
         )
     message = (
-        several_schemas_message(schemas)
+        several_schemas_message(path, schemas)
         if schemas
-        else no_schema_message(path, schema_manager.catalog_problems)
+        else no_schema_message(path, found.unavailable)
     )
     fields = check_fields(SchemaCheck("not checked", message))
     return fields | {"schemas_found": len(schemas)}
 
 
 def check_with_found_schema(
+    path: Path,
     data: Any,
     found: FoundSchemas,
     document_index: int | None,
@@ -202,7 +204,10 @@ def check_with_found_schema(
 ) -> dict[str, Any]:
     """Check data against the only schema that was found for its file."""
     [schema] = found.schemas
+    note = implied_note(path, found, names_unavailable=False)
     fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
+    if note and found.unavailable:
+        fields["not_searched"] = list_places(name_problems(found.unavailable))
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
@@ -215,17 +220,13 @@ def check_with_found_schema(
     elif found.unread:
         check.message += f". It {unread_state(found.unread)}"
     if check.result == "not checked":
-        check.message = unchecked_schema_message(schema, check.message)
-    elif schema.implied and check.result == "invalid":
-        check.message += f".{implied_note(schema)}"
-    elif schema.implied and check.valid_part:
+        check.message = unchecked_schema_message(path, schema, check.message, note)
+    elif note and check.valid_part:
         # Part of the content was left out, so it does not fit the schema yet
-        check.message = implied_note(schema).strip()
-    elif schema.implied:
-        check.message = (
-            f"The content fits {schema.name}, but this schema is only implied by the "
-            "file's path, so it can be the wrong one"
-        )
+        check.message = note
+    elif note:
+        result = check.message or "The content fits its implied schema"
+        check.message = f"{result}.\n{note}"
     return check_fields(check) | fields
 
 
@@ -242,7 +243,7 @@ def check_data(
 
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
     """Describe a check of a file in the fields of the response."""
-    message = f"{check.valid_part} {check.message}".strip()
+    message = "\n".join(filter(None, (check.valid_part, check.message)))
     fields: dict[str, Any] = {"schema_check": check.whole_result}
     if message:
         fields["schema_message"] = message
@@ -424,7 +425,9 @@ def handle_schema_find(
         )
     place = resolve_file_path(file_path, must_exist=False) if file_path else None
     file = None if place is None or place.is_dir() else place
-    survey = take_survey(schema_manager, place, everywhere=bool(words))
+    # A public pattern fits the name of a link, as in the check after an edit
+    named = Path(file_path).expanduser() if file and file_path else place
+    survey = take_survey(schema_manager, named, everywhere=bool(words))
     found = survey.listed(words)
     listed, others = first_of_each_kind(found)
 

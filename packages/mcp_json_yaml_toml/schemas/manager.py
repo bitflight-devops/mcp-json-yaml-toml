@@ -547,16 +547,21 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        found = git_lookup.at_commits(
-            decide(self.steps(file_path, schema_url, git_lookup))
-        )
+        step = decide(self.steps(file_path, schema_url, git_lookup))
+        found = git_lookup.at_commits(step.chosen())
         schemas = with_own_files(
             each_once(found), file_path.resolve().parent, git_lookup
         )
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
-        return FoundSchemas(schemas, git_lookup.notes, unread)
+        return FoundSchemas(
+            schemas,
+            step.candidates(),
+            dict(self.catalog_problems),
+            git_lookup.notes,
+            unread,
+        )
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
@@ -566,6 +571,10 @@ class SchemaManager:
         Yields:
             What each place names, before the next place is read.
         """
+        file_path = file_path.absolute()
+        if ".." in file_path.parts:
+            # A pattern for a folder fits no path with '..', but it can fit a link's name
+            file_path = file_path.parent.resolve() / file_path.name
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             yield named_step(

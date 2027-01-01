@@ -101,7 +101,7 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
 
     implied = run_hook("implied.YML")
     assert implied.returncode == 0, implied.stderr
-    assert "implied.YML: breaks its implied schema (" in implied.stdout
+    assert "implied.YML: breaks its implied schema: " in implied.stdout
 
     chosen = run_hook("-chosen.yaml")
     assert chosen.returncode == 1

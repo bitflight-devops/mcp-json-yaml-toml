@@ -79,8 +79,20 @@ class Step:
     turns_off: bool = False
     missed: dict[str, str] = field(default_factory=dict)
 
-    def best(self) -> list[SchemaInfo]:
-        """Get the schemas that fit the file best, each once."""
+    def candidates(self) -> int:
+        """Count the schemas that fit the file, each once."""
+        return len({normalize_schema_url(known.schema.url) for known in self.known})
+
+    def chosen(self) -> list[SchemaInfo]:
+        """Get the schemas that fit the file best, each once.
+
+        Returns:
+            Several schemas if they fit equally. If a place of schemas that counts before
+            all others cannot be read, that place, so that no schema further away takes
+            over.
+        """
+        if self.unread:
+            return self.unread[:1]
         fit = max((known.fit for known in self.known), default=Fit.NONE)
         found: dict[str, SchemaInfo] = {}
         for known in self.known:
@@ -89,19 +101,15 @@ class Step:
         return list(found.values())
 
 
-def decide(steps: Iterable[Step]) -> list[SchemaInfo]:
-    """Get the schemas of the first step that decides, and read no further step.
+def decide(steps: Iterable[Step]) -> Step:
+    """Get the first step that decides, and read no further step.
 
     Returns:
-        Several schemas if they fit equally. If a place of schemas that counts before all
-        others cannot be read, that place, so that no schema further away takes over.
+        An empty step if none decides.
     """
-    for step in steps:
-        if step.unread:
-            return step.unread[:1]
-        if step.known or step.turns_off:
-            return step.best()
-    return []
+    return next(
+        (step for step in steps if step.unread or step.known or step.turns_off), Step()
+    )
 
 
 def each_once(schemas: list[SchemaInfo]) -> list[SchemaInfo]:

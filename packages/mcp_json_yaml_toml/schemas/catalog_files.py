@@ -232,8 +232,9 @@ def read_extends(
 
 
 def is_side_file(path: Path) -> bool:
-    """Tell whether a path leads to the side file of a project."""
-    return path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}")
+    """Tell whether a path leads to the side file of a project, also through a link."""
+    paths = (path.absolute(), path.resolve())
+    return any(place.as_posix().endswith(f"/{SIDE_FILE_PATH}") for place in paths)
 
 
 def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
