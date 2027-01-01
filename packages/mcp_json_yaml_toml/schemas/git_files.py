@@ -104,7 +104,7 @@ LOCAL_SECONDS = 1.0
 # Each fetch mostly waits for its server, and a product can have 20 repositories
 MAX_FETCHES = 32
 
-# If the time ends during a fetch, Git keeps the files of the fetches before it
+# If the time ends during a fetch, the files of the fetches before it are kept
 FILES_TOGETHER = 50
 
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -508,7 +508,7 @@ class GitFiles:
                 return None
             self.unless_failed(
                 str(address),
-                lambda: keep_file(base, address.ref, blob, file, deadline),
+                lambda: keep_files(base, address.ref, {file: blob}, deadline),
                 deadline,
             )
         # Another process can be moving it into place, and its readers would not wait
@@ -650,17 +650,62 @@ def copy_name(path: str) -> str:
     return digest(path) + (ending if ending[1:].isalnum() else "")
 
 
-def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -> None:
-    """Write the content of a file in a commit to its copy, and fetch it if needed."""
+def keep_files(
+    base: Path, commit: str, blobs: dict[Path, str], deadline: float
+) -> None:
+    """Write the contents of files in a commit to their copies, and fetch what is missing.
+
+    Args:
+        base: Folder of the repository.
+        commit: One that is in the cache.
+        blobs: The id of the content for each copy.
+        deadline: When ``time.monotonic`` reaches this, Git is stopped.
+    """
     # Another commit can have the same content
-    content = base / "contents" / blob
-    if not file_exists(content):
-        repository = git_folder(base, commit)
-        args = ("cat-file", "blob", blob)
-        with alone(repository, deadline):
-            if not file_exists(content):
-                add_file(content, git_output(repository, *args, deadline=deadline))
-    add_file(file, retry_while_in_use(content.read_bytes))
+    contents = base / "contents"
+    missing = sorted({b for b in blobs.values() if not file_exists(contents / b)})
+    if missing:
+        fetch_contents(git_folder(base, commit), missing, contents, deadline)
+    for copy, blob in blobs.items():
+        add_file(copy, retry_while_in_use((contents / blob).read_bytes))
+
+
+def fetch_contents(
+    repository: Path, blobs: list[str], contents: Path, deadline: float
+) -> None:
+    """Fetch contents by their ids, and write each to the file with its id as its name."""
+    options = ("--quiet", "--no-tags", "--filter=blob:none")
+    with new_objects(repository) as objects:
+        run = functools.partial(
+            git_output, repository, deadline=deadline, objects=objects
+        )
+        for start in range(0, len(blobs), FILES_TOGETHER):
+            together = blobs[start : start + FILES_TOGETHER]
+            if len(together) > 1:
+                run("fetch", *options, "origin", *together)
+            # Without the fetch before it, this one fetches the content by itself
+            for blob in together:
+                add_file(contents / blob, run("cat-file", "blob", blob))
+
+
+@contextlib.contextmanager
+def new_objects(repository: Path) -> Generator[Path]:
+    """Make a folder for what Git fetches, so that it only reads the one of a repository.
+
+    Several programs can fetch the same content at the same time. On Windows, Git fails
+    if it has to write a file that another Git is reading.
+
+    Yields:
+        The folder. Git also finds there what the repository has.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix="new-", dir=repository.parent, ignore_cleanup_errors=True
+    ) as folder:
+        objects = Path(folder)
+        (objects / "info").mkdir()
+        shared = os.fsencode(f"{(repository / 'objects').as_posix()}\n")
+        (objects / "info/alternates").write_bytes(shared)
+        yield objects
 
 
 def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
@@ -681,16 +726,8 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
         mode, _, blob = place.decode().split()
         name = copy_name(path.decode(errors="replace"))
         if name in wanted and mode not in NO_FILES:
-            blobs[name] = blob
-    contents = base / "contents"
-    fetch_more = ("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin")
-    with alone(repository, deadline):
-        missing = sorted({b for b in blobs.values() if not file_exists(contents / b)})
-        for start in range(0, len(missing), FILES_TOGETHER):
-            together = missing[start : start + FILES_TOGETHER]
-            git_output(repository, *fetch_more, *together, deadline=deadline)
-    for name, blob in blobs.items():
-        keep_file(base, new, blob, copies / name, deadline)
+            blobs[copies / name] = blob
+    keep_files(base, new, blobs, deadline)
 
 
 def digest(text: str) -> str:
@@ -773,26 +810,6 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
     return commit
 
 
-@contextlib.contextmanager
-def alone(repository: Path, deadline: float) -> Generator[None]:
-    """Keep other programs from changing a Git folder of the cache at the same time.
-
-    On Windows, Git fails if it has to write a file that another Git is reading.
-    """
-    lock = portalocker.Lock(
-        repository.with_suffix(".lock"),
-        timeout=deadline - time.monotonic(),
-        check_interval=0.02,
-    )
-    # Some network drives have no locks. Two processes that do this at once are rare
-    with contextlib.suppress(OSError, portalocker.LockException):
-        lock.acquire()
-    try:
-        yield
-    finally:
-        lock.release()
-
-
 def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None:
     """Replace a Git folder that lost a part, unless another process has done it.
 
@@ -800,17 +817,24 @@ def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None
         OSError: If it cannot be replaced.
     """
     place = git_folder(base, commit)
-    with alone(place, deadline):
+    lock = portalocker.Lock(
+        place.with_suffix(".lock"), timeout=deadline - time.monotonic()
+    )
+    # Some network drives have no locks. Two processes that do this at once are rare
+    with contextlib.suppress(OSError, portalocker.LockException):
+        lock.acquire()
+    try:
         if is_whole(base, commit, deadline):
             return
-        try:
-            if place.exists():
-                retry_while_in_use(lambda: place.rename(new.with_name("old.git")))
-            retry_while_in_use(lambda: new.rename(place))
-        except OSError:
-            # One that has just fetched the commit does not see that it was there
-            if not is_whole(base, commit, deadline):
-                raise
+        if place.exists():
+            retry_while_in_use(lambda: place.rename(new.with_name("old.git")))
+        retry_while_in_use(lambda: new.rename(place))
+    except OSError:
+        # One that has just fetched the commit does not see that it was there
+        if not is_whole(base, commit, deadline):
+            raise
+    finally:
+        lock.release()
 
 
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
@@ -836,14 +860,22 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     return blob
 
 
-def git_output(repository: Path, *args: str, deadline: float) -> bytes:
+def git_output(
+    repository: Path, *args: str, deadline: float, objects: Path | None = None
+) -> bytes:
     """Run a Git command in a repository of the cache, and return what it prints.
+
+    Args:
+        repository: The Git folder.
+        args: The command.
+        deadline: When ``time.monotonic`` reaches this, Git is stopped.
+        objects: The folder for what Git fetches, if it is not the one of the repository.
 
     Raises:
         OutOfTimeError: If it takes longer than until the deadline.
         UnusableSchemaError: If Git is missing or fails.
     """
-    done = run_git(repository, *args, deadline=deadline)
+    done = run_git(repository, *args, deadline=deadline, objects=objects)
     if done.returncode:
         # The settings can replace an address by one with a login
         named = ("remote", "get-url", "origin")
@@ -869,7 +901,7 @@ def git_error(printed: bytes) -> str:
 
 
 def run_git(
-    repository: Path, *args: str, deadline: float
+    repository: Path, *args: str, deadline: float, objects: Path | None = None
 ) -> subprocess.CompletedProcess[bytes]:
     """Run a Git command until a deadline, without a way to ask anybody anything."""
     seconds = deadline - time.monotonic()
@@ -894,7 +926,7 @@ def run_git(
         process = subprocess.Popen(
             command,
             cwd=repository.parent,
-            env=git_environment(),
+            env=git_environment(objects),
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=errors,
@@ -922,12 +954,13 @@ def content(file: IO[bytes]) -> bytes:
         return view[:]
 
 
-def git_environment() -> dict[str, str]:
+def git_environment(objects: Path | None) -> dict[str, str]:
     """Get the environment for Git: the user's, without another repository in it."""
     kept = {
         name: value for name, value in os.environ.items() if name not in PLACE_VARIABLES
     }
-    return NO_WINDOW | {"GIT_ALLOW_PROTOCOL": ":".join(SCHEMES)} | kept | QUIET
+    place = {"GIT_OBJECT_DIRECTORY": str(objects)} if objects else {}
+    return NO_WINDOW | {"GIT_ALLOW_PROTOCOL": ":".join(SCHEMES)} | kept | QUIET | place
 
 
 def stop(process: subprocess.Popen[bytes]) -> None:
