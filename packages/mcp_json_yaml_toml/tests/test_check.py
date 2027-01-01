@@ -11,10 +11,13 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
+from mcp_json_yaml_toml.tools.hook import check_changed_files
+from mcp_json_yaml_toml.tools.schema import data_schema
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -181,6 +184,27 @@ def test_check_when_the_program_is_missing_then_says_so_once_and_fails(
     assert count == (
         "3 files: 1 turned off in .gitattributes, 2 not checked without jyt-core."
     )
+
+
+def test_check_when_the_program_gives_no_answer_then_each_check_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python is the program here. It runs the file with the name of the first argument."""
+    Path("check").touch()
+    monkeypatch.setattr(core, "CORE_PATH", Path(sys.executable))
+    why = "jyt-core ended without an error and gave no answer."
+    path = Path("plain.toml").absolute()
+
+    assert check_files(["plain.toml", "nofile.json"]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"plain.toml: {why}",
+        f"nofile.json: File not found: {path.with_name('nofile.json')}",
+        "2 files: 1 could not be checked, 1 could not be read.",
+    ]
+    told = check_changed_files(str(path.parent), file_path=str(path))
+    assert f"{path}: could not be checked: {why}" in told
+    with pytest.raises(ToolError, match=why):
+        data_schema("validate", file_path=str(path))
 
 
 def test_check_when_one_of_several_files_is_wrong_then_fails_and_counts_all(

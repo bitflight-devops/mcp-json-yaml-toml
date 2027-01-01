@@ -118,7 +118,9 @@ def no_program() -> str:
     )
 
 
-def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
+def run_core(
+    arguments: list[str], seconds: float, given: bytes = b""
+) -> dict[str, Any]:
     """Run the program.
 
     Args:
@@ -127,12 +129,12 @@ def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
         given: What it can read on standard input.
 
     Returns:
-        What it writes
+        Its answer.
 
     Raises:
         MissingProgramError: If it does not exist, or the system cannot run it.
         TooSlowError: If it takes longer.
-        CoreError: If it refuses, or fails.
+        CoreError: If it refuses, fails, or gives no answer.
     """
     if not CORE_PATH.is_file():
         raise MissingProgramError(no_program())
@@ -155,7 +157,11 @@ def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
         raise refusal(said)
     if result.returncode:
         raise CoreError(f"jyt-core failed with exit code {result.returncode}: {said}")
-    return result.stdout
+    try:
+        answer: dict[str, Any] = json.loads(result.stdout)
+    except ValueError as e:
+        raise CoreError("jyt-core ended without an error and gave no answer.") from e
+    return answer
 
 
 def check(
@@ -201,7 +207,7 @@ def check(
             for url, place in linked.items()
         }
         given = json.dumps(links).encode()
-    return FileReport(**json.loads(run_core(arguments, seconds, given)))
+    return FileReport(**run_core(arguments, seconds, given))
 
 
 def schema_named_in(path: Path, seconds: float) -> str | None:
@@ -237,7 +243,7 @@ def outline(
         arguments += ["--document", str(document_index)]
     if kinds_by:
         arguments += ["--by", kinds_by]
-    return FileOutline(**json.loads(run_core(arguments, seconds)))
+    return FileOutline(**run_core(arguments, seconds))
 
 
 def show_schema(
@@ -252,7 +258,7 @@ def show_schema(
     arguments = ["schema", str(path), "--page", str(page)]
     if key_path:
         arguments += ["--key", key_path]
-    shown = json.loads(run_core(arguments, seconds))
+    shown = run_core(arguments, seconds)
     if "value" in shown:
         return Schema(value=shown["value"])
     texts = {name: shown.pop(name) for name in ("title", "description")}
