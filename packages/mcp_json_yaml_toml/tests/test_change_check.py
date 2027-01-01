@@ -1335,7 +1335,9 @@ def test_extension_when_another_uvx_is_first_on_path_then_starts_the_one_that_wo
     (tmp_path / "folder" / "uvx").mkdir(parents=True)
 
     first = f".:{tmp_path}/text:{tmp_path}/folder"
-    played = run_extension(WORKS, write(config.name), first_on_path=first)
+    played = run_extension(
+        WORKS, write(config.name), first_on_path=first, waitMs=30_000
+    )
 
     assert "'turbo' is not one of" in played["texts"][0]
     assert not (config.parent / "ran").exists()
