@@ -66,7 +66,7 @@ def data(
 
     Use before you read from a file that is large or that you do not know. The outline
     has one line for each path: its type, how often it occurs, and its values, or how many
-    and how long they are. If objects differ, such as the records of a log, it describes
+    different ones it has. If objects differ, such as the records of a log, it describes
     each kind of them. It does not return the data: read values with your own tools. Use
     jq 1.7 or Python for JSON, Python's tomllib for TOML, and
     yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,

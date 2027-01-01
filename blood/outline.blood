@@ -46,7 +46,7 @@ priv fn first_plan(mut s: jyt.source.Source, parts: jyt.sample.Parts, mut steps:
     }
     s.restart()
     steps = d.steps.clone()
-    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, Set.new()).0
+    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, d.holder, by, Set.new()).0
 }
 
 /// One pass over the file by a plan. It stops early if the sample asks for another plan, and it comes
@@ -60,7 +60,7 @@ priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut st
         if more { d.feed(s.tape) }
         if tried.len() < MOST_READS && (!more || s.tape.base >= from) {
             while from <= s.tape.base { from *= 4 }
-            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, d.returning())
+            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, d.holder, by, d.returning())
             d.sample = move sample
             if plan.misses(new) && tried.insert(new.show()) { plan = move new; steps = d.steps.clone(); return .None }
         }
@@ -125,11 +125,13 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         s.found_nothing()?
         return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], schema_named: s.schema_named.clone() }
     }
-    let all = jyt.lines.of(d, whole)
+    // A key path of `.` names the file itself as the object whose names the caller wants
+    let asked = !ask.key_path.is_empty()
+    let all = jyt.lines.of(d, asked)
     let before: u64 = 0
     let text = ""
     // The names of an object that was asked for have pages of their own if they are data, and many
-    if !whole && d.page.line() is .None {
+    if asked && d.page.line() is .None {
         before = d.page.pages
         if ask.page <= before {
             if ask.page == 1 { text.push("${all[0]}\n") }

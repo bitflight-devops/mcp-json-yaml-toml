@@ -10,7 +10,8 @@ pub const LISTED: u64 = 64
 priv const MOST_NODES: u64 = 20_000
 /// Numbers of 64 bits that all counts and claims may hold together, which is 128 MB
 priv const SPARE: u64 = 16_777_216
-priv const MOST_NAMES: u64 = 1000
+/// Names of one object that are described if the plan does not name them
+pub const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
 priv const MOST_NOTES: u64 = 20
 priv const MOST_KEYS: u64 = 4_194_304
@@ -73,6 +74,8 @@ pub struct Describe {
     pub claims: Vec<jyt.repeats.Claim>
     /// The key path. A number behind a point is an item or a name as soon as one was found.
     pub steps: Vec<jyt.path.Step>
+    /// What holds the values that the key path names, as far as the file was read
+    pub holder: jyt.plan.Holder
     priv spine: Vec<Level>
     priv serial: u64
     priv spare: u64
@@ -108,7 +111,7 @@ pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, pa
     for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
     let root = jyt.path.write(steps)
     let d = Describe {
-        nodes: [], plan, places, claims: [], steps, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
+        nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
     }
@@ -333,7 +336,7 @@ priv fn Node.note(mut n: Node, text: [u8], type: jyt.tape.Type, mut spare: u64, 
 
 /// A value at which the next step is `step`. The answer is true if the value goes on in the next
 /// piece, and its first entries are the rows behind it.
-priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64) -> bool {
+priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64, holder: jyt.plan.Holder) -> bool {
     let row = tape.rows[at]
     let step = from
     while step < d.steps.len() && d.steps[step] is .Kind { by, text } {
@@ -346,7 +349,10 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64) ->
         if late { d.unsure += 1 }
         step += 1
     }
-    if step == d.steps.len() { return d.arrive(tape, 0, at) }
+    if step == d.steps.len() {
+        d.holder = holder
+        return d.arrive(tape, 0, at)
+    }
     if !row.type.holds() { return false }
     if row.next == jyt.tape.OPEN {
         let level = Level { node: NONE, step, object: row.type is .Object, serial: 0, index: 0, keys: Set.new() }
@@ -366,7 +372,7 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64) ->
         while item < end { i -= 1; item = tape.after(item) }
     }
     while child < end {
-        if d.fits(tape, child, step, i, row.type is .Object) { let _ = d.go(tape, child, step + 1) }
+        if d.fits(tape, child, step, i, row.type is .Object) { let _ = d.go(tape, child, step + 1, held_by(row.type is .Object)) }
         child = tape.after(child)
         i += 1
     }
@@ -380,6 +386,9 @@ priv fn Describe.pass(mut d: Describe, row: jyt.tape.Row) -> bool {
     true
 }
 
+priv fn held_by(object: bool) -> jyt.plan.Holder { if object { .Entries } else { .List } }
+
+/// Whether the step leads from an object or list to the value at `at`, which is its `i`th.
 priv fn Describe.fits(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, i: i64, object: bool) -> bool {
     if step >= d.steps.len() { return false }
     if d.steps[step] is .Number(name) {
@@ -448,12 +457,12 @@ pub fn Describe.feed(mut d: Describe, tape: jyt.tape.Tape) {
             continue
         }
         let inside = false
-        if d.spine.is_empty() { inside = d.go(tape, at, 0) } else {
+        if d.spine.is_empty() { inside = d.go(tape, at, 0, .List) } else {
             let top = d.spine.len() - 1
             let i = d.spine[top].index
             d.spine[top].index += 1
             if d.spine[top].step != d.steps.len() {
-                if d.spine[top].counted is .None && d.fits(tape, at, d.spine[top].step, i.to_i64() - d.spine[top].length.to_i64(), d.spine[top].object) { let next = d.spine[top].step + 1; inside = d.go(tape, at, next) }
+                if d.spine[top].counted is .None && d.fits(tape, at, d.spine[top].step, i.to_i64() - d.spine[top].length.to_i64(), d.spine[top].object) { let next = d.spine[top].step + 1; inside = d.go(tape, at, next, held_by(d.spine[top].object)) }
                 else { inside = d.pass(tape.rows[at]) }
             } else { inside = d.below(tape, top, at) }
         }
