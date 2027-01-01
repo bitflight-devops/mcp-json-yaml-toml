@@ -250,6 +250,9 @@ test "records that come late in a list tell kinds apart like the lines of a log 
 
 test "no name is taken for another whose path ends like it" {
     assert line(told("/a.jsonl", "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n", Ask { file: "" })?.text, ".[\"foo\\\"]\"]") == "string, 1x (of 2): \"q\""
+    let dots = told("/a.json", "[{\"log\": {\"level\": 1}}, {\"log\": {\"log.level\": \"x\"}}]", Ask { file: "" })?.text
+    assert line(dots, ".[].log.level") == "number, 1x (of 2): 1"
+    assert line(dots, ".[].log[\"log.level\"]") == "string, 1x (of 2): \"x\""
 }
 
 test "a large list that comes first takes no kinds from a later one" {
