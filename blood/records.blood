@@ -11,6 +11,8 @@ priv const COMMON: u64 = 6_000
 priv const LINE: u64 = 3_000
 /// For the names of all fields of a kind that the first page shortens
 priv const ALL_NAMES: u64 = 8_000
+/// A longer line has a name that is longer than all of this, and is cut
+priv const LONGEST: u64 = 8_200
 /// Of a kind with fewer records, more of its lists is shown, and no values
 priv const RARE: u64 = 50
 
@@ -153,7 +155,7 @@ priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Map<u32, Tol
         if more > 0 { line.push("; $more more fields") }
         lines.push(move line)
     }
-    lines
+    [jyt.names.cut(l.clone(), LONGEST) for l in lines]
 }
 
 /// How many records there are, and of which kinds
@@ -202,8 +204,9 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
         let types = d.types(i)
         let text = a.show(types, lines, kinds.len() <= 1)
         if text.is_empty() { continue }
-        if text.len() > room { let _ = cut.insert(a.path.clone()); continue }
-        room -= text.len()
+        let size = a.path.len() + text.len()
+        if size > room { let _ = cut.insert(a.path.clone()); continue }
+        room -= size
         told.insert(i, if a.by_type(types) { Told.Types } else if a.unique(types) { Told.Unique } else { Told.Values })
         at.insert(a.path.clone(), common.len())
         common.push("  ${shown(a.path)}: $text")
@@ -217,10 +220,12 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
         let those = if f == 0 { "" } else { d.nodes[f].path.clone() }
         for v in b.values {
             if by.contains(v.path) { continue }
-            if v.text.len() > room { let _ = cut.insert(v.path.clone()); continue }
-            room -= v.text.len()
+            let line: Option<u64> = if f == 0 { at.lookup_str(v.path) } else { .None }
+            let size = v.text.len() + (if line is .Some(_) { 0 } else { those.len() + v.path.len() })
+            if size > room { let _ = cut.insert(v.path.clone()); continue }
+            room -= size
             let _ = cut.remove(v.path)
-            if f == 0 && at.lookup_str(v.path) is .Some(line) { common[line].push("; ${v.text}") } else { common.push("  $those${shown(v.path)}: ${v.text}") }
+            if line is .Some(l) { common[l].push("; ${v.text}") } else { common.push("  $those${shown(v.path)}: ${v.text}") }
         }
         common.append_move(std.mem.take(mut b.lines))
     }
@@ -236,7 +241,7 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
         out.push("Texts of one field that stand in another, each counted once:")
         out.append_move(move links)
     }
-    out
+    [jyt.names.cut(l.clone(), LONGEST) for l in out]
 }
 
 priv fn size_of(lines: Vec<str>) -> u64 {

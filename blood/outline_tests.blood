@@ -641,11 +641,23 @@ test "a page about a log has at most 20,000 characters, and a later one 10,000, 
     }
     let texts = ""
     for i in 0..600u64 { texts.push("{\"type\": \"${OPS[i % 2]}\", ${std.text.join(["\"${OPS[i % 2]}_${NAMES[k % 20]}_${NAMES[k / 20]}\": ${if k % 2 == 0 { "$i" } else { "\"${std.text.repeat("v", 40)}${NAMES[(i / 2 + k) % 11]}\"" }}" for k in 0..200u64], ", ")}}\n") }
-    for (text, by) in [("$counters", ""), (kinds, ".type"), (texts, "")] {
+    let long = std.text.repeat("long_name_", 30)
+    let paths = ""
+    for i in 0..60u64 { paths.push("{${std.text.join(["\"$long$k\": {\"a\": ${i + k}, \"b\": \"t${i * 7 % 60}\", \"c\": ${i % 20 + k}}" for k in 0..40u64], ", ")}, \"d\": null, \"e\": []}\n") }
+    let name = ""
+    for i in 0..60u64 { name.push("{\"type\": \"${OPS[i % 2]}\", \"${std.text.repeat("n", 24_000)}\": $i, \"v\": ${i % 20}}\n") }
+    for (text, by) in [("$counters", ""), (kinds, ".type"), (texts, ""), (paths, ""), (name, "")] {
         let first = told("/a.jsonl", text, Ask { file: "", by: by.clone() })?
         assert std.text.char_count(first.text) <= 20_000
         for page in 2..=first.pages { assert std.text.char_count(told("/a.jsonl", text, Ask { file: "", by: by.clone(), page })?.text) < 10_000 }
     }
+    // Names of 300 letters need more lines of values, and none of these is cut
+    let wide = ""
+    for i in 0..400u64 { wide.push("{\"type\": \"${OPS[i % 2]}\", ${std.text.join(["\"$long${OPS[i % 2]}$k\": ${if k % 2 == 0 { "${i * 7 % 90 + k}" } else { "\"${NAMES[i * 3 % 7]}\"" }}" for k in 0..30u64], ", ")}}\n") }
+    let all = ""
+    for page in 1..=told("/a.jsonl", wide, Ask { file: "" })?.pages { all.push(told("/a.jsonl", wide, Ask { file: "", page })?.text) }
+    assert !all.contains("(cut)")
+    for kind in 0..2u64 { for k in 0..15u64 { assert all.contains("$long${OPS[kind]}${k * 2} ${k * 2 + kind} to ${k * 2 + kind + 88}") } }
     // A record with 400 names does not fit, so all of them stand below it
     let page = told("/a.jsonl", counters, Ask { file: "" })?.text
     assert page.contains(" more fields")

@@ -61,12 +61,13 @@ priv fn names(d: jyt.describe.Describe, at: u32, open: Set<u32>, most: u64) -> s
         for i in 0..keys.len {
             let c = d.nodes[fields[i].to_u64()]
             if c.field.seen() == 0 { continue }
-            if used > most { left += 1; continue }
+            if left > 0 { left += 1; continue }
             let name = jyt.path.below("", .Name(keys[i].clone()))
             let set = c.field.seen() - c.field.types.of(.Null) == h.field.objects()
             // What all kinds share is counted for all of them
             if !set && holder != at { set = n.forms.always(fields[i]) ?? false }
             let text = "${name.strip_prefix(".") ?? name}${if set { "" } else { "?" }}${if c.field.unique() { "!" } else { "" }}${inside(d, fields[i], open)}"
+            if used + text.len() > most && !out.is_empty() { left += 1; continue }
             used += text.len() + 1
             out.push(move text)
         }
