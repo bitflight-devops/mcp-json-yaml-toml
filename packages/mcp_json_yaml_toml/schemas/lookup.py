@@ -150,7 +150,7 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
         folder: The folder whose project counts.
 
     Returns:
-        The schemas. One has a problem if a file that cannot be read could be it, so that
+        The schemas. One has a problem if the file named like it cannot be read, so that
         no other schema takes its place.
     """
     if not any(is_address(schema.url) for schema in schemas):
@@ -161,11 +161,11 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
         if schema.problem or not is_address(schema.url):
             return schema
         for own in projects:
-            if file := own.by_address.get(normalize_schema_url(schema.url)):
+            file = own.find(schema.url)
+            if problem := own.unlisted or own.unread.get(file):
+                return replace(schema, problem=f"{problem}, and could be this schema")
+            if file:
                 return replace(schema, file=str(file))
-            if own.unread:
-                problem = f"{own.unread}, and it could hold the schema of this address"
-                return replace(schema, problem=problem)
         return schema
 
     return [with_own_file(schema) for schema in schemas]

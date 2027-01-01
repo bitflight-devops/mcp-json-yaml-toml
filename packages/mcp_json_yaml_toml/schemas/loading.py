@@ -8,12 +8,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import tomlkit
-from referencing import Resource
-from referencing.jsonschema import DRAFT202012
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
 from tomlkit.exceptions import ParseError, TOMLKitError
@@ -264,57 +262,77 @@ class OwnFiles:
     """The schema files that a project keeps beside its catalog.
 
     Attributes:
-        by_address: The file for each URL or URN that a schema there has as its $id.
-        unread: Why a file cannot be read, so that nobody knows its address. Empty if
-            all files can be.
+        by_address: The files for each URL or URN that a schema there has as its $id.
+        unread: Why a file cannot be read, for each of these.
+        unlisted: Why the folder cannot be listed. Empty if it can be.
     """
 
-    by_address: dict[str, Path] = field(default_factory=dict)
-    unread: str = ""
+    by_address: dict[str, list[Path]] = field(default_factory=dict)
+    unread: dict[Path, str] = field(default_factory=dict)
+    unlisted: str = ""
+
+    def find(self, url: str) -> Path | None:
+        """Choose the file for the address of a schema.
+
+        Versions of a schema can share an $id, so the file that is named like the address
+        goes first. Nobody knows the address of one that cannot be read, so for that file
+        the name counts.
+        """
+        path = re.split(r"[?#]", url)[0]
+        name = unquote(re.split(r"[/:]", path)[-1])
+        files = [file for file in self.unread if name in {file.name, file.stem}]
+        files += self.by_address.get(normalize_schema_url(url), [])
+        return min(
+            files,
+            key=lambda file: (file.name != name, file.stem != name, file.name),
+            default=None,
+        )
 
 
 def read_own_files(catalog: Path) -> OwnFiles:
-    """Read the JSON files beside a project's catalog, but not those in subfolders.
-
-    Of several files with one address, the one that is named like it counts, or else the
-    first by name.
-    """
-    catalog = catalog.resolve()  # As for a path in the catalog, which can be a link
-    try:
-        files = sorted(catalog.parent.iterdir(), key=lambda file: file.name)
-    except OSError as e:
-        return OwnFiles(unread=f"the folder {catalog.parent} cannot be listed ({e})")
+    """Read the JSON files beside a project's catalog, but not those in subfolders."""
+    folder = (
+        catalog.resolve().parent
+    )  # As for a path in the catalog, which can be a link
     own = OwnFiles()
+    try:
+        files = list(folder.iterdir())
+    except OSError as e:
+        own.unlisted = f"the folder {folder} cannot be listed ({e})"
+        return own
     for file in files:
-        is_json = file.suffix.lower() in {".json", ".jsonc", ".jsonschema"}
-        if not is_json or file == catalog or not file_exists(file):
+        if file.suffix.lower() not in {".json", ".jsonc", ".jsonschema"}:
             continue
         try:
-            schema = load_json_with_comments(retry_while_in_use(file.read_bytes))
+            schema = read_json_file(file)
         except (OSError, ValueError) as e:
-            own.unread = own.unread or f"{file} cannot be read ({e})"
+            own.unread[file] = f"{file} cannot be read ({e})"
             continue
-        address = address_in(schema)
-        if address and (
-            is_named_like(file, address)
-            or normalize_schema_url(address) not in own.by_address
-        ):
-            own.by_address[normalize_schema_url(address)] = file
+        if address := address_in(schema):
+            own.by_address.setdefault(normalize_schema_url(address), []).append(file)
     return own
+
+
+def read_json_file(file: Path) -> Any:
+    """Read a JSON file that can have comments.
+
+    Raises:
+        OSError: If it cannot be read.
+        ValueError: If it is not valid JSON.
+    """
+    if not file.is_file():  # Reading a pipe could wait forever
+        raise FileNotFoundError("it leads to no file")
+    return load_json_with_comments(retry_while_in_use(file.read_bytes))
 
 
 def address_in(schema: Schema) -> str:
     """Get the URL or URN that a schema has as its $id, or as its id in old drafts."""
     if not isinstance(schema, dict):
         return ""
-    own_id = Resource.from_contents(schema, default_specification=DRAFT202012).id()
+    own_id = schema.get("$id")
+    if own_id is None and re.search(r"/draft-0[34]/", str(schema.get("$schema"))):
+        own_id = schema.get("id")
     return own_id if isinstance(own_id, str) and ":" in own_id else ""
-
-
-def is_named_like(file: Path, address: str) -> bool:
-    """Tell whether a file has the last part of a URL or URN as its name."""
-    path = re.split(r"[?#]", address)[0]
-    return unquote(re.split(r"[/:]", path)[-1]) in {file.name, file.stem}
 
 
 def names_folder(pattern: str) -> bool:

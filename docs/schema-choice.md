@@ -84,8 +84,9 @@ If `.schemas/catalog.json` cannot be read, `validate` does not check the files t
 An address leads to a file beside the project's catalog if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. Otherwise the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
 
 - Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
-- If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first. If several folders above the data file have a catalog, the closest one with the address counts.
-- If one of these files cannot be read, such as JSON with an error, the server cannot know its address. Data files whose address no other file has are then `not checked`, and `schema_message` names the file to correct.
+- If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first.
+- If several folders above the data file have a catalog, the closest one with the address counts.
+- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct.
 
 ### Schemas in other repositories
 
@@ -205,7 +206,7 @@ A path or URL must name a whole schema. If it names a part, such as `s.json#/$de
 
 ## Local copies of schemas
 
-If a schema has a URL, the server looks for a local copy before it downloads the schema. It looks at the files in these directories, and not in their subdirectories:
+If a schema has a URL, the server looks for a local copy before it downloads the schema. A [file of the project](#schema-files-of-a-project) counts before these copies, so that all who work on the project get the same result. The server looks at the files in these directories, and not in their subdirectories:
 
 - The directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas).
 - The directories that the last [`scan`](tools.md#scan) found, except the cache of the server.

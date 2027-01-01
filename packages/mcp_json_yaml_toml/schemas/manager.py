@@ -443,7 +443,7 @@ class SchemaManager:
             if schema.source != "project":
                 raise
             raise UnusableSchemaError(
-                f"{e}. No JSON file beside the catalog has this address as its $id"
+                f"{e}. No readable JSON file beside the catalog has this address as its $id"
             ) from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:

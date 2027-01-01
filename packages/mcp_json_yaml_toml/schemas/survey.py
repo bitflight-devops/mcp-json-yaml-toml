@@ -112,7 +112,6 @@ def take_survey(
     own = with_own_files([known.schema for known in survey.known], folder)
     return replace(
         survey,
-        chosen=with_own_files(survey.chosen, folder),
         known=[
             replace(known, schema=schema)
             for known, schema in zip(survey.known, own, strict=True)

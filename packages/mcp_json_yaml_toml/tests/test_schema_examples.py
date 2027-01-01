@@ -118,19 +118,19 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     serve({}, tmp_path, mocker)
     entries = [
         {"name": url, "url": url, "fileMatch": ["app.json"]}
-        for url in (ADDRESS, "gone.json")
+        for url in (ADDRESS, "settings")
     ]
     files = {
         ".schemas/catalog.json": {"schemas": entries},
-        ".schemas/broken.json": "{",
+        ".schemas/settings.json": "{",
         "app.json": {},
     }
     repository = write_repository(tmp_path, files)
 
     found = data_schema("find", str(repository / "app.json"))["schemas"]
 
-    blamed = {row["name"]: "broken.json" in row.get("problem", "") for row in found}
-    assert blamed == {ADDRESS: True, "gone.json": False}
+    blamed = {row["name"]: "cannot be read" in row.get("problem", "") for row in found}
+    assert blamed == {ADDRESS: True, "settings": False}
 
 
 def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
@@ -197,3 +197,37 @@ def test_validate_when_the_catalog_is_a_link_then_looks_beside_the_real_one(
     checked = data_schema("validate", str(repository / "app.json"))
 
     assert checked["schema_file"] == str(repository / "shared" / "settings.json")
+
+
+def test_validate_when_the_schema_is_a_link_to_nowhere_then_no_other_one_takes_over(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({ADDRESS: {"type": "object"}}, tmp_path, mocker)
+    files = {".schemas/catalog.json": CATALOG, "app.json": {}}
+    repository = write_repository(tmp_path, files)
+    try:
+        (repository / ".schemas/settings.json").symlink_to("../gone/settings.json")
+    except OSError:
+        pytest.skip("this system does not let the user make links")
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_check"] == "not checked"
+    assert "it leads to no file" in checked["schema_message"]
+
+
+def test_validate_when_the_user_has_a_copy_too_then_the_projects_file_counts(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    (copies / "settings.json").write_text(
+        json.dumps({"$id": ADDRESS, "type": "object"}), "utf-8"
+    )
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(copies))
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_check"] == "invalid"
