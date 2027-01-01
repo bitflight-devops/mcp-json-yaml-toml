@@ -1674,6 +1674,109 @@ def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_i
     }
 
 
+SIDE_FILE = ".schemas/config.json"
+
+ADDRESS_FORMS = (
+    "'git+https://host/team/repository.git#version:path, "
+    "git+ssh://git@host/team/repository.git#version:path, or a path from the folder of "
+    "this file, such as ../contracts' was expected"
+)
+
+
+def test_side_file_when_a_key_is_unknown_then_the_hook_names_it(shop: Path) -> None:
+    write(shop / SIDE_FILE, '{"extend": []}')
+
+    assert "'extend' was unexpected" in hook_report(shop, SIDE_FILE)
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        "https://git.example.com/schemas/catalog.json",
+        f"https://dev:{SECRET}@git.example.com/orders.git",
+        f"dev:{SECRET}@git.example.com:orders.git",
+        "git@git.example.com:orders.git",
+        "git+http://git.example.com/orders.git",
+        "orders.git#v2",
+        "file:///home/me/orders",
+        "/home/me/orders",
+        "C:\\orders",
+        "..\\orders",
+        "",
+        5,
+    ],
+)
+def test_side_file_when_an_address_has_another_form_then_each_check_says_which_it_takes(
+    shop: Path, capsys: pytest.CaptureFixture[str], named: object
+) -> None:
+    extends = ["../orders", named, {"catalog": named}]
+    path = write(shop / SIDE_FILE, json.dumps({"extends": extends}))
+
+    validated = validate(shop, SIDE_FILE)
+    exit_code = check_files([path])
+
+    assert validated["schema_check"] == "invalid"
+    assert exit_code == 1
+    for text in (
+        validated["schema_message"],
+        hook_report(shop, SIDE_FILE),
+        capsys.readouterr().out,
+    ):
+        assert (
+            f"$.extends[1]: {ADDRESS_FORMS}; $.extends[2].catalog: {ADDRESS_FORMS}"
+            in text
+        )
+        assert SECRET not in text
+
+
+SECRET_ADDRESS = f"git+https://{SECRET}@git.example.com/orders.git"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [SECRET_ADDRESS],
+        {"extends": SECRET_ADDRESS},
+        {"extends": {SECRET_ADDRESS: ["data/**"]}},
+    ],
+)
+def test_side_file_when_it_has_no_list_of_catalogs_then_one_is_shown_and_no_login(
+    shop: Path, content: object
+) -> None:
+    write(shop / SIDE_FILE, json.dumps(content))
+
+    message = validate(shop, SIDE_FILE)["schema_message"]
+
+    assert "['git+https://host/team/repository.git#version']" in message
+    assert SECRET not in message
+
+
+def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_counts(
+    shop: Path,
+) -> None:
+    write(shop / ".schemas/own.json", id_is("string"))
+    associate(shop, entry("Own", "own.json", "**/config.json"))
+    content = {"$schema": (shop / ".schemas/own.json").as_uri(), "extend": []}
+    write(shop / SIDE_FILE, json.dumps(content))
+    data_schema("associate", str(shop / SIDE_FILE), schema_url="own.json")
+
+    validated = validate(shop, SIDE_FILE)
+
+    assert "'extend' was unexpected" in validated["schema_message"]
+    assert not validated["schema_info"]["guessed"]
+    shown = to_jsonable_python(data(str(shop / SIDE_FILE), data_type="schema"))
+    assert "extends" in shown["schema"]["properties"]
+
+
+@pytest.mark.parametrize("name", ["config.json", "schemas/config.json"])
+def test_config_json_when_it_is_in_another_folder_then_it_has_no_schema(
+    shop: Path, name: str
+) -> None:
+    write(shop / name, '{"extend": []}')
+
+    assert "No schema matches" in validate(shop, name)["schema_message"]
+
+
 # ``check`` with time for a slow computer
 PATIENT_CHECK = """
 import sys

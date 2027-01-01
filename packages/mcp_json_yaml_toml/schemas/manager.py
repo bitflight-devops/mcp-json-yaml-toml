@@ -22,6 +22,7 @@ import httpx
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_PATH, SIDE_FILE_SCHEMA
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
     file_exists,
@@ -580,6 +581,10 @@ class SchemaManager:
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             named = SchemaInfo("Chosen in this call", url, "call", guessed=False)
+        elif file_path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}"):
+            # This server reads the file, so no other schema can say what it may hold
+            url = SIDE_FILE_SCHEMA.as_uri()
+            named = SchemaInfo("The side file", url, "server", guessed=False)
         else:
             named = self.user_association(file_path)
         if not named and (in_file := extract_schema_url_from_content(file_path)):
