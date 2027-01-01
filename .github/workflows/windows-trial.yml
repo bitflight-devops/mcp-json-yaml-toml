@@ -8,26 +8,21 @@ permissions:
   contents: read
 
 jobs:
-  many-start:
+  certificates:
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, macos-latest]
         python: ["3.15", "3.11"]
-        started: [1, 2]
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
       UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: claude/modest-clarke-xyovin
+          ref: claude/certificates
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-      - shell: bash
-        run: |
-          uv build --wheel
-          uv tool install dist/*.whl
-          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
       - timeout-minutes: 10
-        run: uv run pytest -m e2e --no-cov --durations=8
+        run: uv run pytest -m e2e --no-cov -rs -v -k test_certificates
