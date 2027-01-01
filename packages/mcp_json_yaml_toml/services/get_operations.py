@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -34,7 +35,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     unchecked_schema_message,
 )
 from mcp_json_yaml_toml.version import __version__
-from mcp_json_yaml_toml.yaml_utils import describe_key_faults
+from mcp_json_yaml_toml.yaml_utils import check_aliases, describe_key_faults
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,6 +104,23 @@ def parsed_key_path(key_path: str) -> KeyPath:
         raise ToolError(str(e)) from e
 
 
+def outline_expression(path: Path, key: KeyPath, input_format: FormatType) -> str:
+    """Write the yq expression that reads a key path with its merge keys applied.
+
+    yq leaves a merge key behind an alias as a key ``<<``, unless it replaces the aliases
+    first. It then cuts off a value that contains itself without an error.
+
+    Raises:
+        YQExecutionError: If the file has an alias that yq cannot replace.
+    """
+    expression = read_expression(key)
+    if input_format != FormatType.YAML or b"<<" not in (source := path.read_bytes()):
+        return expression
+    if len(source) > MAX_ALIAS_CHECK_BYTES:
+        check_aliases(path)
+    return f"{expression} | explode(.)"
+
+
 def read_documents(
     path: Path, key: KeyPath, document_index: int | None
 ) -> tuple[list[Any], str]:
@@ -119,15 +137,12 @@ def read_documents(
         # Half the time that yq takes, because it writes the whole log again
         content = read_json_lines(path)
         return [record.value for record in content.records], content.left_out
-    selected = read_expression(key)
-    if input_format == FormatType.YAML:
-        # In a list, yq leaves a merge key as a key "<<" below an alias, unless it is told
-        # to replace the aliases first.
-        selected = f"explode(.) | {selected}"
-    # A list in a list for each document or JSON line. A single result comes without its list.
-    expression = f"[[{wrap_expression_for_document(selected, document_index)}]]"
     try:
-        result, left_out = execute_on_file(path, expression, input_format)
+        selected = wrap_expression_for_document(
+            outline_expression(path, key, input_format), document_index
+        )
+        # A list in a list for each document or JSON line. A single result comes without its list.
+        result, left_out = execute_on_file(path, f"[[{selected}]]", input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
 

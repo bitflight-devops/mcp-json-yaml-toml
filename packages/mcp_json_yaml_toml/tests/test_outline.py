@@ -6,9 +6,10 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.get_operations import MAX_KEY_CHECK_BYTES
 from mcp_json_yaml_toml.tools.data import data
@@ -589,3 +590,29 @@ def test_outline_when_an_alias_points_to_a_merged_mapping_then_shows_its_keys(
 
     assert lines[-len(expected) :] == expected
     assert not any("<<" in line for line in lines)
+
+
+@pytest.mark.integration
+def test_outline_when_another_part_has_a_bad_merge_key_then_shows_the_sound_part(
+    tmp_path: Path,
+) -> None:
+    content = "port: &port 80\nweb:\n  <<: *port\n"
+
+    lines = outline(tmp_path / "app.yaml", content, key_path=".port")
+
+    assert lines == [".port  number, 1x, 2 chars, values: 80"]
+
+
+@pytest.mark.integration
+def test_outline_when_a_large_file_has_a_value_that_contains_itself_then_refuses_it(
+    tmp_path: Path,
+) -> None:
+    """execute_yq checks the aliases only in files up to 1 MB."""
+    content = (
+        f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
+        "base: &base {a: 1}\n"
+        "web: &web\n  <<: *base\n  self: *web\n"
+    )
+
+    with pytest.raises(ToolError, match="refers to a value that contains it"):
+        outline(tmp_path / "app.yaml", content)
