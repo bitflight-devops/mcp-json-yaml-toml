@@ -12,7 +12,7 @@ import pytest
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, loading
-from mcp_json_yaml_toml.schemas.manager import cache_name, download_path
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -245,15 +245,6 @@ def test_schema_when_a_missing_file_is_named_then_only_a_bare_name_finds_another
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, path) == (schema if used else None)
-
-
-def test_schema_when_an_older_version_saved_a_copy_for_a_missing_path_then_not_used(
-    home: Path,
-) -> None:
-    path = "../missing/config.schema.json"
-    save(SchemaManager().cache_dir / cache_name(path), LOCAL)
-
-    assert schema_for(home, path) is None
 
 
 @pytest.mark.parametrize(

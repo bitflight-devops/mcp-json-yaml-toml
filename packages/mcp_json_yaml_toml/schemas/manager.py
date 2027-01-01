@@ -267,19 +267,12 @@ def download_catalog(url: str) -> Schema:
     return catalog
 
 
-def cache_name(url: str) -> str:
-    """Get the name of the cache file for a URL."""
+def download_path(cache_dir: Path, url: str) -> Path:
+    """Get the cache file for what was downloaded from a URL."""
     # Many schemas share a filename such as schema.json, so the URL's hash
     # keeps them apart.
     stem = Path(schema_filename(url)).stem[:MAX_CACHE_STEM_CHARS]
-    return f"{stem}-{digest(url)}.json"
-
-
-def download_path(cache_dir: Path, url: str) -> Path:
-    """Get the cache file for a schema that was downloaded from a URL."""
-    # Older versions of this server also save the copy of an editor or a scan, and do so
-    # under the name without this start. They share the cache, and one can still run
-    return cache_dir / f"download-{cache_name(url)}"
+    return cache_dir / f"{stem}-{digest(url)}.json"
 
 
 def is_cache_valid(path: Path) -> bool:
@@ -694,7 +687,7 @@ class SchemaManager:
         """Get the cache path for a catalog URL."""
         if url == SCHEMA_STORE_CATALOG_URL:
             return self.catalog_path
-        return self.cache_dir / cache_name(url)
+        return download_path(self.cache_dir, url)
 
     def write_cache(self, path: Path, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""

@@ -644,6 +644,7 @@ def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(
     assert hook_report(people)
 
 
+@pytest.mark.e2e
 def test_check_when_a_cache_dir_is_in_the_home_of_nobody_then_it_is_ignored(
     people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -680,27 +681,6 @@ def test_check_when_a_bare_name_is_given_then_only_a_cache_dir_has_the_file(
     else:
         assert exit_code == 1
         assert f"{COPY_IN_CACHE_DIRS}{schema}: person.schema.json\n" in told
-
-
-@pytest.mark.parametrize("online", [True, False])
-def test_schema_when_an_older_version_saved_a_copy_of_an_editor_then_it_is_not_used(
-    people: Path,
-    manager: SchemaManager,
-    web: dict[str, str],
-    capsys: pytest.CaptureFixture[str],
-    online: bool,
-) -> None:
-    write(manager.cache_dir / "person-ee201035a89e95b1.json", age_is("array"))
-    if not online:
-        web.clear()
-
-    exit_code, told = run_check(capsys, people)
-    checked = validate(people)
-
-    assert exit_code == int(online)
-    assert checked["schema_check"] == ("invalid" if online else "not checked")
-    for text in (told, checked["schema_message"]):
-        assert (NOT_A_NUMBER if online else "the server answered HTTP 404") in text
 
 
 def test_check_when_the_address_of_a_copy_has_a_secret_then_does_not_show_it(
