@@ -169,8 +169,9 @@ def test_root_when_nothing_is_further_up_then_the_reply_does_not_speak_of_it(
     assert validate(shop)["schema_message"] == without_it
 
 
+@pytest.mark.parametrize("root", [True, "yes"])
 def test_root_when_an_address_is_known_further_up_then_it_is_not_looked_for_there(
-    shop: Path, app: Path
+    shop: Path, app: Path, root: object
 ) -> None:
     urn = "urn:acme:order"
     associate(app, entry("Order", urn, "data/orders/*"))
@@ -179,11 +180,32 @@ def test_root_when_an_address_is_known_further_up_then_it_is_not_looked_for_ther
     associate(shop)
     assert validate(app)["schema_message"] == breaks("string")
 
+    of_root = side_file(app, root=root)
+
+    checked = validate(app)
+    assert checked["schema_check"] == "not checked"
+    looked_in = f"this address in {app / '.schemas'}. "
+    if root is True:
+        assert f"{looked_in}{ends_at(of_root, shop)}." in checked["schema_message"]
+    else:
+        assert looked_in in checked["schema_message"]
+        assert list(checked["catalogs_not_read"]) == [of_root]
+
+
+def test_root_when_a_nearer_side_file_is_broken_then_a_reply_names_only_that_one(
+    shop: Path, app: Path
+) -> None:
+    inner = app / "inner"
+    associate(inner, entry("Order", "urn:acme:order", "data/orders/*"))
+    associate(shop)
+    write(inner / NAME, "{}")
+    broken = side_file(inner, root="yes")
     side_file(app, root=True)
 
-    assert validate(app)["schema_message"].startswith(
-        "A schema for this file could not be used or looked up"
-    )
+    checked = validate(inner)
+
+    assert list(checked["catalogs_not_read"]) == [broken]
+    assert "root in" not in checked["schema_message"]
 
 
 def test_root_when_explicit_only_is_further_up_then_a_public_schema_counts(
@@ -303,12 +325,10 @@ def test_outside_when_others_name_a_schema_too_then_the_project_and_a_saved_one_
 
 
 def test_outside_when_the_project_has_the_schema_then_nothing_there_is_read(
-    shop: Path, outside: Path
+    shop: Path, outside: Path, mocker: MockerFixture
 ) -> None:
-    urn = "urn:acme:order"
-    associate(shop, entry("Order", urn, "data/**"))
-    content = {"$id": urn, **json.loads(id_is("string"))}
-    write(shop / ".schemas/order.json", json.dumps(content))
+    serve(mocker, id_is("string"))
+    associate(shop, entry("Order", ADDRESS, "data/**"))
     side_file(outside, future=1, extends=["gone"])
 
     checked = validate(shop)
@@ -838,6 +858,25 @@ def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
 
     places = f"{shop / '.schemas'}, {outside / '.schemas'}"
     assert f"has this address in {places}." in message
+
+
+def test_address_when_a_root_keeps_only_folders_outside_away_then_it_is_no_reason(
+    shop: Path, outside: Path, mocker: MockerFixture
+) -> None:
+    serve(mocker, "")
+    associate(outside, entry("Order", ADDRESS, "**/a.json"))
+    associate(shop, entry("Order", ADDRESS, "data/**"))
+    of_root = side_file(shop, root=True)
+    other = "other/a.json"
+    write(shop / other, "{}")
+    data_schema("associate", str(shop / other), schema_url=ADDRESS)
+
+    named_by_the_project = validate(shop)["schema_message"]
+    saved_here = validate(shop, other)["schema_message"]
+
+    assert f"this address in {shop / '.schemas'}. The file is" in named_by_the_project
+    reason = ends_at(of_root, outside)
+    assert f"this address in {shop / '.schemas'}. {reason}." in saved_here
 
 
 @pytest.mark.parametrize("list_it", [in_the_public_list, in_the_catalog])

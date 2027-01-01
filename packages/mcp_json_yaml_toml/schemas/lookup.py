@@ -334,9 +334,17 @@ class Catalogs:
         """Get the side file of a folder. Nothing that it extends is read."""
         return self.sides([folder.place])[0]
 
-    def find_root(self) -> Stop | None:
-        """Find the root that keeps another folder from the file, if one does."""
-        folders = iter([folder for folder in self.walks if not folder.problem])
+    def find_root(self, *sources: Source) -> Stop | None:
+        """Find the root that keeps another folder from the file, if one does.
+
+        Args:
+            sources: Which folders would count without it, as for ``levels``.
+        """
+        folders = iter([
+            folder
+            for folder in self.walks
+            if folder.source in sources and not folder.problem
+        ])
         for folder in folders:
             side = self.side_of(folder)
             if side.problem:
@@ -521,17 +529,20 @@ class Catalogs:
         return Beside(place)
 
     def looked_in(self, *sources: Source) -> str:
-        """Say in which folders no file has an address, after a search in all of them."""
+        """Say in which folders no file has an address, after a search in all of them.
+
+        If a root keeps others away, one of those can have the file, so that is said too.
+        """
         folders = {
             folder_of(catalog.place.url): None
             for level in self.levels(*sources)
             for catalog in level.catalogs
             if catalog.is_there and not self.own_files(catalog.place.url).unlisted
         }
-        if not folders:
-            return ""
         text = "No source and no readable JSON file has this address in"
-        return f"{text} {', '.join(folders)}"
+        looked_in = f"{text} {', '.join(folders)}" if folders else ""
+        root = self.find_root(*sources)
+        return ". ".join(filter(None, (looked_in, root.why if root else "")))
 
 
 def folder_of(catalog: str) -> str:

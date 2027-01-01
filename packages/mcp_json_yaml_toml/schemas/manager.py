@@ -595,7 +595,7 @@ class SchemaManager:
         yield from map(catalog_step, catalogs.levels("project"))
         if not catalogs.for_everyone:
             yield from self.computer_steps(file_path, catalogs)
-        root = catalogs.find_root()
+        root = catalogs.find_root("project", "computer")
         if stop := catalogs.find_stop():
             both = f"{stop.why}. {root.why}" if root else stop.why
             yield Step(stop=replace(stop, why=both))
