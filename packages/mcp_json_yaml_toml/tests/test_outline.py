@@ -283,6 +283,29 @@ def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -
     )
 
 
+def test_outline_when_the_key_path_leads_to_a_collection_then_names_all_its_keys(
+    tmp_path: Path,
+) -> None:
+    content = {"properties": {f"option_{i}": {"type": "string"} for i in range(130)}}
+
+    lines = outline(tmp_path / "a.json", content, "properties")
+
+    assert all(f" {name}," in f"{lines[0]}," for name in content["properties"])
+    assert lines[2].startswith(".properties[].type  string, 130x")
+
+
+def test_outline_when_a_collection_has_more_keys_than_a_page_then_says_how_many_more(
+    tmp_path: Path,
+) -> None:
+    entries = {f"option_{i:04}": {"type": "string"} for i in range(1_000)}
+
+    lines = outline(tmp_path / "a.json", {"properties": entries}, "properties")
+
+    named = lines[0].count("option_")
+    assert lines[0].endswith(f" and {1_000 - named} more")
+    assert 9_400 < len("\n".join(lines)) <= 9_500
+
+
 def test_outline_when_a_key_is_too_long_to_show_then_marks_the_cut(
     tmp_path: Path,
 ) -> None:

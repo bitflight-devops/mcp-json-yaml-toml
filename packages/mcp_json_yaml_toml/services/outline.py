@@ -126,15 +126,17 @@ def is_collection(fields: dict[str, list[Found]]) -> bool:
     return common * 2 > seen.total()
 
 
+def shown_name(name: str) -> str:
+    """Write a key as it stands in a list of keys."""
+    cut = "..." if len(name) > MAX_NAME_CHARS else ""
+    return dump_json(name[:MAX_NAME_CHARS])[1:-1] + cut
+
+
 def describe_names(names: list[str], limit: int) -> str:
     """List the first keys of an object whose keys get no lines of their own."""
     if not names:
         return ""
-    first = [
-        dump_json(name[:MAX_NAME_CHARS])[1:-1]
-        + ("..." if len(name) > MAX_NAME_CHARS else "")
-        for name in names[:limit]
-    ]
+    first = [shown_name(name) for name in names[:limit]]
     more = len(names) - limit
     return f", keys: {', '.join(first)}" + (f" and {more} more" if more > 0 else "")
 
@@ -252,15 +254,16 @@ def outline(
             if entry is root:
                 parts = [child for f in parts for child in f.children()]
                 parts.sort(key=lambda child: not child.has_children)
-                # Its other keys can be found nowhere else
-                sizes = accumulate(
-                    len(dump_json(name[:MAX_NAME_CHARS])) + 3 for name in root.fields
-                )
-                root.max_names = sum(size <= room for size in sizes)
             deeper = deeper or parts[0].path
             continue
         room -= size
         entry.folded = folded
         entry.below = below
         waiting.extend(below)
+    if root.folded and (key_path or not root.below):
+        # Its other keys can be found nowhere else, so they get the room that is left
+        root.max_names = 0
+        room = MAX_CHARS - len("\n".join(root.lines()))
+        sizes = accumulate(len(shown_name(name)) + len(", ") for name in root.fields)
+        root.max_names = sum(size <= room for size in sizes)
     return "\n".join(root.lines()), deeper
