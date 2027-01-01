@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator
 
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.schemas.loading import exact_glob, match_from_top
-from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.tests.test_git_files import associate, catalog, entry
 from mcp_json_yaml_toml.tests.test_schema_choice import install_extension, write
 
@@ -440,6 +440,27 @@ def test_find_when_a_schema_is_a_file_then_says_how_a_shared_entry_names_it(
     assert any("works only on this computer" in note for note in step["notes"])
 
 
+@pytest.mark.parametrize("url", ["app.schema.json", "./app.schema.json#"])
+def test_find_when_the_projects_schema_is_missing_then_no_other_file_takes_its_place(
+    project: Path, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    path = project / MANIFEST
+    other = path.with_name("app.schema.json")
+    write(other, '{"required": ["id"]}')
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(other.parent))
+    associate(project, entry("App", url, "**"))
+
+    app = find(path)["schemas"][0]
+    viewed = data(str(path), data_type="schema", schema_url=app["url"])
+    checked = data_schema("validate", str(path))
+
+    assert app["url"] == (project / ".schemas/app.schema.json").as_uri()
+    assert app["problem"] == "there is no such file"
+    assert not viewed["success"]
+    assert checked["schema_check"] == "not checked"
+    assert f"({app['url']}, named by {project}" in checked["schema_message"]
+
+
 def test_associate_when_a_name_is_not_unique_then_refuses_and_lists_the_addresses(
     project: Path,
 ) -> None:
@@ -481,12 +502,16 @@ def test_associate_when_the_file_of_a_named_schema_is_missing_then_nothing_is_sa
     assert schema_info(project / MANIFEST)["source"] == "schemastore"
 
 
+@pytest.mark.parametrize(
+    ("add", "url"), [(add_catalog, "app.schema.json"), (associate, "urn:acme:app")]
+)
 def test_associate_when_the_schema_is_in_an_added_folder_then_its_name_works(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, add: Callable[..., Any], url: str
 ) -> None:
-    folder = Path(write(project / "shared/app.schema.json", '{"required": ["id"]}'))
-    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder.parent))
-    add_catalog(project, entry("App", "app.schema.json", "x.json"))
+    schema = project / "shared/app.schema.json"
+    write(schema, '{"$id": "urn:acme:app", "required": ["id"]}')
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(schema.parent))
+    add(project, entry("App", url, "x.json"))
 
     data_schema("associate", str(project / MANIFEST), schema_name="App")
 
