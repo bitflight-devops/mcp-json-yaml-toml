@@ -94,7 +94,7 @@ The server uses the first schema that it finds:
 1. The `schema_url` of the call.
 2. The schema that the file names, with `# yaml-language-server: $schema=...`, `# $schema: ...`, `#:schema ...`, or a `$schema` key.
 3. The project schema association that matches the path of the file, in `.schemas/catalog.json`. `.schemas/config.json` can name [the catalogs of other Git repositories](docs/schema-choice.md#schemas-in-other-repositories), so that several projects share them.
-4. What only your computer has: the user schema association that you saved for the file with `data_schema`, and then the match for the name of the file in a catalog that you added. The [check before a commit](docs/commit-hook.md) does not use it.
+4. What is outside the project: the user schema association that you saved for the file with `data_schema`, then the `.schemas` of the [folders above the repository and of your home folder](docs/schema-choice.md#folders-outside-the-project), and then the match for the name of the file in a catalog that you added. The [check before a commit](docs/commit-hook.md) does not use it.
 5. The match for the name of the file in an extension of VS Code or Cursor, or on SchemaStore.org.
 
 The schemas from 1 to 4 are explicit: somebody assigned them. A schema from 5 is only implied by the path of the file, and the reply says so. If several schemas fit equally, the reply lists them and the server uses none. See [how the server finds the schema of a file](docs/schema-choice.md).
@@ -129,11 +129,11 @@ uv run prek install  # Check every commit
 uv run pytest
 ```
 
-The tests of the outline need the program `jyt-core`, so build it first.
+Many tests need the program `jyt-core`, so build it first.
 
 ### Build jyt-core
 
-The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
+The tools and the command `check` read files with `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, they cannot show or check a file.
 
 You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 
@@ -154,7 +154,7 @@ uv run pytest benchmarks/ --no-cov -n 0
 uv run pytest benchmarks/ --codspeed --no-cov -n 0
 ```
 
-`benchmarks/test_tools.py` calls the tools, and the tools start yq. A start of yq is too slow for the CPU simulation of CodSpeed, so CI runs these benchmarks once, as tests. Before and after you change how the server uses yq, measure them yourself. `benchmarks/test_internals.py` measures the Python steps without yq.
+`benchmarks/test_tools.py` calls the tools, and the tools start `jyt-core`. CI runs these benchmarks once, as tests, and does not measure them. Before and after you change `jyt-core`, or how the server starts it, measure them yourself. `benchmarks/test_internals.py` measures the steps in Python.
 
 ### Check your changes
 

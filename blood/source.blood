@@ -47,7 +47,7 @@ pub linear struct Source {
     /// The schema that the file names itself, as it stands there, such as `./a.json` or `none`. A YAML or
     /// TOML file names it in a comment at its top, or else any file with a key at its top level. JSON Lines
     /// has no place for it. In JSON it is known at the end, because the key can come last
-    pub names: Option<str>
+    pub schema_named: Option<str>
     priv reader: jyt.json.Reader
     /// See `Fault.id`
     priv wrong: u64
@@ -58,6 +58,8 @@ pub linear struct Source {
     /// Whether each of them holds something
     priv holds: Vec<bool>
     priv at: u64
+    /// How many documents a YAML file has next to the one that was asked for
+    pub others: u64
     /// The line of a key that is twice in one object of a YAML file, or 0
     priv twice: u64
     /// Lines of a YAML file that are not indented enough
@@ -91,7 +93,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let size = std.sys.Fs.size(fd)?
         let misnamed = format is .Document && !file.schema && has_lines(fd)?
         if misnamed { format = .Lines }
-        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, names: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, others: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -151,13 +153,14 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     if s.size > MOST_WHOLE { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_WHOLE bytes, and a file of this format is read as a whole" } }
     let text = std.bytes.Bytes.new()
     while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
-    s.names = jyt.header.schema_in(text, s.format is .Toml)
-    try { s.parse(text)? } catch { jyt.json.Broken { line, what } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
-    if s.names is .None { for i in 0..s.whole.len() { if s.holds[i] { s.names = schema_key(s.whole[i]); break } } }
+    s.schema_named = jyt.header.schema_in(text, s.format is .Toml)
+    try { s.parse(text)? } catch { jyt.json.Broken { line, what, .. } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
+    if s.schema_named is .None { for i in 0..s.whole.len() { if s.holds[i] { s.schema_named = schema_key(s.whole[i]); break } } }
     if s.file.document is .Some(n) {
         if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
         let only = std.mem.replace(mut s.whole[n], jyt.tape.Tape.new())
         only.base = 0
+        s.others = s.whole.len() - 1
         s.whole = []
         s.whole.push(move only)
         s.holds = [s.holds[n]]
@@ -215,7 +218,7 @@ pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs
             let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
             s.comment = s.reader.comment
             s.trailing_comma = s.reader.trailing_comma
-            s.names = s.reader.names.clone()
+            s.schema_named = s.reader.schema_named.clone()
             return more
         }
         if !s.loaded { s.load()? }
@@ -272,9 +275,9 @@ pub fn Source.left_out(s: Source) -> Vec<str> {
     out
 }
 
-/// What is odd about the file, with the caller's `own` notes. The caller found `count` keys that are
-/// twice in one object, and `repeated` are the first of them. `whole` says that it looked at every value.
-pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, count: u64, whole: bool) -> Vec<str> {
+/// Which keys are twice in one object. The caller found `count` of them, and `repeated` are the first.
+/// `whole` says that it looked at every value.
+pub fn Source.twice_in(s: Source, repeated: Vec<Repeated>, count: u64, whole: bool) -> Vec<str> {
     let out: Vec<str> = []
     // A YAML file only has the line of one such key, which may stand in another part
     let twice = if whole && s.file.document is .None { s.twice } else { 0 }
@@ -283,15 +286,24 @@ pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, coun
         let line = if s.format is .Yaml { if count == 1 { twice } else { 0 } } else { repeated[i].line }
         out.push("${repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
     }
+    if count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
+    if count > 1 && twice > 0 { out.push("One of these keys is there again in line $twice.") }
+    if count > 5 { out.push("${count - 5} further keys are twice in one object.") }
+    out
+}
+
+/// What else is odd about the file
+pub fn Source.notes(s: Source) -> Vec<str> {
+    let out: Vec<str> = []
     if !s.outside.is_empty() {
         let lines = std.text.join(["$n" for n in s.outside[0..std.num.min(s.outside.len(), 10)]], ", ")
         out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
     }
-    if count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
-    if count > 1 && twice > 0 { out.push("One of these keys is there again in line $twice.") }
-    if count > 5 { out.push("${count - 5} further keys are twice in one object.") }
     if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
-    out.append_move(move own)
-    if s.misnamed { out.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.") }
     out
+}
+
+/// What is wrong with a file that has more values than its name says, or nothing
+pub fn Source.too_many(s: Source) -> str {
+    if s.misnamed { "The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not." } else { "" }
 }

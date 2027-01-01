@@ -14,7 +14,7 @@
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
-- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
+- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomlkit` for its data, and through `tomllib` to find faults there.
 
 ## Ownership
 
@@ -55,6 +55,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Run the tests with `uv run pytest`. For some of the tests, use `uv run pytest --no-cov -k <pattern>`, because a run fails below the required coverage.
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
+- Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
+- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found.
 - Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
 ## When the maintainer corrects you
@@ -66,8 +68,8 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
-| A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
-| A feature names the projects it was compared with    | `pull-request.yml` checks the links. Review reads the comparison    |
+| A change in the release says why                     | `pull-request.yml` checks its form, and the audit checks its truth  |
+| A feature names the projects it was compared with    | `pull-request.yml` checks the links, and the audit opens them       |
 | A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 | A breaking change starts no major release for now    | `.github/scripts/next_version.py`, with a test                      |
 

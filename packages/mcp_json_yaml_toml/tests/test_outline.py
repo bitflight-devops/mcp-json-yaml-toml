@@ -6,6 +6,7 @@ What an outline says is tested in ``blood/``. ``scripts/build_core.sh`` builds t
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,10 +18,10 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
-from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.services import get_operations
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -188,8 +189,8 @@ def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
         assert count, line
         # yq gives null where an object has not the field
         query = f"[{yq_path} | select(. != null)] | length"
-        found = execute_yq(query, input_file=path, input_format=FormatType.JSON)
-        assert found.data == int(count[1]), line
+        found = subprocess.check_output([get_yq_binary_path(), query, path], text=True)
+        assert int(found) == int(count[1]), line
 
 
 @pytest.mark.parametrize(
@@ -201,14 +202,15 @@ def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
         pytest.param(__file__, "could not be run", id="it cannot run"),
     ],
 )
-def test_outline_when_the_program_is_missing_then_says_what_can_be_done(
+def test_tools_when_the_program_is_missing_then_say_what_can_be_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str, message: str
 ) -> None:
     monkeypatch.setattr(core, "CORE_PATH", Path(program))
 
     with pytest.raises(ToolError, match=message):
         outline(tmp_path / "a.json", {"a": 1})
-    assert data_schema("validate", str(tmp_path / "a.json"))["parses"] is True
+    with pytest.raises(ToolError, match=message):
+        data_schema("validate", str(tmp_path / "a.json"))
 
 
 @pytest.mark.parametrize(
@@ -250,7 +252,7 @@ def test_outline_when_the_program_takes_too_long_then_says_so(
     (tmp_path / "outline").write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(core, "CORE_PATH", Path(sys.executable))
-    monkeypatch.setattr(core, "CORE_SECONDS", 0)
+    monkeypatch.setattr(get_operations, "DATA_SECONDS", 0)
 
     with pytest.raises(ToolError, match="took longer than 0 seconds"):
         outline(tmp_path / "a.json", {"a": 1})
@@ -273,6 +275,16 @@ def test_outline_when_names_are_hard_to_pass_to_a_program_then_finds_them(
     )
 
     assert found["result"] == f".{key_path}  number, 1x: 80\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse the name")
+def test_outline_when_names_are_not_text_then_finds_them(tmp_path: Path) -> None:
+    folder = tmp_path / os.fsdecode(b"\xf6")
+    folder.mkdir()
+
+    assert outline(folder / os.fsdecode(b"\xff.json"), {"a": 1}).result.startswith(
+        ".  "
+    )
 
 
 @pytest.mark.e2e
@@ -491,7 +503,7 @@ def test_outline_when_an_entry_stands_anywhere_in_a_file_then_it_is_read_right(
         text = f'{{"p": "{"x" * before}{start}{entry * n}{end}'
         file.write_text(text, encoding="utf-8")
 
-        lines = core.outline(file).text.splitlines()
+        lines = core.outline(file, seconds=60).text.splitlines()
 
         assert sorted(lines[2:]) == sorted(described), before
 

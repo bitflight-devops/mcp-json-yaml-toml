@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 from typing import TYPE_CHECKING, Any
 
 import jsonschema_rs
@@ -14,12 +11,10 @@ import pytest
 
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.formats.base import parse_content
-from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.first_check import metaschema_check
 from mcp_json_yaml_toml.services.schema_validation import (
-    UnusableSchemaError,
     build_validator,
-    find_problems,
+    find_problems_and_gap,
 )
 
 if TYPE_CHECKING:
@@ -47,23 +42,10 @@ ENDLESS_PAIR = {"x": {"$ref": "#/$defs/y"}, "y": {"$ref": "#/$defs/x"}}
 
 def check(schema: dict[str, Any], data: Any) -> str:
     """Check data and return what is wrong with it, or with the schema."""
-    try:
-        errors, _ = find_problems(build_validator(schema), data, Path("rules.json"))
-    except UnusableSchemaError as e:
-        return str(e)
-    return "; ".join(error.message for error in errors)
-
-
-def check_file(tmp_path: Path, name: str, content: str, schema: Any) -> dict[str, Any]:
-    """Check a file with the tool."""
-    source = tmp_path / name
-    source.write_text(content, encoding="utf-8")
-    rules = tmp_path / "rules.json"
-    rules.write_text(json.dumps(schema), encoding="utf-8")
-    result: dict[str, Any] = data_schema(
-        "validate", str(source), schema_path=str(rules)
+    errors, _, gap = find_problems_and_gap(
+        build_validator(schema), data, Path("rules.json")
     )
-    return result
+    return "; ".join(error.message for error in errors) or str(gap or "")
 
 
 def nested(levels: int) -> list[Any]:
@@ -85,8 +67,8 @@ def nested(levels: int) -> list[Any]:
     ],
     ids=["dead-pointer", "dead-file", "endless", "endless-by-name"],
 )
-def test_validate_when_a_link_leads_nowhere_then_only_data_that_needs_it_is_unchecked(
-    tmp_path: Path, link: str, message: str
+def test_check_when_a_link_leads_nowhere_then_only_data_that_needs_it_is_open(
+    link: str, message: str
 ) -> None:
     schema = {
         "$id": "https://example.com/own.json",
@@ -94,45 +76,20 @@ def test_validate_when_a_link_leads_nowhere_then_only_data_that_needs_it_is_unch
         "$defs": ENDLESS_PAIR,
     }
 
-    needs_it = check_file(tmp_path, "app.json", '{"a": 1}', schema)
-    does_not = check_file(tmp_path, "app.json", '{"b": 1}', schema)
-
-    assert needs_it["schema_check"] == "not checked"
-    assert message in needs_it["schema_message"]
-    assert does_not["schema_check"] == "valid"
+    assert message in check(schema, {"a": 1})
+    assert not check(schema, {"b": 1})
 
 
 @pytest.mark.integration
-def test_validate_when_a_link_names_a_local_file_then_does_not_read_it(
+def test_check_when_a_link_names_a_local_file_then_does_not_read_it(
     tmp_path: Path,
 ) -> None:
     linked = tmp_path / "linked.json"
     linked.write_text('{"type": "integer"}', encoding="utf-8")
 
-    result = check_file(tmp_path, "app.json", "1", {"$ref": linked.as_uri()})
+    message = check({"$ref": linked.as_uri()}, 1)
 
-    assert result["schema_check"] == "not checked"
-    assert "Cannot resolve schema reference" in result["schema_message"]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("name", "content"),
-    [("app.toml", "day = 2026-01-02\n"), ("app.yaml", "day: 2026-01-02\n")],
-    ids=["toml", "yaml"],
-)
-def test_validate_when_a_value_is_a_date_then_only_a_rule_for_it_matters(
-    tmp_path: Path, name: str, content: str
-) -> None:
-    wants_number = {"properties": {"day": {"type": "number"}}}
-
-    wrong = check_file(tmp_path, name, content, wants_number)
-    right = check_file(tmp_path, name, content, {"required": ["day"]})
-
-    assert wrong["schema_check"] == "invalid"
-    assert "$.day: " in wrong["schema_message"]
-    assert "2026-01-02" in wrong["schema_message"]
-    assert right["schema_check"] == "valid"
+    assert message.startswith("Cannot resolve schema reference")
 
 
 @pytest.mark.parametrize(
@@ -404,27 +361,6 @@ def test_check_when_a_schema_inside_has_an_id_then_its_links_start_there(
     assert message == "'b' does not match any of the regexes: ''"
 
 
-def test_build_validator_when_an_unused_part_has_a_link_then_does_not_download_it() -> (
-    None
-):
-    requests = []
-
-    class Recorder(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            requests.append(self.path)
-            self.send_error(404)
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
-        Thread(target=server.serve_forever, daemon=True).start()
-        link = f"http://127.0.0.1:{server.server_port}/linked.json"
-        schema = {"type": "string", "$defs": {"unused": {"$ref": link}}}
-
-        assert not check(schema, "a")
-
-        server.shutdown()
-    assert requests == []
-
-
 @pytest.mark.parametrize("levels", [10, 24, 25, 200])
 def test_check_when_data_is_nested_then_every_level_is_checked(levels: int) -> None:
     schema = {"items": {"$ref": "#"}, "type": "array", "maxItems": 1}
@@ -510,7 +446,7 @@ def test_check_when_a_rule_breaks_in_the_first_check_then_jsonschema_answers(
     validator = build_validator(schema)
     mocker.patch("re.search", side_effect=[MemoryError, True])
 
-    errors, _ = find_problems(validator, "a", Path("rules.json"))
+    errors, _, _ = find_problems_and_gap(validator, "a", Path("rules.json"))
 
     assert [error.message for error in errors] == [
         "'a' should not be valid under {'pattern': 'a'}"
@@ -524,7 +460,7 @@ def test_check_when_the_user_stops_the_server_in_a_rule_then_it_stops(
     mocker.patch("re.search", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
-        find_problems(validator, "a", Path("rules.json"))
+        find_problems_and_gap(validator, "a", Path("rules.json"))
 
 
 @pytest.mark.usefixtures("no_saved_checks")

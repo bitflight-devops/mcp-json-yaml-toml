@@ -1,6 +1,6 @@
 """Benchmarks of the MCP tools, called the way the server calls them for an agent.
 
-Most tools run yq in a subprocess, so walltime shows their real latency.
+Each call starts ``jyt-core``, so walltime shows the real latency.
 """
 
 from __future__ import annotations

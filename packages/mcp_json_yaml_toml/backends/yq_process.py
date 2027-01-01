@@ -1,26 +1,12 @@
-"""Running the yq binary and reading its output."""
+"""Running the yq binary."""
 
 from __future__ import annotations
 
-import contextlib
-import json
 import subprocess
-import tempfile
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
+from mcp_json_yaml_toml.backends.base import YQExecutionError
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.json_lookup import look_up_path
-from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
-
-# Windows limits a whole command line to 32,767 characters, and Linux limits one
-# argument to 128 KiB.
-MAX_ARGUMENT_CHARS = 16_000
 
 # yq's default lets a merge key replace a value the mapping sets itself.
 SPEC_MERGE = "--yaml-fix-merge-anchor-to-spec"
@@ -56,9 +42,7 @@ def parse_yq_error(stderr: str) -> str:
     return main_error
 
 
-def run_yq_subprocess(
-    cmd: list[str], input_data: str | None
-) -> subprocess.CompletedProcess[bytes]:
+def run_yq_subprocess(cmd: list[str], text: str) -> subprocess.CompletedProcess[bytes]:
     """Run yq subprocess with error handling.
 
     Raises:
@@ -67,7 +51,7 @@ def run_yq_subprocess(
     try:
         return subprocess.run(
             cmd,
-            input=input_data.encode("utf-8") if input_data is not None else None,
+            input=text.encode("utf-8"),
             capture_output=True,
             check=False,
             timeout=30,
@@ -82,135 +66,38 @@ def run_yq_subprocess(
         ) from e
 
 
-def parse_json_output(stdout: str) -> Any:
-    """Parse yq's JSON output. Several results become a list.
+def run_yq(expression: str, text: str) -> str:
+    """Run an expression on YAML text.
 
     Returns:
-        The parsed value, or None when there is no output.
-
-    Raises:
-        YQExecutionError: If the output is not JSON.
-    """
-    try:
-        values = decode_json_values(stdout)
-    except json.JSONDecodeError as e:
-        raise YQExecutionError(
-            f"yq returned output that is not valid JSON: {e}",
-            stderr=str(e),
-            returncode=0,
-        ) from e
-    if not values:
-        return None
-    return values[0] if len(values) == 1 else values
-
-
-@contextlib.contextmanager
-def expression_arguments(expression: str) -> Generator[list[str]]:
-    """Yield the arguments that pass the expression to yq.
-
-    Without a flag, yq opens a file that has the same name as the expression, and
-    reads an expression that starts with ``-`` as an option.
-
-    A long expression is passed in a temporary file. So is one with a NUL character, which no argument can hold.
-    """
-    if len(expression) <= MAX_ARGUMENT_CHARS and "\0" not in expression:
-        yield ["--expression", expression]
-        return
-    with tempfile.TemporaryDirectory(prefix="mcp-yq-") as directory:
-        expression_file = Path(directory) / "expression.yq"
-        expression_file.write_text(expression, encoding="utf-8")
-        yield ["--from-file", str(expression_file)]
-
-
-def run_yq(
-    expression: str,
-    *,
-    input_data: str | None,
-    input_file: Path | str | None,
-    input_format: FormatType,
-    options: tuple[str, ...] = (),
-) -> YQResult:
-    """Run an expression on input and return the raw output, which is JSON.
-
-    A plain path on JSON is answered without yq, which keeps every integer of the file
-    exact. Any other expression goes to yq, which rounds an integer above 2^53.
+        What yq prints: one JSON value on each line.
 
     Raises:
         YQBinaryNotFoundError: If yq binary cannot be found
         YQExecutionError: If yq execution fails
     """
-    if not options and input_format in {FormatType.JSON, FormatType.JSONL}:
-        text = input_data
-        # A pipe can be read only once, and only yq has a time limit
-        if input_file is not None and Path(input_file).is_file():
-            # A file yq cannot read either is left to yq, so that it names the file
-            with contextlib.suppress(OSError):
-                text = Path(input_file).read_text("utf-8", errors="replace")
-        if text is not None:
-            found = look_up_path(expression, text)
-            if found is not None:
-                return YQResult(stdout=found)
-    return run_yq_once(
+    command = [
+        str(get_yq_binary_path()),
+        SPEC_MERGE,
+        "--indent=0",
+        "--input-format=yaml",
+        "--output-format=json",
+        # Without this flag, yq opens a file that has the same name as the expression
+        "--expression",
         expression,
-        input_data=input_data,
-        input_file=input_file,
-        input_format=input_format,
-        options=options,
-    )
-
-
-def run_yq_once(
-    expression: str,
-    *,
-    input_data: str | None,
-    input_file: Path | str | None,
-    input_format: FormatType,
-    options: tuple[str, ...] = (),
-) -> YQResult:
-    """Run yq once and return its raw output, which is JSON.
-
-    Raises:
-        YQBinaryNotFoundError: If yq binary cannot be found
-        YQExecutionError: If yq execution fails
-    """
-    binary_path = get_yq_binary_path()
-    with (
-        expression_arguments(expression) as expression_args,
-        get_tracer().start_as_current_span("yq.execute") as span,
-    ):
+    ]
+    with get_tracer().start_as_current_span("yq.execute") as span:
         span.set_attribute("yq.expression", expression)
-        span.set_attribute("yq.input_format", str(input_format))
-
-        command = [str(binary_path), SPEC_MERGE, *options]
-        is_lines = input_format == FormatType.JSONL
-        command.extend(["-p", FormatType.JSON if is_lines else input_format])
-        command.extend(["-o", FormatType.JSON])
-        command.extend(expression_args)
-        if input_file is not None:
-            command.append(str(input_file))
-        result = run_yq_subprocess(command, input_data)
-        if result.returncode != 0 and input_format == FormatType.JSON and not options:
-            # Only now, because looking for comments in a large file takes long
-            text = input_data or ""
-            if input_file is not None:
-                with contextlib.suppress(OSError):
-                    text = Path(input_file).read_text("utf-8", errors="replace")
-            plain = without_comments(text)
-            if plain != text:
-                command = command[:-1] if input_file is not None else command
-                result = run_yq_subprocess(command, plain)
-
-        stdout = result.stdout.decode("utf-8")
-        # An error names the file, and a name on Linux can be any bytes
-        stderr = result.stderr.decode("utf-8", errors="replace")
+        result = run_yq_subprocess(command, text)
         span.set_attribute("yq.returncode", result.returncode)
-        if result.returncode != 0:
-            raise YQExecutionError(
-                f"yq command failed: {parse_yq_error(stderr)}",
-                stderr=stderr,
-                returncode=result.returncode,
-            )
-    return YQResult(stdout=stdout, stderr=stderr, returncode=result.returncode)
+    if result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        raise YQExecutionError(
+            f"yq command failed: {parse_yq_error(stderr)}",
+            stderr=stderr,
+            returncode=result.returncode,
+        )
+    return result.stdout.decode("utf-8")
 
 
-__all__ = ["parse_json_output", "parse_yq_error", "run_yq"]
+__all__ = ["parse_yq_error", "run_yq"]

@@ -32,7 +32,7 @@ The ending of the file name decides the format:
 
 ### Errors
 
-A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds. In `data_schema`, one run of yq can take up to 30 seconds.
+A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds.
 
 If a file is not UTF-8 text, the result depends on the tool and the format:
 
@@ -40,7 +40,8 @@ If a file is not UTF-8 text, the result depends on the tool and the format:
 | ------------- | ------------------- | ----------------------------------------------------------------------- |
 | `data`        | JSON Lines          | The lines with such a byte are left out, and the `advisory` names them. |
 | `data`        | JSON, YAML and TOML | An error with the line                                                  |
-| `data_schema` | Any                 | The file does not parse.                                                |
+| `data_schema` | JSON Lines          | The file does not parse, and the other lines are checked.               |
+| `data_schema` | JSON, YAML and TOML | The file does not parse.                                                |
 
 ## `data`
 
@@ -119,16 +120,20 @@ The outline covers the whole file and not a sample. A log of 1 GB takes about 7 
 
 Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Four things differ there:
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Six things differ there:
 
 - In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
 - yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
+- yq compares the value in `select(...)` with how a value is written, whatever its type, and reads `*` and `?` in it as wildcards too. So `select(.t == 1)` also finds the text `"1"` there, and `select(.t == true)` does not find `True`.
+- In yq 4.55.1, `select(.t == 17)` does not find a record whose `t` is an alias of 17, such as `*v`. The outline counts it.
 - yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
 - If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
 
 #### Kinds
 
 Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+
+In JSON and TOML, the numbers `1`, `1.0`, and `1e0` are one kind, as in `jq`. Another notation in TOML, such as `0x1F`, stays a kind of its own. In YAML, `1`, `1.0`, and `1e0` are three kinds, as in yq. The path of a YAML number has quotes if yq may refuse it without them, as in `select(.mode == "0o644")`. yq finds the number with them.
 
 If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once.
 
@@ -192,18 +197,18 @@ The replies of `data` and `validate` name the schema of the file, and where the 
 | `source`      | [What links the file to it](schema-choice.md#where-the-link-to-a-schema-is-written), such as `project` or `schemastore`                                                                                              |
 | `implied`     | `true` if only a pattern from a public list or an extension links the two, so that it can be [the wrong schema](schema-choice.md#the-order)                                                                          |
 | `named_by`    | The place to correct: the path of a file, the address of a catalog, or the ID of an extension                                                                                                                        |
-| `extended_by` | The [side file](schema-choice.md#schemas-in-other-repositories) that brought in the catalog of `named_by`, if the project does not have that catalog itself                                                          |
+| `extended_by` | The [side file](schema-choice.md#schemas-in-other-repositories) that brought in the catalog of `named_by`, if one did                                                                                                |
 | `pattern`     | The pattern that fits the file                                                                                                                                                                                       |
 | `description` | What the catalog says about the schema                                                                                                                                                                               |
 | `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                                                                                                  |
-| `file`        | The file that has the address in `url`: a [file of the project](schema-choice.md#schema-files-of-a-project), one in another repository, with its commit, or a [local copy](schema-choice.md#local-copies-of-schemas) |
+| `file`        | The file with the address in `url`: one [in the project](schema-choice.md#schema-files-of-a-project), outside it, or in another repository, with commit, or a [local copy](schema-choice.md#local-copies-of-schemas) |
 | `problem`     | Why the schema cannot be used, if the server knows that already                                                                                                                                                      |
 
 A field that has no value is left out.
 
-### Systems with an outline
+### Systems with the program
 
-The outline and the view of a schema come from `jyt-core`, a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, `data` says that the program is missing and where the file with the schema is, and `data_schema` works.
+`jyt-core` reads the files and checks them. It is a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, a call that has to read a file ends with an error that says that the program is missing.
 
 ## `data_schema`
 
@@ -237,12 +242,11 @@ The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If
 
 These parameters change what is checked:
 
-| Parameter        | Type    | Meaning                                                                                                   |
-| ---------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.                                 |
-| `schema_path`    | string  | Checks against this schema file, for this call only                                                       |
-| `schema_paths`   | array   | For a YAML file with several documents, one schema file for each document                                 |
-| `document_index` | integer | Checks one YAML document. If the file has several, the result for the file is then `not checked` at best. |
+| Parameter        | Type    | Meaning                                                                                                                                                                           |
+| ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.                                                                                                         |
+| `schema_path`    | string  | Checks against this schema file, for this call only                                                                                                                               |
+| `document_index` | integer | Checks one YAML document, from 0. If the file has several, the result for the file is then `not checked` at best. With `schema_path`, each document can have a schema of its own. |
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
@@ -251,21 +255,19 @@ The reply keeps two results apart:
 | Field                          | Meaning                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
-| `parse_error`                  | Why the file does not parse                                                                                                                                                                                                                                                                |
+| `parse_error`                  | Why the file does not parse, with the line                                                                                                                                                                                                                                                 |
 | `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
-| `note`                         | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                                                                                                                                            |
-| `schema_message`               | The errors, or why the file was not checked. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                                         |
+| `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML that other programs can refuse. It does not change the two results.                                                  |
+| `schema_message`               | What is wrong, and what was not checked, with the reason. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                            |
 | `schema_info`                  | The [schema that was used](#schema_info)                                                                                                                                                                                                                                                   |
 | `not_searched`                 | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                                                                                                                                |
 | `unknown_keys`                 | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                                                                                                                                          |
 | `catalogs_not_trusted`         | The catalogs of [other users of the computer](schema-choice.md#project-schema-associations) that do not count unless a side file names them, each with the reason. Only if there is one                                                                                                    |
 | `catalogs_not_read`            | Shared catalogs that could [say where the schema is](schema-choice.md#sources-where-the-schemas-with-an-address-are), and folders of shared catalogs that could have it, if they could not be read, each with the reason. Only if there is one                                             |
-| `only_on_this_computer`        | The address of the schema, if only this computer assigns it to the file, with where that is: `saved for this file` for a user schema association, or the [catalog that you added](schema-choice.md#catalogs-that-you-add). The command [`check`](commit-hook.md) leaves the assignment out |
+| `outside_the_project`          | The address of the schema, if [something outside the project](schema-choice.md#the-order) assigns it to the file, with what that is: `saved for this file` for a user schema association, or else the catalog that has it. The command [`check`](commit-hook.md) leaves the assignment out |
 | `copies_only_on_this_computer` | The [local copy](schema-choice.md#what-a-reply-says-about-a-copy) that gave the schema its content, with the address of the schema, if only this computer has the copy. The command [`check`](commit-hook.md) leaves the copy out                                                          |
 | `copies_from_cache_dirs`       | The same for a copy in a directory from [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), which `check` uses too                                                                                                                                                    |
 | `schema_file`                  | The file with the schema                                                                                                                                                                                                                                                                   |
-| `schema_files`                 | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                                                                                                                                 |
-| `document_results`             | For a YAML file with several documents, the `schema_check` of each one                                                                                                                                                                                                                     |
 | `schemas_found`                | Only if no single schema fits: how many do, `0` or more than one                                                                                                                                                                                                                           |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
@@ -273,11 +275,11 @@ The reply keeps two results apart:
 - If a side file lets [no implied schema](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count for the file, and the file has no explicit one, `schema_message` names the side file and the pattern.
 - For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs and folders that it names and that could not be read.
 - A file with several documents is `invalid` if one document is.
-- `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
-- If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
-- The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
-
-Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
+- `schema_message` has one sentence for each fault: the line, the key path, what stands there, and what the schema takes there, such as `Line 4: .server.port is "80", and the schema takes a whole number.` It shows up to 3 faults of the same kind and up to 20 sentences, and then says how many more there are.
+- If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message says what is wrong with the form that is closest. `the closest of 3 forms in the schema` marks this as a guess. Another form can be the right one. If all forms ask for the same kind of thing, the message says so once, such as `.steps[0] has none of "uses" and "run", and the schema requires one of them.`
+- The check follows the version of JSON Schema that the schema names in `$schema`: draft 7 or 2020-12. Without a name, it is 2020-12. With a schema of another version, the file is `not checked`.
+- If the schema links to others on the web, the server downloads them. If one cannot be downloaded, and the file needs it, that part of the file is `not checked`, and the message has the reason. A link to a file on the computer is not followed.
+- A call ends after about 50 seconds. If the linked schemas are not all there by then, the message says so, and the next call goes on with the rest. If the program needs longer for the file, the file is `not checked`.
 
 #### Dates without quotes
 
@@ -290,17 +292,21 @@ TOML has a date type, and JSON Schema has none. The result depends on what the s
 | YAML | Text                                                  | The check of the text as it is in the file                        |
 | Both | A number, object, list, or boolean                    | `invalid`                                                         |
 
-If a TOML file would fit with quotes around its dates, the message says to add quotes.
-
 #### YAML tags
 
-A value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything. `validate` skips the value with everything in it, and checks the rest of the file:
+A value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything, so `validate` does not judge it:
 
-- The file is `valid` if it fits whatever the skipped values stand for. Otherwise, it is `not checked`, and the message gives the number of these values and their tags.
+- The file is `valid` if it fits whatever these values stand for. Otherwise, it is `not checked`, and the message names a value with each tag.
 - If the rest of the file has an error, the file is `invalid`. The message also names the values that were not checked.
 - A mistake in a tagged value is not found, such as `!Ref` where the schema wants an object.
 - A value with a tag that YAML defines, such as `!!binary` or `!!set`, is checked.
 - A tag on a key is dropped.
+
+#### Keys that are there twice
+
+- In JSON, both values are checked, and `note` names the key and the line.
+- In YAML, the file does not parse, and both values are still checked.
+- In TOML, the file does not parse, and nothing of it is checked.
 
 ### `find`
 
@@ -317,10 +323,10 @@ Shows which schemas a file could have, and how to give it one of them:
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `file_path`                   | The schemas that fit the file, in [the order](schema-choice.md#the-order) in which they count. The file need not exist.      |
 | `file_path` and `schema_name` | The known schemas that match any word of `schema_name`: those that fit the file first, and public ones last                  |
-| A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
-| `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
+| A folder as `file_path`       | The schemas of its project and of row 4 in [the order](schema-choice.md#the-order). With `schema_name`, also the public ones |
+| `schema_name`                 | The matches in your home folder, in the catalogs that you added, in extensions, and on SchemaStore.org, but not in a project |
 
-With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files of the project bring in. So does `associate` with a name. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files bring in, in the project and [outside it](schema-choice.md#folders-outside-the-project). So does `associate` with a name. With words alone, it reads what the side file in your home folder brings in. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
 
 | Field                                                    | Meaning                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -334,6 +340,8 @@ With a file alone, `find` reads the [other Git repositories](schema-choice.md#sc
 | `next`                                                   | The calls that show a schema, list all schemas of the project, and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect. For a shared schema also where an edit counts for all projects      |
 
 `implied` is missing for a schema that nothing links to the file.
+
+If a schema from outside the project has a `file`, pass that path as `schema_url` to view it with `data`. A call looks for an address [only in the project](schema-choice.md#folders-outside-the-project). If a folder outside the project gives the file its schema, `next` also has `leave_out_other_folders`. It names the side file in which [`root`](schema-choice.md#root-the-end-of-the-search) ends the search before that folder.
 
 For a side file, `next` has no step that gives it another schema, because the schema of the server comes first.
 
@@ -441,19 +449,18 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 
 `validate` checks each line against the one schema of the file:
 
-- It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
+- It says how many lines do not fit, and shows up to 3 lines with the same kind of fault.
 - It counts lines from 1, and it counts blank lines.
-- If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
-- After 40 seconds, or earlier if the schema took long to arrive, it stops and says how many lines it checked. The command `check` always takes the 40 seconds.
+- If some lines are not JSON, `parses` is `false` and `parse_error` names them. The other lines are still checked.
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.
 
-## Long integers
+## Long numbers
 
-yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. An outline shows it as it is in the file. `validate` reads JSON and JSON Lines without yq, so it stays exact there too. There is one exception: if a schema file has the same key twice in one object, or half of a surrogate pair, yq reads it. Its integers are then rounded, and nothing says so.
+The server never rounds a number. An outline shows it as it is in the file, and `validate` compares an ID with 19 digits, or `0.1` with `multipleOf: 0.01`, as it is written.
 
-If a TOML file has an integer that needs more than 64 bits, `data` refuses the file, and `validate` reads it.
+A TOML file with an integer that needs more than 64 bits does not parse.
 
 ## Prompts and skills
 

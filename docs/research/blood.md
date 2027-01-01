@@ -198,6 +198,5 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 ## What we do not know
 
 - **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof, and a new version of Blood needs it again.
-- **Whether we write the validator or take one.** All of them are too new to trust without our own tests.
 - **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.

@@ -35,7 +35,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     try_load_local_schema,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
-from mcp_json_yaml_toml.schemas.shared_folders import is_repository
+from mcp_json_yaml_toml.schemas.shared_folders import top_of
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry, Source
 
 __all__ = [
     "CATALOG_PATH",
@@ -58,7 +58,9 @@ __all__ = [
     "read_catalog",
     "read_project_catalog",
     "read_side_file",
+    "side_file_faults",
     "side_file_validator",
+    "source_of_named",
     "unusable_places",
     "written_in",
 ]
@@ -67,6 +69,9 @@ __all__ = [
 CATALOG_PATH = ".schemas/catalog.json"
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
+
+# Each can have a mistake in every entry
+MAX_FAULTS = 10
 
 EVERY_FILE = ["**"]
 
@@ -98,6 +103,7 @@ class SideFile:
         sources: The folder of all schemas whose addresses start alike, by that start in
             its one spelling. Both end with a slash.
         explicit_only: The patterns of the files that no public schema counts for.
+        root: Whether no folder further up counts, and not the home folder.
         unknown_keys: The paths of the keys that this server does not know.
     """
 
@@ -106,6 +112,7 @@ class SideFile:
     extends: list[Extended] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     explicit_only: list[str] = field(default_factory=list)
+    root: bool = False
     unknown_keys: list[str] = field(default_factory=list)
 
     def source_of(self, address: str) -> str:
@@ -233,7 +240,7 @@ def extended_by(
         name, with its problem.
     """
     place = replace(
-        catalog, name="the side file, which names other catalogs", url=side.url
+        catalog, name="the side file, which says what else counts", url=side.url
     )
     if side.problem:
         return [replace(place, problem=side.problem)]
@@ -338,6 +345,18 @@ def side_file_validator() -> Validator:
     return dialect(load_json(SIDE_FILE_SCHEMA.read_bytes()))
 
 
+def side_file_faults(content: bytes) -> list[str]:
+    """Say what is wrong with the form of a side file.
+
+    The same words tell why its reader does not use it, and none of them repeats a login.
+    """
+    errors = side_file_validator().iter_errors(load_json_with_comments(content))
+    faults = [f"{error.json_path}: {error.message}" for error in errors]
+    if len(faults) > MAX_FAULTS:
+        faults[MAX_FAULTS:] = [f"and {len(faults) - MAX_FAULTS:,} more"]
+    return faults
+
+
 def parse_side_file(content: bytes, url: str) -> SideFile:
     """Read the content of a side file. An unknown key has no effect on the others.
 
@@ -373,8 +392,16 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
         extends=extends,
         sources=sources,
         explicit_only=data.get("explicitOnly", []),
+        root=data.get("root", False),
         unknown_keys=sorted(unknown_keys),
     )
+
+
+def source_of_named(place: SchemaInfo) -> Source:
+    """Get the source of what a catalog or a side file names."""
+    if place.source == "computer":
+        return "computer"
+    return "shared" if parse_git_address(place.url) else "project"
 
 
 def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
@@ -382,7 +409,7 @@ def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
     place = replace(
         side_file,
         name="a catalog that the side file names",
-        source="shared" if parse_git_address(side_file.url) else "project",
+        source=source_of_named(side_file),
         named_by=written_in(side_file.url),
         # A path stays in the commit that the side file was read from
         follows="" if text.startswith(PREFIX) else side_file.follows,
@@ -412,8 +439,7 @@ def extended_url(text: str, side_file: str) -> str:
 
 def repository_of(side_file: str) -> Path | None:
     """Get the top folder of the repository of a side file on this computer, if any."""
-    folder = local_path(side_file).resolve().parent
-    return next(filter(is_repository, folder.parents), None)
+    return top_of(local_path(side_file).resolve().parents[1])
 
 
 def url_beside(side_file: str, path: str) -> str:

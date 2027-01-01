@@ -16,7 +16,6 @@ __all__ = [
     "holds_trailing_comma",
     "load_json_with_comments",
     "read_json_with_comments",
-    "without_comments",
 ]
 
 # An unterminated string is matched to the end of its line, which no string crosses, and
@@ -78,11 +77,6 @@ def split_json(text: str) -> tuple[str, OutsideJson]:
     no_comments, comment_line = blank(COMMENT, without_byte_order_mark(text))
     plain, comma_line = blank(TRAILING_COMMA, no_comments)
     return plain, OutsideJson(comment_line, comma_line)
-
-
-def without_comments(text: str) -> str:
-    """Leave out the comments and trailing commas of JSON text, with spaces instead."""
-    return split_json(text)[0]
 
 
 def holds_comment(text: str) -> bool:

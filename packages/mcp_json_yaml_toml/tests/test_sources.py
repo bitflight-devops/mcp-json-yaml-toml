@@ -16,6 +16,7 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas.git_files import copy_name
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.search import breaks, find_schemas
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
     SECRET,
@@ -49,7 +50,6 @@ ADDRESS = f"{START}order.json"
 ORDER = entry("Order", ADDRESS, "data/orders/*")
 PRODUCT = f"git+{HOST}/product.git"
 PEOPLE = f"git+{HOST}/people.git"
-BROKEN = "$.id: 7 is not of type 'string'"
 NO_SUCH_FILE = "and there is no such file"
 
 
@@ -154,15 +154,16 @@ def test_source_when_it_has_the_file_then_every_caller_uses_it(
     shown = to_jsonable_python(data(path, data_type="schema", schema_url=address))
     exit_code = check_files([path])
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     assert (checked["schema_info"]["url"], checked["schema_info"]["file"]) == (
         ADDRESS,
         file,
     )
     assert shown["schema"] == json.loads(id_is("string"))
     assert exit_code == 1
-    for text in hook_report(shop), capsys.readouterr().out:
-        assert f"breaks its schema ({ADDRESS}, in {file}): {BROKEN}" in text
+    start = f"breaks its schema ({ADDRESS}, in {file}): "
+    assert f"{start}{breaks('string')}" in capsys.readouterr().out
+    assert f"{start}$.id: 7 is not of type 'string'" in hook_report(shop)
     write(shop / "data/orders/a.json", '{"id": "7"}')
     assert not hook_report(shop)
 
@@ -248,7 +249,7 @@ def test_source_when_its_start_has_a_port_then_it_fits(
     add_source(shop, start=start)
     name_in_file(shop, f"{start}order.json")
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_source_when_another_part_starts_alike_then_it_does_not_fit(
@@ -260,7 +261,7 @@ def test_source_when_another_part_starts_alike_then_it_does_not_fit(
 
     name_in_file(shop, other)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.e2e
@@ -320,7 +321,7 @@ def test_source_when_two_starts_fit_then_the_longest_counts(
     write(shop / SIDE_FILE, side_file(dict(sources[:: -1 if is_reversed else 1])))
     name_in_file(shop)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize(
@@ -338,7 +339,7 @@ def test_source_when_the_same_address_is_written_in_another_way_then_it_fits(
     add_source(shop, start=start)
     name_in_file(shop, address)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize("is_shared", [False, True])
@@ -357,7 +358,7 @@ def test_source_when_a_name_has_to_be_escaped_then_its_file_is_used(
         write(shop / name, content)
     name_in_file(shop, START + quote(file))
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_source_when_an_address_has_a_query_then_not_checked(
@@ -389,7 +390,7 @@ def test_source_when_a_shared_side_file_has_it_then_its_folder_is_in_the_same_co
 
     checked = validate(shop)
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     file = f"{PRODUCT}#{commit}:contracts/order.json"
     assert checked["schema_info"]["file"] == file
 
@@ -407,7 +408,7 @@ def test_source_when_repositories_share_a_start_then_each_finds_its_own(
         for name in ("data/orders/a.json", "data/persons/b.json")
     ]
 
-    assert messages == [BROKEN, BROKEN]
+    assert messages == [breaks("string"), breaks("string")]
 
 
 def test_source_when_two_catalogs_have_the_address_then_both_are_named(
@@ -442,7 +443,7 @@ def test_source_when_extends_has_other_files_then_its_repository_is_not_asked(
 
     checked = validate(shop)
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     assert bool(host.was_asked_for("product")) == is_asked
     assert ("file" in checked["schema_info"]) == is_asked
 
@@ -463,7 +464,7 @@ def test_address_when_extends_has_other_files_then_schemas_beside_that_catalog_d
 
     message = validate(shop)["schema_message"]
 
-    assert message == (BROKEN.replace("string", "boolean") if is_used else BROKEN)
+    assert message == (breaks("boolean") if is_used else breaks("string"))
 
 
 def test_source_when_a_folder_further_up_has_one_too_then_the_closest_counts(
@@ -475,7 +476,7 @@ def test_source_when_a_folder_further_up_has_one_too_then_the_closest_counts(
     add_source(shop / "data")
     name_in_file(shop)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_source_when_it_is_beside_another_catalog_then_it_counts_for_that_one(
@@ -492,7 +493,7 @@ def test_source_when_it_is_beside_another_catalog_then_it_counts_for_that_one(
     write(shop / SIDE_FILE, side_file(None, f"{PRODUCT}#main:.schemas/public.json"))
     write(shop / "data/other.json", "{}")
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
     assert validate(shop, "data/other.json")["schemas_found"] == 0
     assert not host.was_asked_for("people")
 
@@ -582,11 +583,12 @@ def test_shared_schema_when_its_id_is_the_address_then_both_repositories_get_the
         exit_code = check_files([path])
 
         assert called["schema_check"] == "invalid"
-        assert called["schema_message"] == BROKEN
+        assert called["schema_message"] == breaks("string")
         assert called["schema_info"]["file"] == place
         assert exit_code == 1
-        for text in hook_report(project), capsys.readouterr().out:
-            assert f"breaks its schema ({address}, in {place}): {BROKEN}" in text
+        start = f"breaks its schema ({address}, in {place}): "
+        assert f"{start}{breaks('string')}" in capsys.readouterr().out
+        assert f"{start}$.id: 7 is not of type 'string'" in hook_report(project)
 
 
 @pytest.mark.parametrize("broken", ["order", "template"])
@@ -602,7 +604,7 @@ def test_shared_schema_when_a_file_is_broken_then_only_its_name_is_not_checked(
     message = validate(shop)["schema_message"]
 
     if broken == "template":
-        assert message == BROKEN
+        assert message == breaks("string")
     else:
         assert f"{PRODUCT}#{commit}:{OWN_ORDER} cannot be read (" in message
         assert "), and could be this schema. The file is not checked" in message
@@ -619,7 +621,7 @@ def test_shared_schema_when_a_file_of_the_catalog_is_broken_then_it_could_not_be
     write(shop / SIDE_FILE, side_file(None, PRODUCT))
     name_in_file(shop, address)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_shared_schema_when_it_is_a_link_then_only_its_name_is_not_checked(
@@ -644,7 +646,7 @@ def test_shared_schema_when_it_is_a_link_then_only_its_name_is_not_checked(
         f"{PRODUCT}#{commit}:{OWN_ORDER} cannot be read (it is a symbolic link, and "
         "links are not followed), and could be this schema"
     ) in by_name
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize(
@@ -666,7 +668,7 @@ def test_shared_schema_when_it_is_not_in_the_folder_of_the_catalog_then_the_web_
 
     message = validate(shop)["schema_message"]
 
-    assert message == (BROKEN.replace("string", "boolean") if is_used else BROKEN)
+    assert message == (breaks("boolean") if is_used else breaks("string"))
 
 
 def test_shared_schema_when_the_catalog_is_in_the_top_folder_then_its_files_count(
@@ -684,7 +686,7 @@ def test_shared_schema_when_the_catalog_is_in_the_top_folder_then_its_files_coun
     checked = validate(shop)
     missing = validate(shop, "data/persons/b.json")["schema_message"]
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:order.json"
     assert f"has this address in {shop / '.schemas'}, {PRODUCT}#{commit}." in missing
 
@@ -714,10 +716,10 @@ def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
     start_manager(tmp_path, mocker)
     in_a_new_process = validate(shop)
 
-    assert first == BROKEN
+    assert first == breaks("string")
     assert asked_first == asked + 1
     assert programs.count("built-in: git cat-file") == 1
-    assert again["schema_message"] == BROKEN.replace("string", "null")
+    assert again["schema_message"] == breaks("null")
     assert in_a_new_process == again
     assert "catalogs_not_read" not in again
     assert after == before
@@ -738,7 +740,7 @@ def test_shared_folder_when_names_differ_in_bytes_that_are_no_text_then_each_fil
 
     for kind in names:
         name_in_file(shop, f"{COMPANY}{kind}.json")
-        assert validate(shop)["schema_message"] == BROKEN.replace("string", kind)
+        assert validate(shop)["schema_message"] == breaks(kind)
 
 
 @pytest.mark.parametrize("address", [ADDRESS, f"{COMPANY}nowhere.json"])
@@ -772,7 +774,7 @@ def test_shared_folder_when_the_cache_is_damaged_then_it_is_read_again(
         if file.suffix == ".list":
             file.touch()
 
-    assert first["schema_message"] == BROKEN
+    assert first["schema_message"] == breaks("string")
     assert validate(shop) == first
 
 
@@ -792,7 +794,7 @@ def test_shared_folder_when_its_list_cannot_be_kept_then_the_check_goes_on(
 
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.replace_file", refuse)
 
-    assert first["schema_message"] == BROKEN
+    assert first["schema_message"] == breaks("string")
     assert validate(shop) == first
 
 
@@ -806,7 +808,7 @@ def test_shared_schema_when_the_branch_moved_on_then_the_commit_of_the_catalog_c
 
     checked = validate(shop)
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:{OWN_ORDER}"
 
 
@@ -821,7 +823,7 @@ def test_source_when_another_shared_folder_has_the_address_too_then_nobody_waits
 
     checked = validate(shop)
 
-    assert checked["schema_message"] == BROKEN
+    assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:contracts/order.json"
     assert "catalogs_not_read" not in checked
 
@@ -850,7 +852,7 @@ def test_shared_schema_when_two_catalogs_are_in_its_folder_then_it_counts_once(
     public = f"{PRODUCT}#main:.schemas/public.json"
     write(shop / SIDE_FILE, side_file(None, PRODUCT, public))
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_shared_folders_when_their_repositories_are_slow_then_they_are_read_together(
@@ -866,7 +868,7 @@ def test_shared_folders_when_their_repositories_are_slow_then_they_are_read_toge
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2.4)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize("is_on_the_web", [True, False])
@@ -897,7 +899,7 @@ def test_shared_folder_when_it_cannot_be_read_then_the_web_counts_and_each_reply
     for text in told, printed:
         assert f"{NOT_READ}{folder}: " in text
     if is_on_the_web:
-        assert message == BROKEN
+        assert message == breaks("string")
     else:
         assert f"has this address in {shop / '.schemas'}." in message
 
@@ -938,8 +940,8 @@ def test_shared_folder_when_the_cache_lost_a_part_of_it_then_it_is_fetched_again
     without_the_commit = validate(shop)["schema_message"]
     shutil.rmtree(manager.git_files.cache)
 
-    assert without_the_commit == BROKEN
-    assert validate(shop)["schema_message"] == BROKEN
+    assert without_the_commit == breaks("string")
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 NOT_READ = "Places that could have the schema, and could not be read: "
@@ -954,7 +956,7 @@ def test_address_when_a_shared_catalog_cannot_be_read_then_the_web_counts_and_sa
 
     message, told, printed = all_checks(shop, capsys)
 
-    assert message == BROKEN
+    assert message == breaks("string")
     assert list(validate(shop)["catalogs_not_read"]) == [
         f"{PRODUCT}#HEAD:.schemas/catalog.json"
     ]
@@ -983,7 +985,7 @@ def test_address_when_the_side_file_cannot_be_read_then_not_checked(
         f"{shop / SIDE_FILE} cannot be read ($.sources['{START}']: '../contracts/' was "
         "expected), and its key sources could say where this schema is"
     ) in by_address["schema_message"]
-    assert by_path["schema_message"] == BROKEN
+    assert by_path["schema_message"] == breaks("string")
 
 
 def test_side_file_when_two_starts_are_equal_then_it_is_invalid_and_no_address_counts(
@@ -1128,7 +1130,7 @@ def test_source_when_a_link_stays_in_the_repository_then_it_counts(shop: Path) -
     add_source(shop)
     name_in_file(shop)
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize("has_file", [True, False])
@@ -1162,7 +1164,7 @@ def test_source_when_the_copy_of_its_commit_is_damaged_then_it_is_fetched_again(
     [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
     damaged.unlink()
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_source_when_it_is_in_a_shared_repository_then_the_search_fetches_the_file(
@@ -1172,7 +1174,7 @@ def test_source_when_it_is_in_a_shared_repository_then_the_search_fetches_the_fi
     publish(host)
     write(shop / SIDE_FILE, side_file(None, PRODUCT))
 
-    [schema] = manager.find_schemas(shop / "data/orders/a.json").schemas
+    [schema] = find_schemas(manager, shop / "data/orders/a.json").schemas
     asked = host.was_asked_for("product")
     file = manager.get_schema_path(schema)
 
@@ -1188,7 +1190,7 @@ def test_source_when_its_file_was_read_before_then_no_git_program_is_started(
     validate(shop)
     started = host.log.read_text("utf-8")
 
-    assert validate(shop)["schema_message"] == BROKEN
+    assert validate(shop)["schema_message"] == breaks("string")
     assert host.log.read_text("utf-8") == started
 
 

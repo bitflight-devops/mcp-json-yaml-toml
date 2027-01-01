@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.scanning import schema_cache_dir
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.search import breaks
 from mcp_json_yaml_toml.tests.test_git_files import (
     SIDE_FILE,
     associate,
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 NAME = "data/orders/a.json"
-BREAKS = "$.id: 7 is not of type"
 
 
 @pytest.fixture(autouse=True)
@@ -114,9 +114,9 @@ def test_file_when_the_project_and_this_computer_name_a_schema_then_the_project_
     keep(shop, "integer")
 
     checked = validate(shop)
-    assert checked["schema_message"] == f"{BREAKS} 'string'"
-    assert "only_on_this_computer" not in checked
-    assert f"{BREAKS} 'string'" in hook_report(shop)
+    assert checked["schema_message"] == breaks("string")
+    assert "outside_the_project" not in checked
+    assert "$.id: 7 is not of type 'string'" in hook_report(shop)
     assert run_check(capsys, shop) == for_others
     assert for_others[0] == 1
     listed = data_schema("find", str(shop / NAME))["schemas"]
@@ -137,7 +137,10 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
 
     exit_code, told = run_check(capsys, shop, other, NAME)
 
-    left_out = "Only this computer assigns a schema to this file, and the check leaves that out:"
+    left_out = (
+        "What assigns a schema to this file is not in its project, and the check leaves "
+        "that out:"
+    )
     url = address(shop, "boolean")
     assert told.splitlines() == [
         f"{left_out} {shop / other}: {url}",
@@ -215,9 +218,9 @@ def test_check_when_a_public_schema_fits_too_then_that_one_is_used(
     exit_code, told = run_check(capsys, shop)
 
     assert exit_code == 0
-    assert f"breaks its implied schema: {BREAKS} 'string'" in told
+    assert f"breaks its implied schema: {breaks('string')}" in told
     assert f"{shop / NAME}: {address(shop, 'boolean')}\n" in told
-    assert f"{BREAKS} 'boolean'" in validate(shop)["schema_message"]
+    assert breaks("boolean") in validate(shop)["schema_message"]
 
 
 def break_the_settings(shop: Path, manager: SchemaManager) -> None:
@@ -261,15 +264,15 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
 ) -> None:
     url = address(shop, "boolean")
     words = (
-        "Only this computer assigns this schema to the file, and the commit check leaves "
-        "that out: "
+        "What assigns this schema to the file is not in its project, and the commit check "
+        "leaves that out: "
         f"{url}: "
     )
     added = add(shop)
     for place in (f"named by {added}", "saved for this file"):
         told = hook_report(shop)
 
-        assert validate(shop)["only_on_this_computer"] == {url: place}
+        assert validate(shop)["outside_the_project"] == {url: place}
         assert told.startswith(f"{words}{place}.\n{shop / NAME} breaks its schema")
         for part in ("data", "schema"):
             shown = to_jsonable_python(data(str(shop / NAME), data_type=part))
@@ -295,7 +298,7 @@ def test_validate_when_schemas_of_this_computer_fit_equally_then_it_names_none_a
     checked = validate(shop)
 
     assert checked["schemas_found"] == 2
-    assert "only_on_this_computer" not in checked
+    assert "outside_the_project" not in checked
 
 
 def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_local(
@@ -306,7 +309,7 @@ def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_lo
     checked = validate(shop)
 
     assert checked["schema_info"]["url"] == manager.config_path.as_uri()
-    assert "only_on_this_computer" not in checked
+    assert "outside_the_project" not in checked
 
 
 def test_file_when_it_turns_its_schema_off_then_a_saved_one_does_not_count(
@@ -392,8 +395,8 @@ def test_find_when_a_schema_is_saved_then_an_entry_that_follows_it_counts(
 
 
 PERSON = "https://acme.example/person.json"
-NOT_A_NUMBER = "$.age: 'eighty' is not of type 'integer'"
-NOT_A_LIST = "$.age: 'eighty' is not of type 'array'"
+NOT_A_NUMBER = breaks("integer", '"eighty"', ".age")
+NOT_A_LIST = breaks("array", '"eighty"', ".age")
 
 
 def age_is(value_type: str, address: str = PERSON) -> str:
@@ -502,7 +505,7 @@ def test_validate_when_only_this_computer_has_a_copy_then_each_reply_names_it(
     words = f"{COPY_ONLY_HERE}{copy}: {PERSON}."
     assert told.startswith(f"{words}\n{people / NAME} breaks its schema")
     assert f"({PERSON}, in {copy})" in told
-    assert NOT_A_LIST in told
+    assert "$.age: 'eighty' is not of type 'array'" in told
     assert checked["copies_only_on_this_computer"] == {copy: PERSON}
     assert checked["schema_info"]["file"] == checked["schema_file"] == copy
     assert checked["schema_message"] == NOT_A_LIST
@@ -645,7 +648,7 @@ def test_check_when_a_folder_for_copies_cannot_be_examined_then_it_is_ignored(
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
     refuse_access(monkeypatch, Path(copy).parent)
 
-    assert f"breaks its schema ({PERSON}): {NOT_A_NUMBER}" in hook_report(people)
+    assert f"breaks its schema ({PERSON}): $.age: 'eighty' is" in hook_report(people)
 
 
 def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(

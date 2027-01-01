@@ -46,7 +46,8 @@ PUBLIC = [
 PUBLIC[0]["description"] = "The version of a project"
 SCHEMA = {"type": "string"}
 LINKED = {"properties": {"a": {"$ref": f"{STORE}/gone.json"}, "b": {"type": "string"}}}
-BROKEN = "$: {} is not of type 'string'"
+BROKEN = "The file is an object, and the schema takes a string."
+BROKEN_BY_EDIT = "$: {} is not of type 'string'."
 
 
 @pytest.fixture(autouse=True)
@@ -102,12 +103,12 @@ def test_file_when_it_breaks_an_implied_schema_then_each_reader_gets_the_same_no
     printed = check_output(path, capsys)
 
     # The report after an edit is cut at its end
-    assert told == f"{note}\n{path} breaks its implied schema: {BROKEN}."
-    assert validated["schema_message"] == f"{BROKEN}.\n{note}"
+    assert told == f"{note}\n{path} breaks its implied schema: {BROKEN_BY_EDIT}"
+    assert validated["schema_message"] == f"{BROKEN}\n{note}"
     assert "not_searched" not in validated
     below = note.replace("\n", "\n  ")
     assert printed == (
-        f"{path}: breaks its implied schema: {BROKEN}.\n  {below}\n"
+        f"{path}: breaks its implied schema: {BROKEN}\n  {below}\n"
         "1 file: 1 invalid for an implied schema.\n"
     )
 
@@ -423,7 +424,7 @@ def test_file_when_its_schema_is_explicit_then_no_reader_gets_the_note(
 
     validated = data_schema("validate", path)
 
-    assert hook_report(path) == f"{path} breaks its schema ({url}): {BROKEN}."
+    assert hook_report(path) == f"{path} breaks its schema ({url}): {BROKEN_BY_EDIT}"
     assert validated["schema_message"] == BROKEN
     assert check_files([path]) == 1
     printed, _ = capsys.readouterr().out.splitlines()

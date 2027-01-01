@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import shutil
+import sys
+import threading
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -257,6 +260,45 @@ def test_check_when_yq_cannot_read_a_yaml_schema_then_says_so(
 
     assert "a.json was not checked" in told
     assert missing in told
+    assert "Failed to load schema" not in told
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("s.json", '{"properties": {"day": {"enum": ["2024-01-02"]},},} // days'),
+        ("s.yaml", "properties: {day: {enum: [2024-01-02]}}\n"),
+        ("s.toml", "[properties.day]\nenum = [2024-01-02]\n"),
+    ],
+)
+def test_check_when_a_schema_is_in_another_format_then_its_dates_are_text(
+    tmp_path: Path, edit: Callable[..., str], name: str, text: str
+) -> None:
+    (tmp_path / name).write_text(text, "utf-8")
+
+    assert edit("a.json", **{"$schema": name}, day="2024-01-02") == ""
+    told = edit("a.json", **{"$schema": name}, day="2024-01-03")
+    assert "'2024-01-03' is not one of ['2024-01-02']" in told
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
+@pytest.mark.e2e
+def test_check_when_the_schema_is_a_pipe_then_does_not_wait_for_it(
+    tmp_path: Path, edit: Callable[..., str]
+) -> None:
+    pipe = tmp_path / "s.json"
+    os.mkfifo(pipe)
+    # An open writer that sends nothing: a reader waits until it closes
+    writer = os.open(pipe, os.O_RDWR)
+    closer = threading.Timer(20, os.close, [writer])
+    closer.start()
+
+    told = edit("a.json", **{"$schema": pipe.as_uri()}, mode="turbo")
+
+    assert "a.json was not checked" in told
+    assert closer.is_alive()
+    closer.cancel()
+    os.close(writer)
 
 
 def test_check_when_the_reason_holds_the_whole_schema_then_cuts_it(

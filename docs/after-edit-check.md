@@ -53,7 +53,8 @@ These rules complete the table:
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
 - A JSON, YAML, or TOML file with text that is not UTF-8 is broken too. The check reports it only if the last commit had UTF-8 text or no such file.
 
-Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
+Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines.
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
 
 If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note.
 
@@ -72,7 +73,7 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | The catalog or the schema is in [another repository](schema-choice.md#schemas-in-other-repositories) that cannot be reached, and the server has no copy | The reason. The file is not checked.                                                                     |
 | That repository cannot be reached, and the server has saved what it needs from it                                                                       | The errors                                                                                               |
 | The side file has a key that the server does not know                                                                                                   | The errors, and the key. Nothing if there are no errors.                                                 |
-| Only this computer assigns it, in a [user schema association or a catalog that you added](schema-choice.md#the-order)                                   | The errors, and that the commit check leaves the assignment out. Nothing if there are no errors.         |
+| Something [outside the project](schema-choice.md#the-order) assigns it, such as a user schema association or a catalog in the home folder               | The errors, and that the commit check leaves the assignment out. Nothing if there are no errors.         |
 | Its content is from a [local copy](schema-choice.md#what-a-reply-says-about-a-copy)                                                                     | The errors, the copy, and whether the commit check leaves the copy out. Nothing if there are no errors.  |
 | The file with the user schema associations is broken                                                                                                    | The reason. The file is not checked, unless the file itself or the project names its schema.             |
 | An implied schema, or one from the web, cannot be downloaded or is not a valid schema                                                                   | The reason. The file is not checked.                                                                     |

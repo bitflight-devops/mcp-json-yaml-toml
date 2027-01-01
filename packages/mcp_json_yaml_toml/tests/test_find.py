@@ -114,12 +114,13 @@ def test_find_when_places_of_each_kind_name_a_schema_then_the_nearest_is_first(
         ("content", False),
         ("project", False),
         ("user", False),
+        ("computer", False),
         ("added", False),
         ("schemastore", True),
         ("ide", True),
         ("schemastore", True),
     ]
-    assert [schema.get("used", False) for schema in found] == [True] + [False] * 6
+    assert [schema.get("used", False) for schema in found] == [True] + [False] * 7
 
 
 def test_find_when_the_file_names_a_known_schema_then_it_is_listed_once_and_described(
@@ -532,7 +533,7 @@ def test_associate_when_an_added_catalog_has_a_path_then_its_name_works(
     data_schema("associate", str(project / MANIFEST), schema_name="App")
 
     checked = data_schema("validate", str(project / MANIFEST))
-    assert checked["schema_message"] == "$: 'id' is a required property"
+    assert 'does not have "id"' in checked["schema_message"]
 
 
 @pytest.mark.parametrize("url", [f"{STORE}/app.json", f"{STORE}/s.json#/$defs/app"])
@@ -604,7 +605,7 @@ def test_associate_when_the_schema_is_in_an_added_folder_then_its_name_works(
 
     checked = data_schema("validate", str(project / MANIFEST))
     assert checked["schema_info"]["source"] == "user"
-    assert checked["schema_message"] == "$: 'id' is a required property"
+    assert 'does not have "id"' in checked["schema_message"]
 
 
 @pytest.mark.parametrize(

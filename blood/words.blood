@@ -415,15 +415,15 @@ priv fn beside(s: jyt.rules.Schema, p: jyt.rules.Place) -> bool {
     false
 }
 
-/// Who asks for something, and how many they are
-priv struct Who { name: str, many: bool }
+/// Who asks for something, and how many they are. `sure` is who asks for it if it is not only about the closest form
+priv struct Who { name: str, sure: str, many: bool }
 priv fn Who.does(w: Who, one: str) -> str { "${w.name} ${if w.many { one[0..one.len() - 1].clone() } else { one.clone() }}" }
 
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
-    if f.chosen is .Some(c) && !c.only { return Who { name: "the closest of ${c.of} forms in $name", many: false } }
-    if f.broken is .NoForm { tied, only: false, .. } && rule_at(s, f.place) is .Some(.Any { from, until } | .One { from, until }) { return Who { name: "the $tied closest of ${until - from} forms in $name", many: true } }
-    Who { name, many: false }
+    if f.chosen is .Some(c) && !c.only { return Who { name: "the closest of ${c.of} forms in $name", sure: name, many: false } }
+    if f.broken is .NoForm { tied, only: false, .. } && rule_at(s, f.place) is .Some(.Any { from, until } | .One { from, until }) { return Who { name: "the $tied closest of ${until - from} forms in $name", sure: name, many: true } }
+    Who { name: name.clone(), sure: name, many: false }
 }
 
 /// Whether all forms only lack names, and these names, for each form
@@ -444,21 +444,24 @@ priv fn cut(move text: str) -> str {
     "${text[0..text.floor_char_boundary(LONG_TEXT)]}... (${std.text.char_count(text)} characters)."
 }
 
-/// Two rules often ask for the same. This is one sentence for the reader
-priv fn tell(mut out: Vec<Told>, move whole: str, move of: Vec<u64>) {
+/// Two rules often ask for the same. This is one sentence for the reader, also if one of them is only in the
+/// closest of several forms
+priv fn tell(mut out: Vec<Told>, who: Who, move whole: str, move of: Vec<u64>) {
     let text = cut(move whole)
-    for i in 0..out.len() { if out[i].text == text { out[i].of.append_move(move of); return } }
+    let sure = text.replace(who.name, who.sure)
+    for i in 0..out.len() { if out[i].text == text || out[i].text == sure { out[i].of.append_move(move of); return } }
     out.push(Told { text, of })
 }
 
 /// Sentences for the faults of one value, which starts at `root`, in the order of the file. `first` is the number
-/// of the first fault. Names that an object lacks come in one.
+/// of the first fault. Names that an object lacks come in one. What is sure about a value goes before what is only so
+/// for its closest form.
 pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, faults: [jyt.check.Fault], first: u64) -> Vec<Told> {
     let out: Vec<Told> = []
-    let order = [(faults[i].at, i) for i in 0..faults.len]
+    let order = [(faults[i].at, faults[i].chosen is .Some(c) && !c.only, i) for i in 0..faults.len]
     order.sort()
     let done: Set<u64> = Set.new()
-    for (_, i) in order {
+    for (_, _, i) in order {
         if done.contains(i) { continue }
         let f = faults[i]
         let names: Set<str> = Set.new()
@@ -473,16 +476,16 @@ pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, f
         let at = place_of(f)
         let who = who_of(s, f, part)
         let rows = refused_by_all(f)
-        if rows.is_empty() || at != f.at { tell(mut out, "${subject(t, root, at, part)} ${says(s, t, root, at, f, who, names)}.", move of); continue }
+        if rows.is_empty() || at != f.at { tell(mut out, who, "${subject(t, root, at, part)} ${says(s, t, root, at, f, who, names)}.", move of); continue }
         for row in rows {
             let others: Vec<(jyt.rules.Place, bool)> = []
             if f.broken is .NoForm { forms, .. } { for form in forms { for g in form.faults { if g.at == row { let _ = refuse(g, mut others) } } } }
-            tell(mut out, "${subject(t, root, row, part)} is not allowed by ${who.name}${allowed(s, key_at(t, row), others)}.", std.mem.take(mut of))
+            tell(mut out, who, "${subject(t, root, row, part)} is not allowed by ${who.name}${allowed(s, key_at(t, row), others)}.", std.mem.take(mut of))
         }
         let rest = without(f, rows)
         if rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
         let place = place_of(rest)
-        tell(mut out, "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, Set.new())}.", [])
+        tell(mut out, who, "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, Set.new())}.", [])
     }
     out
 }

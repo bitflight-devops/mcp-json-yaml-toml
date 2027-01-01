@@ -137,18 +137,6 @@ def extract_from_toml(content: str) -> str | None:
     return url if isinstance(url, str) else None
 
 
-def extract_schema_url_from_content(file_path: Path) -> str | None:
-    """Get the schema URL that a file names, or None if it names none."""
-    # A log can have hundreds of megabytes, and JSON Lines has no place for a URL
-    if not schema_url_reader(file_path.name) or not file_path.exists():
-        return None
-
-    try:
-        return schema_url_in(file_path.read_bytes(), file_path.name)
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
 def schema_url_in(content: bytes, filename: str) -> str | None:
     """Get the schema URL that JSON, YAML, or TOML names.
 

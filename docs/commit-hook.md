@@ -1,6 +1,6 @@
 # Check data files before each commit
 
-The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas that only your computer has](#schemas-that-only-your-computer-has). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
+The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas from outside the project](#schemas-from-outside-the-project). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
 
 ## Set up the hook with prek or pre-commit
 
@@ -49,7 +49,7 @@ uvx mcp-json-yaml-toml@latest check config.yaml package.json
 The output has a line for each problem, and a last line that counts the files:
 
 ```text
-config.yaml: breaks its schema (file:///home/me/shop/.schemas/app.schema.json): $.port: 'eighty' is not of type 'integer'
+config.yaml: breaks its schema (file:///home/me/shop/.schemas/app.schema.json): Line 1: .port is "eighty", and the schema takes a whole number.
 2 files: 1 invalid, 1 valid for an implied schema.
 ```
 
@@ -59,43 +59,50 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 
 ## What stops a commit
 
-| Result                                                                                                     | Stops the commit                   | Output                         |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------ |
-| The file cannot be parsed                                                                                  | Yes                                | The reason                     |
-| The file breaks an explicit schema                                                                         | Yes                                | The errors                     |
-| The file is missing, is a folder, or has an unknown ending, or yq does not work                            | Yes                                | The reason                     |
-| The file breaks an implied schema                                                                          | No                                 | The errors                     |
-| Several schemas fit equally                                                                                | No                                 | The list of schemas            |
-| The explicit schema is missing, such as a file in `node_modules`, or cannot be used                        | No                                 | The reason                     |
-| A schema cannot be downloaded, has a broken link, or checks only a part of the file                        | No                                 | The reason                     |
-| `.schemas/catalog.json` can be parsed, but is not a schema catalog                                         | No                                 | The reason                     |
-| `.schemas/config.json` has a mistake, and the schema of the file depends on it                             | No                                 | The reason                     |
-| A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be read | No                                 | The reason, once               |
-| `.schemas/config.json` names a catalog or a folder that cannot be read                                     | No                                 | The reason                     |
-| `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once                  |
-| Only your computer assigns a schema to the file                                                            | No                                 | The schema, once for each file |
-| A [copy of a schema](#copies-of-schemas) from `MCP_SCHEMA_CACHE_DIRS` was used                             | Only if the file breaks the schema | The copy, once                 |
-| The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                   | No                                 | The reason, once               |
-| A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                              | No                                 | A note                         |
-| The file fits its schema, or has none                                                                      | No                                 | Counted in the last line       |
-| The check is [turned off](#turn-the-check-off-for-a-file) for the file                                     | No                                 | Counted in the last line       |
+| Result                                                                                                                             | Stops the commit                   | Output                         |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------ |
+| The file cannot be parsed, or a YAML file has a key twice in one object                                                            | Yes                                | The reason                     |
+| The file breaks an explicit schema                                                                                                 | Yes                                | The errors                     |
+| The file is missing, is a folder, or has an unknown ending, or the package has no program for this system                          | Yes                                | The reason                     |
+| The file breaks an implied schema                                                                                                  | No                                 | The errors                     |
+| Several schemas fit equally                                                                                                        | No                                 | The list of schemas            |
+| The explicit schema is missing, such as a file in `node_modules`, or cannot be used                                                | No                                 | The reason                     |
+| The file is `not checked`, or only a part of it, for example because a schema cannot be downloaded or a date in TOML has no quotes | No                                 | The reason                     |
+| `.schemas/catalog.json` can be parsed, but is not a schema catalog                                                                 | No                                 | The reason                     |
+| `.schemas/config.json` has a mistake, and the schema of the file depends on it                                                     | No                                 | The reason                     |
+| A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be read                         | No                                 | The reason, once               |
+| `.schemas/config.json` names a catalog or a folder that cannot be read                                                             | No                                 | The reason                     |
+| `.schemas/config.json` has a key that the server does not know                                                                     | Only if the file breaks the schema | The key, once                  |
+| Only something [outside the project](#schemas-from-outside-the-project) assigns a schema to the file                               | No                                 | The schema, once for each file |
+| A [copy of a schema](#copies-of-schemas) from `MCP_SCHEMA_CACHE_DIRS` was used                                                     | Only if the file breaks the schema | The copy, once                 |
+| The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                                           | No                                 | The reason, once               |
+| A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                                                      | No                                 | A note                         |
+| The file fits its schema, or has none                                                                                              | No                                 | Counted in the last line       |
+| The file has a key twice in one object of JSON, or YAML that other programs can refuse                                             | No                                 | A note                         |
+| The check is [turned off](#turn-the-check-off-for-a-file) for the file                                                             | No                                 | Counted in the last line       |
 
 [How a schema is chosen](schema-choice.md) says which schemas are implied. An implied schema can be the wrong one, so it never stops a commit.
+
+A file that is `not checked` does not stop the commit either, and nobody knows whether it is right. The hook prints its output also when it passes, so look there for these files.
 
 The server has a schema for [`.schemas/config.json`](schema-choice.md#schemas-in-other-repositories) itself, so a mistake or an unknown key in that file stops a commit that has it.
 
 The hook reports all errors of a file, also those that an earlier commit already has. The [check after each edit](after-edit-check.md) reports only the new ones.
 
-### Schemas that only your computer has
+### Schemas from outside the project
 
-A user schema association and a catalog that you added are saved on your computer only, so the command does not use them. If one of them would be [the schema of the file](schema-choice.md#the-order) for `validate`, the output names it, and the file is checked without that assignment:
+A user schema association, a catalog that you added, and the `.schemas` folders [above the repository and in your home folder](schema-choice.md#folders-outside-the-project) are not in the project. Somebody else with the same files need not have them, so the command does not use them. If [the schema of the file](schema-choice.md#the-order) for `validate` is from one of them, the output names it, and the file is checked without that assignment:
 
 ```text
-Only this computer assigns a schema to this file, and the check leaves that out: /home/me/shop/people.json: file:///home/me/person.schema.json
+What assigns a schema to this file is not in its project, and the check leaves that out: /home/me/work/shop/data/orders/a.json: https://schemas.example.com/order.json, named by /home/me/work/.schemas/catalog.json
 1 file: 1 without a schema.
 ```
 
 If a public list or an extension has a schema for the file, `check` uses that one as an [implied schema](schema-choice.md#the-order), even if it is the schema that you saved.
+
+The command asks no Git server for what it leaves out. If it needs a shared catalog for that, and this computer has never read the catalog, the output names nothing.
+
+For a file in no Git repository, the folders above it [are the project](schema-choice.md#folders-outside-the-project). The command then uses their `.schemas`, but not the one in the home folder.
 
 To give everyone this check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
 

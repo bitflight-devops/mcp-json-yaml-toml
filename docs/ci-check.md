@@ -59,7 +59,7 @@ The image needs Git. `python:3.13` has it, and `python:3.13-slim` does not. With
 
 Run the same command where Git, Python 3.11 or newer, and the package are there. The job can also check only the files that a change touches. Give their names to `mcp-json-yaml-toml check --`.
 
-The command downloads [yq](environment-variables.md) and the schemas that it needs. If a schema cannot be downloaded, the job says so and does not fail.
+The command downloads the schemas that it needs. If one cannot be downloaded, the job says so and does not fail.
 
 A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.
 

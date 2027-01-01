@@ -1,10 +1,10 @@
 # Why the server has each dependency
 
-The outline comes from [`jyt-core`](research/blood.md), which needs none of these. Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [The yq program that the server runs](yq-wrapper.md) has the version of yq.
+The outline and the check of a file come from [`jyt-core`](research/blood.md), which needs none of these. Each dependency does something that the Python standard library does not do, or does wrong. yq and the libraries that read a file or check it are for [the check after an edit](after-edit-check.md). The server also reads a [side file](schema-choice.md#schemas-in-other-repositories) with `jsonschema`. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [The yq program that the server runs](yq-wrapper.md) has the version of yq.
 
 | Dependency           | Why the server has it                                                                                                                                                                                                                  |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `yq`                 | Reads YAML for the schema check, and schema files. It is a program and not a Python package.                                                                                                                                           |
+| `yq`                 | Reads YAML for the check after an edit. It is a program and not a Python package.                                                                                                                                                      |
 | `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                                                     |
 | `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                                                       |
 | `attrs`              | Reads the fields of a `jsonschema` validator, so that the server can copy it with rules that can also answer "it depends on the value". The check of [dates in TOML and tags in YAML](research/uncertain-values.md) needs these rules. |
@@ -12,15 +12,14 @@ The outline comes from [`jyt-core`](research/blood.md), which needs none of thes
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
 | `truststore`         | Asks macOS whether it trusts a certificate, because Python does not read its keychains. No other system needs it.                                                                                                                      |
 | `certifi`            | Holds public CA certificates, for a computer without any, such as a small container.                                                                                                                                                   |
-| `tomli`              | Reads a schema file in TOML. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                                                  |
-| `tomlkit`            | Reads TOML for the schema check, and knows a date in it from text.                                                                                                                                                                     |
+| `tomlkit`            | Reads TOML for the check after an edit, and knows a date in it from text.                                                                                                                                                              |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
 | `loguru`             | Writes the log file, one JSON object for each line.                                                                                                                                                                                    |
 
 ## Why two libraries check schemas
 
-`jsonschema-rs` is written in Rust and checks the data first. If it says that the data fits, the check ends. `jsonschema` checks everything else and explains the errors.
+The check after an edit uses both. `jsonschema-rs` is written in Rust and checks the data first. If it says that the data fits, the check ends. `jsonschema` checks everything else and explains the errors.
 
 The two libraries do not agree on every schema, so `services/first_check.py` keeps their results the same:
 
@@ -39,11 +38,7 @@ yq v4.55.1 can lose values when it reads TOML, without an error:
 
 It also refuses some valid files, such as one that has `0b11` or a date or time without a time zone.
 
-So `tomli` reads the file, and yq gets its data as YAML from `toml_as_yaml` in `backends/yq.py`. That YAML has no comments.
-
-`tomli` cuts a fraction of a second to six digits. If a file has a time with a fraction or with `+00:00`, `load_toml` therefore takes the text of its dates and times from the file.
-
-For the schema check, `tomlkit` alone reads the data. It accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`. `tomllib` stops at the first TOML 1.1 syntax, so the server misses a table that is filled twice after it.
+So the server never gives TOML to yq. In the check after an edit, `tomlkit` reads the data. It accepts some faults that other programs refuse, such as a table that an earlier key already filled. So the server also reads the file with `tomllib`, which finds them. Before Python 3.15, `tomllib` does not know TOML 1.1. There, the server uses only what `tomllib` says about repeated keys and about characters that TOML does not allow. For all other faults, it relies on `tomlkit`. `tomllib` stops at the first TOML 1.1 syntax, so the server misses a table that is filled twice after it.
 
 ## Why yq reads YAML
 

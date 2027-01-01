@@ -36,6 +36,8 @@ pub struct Tape {
     pub rows: Vec<Row>
     /// By row. A sample has none, because a plan asks for none
     pub odd: Map<u64, Odd>
+    /// Whether it is YAML, which agents read with `yq`. See `jyt.path.number`
+    pub yaml: bool
     /// Where `text` starts in the file
     pub base: u64
     /// The number of the line that `text` starts in
@@ -83,7 +85,7 @@ priv fn Side.place(s: Side, start: u32) -> u32 {
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: Side { text: std.bytes.Bytes.new(), starts: [] }, rows: [], odd: Map.new(), base: 0, line: 1, lines: [] }
+    Tape { text: std.bytes.Bytes.new(), side: Side { text: std.bytes.Bytes.new(), starts: [] }, rows: [], odd: Map.new(), yaml: false, base: 0, line: 1, lines: [] }
 }
 
 @inline

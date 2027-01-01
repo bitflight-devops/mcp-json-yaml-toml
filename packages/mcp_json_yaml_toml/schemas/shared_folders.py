@@ -1,4 +1,4 @@
-"""Folders such as /tmp, where every user of the computer can add files."""
+"""Folders in which other users of the computer can add files, such as /tmp."""
 
 from __future__ import annotations
 
@@ -10,12 +10,22 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["distrust", "distrust_found", "is_repository"]
+__all__ = ["distrust", "distrust_above", "distrust_found", "is_repository", "top_of"]
 
 
 def owner_of(path: Path) -> int:
     """Get the number of the user who made a file, a folder, or a link."""
     return path.lstat().st_uid
+
+
+def other_owner(path: Path) -> str:
+    """Say who owns a file or a folder, if it is neither this user nor an administrator."""
+    try:
+        owner = owner_of(path)
+    except OSError as e:  # Its owner can take it away and put it back at any time
+        return f"its owner is not known ({e})"
+    # On Windows, each file has the owner 0
+    return f"it belongs to user {owner}" if owner and owner != os.getuid() else ""
 
 
 def is_for_everyone(folder: Path) -> bool:
@@ -43,15 +53,22 @@ def distrust(path: Path) -> str:
         Empty text if it can be trusted.
     """
     place = path.parent
-    if not is_for_everyone(place):
-        return ""
-    try:
-        owner = owner_of(path)
-    except OSError as e:  # Its owner can take it away and put it back at any time
-        return f"its owner is not known ({e}), and everyone can add files to {place}"
-    if owner in {0, os.getuid()}:
-        return ""
-    return f"it belongs to user {owner}, and everyone can add files to {place}"
+    other = other_owner(path) if is_for_everyone(place) else ""
+    return f"{other}, and everyone can add files to {place}" if other else ""
+
+
+def distrust_above(path: Path) -> str:
+    """Say why a folder above a repository must not decide about the files in it.
+
+    There, the owner counts whatever the rights of the place are. Somebody who works in a
+    folder of another user expects nothing from it, and a schema address in it would make
+    this computer ask a server that the other user chose.
+
+    Returns:
+        Empty text if it can be trusted.
+    """
+    other = other_owner(path)
+    return f"{other}, and it is above the repository" if other else ""
 
 
 def distrust_found(folder: Path, start: Path) -> str:
@@ -73,3 +90,8 @@ def distrust_found(folder: Path, start: Path) -> str:
 def is_repository(folder: Path) -> bool:
     """Tell whether a folder is the top of a Git repository."""
     return not distrust(folder / ".git") and (folder / ".git").exists()
+
+
+def top_of(folder: Path) -> Path | None:
+    """Get the top folder of the Git repository that a folder is in, if any."""
+    return next(filter(is_repository, (folder, *folder.parents)), None)

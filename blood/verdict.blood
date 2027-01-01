@@ -20,12 +20,13 @@ pub struct Ask {
 @derive(std.Json)
 pub struct Answer {
     /// See `jyt.source.Source`
-    pub names: Option<str> = .None
+    pub schema_named: Option<str> = .None
     /// The file has no value at all
     pub empty: bool = false
     /// Why the file cannot be read, or which lines cannot
     pub broken: Vec<str> = []
-    /// `valid`, `invalid`, or `not checked`: nothing without a schema, and if no value could be read
+    /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
+    /// the file has none or nothing of it can be read
     pub verdict: Option<str> = .None
     /// How many lines or documents do not fit, and what is not listed because the older version had it
     pub summary: str = ""
@@ -57,7 +58,7 @@ priv const FEW: u64 = 12
 
 /// What one walk through a file finds
 priv struct Seen {
-    names: Option<str>
+    schema_named: Option<str>
     fault: Option<jyt.source.Fault>
     lines: bool
     yaml: bool
@@ -74,6 +75,13 @@ priv struct Seen {
     unread_count: u64
     unread_sum: u64
     notes: Vec<str>
+    /// Which keys are twice in one object, and how many
+    twice: Vec<str>
+    twice_count: u64
+    /// See `jyt.source.Source.too_many`
+    too_many: str
+    /// How many documents were not asked for
+    others: u64
     faults: Vec<jyt.words.Told>
     open: Vec<Open>
 }
@@ -82,7 +90,7 @@ priv struct Seen {
 priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
-    Seen { names: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], faults: [], open: [] }
+    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], twice: [], twice_count: 0, too_many: "", others: 0, faults: [], open: [] }
 }
 
 /// A schema that is ready, and what it found. Without one that can be used, `given` is false, and nothing is checked
@@ -135,14 +143,27 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut seen: Seen, tells: bool
             at = s.tape.after(at)
         }
     }
-    seen.names = s.names.clone()
+    if seen.yaml && !seen.holds && document is .None {
+        // To a program that reads YAML, a file without a value is null
+        let nothing = jyt.tape.Tape.new()
+        nothing.simple(.Null, "", "null", 0)
+        seen.parts = 1
+        if c.given { one(mut c, mut seen, nothing, 0, .File, tells) }
+    }
+    seen.schema_named = s.schema_named.clone()
     seen.comment = s.comment
     seen.comma = s.trailing_comma
     let (unread, unread_count) = s.broken()
     seen.unread = move unread
     seen.unread_count = unread_count
     seen.unread_sum = s.broken_sum()
-    seen.notes = s.notes(if seen.large { ["The file is too large to look for names that are twice in one object."] } else { [] }, twice.first, twice.count, document is .None)
+    seen.twice = s.twice_in(twice.first, twice.count, document is .None)
+    // A second << is in no value
+    seen.twice_count = if seen.twice.is_empty() { 0 } else { std.num.max(twice.count, 1) }
+    seen.others = s.others
+    seen.too_many = s.too_many()
+    seen.notes = s.notes()
+    if seen.large { seen.notes.push("The file is too large to look for names that are twice in one object.") }
 }
 
 /// Check one value.
@@ -203,6 +224,7 @@ priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
     let known: Vec<str> = []
     if found.since.known > 0 { known.push(counted(found.since.known, "fault", "faults")) }
     if old.lines.known > 0 { known.push("${counted(old.lines.known, one, more)} that cannot be read") }
+    if seen.yaml && seen.twice_count > 0 && seen.twice_count <= old.twice_count { known.push("${counted(seen.twice_count, "key that is", "keys that are")} twice in one object") }
     if !known.is_empty() { out.push("Not listed, because the older version has the same: ${jyt.words.listed(known, "and")}.") }
     if !old.unclear.is_empty() && !found.faults.is_empty() { out.push("It is not known which of these faults are new, because the older version ${old.unclear}.") }
     if old.lines.full && seen.unread_count > 0 { out.push("It is not known which of these lines are new, because the older version has more than ${jyt.since.MOST} lines that cannot be read.") }
@@ -243,9 +265,11 @@ priv fn misfits(t: jyt.tape.Tape) -> Vec<str> {
 priv struct Old {
     /// Lines that cannot be read. The faults are in `jyt.check.Found`
     lines: jyt.since.Since
-    names: Option<str>
+    schema_named: Option<str>
     comment: bool
     comma: bool
+    twice_count: u64
+    too_many: bool
     /// Why it is not known which faults are new, or nothing
     unclear: str
 }
@@ -262,7 +286,7 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?
             s.exchange(mut old.lines)
             // Under another schema, the older version may have been right
-            if stage is .Same && seen.names != old.names {
+            if stage is .Same && seen.schema_named != old.schema_named {
                 c.run.found.since = jyt.since.Since.new()
                 old.unclear = "names another schema"
             }
@@ -274,9 +298,11 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
 priv fn compare(path: str, document: Option<u64>, mut c: Check, mut old: Old) -> Vec<jyt.since.Stage> needs { std.sys.Fs } {
     let seen = Seen.new()
     try { open(path, document, mut c, mut old, mut seen, [.Old])? } catch { jyt.source.Fault { .. } => { old.unclear = "cannot be read"; return [.New] } }
-    old.names = seen.names.clone()
+    old.schema_named = seen.schema_named.clone()
     old.comment = seen.comment > 0
     old.comma = seen.comma > 0
+    old.twice_count = seen.twice_count
+    old.too_many = !seen.too_many.is_empty()
     if seen.large { old.unclear = "is too large to be checked" }
     if c.run.found.since.full { old.unclear = "has more than ${jyt.since.MOST} faults" }
     if c.run.found.since.is_empty() && old.lines.is_empty() { [.New] } else { [.Same, .Place, .New] }
@@ -298,9 +324,12 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     }
     for (address, why) in ask.missing { documents.push(jyt.rules.Document { address: address.clone(), given: .Missing(why.clone()) }) }
     let schema = jyt.rules.prepare(move documents) catch { jyt.rules.Needed { addresses } => { return Answer { needs: move addresses } } }
+    // Such as the answer of a server that has no schema at the address
+    let empty = given && schema.allows_all(0)
+    if empty { undecided.push("The schema cannot be used. It has no rule that a file could break.") }
     let run = jyt.check.Run.new(schema)
-    let c = Check { schema: move schema, run: move run, given }
-    let old = Old { lines: jyt.since.Since.new(), names: .None, comment: false, comma: false, unclear: "" }
+    let c = Check { schema: move schema, run: move run, given: given && !empty }
+    let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, twice_count: 0, too_many: false, unclear: "" }
     let stages: Vec<jyt.since.Stage> = if ask.before is .Some(path) { compare(path, ask.document, mut c, mut old) } else { [.Alone] }
     let seen = Seen.new()
     try { open(ask.file, ask.document, mut c, mut old, mut seen, stages[0..])? } catch { jyt.source.Fault { text, id } => {
@@ -321,14 +350,23 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     let unread = seen.unread_count + old.lines.known
     let empty = !seen.holds && unread == 0 && seen.fault is .None
     let json = std.text.ascii_lower_str(ask.file).ends_with(".json")
+    // Many programs refuse a YAML file for it, and other programs take one of the values
+    let twice = seen.yaml && seen.twice_count > 0
+    let notes: Vec<str> = []
+    if twice && seen.twice_count > old.twice_count { broken.append_move(seen.twice.clone()); broken.push("YAML allows a key only once in an object.") }
+    if !twice { notes.append_move(seen.twice.clone()) }
+    notes.append_move(seen.notes.clone())
+    let too_many = !seen.too_many.is_empty()
+    if too_many { if old.too_many { notes.push(seen.too_many.clone()) } else { broken.push(seen.too_many.clone()) } }
     if empty && !seen.lines && !seen.yaml && seen.parts == 0 { broken.push("The file is empty.") }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
+    if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
     undecided.append_move(open_of(seen, found))
-    let verdict: Option<str> = if ask.schema is .None || seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
+    let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
     let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allowed.comment { .None } else { .Some(seen.comment) }
     let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allowed.comma { .None } else { .Some(seen.comma) }
-    let whole = "${verdict ?? ""} $empty ${comment is .Some(_)} ${comma is .Some(_)}"
+    let whole = "${verdict ?? ""} $empty $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
     print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { names: seen.names.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, comment, comma, notes: seen.notes.clone(), print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, comment, comma, notes: move notes, print: "$print" }
 }

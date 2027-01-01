@@ -88,7 +88,6 @@ jobs:
         run: |
           git tag "$TAG"
           uv build --wheel
-          test -f "dist/mcp_json_yaml_toml-${TAG#v}-py3-none-any.whl"
 
       - name: Keep the package
         if: steps.version.outputs.tag
@@ -151,18 +150,6 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-      - name: Refuse a wheel of another version
-        env:
-          TAG: ${{ needs.build.outputs.tag }}
-        shell: bash
-        run: |
-          ls dist
-          case "$(basename dist/*.whl)" in
-            *-any.whl) exit 1 ;;
-            mcp_json_yaml_toml-"${TAG#v}"-py3-none-*) ;;
-            *) exit 1 ;;
-          esac
-
       - name: Keep the wheel
         uses: actions/upload-artifact@v7
         with:
@@ -208,20 +195,42 @@ jobs:
     permissions:
       id-token: write
     steps:
+      # Each artifact keeps its own folder. In one folder, a wheel would replace another of the same name.
       - name: Download the package for every system
         uses: actions/download-artifact@v8
         with:
           pattern: package*
-          merge-multiple: true
           path: dist
+
+      - name: Refuse anything but one wheel of this version for each system
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          sort > expected <<EOF
+          mcp_json_yaml_toml-${TAG#v}-py3-none-any.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_arm64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_x86_64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-win_amd64.whl
+          EOF
+          find dist -type f -printf '%f\n' | sort > built
+          if ! diff --unified expected built; then
+            echo "::error::These are not the wheels of $TAG. In the comparison above, - is a missing wheel and + is a file too many."
+            exit 1
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
 
-      - name: Publish to PyPI
-        run: uv publish --trusted-publishing always
+      # While the new version has no wheel for a system, pip and uv install the version before it there. The
+      # wheel for any system would end that too early. It needs its own call, because uv sorts the files.
+      - name: Publish to PyPI, with the wheel for any system last
+        run: |
+          uv publish --trusted-publishing always dist/package-*/*
+          uv publish --trusted-publishing always dist/package/*
 
   release:
     name: Tag and release what PyPI has

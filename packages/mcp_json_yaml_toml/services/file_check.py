@@ -1,235 +1,324 @@
-"""Check that a file can be parsed and fits its schema."""
+"""What is known about a data file: whether it can be read, and whether it fits its schema.
+
+``jyt-core`` reads the file and judges it. It never downloads, so the search for the
+schema is here, and so is getting the schemas that it links to.
+"""
 
 from __future__ import annotations
 
-import math
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field, replace
+from functools import partial
+from typing import TYPE_CHECKING, Literal, TypeVar
 
-from pydantic import TypeAdapter
-
-from mcp_json_yaml_toml.backends.base import (
-    FormatType,
-    YQBinaryNotFoundError,
-    YQExecutionError,
-)
-from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import (
-    MultiDocumentYaml,
-    check_input_file,
-    parse_content_for_validation,
-    resolve_file_path,
-    text_to_check,
-)
-from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
-from mcp_json_yaml_toml.json_text import OutsideJson
-from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.backends.core import FileReport, TooSlowError, check
+from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_SCHEMA, side_file_faults
+from mcp_json_yaml_toml.schemas.manager import is_web_address
 from mcp_json_yaml_toml.schemas.messages import (
+    address_of,
     implied_note,
-    list_places,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
     unread_state,
+    way_to_choose,
 )
-from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import FoundSchemas, UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
-from mcp_json_yaml_toml.services.schema_validation import (
-    SchemaCheck,
-    check_document,
-    check_documents,
-    check_lines,
-)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from concurrent.futures import Future
+    from pathlib import Path
+
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import FoundSchemas
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
-__all__ = ["SCHEMA_REPLY", "validate_file"]
+__all__ = ["FileCheck", "check_against", "check_data_file"]
 
-SCHEMA_REPLY = TypeAdapter(SchemaInfo)
+T = TypeVar("T")
+
+# For all that the check of a file waits for. A client that waits 60 seconds gets an
+# error, and learns nothing about the file
+CHECK_SECONDS = 50
+
+# What the program has for its last answer when the time to fetch linked schemas ends
+ANSWER_SECONDS = 10
+
+# Each download mostly waits for its server
+MAX_DOWNLOADS = 16
 
 
-def validate_file(
-    file_path: str | None,
-    schema_path: str | None,
-    schema_paths: list[str] | None,
-    schema_url: str | None,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float = math.inf,
-    *,
-    for_everyone: bool = False,
-) -> dict[str, Any]:
-    """Handle validate action.
+@dataclass
+class FileCheck:
+    """What is known about a file.
 
-    That a file parses and that it fits a schema are two results, and only a schema
-    check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
-    JSON lines stops. What only this computer has is left out if the result is
-    ``for_everyone``.
+    Attributes:
+        path: The file.
+        report: What the program says about it, as far as the check came. None if the
+            time ended before its first answer.
+        found: What the search for its schema found. Nothing if the call named a schema
+            file, or if the file has no value to check.
+        schema_file: The schema that the file was checked with.
+        problem: Why the only schema that was found could not be used.
+        timed_out: Whether the time ended before the last answer.
     """
-    if not file_path:
-        raise InputError("file_path required for validate action")
-    if schema_url and (schema_path or schema_paths):
-        raise InputError("Use schema_url or a schema path, not both")
-    path = resolve_file_path(file_path)
-    input_format, document_index = check_input_file(path, document_index)
 
-    response: dict[str, Any] = {"file": str(path), "format": input_format}
-    try:
-        data, outside = parse_file(path, input_format)
-    except (YQExecutionError, InputError) as e:
-        return response | {
-            "parses": False,
-            "parse_error": str(e),
-            "schema_check": "not checked",
-        }
-    response["parses"] = True
-    if isinstance(data, JsonLines) and data.problem:
-        response |= {"parses": False, "parse_error": data.problem}
+    path: Path
+    report: FileReport | None = None
+    found: FoundSchemas = field(default_factory=lambda: FoundSchemas([]))
+    schema_file: Path | None = None
+    problem: str = ""
+    timed_out: bool = False
 
-    if schema_paths:
-        checked = check_with_schema_paths(data, schema_paths, document_index)
-    elif schema_path:
-        file = resolve_file_path(schema_path)
-        check = check_data(data, file, document_index, deadline)
-        checked = check_fields(check) | {"schema_file": str(file)}
-    else:
-        found = schema_manager.find_schemas(
-            path, schema_url, looks_for_catalogs=True, for_everyone=for_everyone
-        )
-        checked = check_with_found_schemas(
-            path, data, found, document_index, schema_manager, deadline
-        )
-        checked.update(**found.notes)
-    return response | checked | note_fields(path, outside, checked.get("schema_file"))
+    @property
+    def schema(self) -> SchemaInfo | None:
+        """The schema that the search found, if it is only one."""
+        return self.found.schemas[0] if len(self.found.schemas) == 1 else None
+
+    @property
+    def result(self) -> Literal["valid", "invalid", "not checked"]:
+        """Whether the file fits its schema."""
+        if self.timed_out or not self.report or not self.report.verdict:
+            return "not checked"
+        # A side file can have the right form and name what nobody can use
+        if self.report.verdict == "valid" and self.found.unread:
+            return "not checked"
+        return self.report.verdict
+
+    @property
+    def message(self) -> str:
+        """What there is to say about the schema, and about the check with it."""
+        if self.timed_out:
+            return (
+                f"The file was not checked, because that takes more than {CHECK_SECONDS} "
+                "seconds. What was downloaded until then is kept for the next check."
+            )
+        if self.report and not self.report.verdict:
+            return "" if self.report.broken else "There is no value to check."
+        note = implied_note(self.path, self.found, names_unavailable=False)
+        if self.schema and self.problem:
+            return unchecked_schema_message(self.path, self.schema, self.problem, note)
+        if not self.schema_file:
+            schemas = self.found.schemas
+            return (
+                several_schemas_message(self.path, schemas)
+                if schemas
+                else no_schema_message(self.path, self.found)
+            )
+        if self.schema and not note and self.result == "not checked":
+            note = (
+                f"The schema is {self.schema.name} ({address_of(self.schema)}).\n"
+                f"{way_to_choose(self.path)}"
+            )
+        return "\n".join(filter(None, (*self.findings(), note)))
+
+    def findings(self) -> Iterable[str]:
+        """Say what the check with the schema found.
+
+        Yields:
+            Sentences, each for a line of its own.
+        """
+        if not self.report:
+            return
+        yield self.report.summary
+        yield from self.report.faults
+        yield from self.report.undecided
+        is_valid = self.report.verdict == "valid"
+        if self.found.unread:
+            start = "The file has the right form, but it" if is_valid else "It"
+            yield f"{start} {unread_state(self.found.unread)}."
+        elif is_valid and self.schema and self.schema.implied:
+            yield "The content fits its implied schema."
+
+    def notes(self) -> list[str]:
+        """Say what is odd about the file, although it can be read."""
+        if not self.report:
+            return []
+        note = json_note(self.path, self.report.comment, self.report.comma)
+        return [*([f"`{self.path}` {note}"] if note else []), *self.report.notes]
 
 
-def note_fields(
-    path: Path, outside: OutsideJson, schema_file: str | None
-) -> dict[str, str]:
-    """Say what a ``.json`` file holds that JSON has not, if there is a note to make."""
-    note = json_note(path, outside, Path(schema_file) if schema_file else None)
-    return {"note": f"`{path}` {note}"} if note else {}
+def check_data_file(
+    path: Path,
+    schema_manager: SchemaManager,
+    *,
+    schema_url: str | None = None,
+    schema_file: Path | None = None,
+    document: int | None = None,
+    for_everyone: bool = False,
+) -> FileCheck:
+    """Find out whether a file can be read, and whether it fits its schema.
 
-
-def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
-    """Parse a file for the check of its content.
+    Args:
+        path: The file.
+        schema_manager: Finds the schema, and gets what has to be downloaded.
+        schema_url: The schema that the call chose.
+        schema_file: The schema, if the call named its file. Then nobody looks for one.
+        document: The only document of a YAML file to check, from 0.
+        for_everyone: Whether what is outside the project is left out, and each copy of a
+            schema that only this computer has.
 
     Raises:
-        InputError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
-        YQExecutionError: If yq cannot parse it.
-        YQBinaryNotFoundError: If there is no yq to parse it.
+        RefusedError: If the file cannot be opened, is of no known format, or does not
+            have the document.
+        CoreError: If the program gives no answer.
     """
-    if input_format == FormatType.JSONL:
-        lines = read_json_lines(path)
-        if lines.bad_lines and not lines.records:
-            raise InputError(lines.problem)
-        return lines, OutsideJson()
-    text = text_to_check(path.read_bytes(), input_format)
-    # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
-    # JSON refuses inf and nan, which YAML and TOML have, and is slow on large TOML.
-    if input_format == FormatType.JSON:
-        execute_yq(".", input_file=path, input_format=input_format)
+    deadline = time.monotonic() + CHECK_SECONDS
+    known = FileCheck(path, schema_file=schema_file)
     try:
-        return parse_content_for_validation(text, input_format)
-    except InputError as e:
-        if isinstance(e.__cause__, YQBinaryNotFoundError):
-            raise e.__cause__ from None
-        raise
-
-
-def check_with_schema_paths(
-    data: Any, schema_paths: list[str], document_index: int | None
-) -> dict[str, Any]:
-    """Check each YAML document against the schema file that the call names for it."""
-    if not isinstance(data, MultiDocumentYaml):
-        raise InputError(
-            "schema_paths needs a YAML file with several documents. "
-            "Use schema_path for a file with one"
+        learn(
+            known,
+            schema_manager,
+            deadline,
+            schema_url,
+            document,
+            for_everyone=for_everyone,
         )
-    files = [resolve_file_path(path) for path in schema_paths]
-    check = check_documents(data, files, document_index)
-    return check_fields(check) | {"schema_files": [str(file) for file in files]}
-
-
-def check_with_found_schemas(
-    path: Path,
-    data: Any,
-    found: FoundSchemas,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float,
-) -> dict[str, Any]:
-    """Check data against the schema that was found for its file, if it is only one."""
-    schemas = found.schemas
-    if len(schemas) == 1:
-        return check_with_found_schema(
-            path, data, found, document_index, schema_manager, deadline
-        )
-    message = (
-        several_schemas_message(path, schemas)
-        if schemas
-        else no_schema_message(path, found)
-    )
-    fields = check_fields(SchemaCheck("not checked", message))
-    return fields | {"schemas_found": len(schemas)}
-
-
-def check_with_found_schema(
-    path: Path,
-    data: Any,
-    found: FoundSchemas,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float,
-) -> dict[str, Any]:
-    """Check data against the only schema that was found for its file."""
-    [schema] = found.schemas
-    note = implied_note(path, found, names_unavailable=False)
-    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
-    if note and found.unavailable:
-        fields["not_searched"] = list_places(name_problems(found.unavailable))
-    try:
-        file = schema_manager.get_schema_path(schema)
+    # What was known before an error still counts
     except UnusableSchemaError as e:
-        check = SchemaCheck("not checked", str(e))
-    else:
-        fields["schema_file"] = str(file)
-        check = check_data(data, file, document_index, deadline)
-    if found.unread and check.result == "valid":
-        check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
-    elif found.unread:
-        check.message += f". It {unread_state(found.unread)}"
-    if check.result == "not checked":
-        check.message = unchecked_schema_message(path, schema, check.message, note)
-    elif note and check.valid_part:
-        # Part of the content was left out, so it does not fit the schema yet
-        check.message = note
-    elif note:
-        result = check.message or "The content fits its implied schema"
-        check.message = f"{result}.\n{note}"
-    return check_fields(check) | fields
+        known.problem = str(e)
+    except TooSlowError:
+        known.timed_out = True
+    return known
 
 
-def check_data(
-    data: Any, schema: Path, document_index: int | None, deadline: float
-) -> SchemaCheck:
-    """Check all documents of a file, or one of them, against the same schema."""
-    if isinstance(data, JsonLines):
-        return check_lines(data, schema, deadline)
-    if isinstance(data, MultiDocumentYaml):
-        return check_documents(data, [schema] * len(data), document_index)
-    return check_document(data, schema)
+def learn(
+    known: FileCheck,
+    schema_manager: SchemaManager,
+    deadline: float,
+    schema_url: str | None,
+    document: int | None,
+    *,
+    for_everyone: bool,
+) -> None:
+    """Fill in what is known about a file, as ``check_data_file`` does, step by step.
+
+    Raises:
+        UnusableSchemaError: If the only schema cannot be used.
+        TooSlowError: If a step does not end in time.
+        CoreError: If the program gives no answer.
+    """
+    address = ""
+    if not known.schema_file:
+        known.report = check(
+            known.path, seconds=deadline - time.monotonic(), document=document
+        )
+        if not known.report.verdict:
+            return
+        search = partial(
+            schema_manager.find_schemas,
+            known.path,
+            known.report.schema_named,
+            schema_url,
+            looks_for_catalogs=True,
+            for_everyone=for_everyone,
+        )
+        known.found = in_time(search, deadline)
+        if not known.schema:
+            return
+        if known.schema.url == SIDE_FILE_SCHEMA.as_uri():
+            # Its reader decides whether it counts, and has a rule of its own. The
+            # program would repeat a login that somebody wrote into an address
+            faults = side_file_faults(known.path.read_bytes())
+            known.report = replace(
+                known.report, verdict="invalid" if faults else "valid", faults=faults
+            )
+            known.schema_file = SIDE_FILE_SCHEMA
+            return
+        fetch = partial(schema_manager.get_schema_path, known.schema)
+        known.schema_file = in_time(fetch, deadline)
+        if is_web_address(known.schema.url):
+            address = known.schema.url
+    known.report = check_against(
+        known.path, known.schema_file, address, schema_manager, deadline, document
+    )
 
 
-def check_fields(check: SchemaCheck) -> dict[str, Any]:
-    """Describe a check of a file in the fields of the response."""
-    message = "\n".join(filter(None, (check.valid_part, check.message)))
-    fields: dict[str, Any] = {"schema_check": check.whole_result}
-    if message:
-        fields["schema_message"] = message
-    if check.document_results is not None:
-        fields["document_results"] = check.document_results
-    return fields
+def check_against(
+    path: Path,
+    schema_file: Path,
+    address: str,
+    schema_manager: SchemaManager,
+    deadline: float,
+    document: int | None = None,
+) -> FileReport:
+    """Check a file against a schema, with all schemas that it links to.
+
+    The links of a schema only show when it is there, so this asks the program until it
+    needs no more. A link that cannot be fetched, or not in time, leaves open what it says.
+
+    Raises:
+        CoreError: If the program gives no answer.
+    """
+    linked: dict[str, Path | str] = {}
+    while True:
+        report = check(
+            path,
+            seconds=deadline - time.monotonic(),
+            schema=schema_file,
+            address=address,
+            linked=linked,
+            document=document,
+        )
+        missing = [url for url in report.needs if url not in linked]
+        if not missing:
+            return report
+        linked |= fetch_links(missing, schema_manager, deadline - ANSWER_SECONDS)
+
+
+def fetch_links(
+    urls: list[str], schema_manager: SchemaManager, deadline: float
+) -> dict[str, Path | str]:
+    """Get the file of each linked schema, or the reason why there is none."""
+    web = [url for url in urls if is_web_address(url)]
+    fetches = [partial(schema_manager.fetch_schema_to_cache, url) for url in web]
+    places: dict[str, Path | str] = dict.fromkeys(
+        urls, "only a link that starts with http:// or https:// is followed"
+    )
+    for url, future in zip(web, start(fetches, deadline), strict=True):
+        try:
+            places[url] = result_of(future)
+        except UnusableSchemaError as e:
+            places[url] = str(e)
+        except TooSlowError:
+            places[url] = (
+                f"the {CHECK_SECONDS} seconds for a check were over before it was there. "
+                "The next check goes on from here"
+            )
+    return places
+
+
+def in_time(call: Callable[[], T], deadline: float) -> T:
+    """Make a call that can wait for a server.
+
+    Raises:
+        TooSlowError: If it does not end in time.
+    """
+    [future] = start([call], deadline)
+    return result_of(future)
+
+
+def result_of(future: Future[T]) -> T:
+    """Get what a call gave.
+
+    Raises:
+        TooSlowError: If it has not ended, or never began.
+    """
+    if future.cancelled() or not future.done():
+        raise TooSlowError
+    return future.result()
+
+
+def start(calls: Sequence[Callable[[], T]], deadline: float) -> list[Future[T]]:
+    """Make calls that wait for servers, some at a time, until all end or the time does.
+
+    What still runs then goes on without anybody who waits for it, so that the cache gets
+    what it downloads.
+    """
+    pool = ThreadPoolExecutor(MAX_DOWNLOADS)
+    futures = [pool.submit(call) for call in calls]
+    wait(futures, timeout=max(0, deadline - time.monotonic()))
+    pool.shutdown(wait=False, cancel_futures=True)
+    return futures

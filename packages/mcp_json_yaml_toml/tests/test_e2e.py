@@ -66,7 +66,7 @@ def test_schema_when_value_is_invalid_then_names_its_path(
     )
 
     assert result["schema_check"] == "invalid"
-    assert "$.server.port" in result["schema_message"]
+    assert ".server.port is 80" in result["schema_message"]
 
 
 def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
@@ -114,10 +114,7 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     validate = {**file, "action": "validate"}
     services.write_text(original.replace("8003", '"9003"'), encoding="utf-8")
     wrong = server.call_tool("data_schema", validate)
-    assert (
-        "$.services[3].port: '9003' is not of type 'integer'"
-        in (wrong["schema_message"])
-    )
+    assert '.services[3].port is "9003"' in wrong["schema_message"]
 
     services.write_text(original.replace("8003", "9003"), encoding="utf-8")
     assert server.call_tool("data_schema", validate)["schema_check"] == "valid"

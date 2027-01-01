@@ -205,20 +205,14 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
     }
 }
 
-/// The value of a field as JSON, or `null`, `object`, or `array`. Two kinds differ if these texts do,
-/// so 1.0 and 1e0 are 1, as they are for `select(...)`.
+/// The value of a field as JSON, or `null`, `object`, or `array`. Two kinds differ if these texts do.
 pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
     let .Some(at) = t.find(object, field) else { return "null" }
     let row = t.rows[at]
     if row.type.holds() { return if row.type is .Object { "object" } else { "array" } }
+    if row.type is .Number { return jyt.path.number(t.slice(row.text), t.yaml) }
     let text = std.text.from_utf8_lossy(t.slice(row.text))
-    if row.type is .String { return "\"$text\"" }
-    if row.type is .Number && (text.contains(".") || text.contains("e") || text.contains("E")) {
-        let x = std.num.parse_f64(text) ?? std.f64.NAN
-        if x.abs() < 9_007_199_254_740_992.0 && x == x.trunc() { return "${x.to_i64()}" }
-        if x.abs() < std.f64.INFINITY { return "$x" }
-    }
-    text
+    if row.type is .String { "\"$text\"" } else { text }
 }
 
 /// `value` is what `value_of` gives, so a text has its two quotes.

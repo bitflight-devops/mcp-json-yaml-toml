@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
+from mcp_json_yaml_toml.backends.core import CoreError, check, schema_named_in
 from mcp_json_yaml_toml.formats.base import MultiDocumentYaml
 from mcp_json_yaml_toml.formats.json_lines import JsonLines
 from mcp_json_yaml_toml.json_text import (
@@ -41,9 +42,8 @@ from mcp_json_yaml_toml.services.file_versions import (
 )
 from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.git_reads import run_git
-from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
+from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
-    LIST_INDEX,
     describe_error,
     find_problems_and_gap,
     read_validator,
@@ -72,6 +72,11 @@ REGULAR_FILE = b"100"
 
 # For an agent that does not say how long an edit took
 UNKNOWN_DURATION_MS = 120_000
+
+# The program reads the largest file that this check takes in a part of a second
+NAME_SECONDS = 5
+
+LIST_INDEX = re.compile(r"\[\d+\]")
 
 # The reason can hold a whole schema
 MAX_REASON_CHARS = 300
@@ -264,12 +269,18 @@ def check_file(
     if now.unread:
         found.append(unchecked(path, f"was not checked. {now.unread}"))
     elif not broken or isinstance(now.data, JsonLines):
-        found_schemas = schemas_of(path, schema_manager, git_deadline)
-        about_schema = check_schema(change, found_schemas, schema_manager)
-        if about_schema:
-            about_schema[0] = introduce(about_schema[0], found_schemas)
-        found += about_schema
-        note = check_json_text(change, settled, found_schemas.schemas, schema_manager)
+        try:
+            found_schemas = schemas_of(path, schema_manager, git_deadline)
+            note = check_json_text(
+                change, settled, found_schemas.schemas, schema_manager
+            )
+        except CoreError as e:
+            found.append(unchecked(path, f"was not checked. {e}"))
+        else:
+            about_schema = check_schema(change, found_schemas, schema_manager)
+            if about_schema:
+                about_schema[0] = introduce(about_schema[0], found_schemas)
+            found += about_schema
     # Nobody was told about the comments of a version that was not parsed
     if not now.unread and not now.faults:
         settled = now.outside_json
@@ -312,14 +323,23 @@ def check_json_text(
     schemas: list[SchemaInfo],
     schema_manager: SchemaManager,
 ) -> str:
-    """Say that a change brought the first comment or trailing comma into a file."""
+    """Say that a change brought the first comment or trailing comma into a file.
+
+    Raises:
+        CoreError: If the program does not say what the schema allows.
+    """
     path = change.path.resolve()
-    if not may_hold_more(path, change.now.outside_json):
-        return ""
-    outside = new_outside(change, settled)
+    outside = new_outside(change, settled) if change.now.outside_json else None
     if not outside:
         return ""
-    note = json_note(path, outside, schema_file(schemas, schema_manager))
+    report = check(
+        path, seconds=NAME_SECONDS, schema=schema_file(schemas, schema_manager)
+    )
+    note = json_note(
+        path,
+        outside.comment_line and report.comment,
+        outside.comma_line and report.comma,
+    )
     return f"{path} {note}" if note else ""
 
 
@@ -336,12 +356,17 @@ def schema_file(
 def schemas_of(
     path: Path, schema_manager: SchemaManager, git_deadline: float
 ) -> FoundSchemas:
-    """Find the schemas that a file could have. None if the search does not work."""
+    """Find the schemas that a file could have. None if the search does not work.
+
+    Raises:
+        CoreError: If the program does not say which schema the file names.
+    """
+    schema_named = schema_named_in(path, NAME_SECONDS)
     try:
         return schema_manager.find_schemas(
-            path, git_deadline=git_deadline, looks_for_catalogs=True
+            path, schema_named, git_deadline=git_deadline, looks_for_catalogs=True
         )
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return FoundSchemas([])
 
 

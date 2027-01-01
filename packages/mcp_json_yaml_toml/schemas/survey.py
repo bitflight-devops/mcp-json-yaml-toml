@@ -50,7 +50,7 @@ class Survey:
         stop: What ended the search for the schema of the file, if it is no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
         git_lookup: Read the catalogs of the search.
-        catalogs: Those that count for the file or folder, if the search was about one.
+        catalogs: Those that count for the file or folder.
     """
 
     chosen: list[SchemaInfo]
@@ -60,7 +60,7 @@ class Survey:
     stop: Stop | None
     missed: dict[str, str]
     git_lookup: GitLookup
-    catalogs: Catalogs | None
+    catalogs: Catalogs
 
     @property
     def notes(self) -> SearchNotes:
@@ -69,7 +69,7 @@ class Survey:
 
     def located(self, schema: SchemaInfo) -> SchemaInfo:
         """Get a schema with the file that has its address, as ``Catalogs.locate`` does."""
-        return self.catalogs.locate(schema) if self.catalogs else schema
+        return self.catalogs.locate(schema)
 
     @property
     def blocked_by(self) -> SchemaInfo | None:
@@ -93,7 +93,11 @@ class Survey:
 
 
 def take_survey(
-    schema_manager: SchemaManager, place: Path | None, *, everywhere: bool
+    schema_manager: SchemaManager,
+    place: Path | None,
+    schema_named: str | None,
+    *,
+    everywhere: bool,
 ) -> Survey:
     """Find all schemas that fit a file, and not only the one that it has.
 
@@ -102,28 +106,31 @@ def take_survey(
     Args:
         schema_manager: Searches the places of schemas.
         place: The file, which need not exist. For a folder, all schemas of its project
-            and of the added catalogs count.
+            and of this computer count.
+        schema_named: The schema that the file names itself, as it stands there.
         everywhere: Whether to add all other schemas, whatever files they are for: those
-            that the project of the place leads to, those of the added catalogs, and the
+            that the project of the place leads to, those of this computer, and the
             public ones.
     """
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     steps: list[Step] = []
     decided = Step()
     at_commits: list[SchemaInfo] = []
-    catalogs = Catalogs(place, git_lookup) if place else None
+    catalogs = Catalogs(place, git_lookup)
     of_folder = catalogs
-    if place and catalogs and not catalogs.is_folder:
+    if place and catalogs.file:
         of_folder = Catalogs(catalogs.folder, git_lookup)
-        to_decide, all_steps = tee(schema_manager.steps(place, None, catalogs))
+        to_decide, all_steps = tee(
+            schema_manager.steps(place, schema_named, None, catalogs)
+        )
         decided = decide(to_decide)
         # Before the other repositories can use up the time
         chosen = git_lookup.at_commits(decided.chosen())
         at_commits = [catalogs.locate(schema) for schema in chosen]
         steps += all_steps
     if everywhere or of_folder is catalogs:
-        steps += map(catalog_step, of_folder.levels()) if of_folder else ()
-        steps += schema_manager.computer_steps(None)
+        steps += map(catalog_step, of_folder.levels("project"))
+        steps += schema_manager.computer_steps(None, of_folder)
         if everywhere:
             steps.append(schema_manager.public_step(None))
     return make_survey(steps, decided, at_commits, git_lookup, catalogs)
@@ -134,7 +141,7 @@ def make_survey(
     decided: Step,
     at_commits: list[SchemaInfo],
     git_lookup: GitLookup,
-    catalogs: Catalogs | None,
+    catalogs: Catalogs,
 ) -> Survey:
     """Collect what all steps found.
 

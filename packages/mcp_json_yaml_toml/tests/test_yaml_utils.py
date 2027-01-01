@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml.backends.base import YQExecutionError
-from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.uncertain_values import TaggedValue
 from mcp_json_yaml_toml.yaml_utils import (
@@ -98,18 +97,6 @@ def test_load_when_merge_key_comes_last_then_own_values_win() -> None:
     text = "b: &b {x: 1, y: 2}\nm: {x: 9, <<: *b}\n"
 
     assert load_yaml_documents(text)[0]["m"] == {"x": 9, "y": 2}
-
-
-def test_tools_when_merge_key_comes_last_then_agree_on_the_value(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text("b: &b {x: 1, y: 2}\nc:\n  y: 3\n  <<: *b\n", encoding="utf-8")
-
-    [loaded] = load_yaml_documents(source.read_text(encoding="utf-8"))
-    queried = execute_yq(".c", input_file=source).data
-
-    assert loaded["c"] == queried == {"x": 1, "y": 3}
 
 
 @pytest.mark.parametrize(
