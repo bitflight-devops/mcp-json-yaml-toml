@@ -182,11 +182,24 @@ def test_schema_when_the_folder_of_the_system_has_a_newer_ca_then_uses_it_too(
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "older.pem"))
     folder = tmp_path / "folder"
     folder.mkdir()
-    company.cert_pem.write_to_path(folder / CA_FILE)
+    company.cert_pem.write_to_path(folder / "0a1b2c3d.0")
     monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(folder))
     start_proxy(company.issue_cert)
 
     download_schema(tmp_path)
+
+
+def test_schema_when_the_system_does_not_use_a_ca_in_its_folder_then_refuses_it(
+    company: trustme.CA,
+    start_proxy: StartProxy,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(tmp_path))
+    start_proxy(company.issue_cert)
+
+    with pytest.raises(httpx.ConnectError, match="is not trusted"):
+        download_json("https://schemas.example/app.json")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pipes in folders")

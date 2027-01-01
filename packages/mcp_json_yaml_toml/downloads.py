@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import ssl
 import sys
 from pathlib import Path
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 # Where OpenSSL looks if no variable names another folder
 SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
+# How a certificate is named that it uses there. Any other file can be turned off
+NAME_OF_ACTIVE = re.compile(r"[0-9a-f]{8}\.[0-9]+")
 # Where Linux systems keep the certificates that they trust. A Python that was built for
 # another system does not look there
 SYSTEM_FILES = (
@@ -161,12 +164,16 @@ def add_certificates(context: ssl.SSLContext) -> None:
 
 
 def files_of_folders() -> list[Path]:
-    """List the files in the folder of the system and in those that SSL_CERT_DIR names."""
+    """List what the system uses in its folder, and all files that SSL_CERT_DIR names."""
     files: list[Path] = []
     named = os.environ.get("SSL_CERT_DIR", "").split(os.pathsep)
     for folder in filter(None, (SYSTEM_FOLDER, *named)):
         with contextlib.suppress(OSError):
-            files.extend(Path(folder).iterdir())
+            files += [
+                file
+                for file in Path(folder).iterdir()
+                if folder in named or NAME_OF_ACTIVE.fullmatch(file.name)
+            ]
     return files
 
 
