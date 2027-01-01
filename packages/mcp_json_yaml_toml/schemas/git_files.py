@@ -40,7 +40,7 @@ from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes
 
@@ -612,8 +612,10 @@ def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -
     content = base / "contents" / blob
     if not file_exists(content):
         args = ("cat-file", "blob", blob)
-        fetched = git_output(git_folder(base, commit), *args, deadline=deadline)
-        add_file(content, fetched)
+        with alone(content, deadline):
+            if not file_exists(content):
+                fetched = git_output(git_folder(base, commit), *args, deadline=deadline)
+                add_file(content, fetched)
     add_file(file, retry_while_in_use(content.read_bytes))
 
 
@@ -637,13 +639,14 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
         if name in wanted and mode not in NO_FILES:
             blobs[name] = blob
     contents = base / "contents"
-    missing = sorted({b for b in blobs.values() if not file_exists(contents / b)})
     fetch_more = ("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin")
-    for start in range(0, len(missing), FILES_TOGETHER):
-        together = missing[start : start + FILES_TOGETHER]
-        git_output(repository, *fetch_more, *together, deadline=deadline)
-    for name, blob in blobs.items():
-        keep_file(base, new, blob, copies / name, deadline)
+    with alone(repository, deadline):
+        missing = sorted({b for b in blobs.values() if not file_exists(contents / b)})
+        for start in range(0, len(missing), FILES_TOGETHER):
+            together = missing[start : start + FILES_TOGETHER]
+            git_output(repository, *fetch_more, *together, deadline=deadline)
+        for name, blob in blobs.items():
+            keep_file(base, new, blob, copies / name, deadline)
 
 
 def digest(text: str) -> str:
@@ -726,6 +729,27 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
     return commit
 
 
+@contextlib.contextmanager
+def alone(place: Path, deadline: float) -> Generator[None]:
+    """Keep other processes from changing a place in the cache at the same time.
+
+    On Windows, Git fails if it has to write a file that another Git is reading.
+    """
+    place.parent.mkdir(parents=True, exist_ok=True)
+    lock = portalocker.Lock(
+        place.with_suffix(".lock"),
+        timeout=deadline - time.monotonic(),
+        check_interval=0.02,
+    )
+    # Some network drives have no locks. Two processes that do this at once are rare
+    with contextlib.suppress(OSError, portalocker.LockException):
+        lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None:
     """Replace a Git folder that lost a part, unless another process has done it.
 
@@ -733,24 +757,17 @@ def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None
         OSError: If it cannot be replaced.
     """
     place = git_folder(base, commit)
-    lock = portalocker.Lock(
-        place.with_suffix(".lock"), timeout=deadline - time.monotonic()
-    )
-    # Some network drives have no locks. Two processes that do this at once are rare
-    with contextlib.suppress(OSError, portalocker.LockException):
-        lock.acquire()
-    try:
+    with alone(place, deadline):
         if is_whole(base, commit, deadline):
             return
-        if place.exists():
-            retry_while_in_use(lambda: place.rename(new.with_name("old.git")))
-        retry_while_in_use(lambda: new.rename(place))
-    except OSError:
-        # One that has just fetched the commit does not see that it was there
-        if not is_whole(base, commit, deadline):
-            raise
-    finally:
-        lock.release()
+        try:
+            if place.exists():
+                retry_while_in_use(lambda: place.rename(new.with_name("old.git")))
+            retry_while_in_use(lambda: new.rename(place))
+        except OSError:
+            # One that has just fetched the commit does not see that it was there
+            if not is_whole(base, commit, deadline):
+                raise
 
 
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
