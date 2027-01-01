@@ -124,7 +124,9 @@ def extract_from_toml(content: str) -> str | None:
     - Taplo directive at the top: #:schema URL
     - Top-level $schema key
     """
-    directive_match = re.search(r"#:schema\s+(\S+)", header_comments(content))
+    directive_match = re.search(
+        r"^#:schema\s+(\S+)", header_comments(content), re.MULTILINE
+    )
     if directive_match:
         return directive_match.group(1)
 

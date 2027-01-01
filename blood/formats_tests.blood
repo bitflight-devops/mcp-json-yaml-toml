@@ -325,14 +325,14 @@ test "what stands elsewhere in a file names no schema for it" {
     for (name, text) in [
         ("/a.json", "{\"rows\": [{\"$$schema\": \"x\"}], \"$$schemas\": \"x\", \"a\": {\"$$schema\": \"x\"}}"), ("/a.json", "[{\"$$schema\": \"x\"}]"), ("/a.json", "{\"$$schema\": {\"$$schema\": \"x\"}}"), ("/a.json", "{\"$$schema\": 1}")
         ("/a.jsonl", "{\"$$schema\": \"x\"}\n"), ("/a.json", "{\"$$schema\": \"x\"}\n{\"$$schema\": \"x\"}\n")
-        ("/a.toml", "[a]\n\"$$schema\" = 'x'\n"), ("/a.toml", "a = 1\n#:schema x\n"), ("/a.toml", "#:schemas x\n#:schema\n# $$schema: x\n"), ("/a.toml", "a = '''\n#:schema x\n'''\n"), ("/a.toml", "\"$$schema\" = 1979-05-27\n")
+        ("/a.toml", "[a]\n\"$$schema\" = 'x'\n"), ("/a.toml", "a = 1\n#:schema x\n"), ("/a.toml", "#:schemas x\n#:schema\n# $$schema: x\n"), ("/a.toml", "a = '''\n#:schema x\n'''\n"), ("/a.toml", "\"$$schema\" = 1979-05-27\n"), ("/a.toml", "##:schema x\n# #:schema x\n")
         ("/a.yaml", "a: |\n  # yaml-language-server: $$schema=x\n"), ("/a.yaml", "a: 1\n# $$schema: x\n"), ("/a.yaml", "# see $$schema: x\n#$$schema: x\n# yaml-language-server $$schema=x\n# yaml-language-server: $$schema=\na: 1\n"), ("/a.yaml", "a: 1\n---\n$$schema: x\n"), ("/a.yaml", "[$$schema: x]\n"), ("/a.yaml", "---\nnull\n---\n$$schema: x\n"), ("/a.yaml", "--- \"\"\n---\n$$schema: x\n"), ("/a.yaml", "--- !!null\n---\n$$schema: x\n")
     ] { assert named(name, text, Ask { file: "" })? == "nothing" }
 }
 
 test "a text that is too long for the address of a schema names none" {
     let long = "x".repeat(70_000)
-    for (name, text) in [("/a.json", "{\"$$schema\": \"$long\"}"), ("/a.yaml", "$$schema: $long\n"), ("/a.yaml", "# $$schema: $long\na: 1\n"), ("/a.toml", "#:schema $long\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
+    for (name, text) in [("/a.json", "{\"$$schema\": \"$long\"}"), ("/a.yaml", "$$schema: $long\n"), ("/a.yaml", "# $$schema: $long\na: 1\n"), ("/a.toml", "#:schema $long\n"), ("/a.yaml", "# $$schema: $long$$schema=x\na: 1\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
 }
 
 test "of several keys that name a schema, the last one counts" {

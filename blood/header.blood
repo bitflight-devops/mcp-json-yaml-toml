@@ -18,7 +18,7 @@ pub fn schema_in(file: [u8], toml: bool) -> Option<str> {
         while at < end && space(file[at]) { at += 1 }
         if at < end && file[at] == '#' {
             let comment = std.text.from_utf8_lossy(file[at..end])
-            if (if toml { toml_name(comment) } else { yaml_name(comment) }) is .Some(name) { return .Some(name) }
+            if (if toml { toml_name(comment) } else { yaml_name(comment) }) is .Some(name) { return if name.len() > MOST_NAME { .None } else { .Some(name) } }
         } else if at < end && file[at] != '%' { return .None }
         at = end + 1
     }
@@ -44,7 +44,7 @@ priv fn past_spaces(text: str, from: u64) -> u64 { past(text, from, true) }
 /// The word at a place, or nothing if none starts there
 priv fn word(text: str, from: u64) -> Option<str> {
     let end = past(text, from, false)
-    if end == from || end - from > MOST_NAME { .None } else { .Some(text[from..end].clone()) }
+    if end == from { .None } else { .Some(text[from..end].clone()) }
 }
 
 /// `#:schema NAME`
