@@ -294,7 +294,7 @@ test "a file named .json is read as lines also if its first line is longer than 
     // The second value comes after pieces of the first one were counted, and none of them may count twice
     let a = told("/a.json", "${long_list("{\"a\": ", "0")}}\n{\"b\": 1}\n{\"b\": 2}\n", Ask { file: "" })?
     assert a.text.starts_with("3 records, one on each line and all different.")
-    assert block(a.text, ".").contains("\n  1x in line 1: {\"a\":[") && block(a.text, ".").ends_with("\n  2x in lines 2 to 3: {\"b\":1}")
+    assert block(a.text, ".").contains("\n  1x in line 1: {\"a\":[") && block(a.text, ".").ends_with("\n  2x in lines 2 to 3: {\"b\":1}\n  values: .a[] an object 60000x in line 1, a number 1x in line 1")
     assert a.notes.len() == 1 && a.notes[0].contains("read as JSON Lines")
 } }
 

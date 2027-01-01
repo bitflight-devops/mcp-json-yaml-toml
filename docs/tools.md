@@ -138,9 +138,9 @@ select(.type == "tool")  150x
 - `all different` means that no value comes twice. `all different per .session` means that no value comes twice in one session, but that several sessions have the same.
 - If the texts of one field stand in another, as the `.call` of a tool is the `.message.id` of an answer, the top of the page says how many of them do, and whether the other field has some of them more than once.
 
-All of this counts for the whole file and not for a sample. Values and lines are compared as they are written, so `1` and `1.0` are two values. Some facts need every value to be compared. If there are too many to keep, the page says nothing of them.
+All of this counts for the whole file and not for a sample. Numbers are compared as they are written, so `1` and `1.0` are two values. Texts are compared by what they say, so `"\u00e9"` and `"é"` are one. Lines count as the same only if they are written the same. Some facts need every value to be compared. If there are too many to keep, the page says nothing of them.
 
-The first page names every kind. If a kind has more than fits, its line starts with `*`, and the next pages have more of it. To see the types and counts path by path, give a part as the `key_path`, such as `.message`.
+The first page names every kind that it has room for, and says how many are left out. If a kind has more than fits, its line starts with `*`, and the next pages have more of it. To see the types and counts path by path, give a part as the `key_path`, such as `.message`.
 
 #### Time and memory
 

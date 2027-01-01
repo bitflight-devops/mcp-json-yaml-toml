@@ -13,7 +13,7 @@ priv const LINE: u64 = 3_000
 priv const ALL_NAMES: u64 = 8_000
 /// A longer line has a name that is longer than all of this, and is cut
 priv const LONGEST: u64 = 8_200
-/// Of a kind with fewer records, more of its lists is shown, and no values
+/// Of a kind with fewer records, more of its lists is shown, and no values, but still each change of type
 priv const RARE: u64 = 50
 
 /// How much of a kind to write, such as the values of `fields` fields, and `values` of each. `names` is the room for the names of all its fields in one line, which a
@@ -32,15 +32,15 @@ priv const LEVELS: [Level; 8] = [
     Level { forms: .{ most: 0, size: .{ text: 20, items: 1, names: 0, depth: 0 }, longest: 0 }, parts: 0, fields: 0, values: 0, names: 0 },
 ]
 
-/// A kind on the later pages
 /// How much to write of the fields that all kinds have
 priv const SHARED: Level = .{ forms: .{ most: 3, size: .{ text: 40, items: 2, names: 60, depth: 4 }, longest: 300 }, parts: 3, fields: std.u64.MAX, values: 12, names: 0 }
 
 /// In front of a kind that is shortened
 priv const MARK: u64 = 2
 
-/// What a page says of the values of one field. `tells` is as in `Field.in_log`, and `deep` how many steps lead to the field
-priv struct Values { path: str, text: str, tells: u64, deep: u64 }
+/// What a page says of the values of one field. `tells` is as in `Field.in_log`, `deep` how many steps lead
+/// to the field, and `types` whether the text says in which lines it has which type
+priv struct Values { path: str, text: str, tells: u64, deep: u64, types: bool }
 
 /// The part of a page about one kind, while it is written
 priv struct Block {
@@ -108,7 +108,7 @@ priv fn part(d: jyt.describe.Describe, at: u32, told: Map<u32, Told>, mut b: Blo
         if d.is_data(at) && b.parts < b.level.parts { b.lines.push(names_of(n)); b.parts += 1 }
         let lines: Vec<str> = []
         if b.parts < b.level.parts {
-            let rest: u64 = 0
+            let rest = n.more_kinds + n.long_kinds
             for k in n.kinds.values_view() { if lines.len() < b.level.forms.most { forms(d, d.nodes[k.to_u64()], "    ", mut b, mut lines) } else { rest += d.nodes[k.to_u64()].field.seen() } }
             if rest > 0 { lines.push("    ${rest}x of further kinds") }
             if n.kinds.is_empty() && n.forms.tells_more(d.examples, b.records, n.inside, n.names) { forms(d, n, "    ", mut b, mut lines) }
@@ -128,7 +128,7 @@ priv fn value(d: jyt.describe.Describe, at: u32, told: Map<u32, Told>, mut b: Bl
     let by = d.within(b.kind, at)
     let (text, tells) = said(n.field, told.lookup(n.across), b.level.values)
     if !by.is_empty() { text.push("${if text.is_empty() { "" } else { ", " }}all different per $by"); tells = 0 }
-    if !text.is_empty() { b.values.push(Values { path: n.inside.clone(), text, tells, deep: (jyt.path.read(n.inside) ?? []).len() }) }
+    if !text.is_empty() { b.values.push(Values { path: n.inside.clone(), text, tells, deep: (jyt.path.read(n.inside) ?? []).len(), types: n.field.types.differ() && told.lookup(n.across) is .None }) }
 }
 
 priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Map<u32, Told>) -> Vec<str> {
@@ -140,12 +140,14 @@ priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Map<u32, Tol
     let lines: Vec<str> = [move head]
     forms(d, n, "  ", mut b, mut lines)
     if d.is_data(k) { lines.push(names_of(n)) }
+    if n.more_names > 0 { lines.push("  ${n.keys.count().about()} further names are not described") }
     value(d, k, told, mut b)
     below(d, k, told, mut b)
     lines.append_move(std.mem.take(mut b.lines))
     let names = if level.names == 0 && jyt.tree.widest(d, k) > level.forms.size.names { ALL_NAMES } else { level.names }
     if names > 0 { lines.push("  all fields: ${jyt.tree.write(d, k, names)}") }
-    if n.field.seen() > RARE && !b.values.is_empty() && level.fields > 0 {
+    if n.field.seen() <= RARE { b.values.retain({ v => v.types }) }
+    if !b.values.is_empty() && level.fields > 0 {
         let more = b.cut()
         let line = "  values:"
         for v in b.values {
@@ -158,12 +160,21 @@ priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Map<u32, Tol
     [jyt.names.cut(l.clone(), LONGEST) for l in lines]
 }
 
+/// The records of no kind on the page: those of further kinds, and those whose kind has too long a name.
+/// A second field can tell the records apart that lack the first, so more than one node can have them.
+priv fn without_kind(d: jyt.describe.Describe) -> (u64, u64) {
+    let more: u64 = 0
+    let long: u64 = 0
+    for n in d.nodes { if n.level == 0 { more += n.more_kinds; long += n.long_kinds } }
+    (more, long)
+}
+
 /// How many records there are, and of which kinds
 priv fn head(d: jyt.describe.Describe, kinds: Vec<u32>) -> str {
     let root = d.nodes[0]
     let objects = root.field.objects()
     let out = "${root.field.seen()} records, one on each line"
-    let again: Option<u64> = if objects == root.field.seen() && root.more_kinds + root.long_kinds == 0 { .Some(0) } else { .None }
+    let again: Option<u64> = if objects == root.field.seen() && without_kind(d) == (0, 0) { .Some(0) } else { .None }
     for k in kinds { again = if again is .Some(x) { if d.nodes[k.to_u64()].again is .Some(y) { .Some(x + y) } else { .None } } else { .None } }
     if again == .Some(0) { out.push(" and all different") }
     if objects < root.field.seen() { out.push(if objects == 0 { ", and none is an object" } else { ", of which $objects are objects" }) }
@@ -175,7 +186,7 @@ priv fn head(d: jyt.describe.Describe, kinds: Vec<u32>) -> str {
         let by = jyt.path.names(d.by(n))
         let none = n.kinds.lookup_str("null")
         parts.push("${if n.more_kinds > 0 { "more than " } else { "" }}${n.kinds.len() - (if none is .Some(_) { 1 } else { 0 })} kinds by $by")
-        if none is .Some(k) { if d.nodes[k.to_u64()].kinds.is_empty() { without.push(" ${d.nodes[k.to_u64()].field.seen()} ${if parts.len() > 1 { "of the others" } else { "records" }} have no $by.") } }
+        if none is .Some(k) { if d.nodes[k.to_u64()].kinds.is_empty() { without.push(" ${d.nodes[k.to_u64()].field.seen()} ${if parts.len() > 1 { "of the others" } else { "records" }} have no $by, or null there.") } }
     }
     if !parts.is_empty() { out.push(", of ${std.text.join(parts, ", and without that ")}${if d.plan.places[root.place.to_u64()].given { "" } else { ", which is a guess" }}") }
     out.push(".$without")
@@ -190,8 +201,9 @@ priv fn head(d: jyt.describe.Describe, kinds: Vec<u32>) -> str {
 priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map<u32, Told>) -> Vec<str> {
     let root = d.nodes[0]
     let out: Vec<str> = [head(d, kinds)]
-    if root.more_kinds > 0 { out.push("${root.more_kinds} records of further kinds are not described.${if root.more_known { " Some of them can also be of the kinds below, so these can have more records than stands there." } else { "" }}") }
-    if root.long_kinds > 0 { out.push("${root.long_kinds} records are not described, because the name of their kind is too long.") }
+    let (more, long) = without_kind(d)
+    if more > 0 { out.push("$more records of further kinds are not described.${if d.nodes.any({ n => n.level == 0 && n.more_known }) { " Some of them can also be of the kinds below, so these can have more records than stands there." } else { "" }}") }
+    if long > 0 { out.push("$long records are not described, because the name of their kind is too long.") }
     let by: Set<str> = Set.new()
     for n in d.nodes { if n.level == 0 && !n.kinds.is_empty() { let _ = by.insert(jyt.path.names(d.by(n))) } }
     let common: Vec<str> = []
@@ -230,15 +242,16 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
         common.append_move(std.mem.take(mut b.lines))
     }
     if cut.len() > 0 { common.push("  and ${cut.len()} more fields") }
+    let of = if more + long > 0 { ", where the records that are not described can be missing" } else { "" }
     if !common.is_empty() {
         out.push("")
-        out.push(if kinds.len() > 1 { "Fields that many kinds have:" } else { "Over the lines of the file:" })
+        out.push("${if kinds.len() > 1 { "Fields that many kinds have" } else { "Over the lines of the file" }}$of:")
         out.append_move(move common)
     }
     let links = jyt.links.lines(d)
     if !links.is_empty() {
         out.push("")
-        out.push("Texts of one field that stand in another, each counted once:")
+        out.push("Texts of one field that stand in another, each counted once$of:")
         out.append_move(move links)
     }
     [jyt.names.cut(l.clone(), LONGEST) for l in out]
@@ -292,7 +305,7 @@ pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     }
 
     let text = std.text.join(head, "\n")
-    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what is not always set, ! values that never repeat, [] a list, (a|b) values of more than one type, and {…} names that did not fit.") }
+    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what can be missing or null, ! values that never repeat, [] a list, (a|b) values of more than one type, and {…} names that did not fit.") }
     text.push("\n")
     used = 0
     let later: Vec<str> = []

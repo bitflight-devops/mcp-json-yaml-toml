@@ -1,7 +1,7 @@
 /// The names of all fields below an object in one line, such as `id body?{tags[] user{login}}`. Nothing
 /// else tells so much about a wide object in so little room.
 ///
-/// `?` marks a field that some of these objects do not have or that is null there, `(number|[])` one that has
+/// `?` marks a field that some of these objects can lack or have as null, `(number|[])` one that has
 /// several types, `!` one whose values never repeat, and `{…}` an object that did not fit.
 /// `type="text"(...)` has what only the objects of one kind have, and `<9 names>` stands for names that are data.
 namespace jyt.tree

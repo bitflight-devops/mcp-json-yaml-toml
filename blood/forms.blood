@@ -160,7 +160,15 @@ pub fn Forms.show(f: Forms, examples: jyt.tape.Tape, room: Room, before: str, na
     for i in order {
         let g = groups[i]
         let line = "$before${g.count}x in ${jyt.across.lines_of(g.first, g.last)}"
-        if !g.not_always.is_empty() { line.push(", ${std.text.join([name(node_of(x)) for x in g.not_always], " ")} not always set") }
+        if !g.not_always.is_empty() {
+            let names = ""
+            let more: u64 = 0
+            for x in g.not_always {
+                let text = " ${name(node_of(x))}"
+                if more == 0 && (names.is_empty() || names.len() + text.len() <= room.longest) { names.push(text) } else { more += 1 }
+            }
+            line.push(",$names${if more > 0 { " and $more more" } else { "" }} not always set")
+        }
         if g.example != NONE { line.push(": ${jyt.example.write(examples, g.example, room.size, room.longest)}") }
         out.push(move line)
     }
