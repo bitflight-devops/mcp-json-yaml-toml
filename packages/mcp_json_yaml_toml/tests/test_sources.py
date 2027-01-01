@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -13,6 +14,7 @@ from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas.git_files import copy_name
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
@@ -721,6 +723,77 @@ def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
     assert after == before
     assert " fetch " not in host.log.read_text("utf-8").removeprefix(before)
     assert copies == {file: inode(file) for file in copies}
+
+
+def test_shared_folder_when_names_differ_in_bytes_that_are_no_text_then_each_file_counts(
+    host: GitHost, shop: Path
+) -> None:
+    names = {"null": b"r\xe9gle.json", "string": b"r\xe8gle.json"}
+    files = {
+        f".schemas/{os.fsdecode(name)}": with_id(f"{COMPANY}{kind}.json", kind)
+        for kind, name in names.items()
+    }
+    host.publish("product", standard_form() | files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    for kind in names:
+        name_in_file(shop, f"{COMPANY}{kind}.json")
+        assert validate(shop)["schema_message"] == BROKEN.replace("string", kind)
+
+
+@pytest.mark.parametrize("address", [ADDRESS, f"{COMPANY}nowhere.json"])
+def test_shared_catalog_when_it_was_read_before_then_a_new_process_starts_no_git_program(
+    host: GitHost, shop: Path, tmp_path: Path, mocker: MockerFixture, address: str
+) -> None:
+    host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop, address)
+    first = validate(shop)
+    started = host.log.read_text("utf-8")
+    start_manager(tmp_path, mocker)
+
+    assert validate(shop) == first
+    assert host.log.read_text("utf-8") == started
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [["*/*.git/HEAD", "*/contents/*", f"*/*/{copy_name(OWN_ORDER)}"], ["*/*/*.list"]],
+)
+def test_shared_folder_when_the_cache_is_damaged_then_it_is_read_again(
+    host: GitHost, shop: Path, manager: SchemaManager, lost: list[str]
+) -> None:
+    host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop)
+    first = validate(shop)
+    for file in [file for form in lost for file in manager.git_files.cache.glob(form)]:
+        file.unlink()
+        if file.suffix == ".list":
+            file.touch()
+
+    assert first["schema_message"] == BROKEN
+    assert validate(shop) == first
+
+
+def test_shared_folder_when_its_list_cannot_be_kept_then_the_check_goes_on(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop)
+    first = validate(shop)
+    for file in manager.git_files.cache.glob("*/*/*"):
+        if file.suffix in {".list", ".absent"}:
+            file.unlink()
+
+    def refuse(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.replace_file", refuse)
+
+    assert first["schema_message"] == BROKEN
+    assert validate(shop) == first
 
 
 def test_shared_schema_when_the_branch_moved_on_then_the_commit_of_the_catalog_counts(
