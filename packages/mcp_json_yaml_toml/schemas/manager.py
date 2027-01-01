@@ -569,9 +569,13 @@ class SchemaManager:
         yield from map(catalog_step, catalogs.levels())
         if not catalogs.for_everyone:
             yield from self.computer_steps(file_path)
+        root = catalogs.find_root()
         if stop := catalogs.find_stop():
-            yield Step(stop=stop)
+            both = f"{stop.why}. {root.why}" if root else stop.why
+            yield Step(stop=replace(stop, why=both))
         yield self.public_step(file_path)
+        if root:
+            yield Step(stop=root)
 
     def computer_steps(self, file_path: Path | None) -> Iterator[Step]:
         """Search what only this computer has. Without a file, all schemas count.

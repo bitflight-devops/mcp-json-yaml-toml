@@ -98,6 +98,7 @@ class SideFile:
         sources: The folder of all schemas whose addresses start alike, by that start in
             its one spelling. Both end with a slash.
         explicit_only: The patterns of the files that no public schema counts for.
+        root: Whether no folder further up counts, and not the home folder.
         unknown_keys: The paths of the keys that this server does not know.
     """
 
@@ -106,6 +107,7 @@ class SideFile:
     extends: list[Extended] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     explicit_only: list[str] = field(default_factory=list)
+    root: bool = False
     unknown_keys: list[str] = field(default_factory=list)
 
     def source_of(self, address: str) -> str:
@@ -233,7 +235,7 @@ def extended_by(
         name, with its problem.
     """
     place = replace(
-        catalog, name="the side file, which names other catalogs", url=side.url
+        catalog, name="the side file, which says what else counts", url=side.url
     )
     if side.problem:
         return [replace(place, problem=side.problem)]
@@ -373,6 +375,7 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
         extends=extends,
         sources=sources,
         explicit_only=data.get("explicitOnly", []),
+        root=data.get("root", False),
         unknown_keys=sorted(unknown_keys),
     )
 

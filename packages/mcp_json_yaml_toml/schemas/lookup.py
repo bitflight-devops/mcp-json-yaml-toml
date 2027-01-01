@@ -269,7 +269,7 @@ class Catalogs:
         }
 
     def levels(self) -> Iterator[Level]:
-        """Get the catalogs at each distance, the nearest first.
+        """Get the catalogs at each distance, the nearest first, up to a root.
 
         Yields:
             The levels of the closest folder first. Each is read once, when the first
@@ -284,6 +284,28 @@ class Catalogs:
                 continue
             walk, self.walks[folder] = tee(self.walks[folder])
             yield from walk
+            # Nobody knows whether a side file that cannot be read is a root
+            if (side := self.side_of(folder)).root or side.problem:
+                return
+
+    def side_of(self, folder: Folder) -> SideFile:
+        """Get the side file of a folder. Nothing that it extends is read."""
+        return self.sides([folder.place])[0]
+
+    def find_root(self) -> Stop | None:
+        """Find the root that keeps another folder from the file, if one does."""
+        folders = iter([folder for folder in self.walks if not folder.problem])
+        for folder in folders:
+            side = self.side_of(folder)
+            if side.problem:
+                break
+            if side.root and (passed := [str(f.catalog.parent) for f in folders]):
+                return Stop(
+                    folder.place.source,
+                    f"root in {written_in(side.url)} ends the search there, so what is "
+                    f"further away does not count: {', '.join(passed)}",
+                )
+        return None
 
     def read_levels(self, folder: Folder) -> Iterator[Level]:
         """Read the catalog of a folder, and then those that it extends, the nearest first.
@@ -324,7 +346,7 @@ class Catalogs:
             for catalog in level.catalogs
             if can_extend(catalog.place) and not catalog.place.problem
         ]
-        sides = self.sides(catalogs)
+        sides = self.sides([catalog.place for catalog in catalogs])
         return [(c.place, side) for c, side in zip(catalogs, sides, strict=True)]
 
     def find_stop(self) -> Stop | None:
@@ -341,13 +363,13 @@ class Catalogs:
                     )
         return None
 
-    def sides(self, catalogs: list[Catalog]) -> list[SideFile]:
+    def sides(self, catalogs: list[SchemaInfo]) -> list[SideFile]:
         """Get the side files of catalogs. Each is read once in a search."""
-        new = [c.place for c in catalogs if c.place.url not in self.side_files]
+        new = [place for place in catalogs if place.url not in self.side_files]
         read = together(partial(read_side_file, git_lookup=self.git_lookup), new)
         for place, side in zip(new, read, strict=True):
             self.side_files[place.url] = side
-        return [self.side_files[catalog.place.url] for catalog in catalogs]
+        return [self.side_files[place.url] for place in catalogs]
 
     def locate(self, schema: SchemaInfo) -> SchemaInfo:
         """Name the file that has the address of a schema, or say why none is known.
@@ -396,7 +418,8 @@ class Catalogs:
             if not catalog.is_there:
                 told = self.git_lookup.told["catalogs_not_read"]
                 told[written_in(catalog.place.url)] = catalog.place.problem
-        in_sources = [self.find_in_source(side, address) for side in self.sides(there)]
+        sides = self.sides([catalog.place for catalog in there])
+        in_sources = [self.find_in_source(side, address) for side in sides]
         if any(one and one.file for one in in_sources):
             return [one for one in in_sources if one]
         found = list(zip([c.place.url for c in there], in_sources, strict=True))
