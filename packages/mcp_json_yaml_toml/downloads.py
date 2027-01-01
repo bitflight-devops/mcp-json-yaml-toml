@@ -36,7 +36,7 @@ if sys.platform == "win32":
     SYSTEM_FILES = ()
 
 # Not valid yet, expired, or for another host: first in the numbers of OpenSSL, then in
-# those of macOS. No further CA can change that
+# those of macOS. No other way to check the certificate, and no further CA, changes that
 FAULTS_OF_A_CERTIFICATE = {9, 10, 62, 64, -67819, -67818, -67602}
 
 
@@ -77,14 +77,17 @@ def open_download(
                     f"a certificate on the way to {error.request.url.host} is not "
                     f"trusted ({refusal.verify_message})"
                 )
-                if refusal.verify_code not in FAULTS_OF_A_CERTIFICATE:
-                    problem += (
-                        f". {problem_of_file()}If a proxy signs the connections of this "
-                        "computer, add its CA certificate to the certificates of the "
-                        "operating system, or start the server with SSL_CERT_FILE set to "
-                        "a PEM file that holds it"
-                    )
-                refused = UntrustedCertificateError(problem, request=error.request)
+                if refusal.verify_code in FAULTS_OF_A_CERTIFICATE:
+                    raise UntrustedCertificateError(
+                        problem, request=error.request
+                    ) from error
+                refused = UntrustedCertificateError(
+                    f"{problem}. {problem_of_file()}If a proxy signs the connections of "
+                    "this computer, add its CA certificate to the certificates of the "
+                    "operating system, or start the server with SSL_CERT_FILE set to a "
+                    "PEM file that holds it",
+                    request=error.request,
+                )
                 refused.__cause__ = error
         else:
             raise refused
