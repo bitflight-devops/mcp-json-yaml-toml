@@ -37,9 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.e2e
 
-# In a folder, OpenSSL finds a CA only by the hash of its name. `openssl x509
-# -subject_hash` prints this one for the CA that `company` makes.
-CA_FILE = "7015833e.0"
+CA_FILE = "company.pem"
 
 SCHEMA = {"type": "object"}
 YQ = b"a release of yq"
@@ -67,10 +65,14 @@ def download_yq(folder: Path) -> None:
 both_downloads = pytest.mark.parametrize("download", [download_schema, download_yq])
 
 
+def make_company_ca() -> trustme.CA:
+    return trustme.CA(organization_name="company", organization_unit_name="proxy")
+
+
 @pytest.fixture
 def company(tmp_path: Path) -> trustme.CA:
     """Make the CA of a company, and save it where both variables can name it."""
-    ca = trustme.CA(organization_name="company", organization_unit_name="proxy")
+    ca = make_company_ca()
     ca.cert_pem.write_to_path(tmp_path / CA_FILE)
     return ca
 
@@ -133,6 +135,27 @@ def test_download_when_a_variable_names_the_ca_of_the_proxy_then_works(
     start_proxy(company.issue_cert)
 
     download(tmp_path)
+
+
+def test_schema_when_the_system_has_an_older_ca_of_the_same_name_then_uses_both(
+    company: trustme.CA,
+    start_proxy: Callable[[CertificateOf], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """OpenSSL looks into a folder only for a name that it does not know yet."""
+    older = make_company_ca()
+    older.cert_pem.write_to_path(tmp_path / "system.pem")
+    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    company.cert_pem.write_to_path(folder / CA_FILE)
+    monkeypatch.setenv("SSL_CERT_DIR", str(folder))
+    signers = {"older.example": older, "newer.example": company}
+    start_proxy(lambda host: signers[host].issue_cert(host))
+
+    for host in signers:
+        assert download_json(f"https://{host}/app.json") == SCHEMA
 
 
 @both_downloads
@@ -319,21 +342,23 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
 
 
 @pytest.fixture
-def trusted_by_the_system(company: trustme.CA, tmp_path: Path) -> Iterator[None]:
-    """Add the CA to the certificates of the operating system, and take it away again."""
+def ca_of_the_system(tmp_path: Path) -> Iterator[trustme.CA]:
+    """Add a CA to the certificates of the operating system, and take it away again."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         pytest.skip("it changes what the computer trusts")
-    pem = company.cert_pem.bytes()
-    file = str(tmp_path / "company.crt")
-    company.cert_pem.write_to_path(file)
+    ca = trustme.CA(organization_name="of the system")
+    file = str(tmp_path / "system.crt")
+    ca.cert_pem.write_to_path(file)
+    der = ssl.PEM_cert_to_DER_cert(ca.cert_pem.bytes().decode())
+    sha1 = hashlib.sha1(der).hexdigest()
     if sys.platform == "win32":
-        sha1 = hashlib.sha1(ssl.PEM_cert_to_DER_cert(pem.decode())).hexdigest()
         add = [["certutil", "-addstore", "-f", "Root", file]]
         remove = [["certutil", "-delstore", "Root", sha1]]
     elif sys.platform == "darwin":
         keychain = "/Library/Keychains/System.keychain"
         add = [["sudo", "security", "add-trusted-cert", "-d", "-k", keychain, file]]
-        remove = [["sudo", "security", "remove-trusted-cert", "-d", file]]
+        # Not remove-trusted-cert, which waits for somebody to enter a password
+        remove = [["sudo", "security", "delete-certificate", "-Z", sha1, keychain]]
     else:
         copy = "/usr/local/share/ca-certificates/test-company.crt"
         add = [["sudo", "cp", file, copy], ["sudo", "update-ca-certificates"]]
@@ -341,15 +366,14 @@ def trusted_by_the_system(company: trustme.CA, tmp_path: Path) -> Iterator[None]
     try:
         for command in add:
             subprocess.run(command, check=True)
-        yield
+        yield ca
     finally:
         for command in remove:
             subprocess.run(command, check=True)
 
 
-@pytest.mark.usefixtures("trusted_by_the_system")
 def test_schema_when_the_system_trusts_the_ca_and_the_variables_do_not_then_works(
-    company: trustme.CA,
+    ca_of_the_system: trustme.CA,
     start_proxy: Callable[[CertificateOf], None],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -357,6 +381,6 @@ def test_schema_when_the_system_trusts_the_ca_and_the_variables_do_not_then_work
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
-    start_proxy(company.issue_cert)
+    start_proxy(ca_of_the_system.issue_cert)
 
     download_schema(tmp_path)

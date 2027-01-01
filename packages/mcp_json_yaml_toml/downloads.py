@@ -6,6 +6,7 @@ import contextlib
 import os
 import ssl
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import certifi
@@ -106,10 +107,22 @@ def add_certificates(context: ssl.SSLContext) -> None:
     with contextlib.suppress(ssl.SSLError):
         context.load_default_certs()
     context.load_verify_locations(capath=OPENSSL_PLACES.openssl_capath)
-    for file in SYSTEM_FILES:
+    # One by one, because OpenSSL itself looks into a folder only for a name that no
+    # other certificate has. A company can renew its CA under the same name
+    for file in [*SYSTEM_FILES, *files_of_folders()]:
         with contextlib.suppress(OSError):
             context.load_verify_locations(file)
     context.load_verify_locations(certifi.where())
+
+
+def files_of_folders() -> list[Path]:
+    """List the files in the folders that SSL_CERT_DIR names."""
+    files: list[Path] = []
+    for folder in os.environ.get("SSL_CERT_DIR", "").split(os.pathsep):
+        if folder:
+            with contextlib.suppress(OSError):
+                files.extend(Path(folder).iterdir())
+    return files
 
 
 def find_refusal(error: httpx.ConnectError) -> ssl.SSLCertVerificationError | None:
