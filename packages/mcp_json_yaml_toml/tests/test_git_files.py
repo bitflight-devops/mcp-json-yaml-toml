@@ -2398,7 +2398,10 @@ def test_side_file_when_a_login_is_where_none_can_be_then_no_check_of_it_repeats
 @pytest.mark.parametrize(
     ("content", "why"),
     [
-        ('{"extends": []}\n{"root": true}\n', "has one JSON value on each line"),
+        (
+            '{"extends": []}\n{"root": true}\n',
+            "Line 2 has another JSON value after the first one",
+        ),
         ('{"extends": [], "since": 1e400}', "Number is too large for a 64-bit float"),
         (r'{"extends": ["\ud800"]}', "surrogates not allowed"),
     ],
