@@ -49,9 +49,6 @@ T = TypeVar("T")
 
 PREFIX = "git+"
 
-# Where a project keeps the catalog that holds its schema associations
-CATALOG_PATH = ".schemas/catalog.json"
-
 SCHEMES = ("https", "ssh")
 
 # What a part of an address can hold without an escape
@@ -231,17 +228,22 @@ class GitAddress:
         return f"{replace(self, path=path)}{mark}{part}"
 
 
-def split_address(url: str) -> GitAddress:
+def split_address(url: str, default_path: str) -> GitAddress:
     """Split the text of an address, whether or not it can be used."""
     repository, _, place = url.removeprefix(PREFIX).partition("#")
     # An empty part at the end means the whole file
     ref, _, path = place.removesuffix("#").partition(":")
-    path = posixpath.normpath(unquote(path) or CATALOG_PATH)
+    path = posixpath.normpath(unquote(path) or default_path)
     return GitAddress(repository, unquote(ref) or "HEAD", path)
 
 
-def parse_git_address(url: str) -> GitAddress | None:
+def parse_git_address(url: str, default_path: str = "") -> GitAddress | None:
     """Read the address of a file in a Git repository. None if it has another form.
+
+    Args:
+        url: The address.
+        default_path: The file that an address without a path means. Without this one,
+            the address must name its file.
 
     Raises:
         UnusableSchemaError: If the address must not be used. Show it only through
@@ -251,7 +253,7 @@ def parse_git_address(url: str) -> GitAddress | None:
         return None
     if "#" in url.partition("#")[2].removesuffix("#"):
         raise UnusableSchemaError(NAMES_A_PART)
-    address = split_address(url)
+    address = split_address(url, default_path)
     # A line break in an address could change what Git asks its login helpers
     problem = refusal(address) if unquote(url).isprintable() else NOT_AN_ADDRESS
     if problem:
@@ -273,11 +275,11 @@ def refusal(address: GitAddress) -> str:
         return HOLDS_A_LOGIN
     if parts.scheme not in SCHEMES:
         return OTHER_SCHEME
-    if not has_host:
+    if not has_host or address.path == ".":
         return NOT_AN_ADDRESS
     if "?" in address.repository:
         return HOLDS_A_QUERY
-    return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
+    return OUTSIDE if address.path.split("/")[0] in {"", ".."} else ""
 
 
 def shown_url(url: str) -> str:
@@ -861,7 +863,6 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 
 __all__ = [
-    "CATALOG_PATH",
     "FETCH_SECONDS",
     "NOT_IN_COMMIT",
     "ON_THIS_COMPUTER",

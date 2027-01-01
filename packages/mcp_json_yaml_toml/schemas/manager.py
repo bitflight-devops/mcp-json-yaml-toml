@@ -26,6 +26,7 @@ from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.catalog_files import (
+    CATALOG_PATH,
     SIDE_FILE_SCHEMA,
     extended_by,
     holds_catalog,
@@ -41,7 +42,6 @@ from mcp_json_yaml_toml.schemas.config_file import (
     replace_file,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
-    CATALOG_PATH,
     FETCH_SECONDS,
     NOT_IN_COMMIT,
     ON_THIS_COMPUTER,
@@ -636,11 +636,6 @@ class SchemaManager:
                 self.ide_provider.schemas(), catalog_schemas(schema_store, guessed=True)
             ),
         )
-
-    def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
-        """Get the schema of a file, or None if it has none or several fit equally."""
-        schemas = self.find_schemas(file_path).schemas
-        return schemas[0] if len(schemas) == 1 else None
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None

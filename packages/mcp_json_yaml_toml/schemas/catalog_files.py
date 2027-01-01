@@ -20,7 +20,6 @@ from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.git_files import (
-    CATALOG_PATH,
     parse_git_address,
     together,
     without_login,
@@ -38,6 +37,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
 __all__ = [
+    "CATALOG_PATH",
     "SIDE_FILE_SCHEMA",
     "extended_by",
     "holds_catalog",
@@ -47,6 +47,8 @@ __all__ = [
     "written_in",
 ]
 
+# Where a project keeps the catalog that holds its schema associations
+CATALOG_PATH = ".schemas/catalog.json"
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
 
@@ -261,7 +263,7 @@ def extended_url(text: str, side_file: str) -> str:
     Raises:
         UnusableSchemaError: If it must not be used.
     """
-    if address := parse_git_address(text):
+    if address := parse_git_address(text, CATALOG_PATH):
         return str(replace(address, path=catalog_at(address.path)))
     if base := parse_git_address(side_file):
         return base.beside(catalog_at(text))
