@@ -51,7 +51,7 @@ telemetry = [
 ]
 
 [project.scripts]
-mcp-json-yaml-toml = "mcp_json_yaml_toml.server:main"
+mcp-json-yaml-toml = "mcp_json_yaml_toml.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/bitflight-devops/mcp-json-yaml-toml"

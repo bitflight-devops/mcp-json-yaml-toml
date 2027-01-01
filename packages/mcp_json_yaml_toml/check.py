@@ -8,17 +8,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
-
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.services.file_check import validate_file
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 from mcp_json_yaml_toml.services.schema_validation import SEARCH_NOTES, place_of
-from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -95,10 +94,8 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
         file_format = detect_file_format(path)
         if is_turned_off(file_format):
             return Outcome("turned off by MCP_CONFIG_FORMATS")
-        result = handle_schema_validate(
-            str(path), None, None, None, None, schema_manager
-        )
-    except (ToolError, OSError) as e:
+        result = validate_file(str(path), None, None, None, None, schema_manager)
+    except (InputError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
     schema = result.get("schema_info", {})
     if "problem" in schema:

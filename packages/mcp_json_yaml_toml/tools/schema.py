@@ -2,32 +2,16 @@
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastmcp.exceptions import ToolError
 from fastmcp.prompts import prompt
-from fastmcp.tools import tool
-from pydantic import Field, TypeAdapter
+from pydantic import Field
 
-from mcp_json_yaml_toml.backends.base import (
-    FormatType,
-    YQBinaryNotFoundError,
-    YQExecutionError,
-)
-from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.formats.base import (
-    MultiDocumentYaml,
-    check_input_file,
-    parse_content_for_validation,
-    resolve_file_path,
-    text_to_check,
-)
-from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
-from mcp_json_yaml_toml.json_text import OutsideJson
+from mcp_json_yaml_toml.errors import InputError
+from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
@@ -40,28 +24,16 @@ from mcp_json_yaml_toml.schemas.manager import (
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
-from mcp_json_yaml_toml.services.json_note import json_note
+from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
-from mcp_json_yaml_toml.services.schema_validation import (
-    SchemaCheck,
-    address_of,
-    check_document,
-    check_documents,
-    check_lines,
-    implied_note,
-    list_places,
-    no_schema_message,
-    several_schemas_message,
-    unchecked_schema_message,
-    unread_state,
-)
+from mcp_json_yaml_toml.services.schema_validation import address_of
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import FoundSchemas
     from mcp_json_yaml_toml.schemas.survey import Survey
 
 # A client that waits 60 seconds gets an error, and learns nothing about the file
@@ -69,187 +41,7 @@ CALL_SECONDS = 50
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
 MAX_FOUND_NAMES = 100
-SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
-
-
-def handle_schema_validate(
-    file_path: str | None,
-    schema_path: str | None,
-    schema_paths: list[str] | None,
-    schema_url: str | None,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float = math.inf,
-) -> dict[str, Any]:
-    """Handle validate action.
-
-    That a file parses and that it fits a schema are two results, and only a schema
-    check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
-    JSON lines stops.
-    """
-    if not file_path:
-        raise ToolError("file_path required for validate action")
-    if schema_url and (schema_path or schema_paths):
-        raise ToolError("Use schema_url or a schema path, not both")
-    path = resolve_file_path(file_path)
-    input_format, document_index = check_input_file(path, document_index)
-
-    response: dict[str, Any] = {"file": str(path), "format": input_format}
-    try:
-        data, outside = parse_file(path, input_format)
-    except (YQExecutionError, ToolError) as e:
-        return response | {
-            "parses": False,
-            "parse_error": str(e),
-            "schema_check": "not checked",
-        }
-    response["parses"] = True
-    if isinstance(data, JsonLines) and data.problem:
-        response |= {"parses": False, "parse_error": data.problem}
-
-    if schema_paths:
-        checked = check_with_schema_paths(data, schema_paths, document_index)
-    elif schema_path:
-        file = resolve_file_path(schema_path)
-        check = check_data(data, file, document_index, deadline)
-        checked = check_fields(check) | {"schema_file": str(file)}
-    else:
-        found = schema_manager.find_schemas(path, schema_url, looks_for_catalogs=True)
-        checked = check_with_found_schemas(
-            path, data, found, document_index, schema_manager, deadline
-        )
-        checked.update(**found.notes)
-    return response | checked | note_fields(path, outside, checked.get("schema_file"))
-
-
-def note_fields(
-    path: Path, outside: OutsideJson, schema_file: str | None
-) -> dict[str, str]:
-    """Say what a ``.json`` file holds that JSON has not, if there is a note to make."""
-    note = json_note(path, outside, Path(schema_file) if schema_file else None)
-    return {"note": f"`{path}` {note}"} if note else {}
-
-
-def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
-    """Parse a file for the check of its content.
-
-    Raises:
-        ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
-        YQExecutionError: If yq cannot parse it.
-        YQBinaryNotFoundError: If there is no yq to parse it.
-    """
-    if input_format == FormatType.JSONL:
-        lines = read_json_lines(path)
-        if lines.bad_lines and not lines.records:
-            raise ToolError(lines.problem)
-        return lines, OutsideJson()
-    text = text_to_check(path.read_bytes(), input_format)
-    # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
-    # JSON refuses inf and nan, which YAML and TOML have, and is slow on large TOML.
-    if input_format == FormatType.JSON:
-        execute_yq(".", input_file=path, input_format=input_format)
-    try:
-        return parse_content_for_validation(text, input_format)
-    except ToolError as e:
-        if isinstance(e.__cause__, YQBinaryNotFoundError):
-            raise e.__cause__ from None
-        raise
-
-
-def check_with_schema_paths(
-    data: Any, schema_paths: list[str], document_index: int | None
-) -> dict[str, Any]:
-    """Check each YAML document against the schema file that the call names for it."""
-    if not isinstance(data, MultiDocumentYaml):
-        raise ToolError(
-            "schema_paths needs a YAML file with several documents. "
-            "Use schema_path for a file with one"
-        )
-    files = [resolve_file_path(path) for path in schema_paths]
-    check = check_documents(data, files, document_index)
-    return check_fields(check) | {"schema_files": [str(file) for file in files]}
-
-
-def check_with_found_schemas(
-    path: Path,
-    data: Any,
-    found: FoundSchemas,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float,
-) -> dict[str, Any]:
-    """Check data against the schema that was found for its file, if it is only one."""
-    schemas = found.schemas
-    if len(schemas) == 1:
-        return check_with_found_schema(
-            path, data, found, document_index, schema_manager, deadline
-        )
-    message = (
-        several_schemas_message(path, schemas)
-        if schemas
-        else no_schema_message(path, found.unavailable)
-    )
-    fields = check_fields(SchemaCheck("not checked", message))
-    return fields | {"schemas_found": len(schemas)}
-
-
-def check_with_found_schema(
-    path: Path,
-    data: Any,
-    found: FoundSchemas,
-    document_index: int | None,
-    schema_manager: SchemaManager,
-    deadline: float,
-) -> dict[str, Any]:
-    """Check data against the only schema that was found for its file."""
-    [schema] = found.schemas
-    note = implied_note(path, found, names_unavailable=False)
-    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
-    if note and found.unavailable:
-        fields["not_searched"] = list_places(name_problems(found.unavailable))
-    try:
-        file = schema_manager.get_schema_path(schema)
-    except UnusableSchemaError as e:
-        check = SchemaCheck("not checked", str(e))
-    else:
-        fields["schema_file"] = str(file)
-        check = check_data(data, file, document_index, deadline)
-    if found.unread and check.result == "valid":
-        check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
-    elif found.unread:
-        check.message += f". It {unread_state(found.unread)}"
-    if check.result == "not checked":
-        check.message = unchecked_schema_message(path, schema, check.message, note)
-    elif note and check.valid_part:
-        # Part of the content was left out, so it does not fit the schema yet
-        check.message = note
-    elif note:
-        result = check.message or "The content fits its implied schema"
-        check.message = f"{result}.\n{note}"
-    return check_fields(check) | fields
-
-
-def check_data(
-    data: Any, schema: Path, document_index: int | None, deadline: float
-) -> SchemaCheck:
-    """Check all documents of a file, or one of them, against the same schema."""
-    if isinstance(data, JsonLines):
-        return check_lines(data, schema, deadline)
-    if isinstance(data, MultiDocumentYaml):
-        return check_documents(data, [schema] * len(data), document_index)
-    return check_document(data, schema)
-
-
-def check_fields(check: SchemaCheck) -> dict[str, Any]:
-    """Describe a check of a file in the fields of the response."""
-    message = "\n".join(filter(None, (check.valid_part, check.message)))
-    fields: dict[str, Any] = {"schema_check": check.whole_result}
-    if message:
-        fields["schema_message"] = message
-    if check.document_results is not None:
-        fields["document_results"] = check.document_results
-    return fields
 
 
 def handle_schema_scan(
@@ -257,7 +49,7 @@ def handle_schema_scan(
 ) -> dict[str, Any]:
     """Handle scan action."""
     if not search_paths:
-        raise ToolError("search_paths required for scan action")
+        raise InputError("search_paths required for scan action")
     paths = [Path(p).expanduser().resolve() for p in search_paths]
     discovered, not_trusted = schema_manager.scan_for_schema_dirs(
         paths, max_depth=max_depth
@@ -278,12 +70,12 @@ def handle_schema_add_dir(
 ) -> dict[str, Any]:
     """Handle add_dir action."""
     if not path:
-        raise ToolError("path required for add_dir action")
+        raise InputError("path required for add_dir action")
     dir_path = Path(path).expanduser().resolve()
     if not dir_path.exists():
-        raise ToolError(f"Directory not found: {path}")
+        raise InputError(f"Directory not found: {path}")
     if not dir_path.is_dir():
-        raise ToolError(f"Not a directory: {path}")
+        raise InputError(f"Not a directory: {path}")
 
     schema_manager.add_custom_dir(dir_path)
     return {
@@ -299,11 +91,11 @@ def handle_schema_add_catalog(
 ) -> dict[str, Any]:
     """Handle add_catalog action."""
     if not name or not uri:
-        raise ToolError("name and uri required for add_catalog action")
+        raise InputError("name and uri required for add_catalog action")
     try:
         saved_uri = schema_manager.add_custom_catalog(name, uri)
     except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise InputError(str(e)) from e
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
@@ -324,14 +116,14 @@ def handle_schema_associate(
 ) -> dict[str, Any]:
     """Handle associate action, which saves a user schema association."""
     if not file_path:
-        raise ToolError("file_path required for associate action")
+        raise InputError("file_path required for associate action")
     file_path_obj = resolve_file_path(file_path)
 
     url, missed = schema_url, ""
     if not url and schema_name:
         url, missed = find_by_name(schema_name, file_path_obj, schema_manager)
     if not url:
-        raise ToolError("Either schema_url or schema_name must be provided")
+        raise InputError("Either schema_url or schema_name must be provided")
 
     schema_manager.add_file_association(file_path_obj, url, schema_name)
     return {
@@ -354,7 +146,7 @@ def find_by_name(
         the same name.
 
     Raises:
-        ToolError: If no schema has the name, several do, or it cannot be used.
+        InputError: If no schema has the name, several do, or it cannot be used.
     """
     # Of the folder, because the file can name the same schema at another version
     folder = file.resolve().parent
@@ -367,7 +159,7 @@ def find_by_name(
             named.setdefault(address, known.schema)
     missed = not_searched(file, survey)
     if not named:
-        raise ToolError(
+        raise InputError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
         )
@@ -376,7 +168,7 @@ def find_by_name(
             address_of(replace(schema, url=followed_url(schema)))
             for schema in named.values()
         )
-        raise ToolError(
+        raise InputError(
             f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
             f"schema_url of one: {listed}"
         )
@@ -390,7 +182,7 @@ def find_by_name(
             schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
-        raise ToolError(message) from e
+        raise InputError(message) from e
     return url, missed
 
 
@@ -399,7 +191,7 @@ def handle_schema_disassociate(
 ) -> dict[str, Any]:
     """Handle disassociate action, which removes a user schema association."""
     if not file_path:
-        raise ToolError("file_path required for disassociate action")
+        raise InputError("file_path required for disassociate action")
     file_path_obj = resolve_file_path(file_path, must_exist=False)
     removed = schema_manager.remove_file_association(file_path_obj)
     return {
@@ -419,7 +211,7 @@ def handle_schema_find(
     """Handle find action: the schemas for a file or folder, or a search for words."""
     words = (schema_name or "").strip()
     if not file_path and not words:
-        raise ToolError(
+        raise InputError(
             "find needs file_path, to list the schemas that fit a file, or schema_name, "
             "to search for a tool or format"
         )
@@ -514,7 +306,7 @@ def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     return {"success": True, "action": "list", "config": config}
 
 
-@tool(
+@agent_tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": False,
@@ -612,7 +404,7 @@ def data_schema(
       - action="list"
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
-        "validate": lambda: handle_schema_validate(
+        "validate": lambda: validate_file(
             file_path,
             schema_path,
             schema_paths,

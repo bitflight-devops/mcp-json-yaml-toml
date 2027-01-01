@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import pytest
 import pytest_asyncio
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
 from mcp_json_yaml_toml.server import mcp
@@ -75,17 +76,16 @@ async def test_data_when_json_via_mcp_protocol_then_returns_outline(
 
 
 @pytest.mark.asyncio
-async def test_data_when_missing_file_via_mcp_protocol_then_returns_error(
-    client: Client[Any],
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [("data", {}), ("data_schema", {"action": "validate"})]
+)
+async def test_tool_when_the_file_is_missing_then_the_agent_gets_only_the_reason(
+    client: Client[Any], tool: str, arguments: dict[str, str]
 ) -> None:
-    """Test error handling for missing file."""
-    with pytest.raises(Exception) as excinfo:
-        await client.call_tool(
-            "data", arguments={"file_path": "/nonexistent/file.json"}
-        )
+    with pytest.raises(ToolError) as failed:
+        await client.call_tool(tool, arguments | {"file_path": "/missing.json"})
 
-    # FastMCP client might raise the tool error directly or wrap it
-    assert "File not found" in str(excinfo.value)
+    assert str(failed.value) == "File not found: /missing.json"
 
 
 @pytest.mark.asyncio

@@ -6,8 +6,6 @@ import os
 import time
 from pathlib import Path
 
-from fastmcp.tools import tool
-
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -25,6 +23,7 @@ from mcp_json_yaml_toml.services.findings import (
     shorten,
 )
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 __all__ = ["check_changed_files"]
 
@@ -47,7 +46,7 @@ last_checks: dict[Path, tuple[int, int]] = {}
 settled: dict[str, OutsideJson] = {}
 
 
-@tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
+@agent_tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
 def check_changed_files(
     cwd: str,
     file_path: str = "",

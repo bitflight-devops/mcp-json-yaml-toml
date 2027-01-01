@@ -1,19 +1,17 @@
 """MCP server for the structure and the schemas of JSON, YAML, and TOML files.
 
 Composes the FastMCP server from the components in ``tools/`` and defines
-``main()``. Business logic lives in ``services/``.
+``serve()``. Business logic lives in ``services/``.
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
 from fastmcp.skills.provider import SkillsDirectoryProvider
 
-from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.cli import main
 from mcp_json_yaml_toml.logging import configure_logging
 from mcp_json_yaml_toml.models.responses import SchemaResponse
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -63,35 +61,23 @@ __all__ = [
     "data",
     "data_schema",
     "explain_config",
-    "main",
     "mcp",
     "schema_manager",
+    "serve",
     "setup_jyt",
     "setup_schemas",
     "suggest_improvements",
 ]
 
 
-def main() -> None:  # pragma: no cover
-    """Check files, or start the MCP server."""
-    parser = argparse.ArgumentParser(
-        prog="mcp-json-yaml-toml",
-        description="Without a command, start the MCP server on standard input and output.",
-        allow_abbrev=False,
-    )
-    parser.add_argument(
-        "--hook", action="store_true", help="add the tool that the plugins call"
-    )
-    commands = parser.add_subparsers(dest="command")
-    check = commands.add_parser(
-        "check", help="check that files can be parsed and fit their schemas"
-    )
-    check.add_argument("files", nargs="*", metavar="FILE")
-    options = parser.parse_args()
-    if options.command == "check":
-        sys.exit(check_files(options.files))
+def serve(*, hook: bool) -> None:  # pragma: no cover
+    """Run the server on standard input and output.
+
+    Args:
+        hook: Whether to add the tool that the plugins call.
+    """
     configure_logging()
-    if options.hook:
+    if hook:
         mcp.add_tool(check_changed_files)
     # The banner asks PyPI for the newest version of FastMCP
     mcp.run(show_banner=False)
