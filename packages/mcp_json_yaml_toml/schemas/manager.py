@@ -125,14 +125,25 @@ def is_url(reference: str) -> bool:
 def shown_address(uri: str) -> str:
     """Get the address of a catalog without what can be a secret: a login or a query."""
     scheme, mark, rest = uri.partition("://")
-    if scheme not in {"http", "https"}:
+    if not mark or scheme.lower() == "file":
         return uri
-    login, _, place = rest.rpartition("@")
-    # A password can hold the marks that end a host, so all before the last "@" goes
-    if ":" in login or "@" in rest.partition("/")[0]:
-        rest = f"...@{place}"
-    address, query, _ = rest.partition("?")
-    return f"{scheme}{mark}{address}{query and '?...'}"
+    unclear = f"{scheme}{mark}..."
+    try:
+        parts = urlsplit(uri)
+        host, _ = parts.hostname or "", parts.port
+    except ValueError:
+        return unclear
+    login, at, place = parts.netloc.rpartition("@")
+    # An unescaped "/" in a login makes its start look like the host
+    if not login and "." not in host and "@" in rest:
+        return unclear
+    query = "..." if parts.query else ""
+    return parts._replace(netloc=f"{at and '...@'}{place}", query=query).geturl()
+
+
+def name_problems(catalog_problems: dict[str, str]) -> list[str]:
+    """Say which catalogs were unavailable, and why, in a form that replies can show."""
+    return [f"{shown_address(uri)}: {why}" for uri, why in catalog_problems.items()]
 
 
 def declared_id(schema: Schema) -> str:
@@ -393,8 +404,7 @@ class SchemaManager:
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
-        # Why each catalog that the last lookup needed was unavailable, by its address as
-        # replies show it
+        # Why each catalog that the last lookup needed was unavailable, by its URL
         self.catalog_problems: dict[str, str] = {}
 
     def load_catalog(self, uri: str) -> SchemaCatalog | None:
@@ -408,11 +418,11 @@ class SchemaManager:
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
             _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-            self.catalog_problems[shown_address(uri)] = (
+            self.catalog_problems[uri] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
         else:
-            self.catalog_problems.pop(shown_address(uri), None)
+            self.catalog_problems.pop(uri, None)
         return catalog
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
@@ -425,9 +435,8 @@ class SchemaManager:
             return []
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
-        in_use = {SCHEMA_STORE_CATALOG_URL, *map(shown_address, uris)}
-        for address in self.catalog_problems.keys() - in_use:
-            self.catalog_problems.pop(address, None)
+        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
+            self.catalog_problems.pop(uri, None)
         if not uris:
             return []
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
@@ -801,7 +810,8 @@ class SchemaManager:
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
-            uri: URL or file path to catalog.json.
+            uri: URL or file path to catalog.json. The shown address of the catalog that
+                already has the name stands for the whole one.
 
         Returns:
             The URI that was saved, with the full path of a file.
@@ -809,6 +819,9 @@ class SchemaManager:
         if "://" not in uri:
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
+            saved = config.custom_catalogs.get(name, "")
+            # The caller may know only the form without the login
+            uri = saved if uri == shown_address(saved) else uri
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()

@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
 from mcp_json_yaml_toml.services.schema_validation import read_validator
@@ -596,9 +597,17 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
     [
         ("https://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
         ("https://hunter2@c.example/c.json", "https://...@c.example/c.json"),
-        ("https://user:hunter2/?@c.example/c.json", "https://...@c.example/c.json"),
+        ("HTTPS://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("ftp://user:hunter2@c.example/c.json", "ftp://...@c.example/c.json"),
         ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
-        ("https://c.example/@scope/c.json", "https://c.example/@scope/c.json"),
+        ("https://c.example:8443/c.json?t=a@hunter2", "https://c.example:8443/c.json?"),
+        # A login with an unescaped "/"
+        ("https://user:hunter2/?@c.example/c.json", "https://..."),
+        ("https://hunter2/a@c.example/c.json", "https://..."),
+        (
+            "https://c.example:8443/@scope/c.json",
+            "https://c.example:8443/@scope/c.json",
+        ),
     ],
 )
 def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
@@ -613,16 +622,59 @@ def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
     mocker.patch("mcp_json_yaml_toml.check.schema_manager", manager)
     path = tmp_path / "a.json"
     path.write_text("{}", encoding="utf-8")
-    data_schema("add_catalog", name="team", uri=address)
 
+    added = data_schema("add_catalog", name="team", uri=address)["uri"]
     checked = data_schema("validate", str(path))["schema_message"]
     searched = data_schema("find", schema_name="x")["not_searched"]
     listed = str(data_schema("list")["config"])
     check_files([str(path)])
 
-    for text in (checked, searched, listed, capsys.readouterr().out):
+    for text in (added, checked, searched, listed, capsys.readouterr().out):
         assert shown in text
         assert "hunter2" not in text
+
+
+@pytest.mark.integration
+def test_catalog_when_one_loads_then_still_says_that_a_similar_one_did_not(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    def respond(url: str) -> httpx.Response:
+        if url.endswith("path=b.json"):
+            return httpx.Response(200, json={"schemas": []})
+        raise httpx.ConnectError("offline")
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    for name in ("a", "b"):
+        manager.add_custom_catalog(name, f"https://git.example/raw?path={name}.json")
+
+    for uri in ("a", "b"):
+        manager.load_catalog(f"https://git.example/raw?path={uri}.json")
+
+    missing = name_problems(manager.catalog_problems)
+    assert missing == ["https://git.example/raw?...: offline"]
+
+
+@pytest.mark.integration
+def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_login(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    asked = []
+
+    def respond(url: str) -> httpx.Response:
+        asked.append(url)
+        return httpx.Response(200, json={"schemas": []})
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    address = "https://c.example/c.json?token=hunter2"
+    data_schema("add_catalog", name="team", uri=address)
+
+    shown = data_schema("list")["config"].custom_catalogs["team"]
+    data_schema("add_catalog", name="team", uri=shown)
+
+    assert asked == [address, address]
 
 
 @pytest.mark.integration

@@ -28,7 +28,7 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
-from mcp_json_yaml_toml.schemas.manager import shown_address
+from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -258,7 +258,7 @@ def handle_schema_add_catalog(
         "success": True,
         "action": "add_catalog",
         "name": name,
-        "uri": uri,
+        "uri": shown_address(saved_uri),
         "message": "Custom catalog added"
         if loaded
         else "Custom catalog added, but it could not be loaded",
@@ -349,8 +349,8 @@ def handle_schema_find(
     if len(found) > MAX_FOUND_SCHEMAS:
         result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
     if schema_manager.catalog_problems:
-        problems = schema_manager.catalog_problems.items()
-        result["not_searched"] = "; ".join(f"{uri}: {why}" for uri, why in problems)
+        problems = name_problems(schema_manager.catalog_problems)
+        result["not_searched"] = "; ".join(problems)
     return result
 
 

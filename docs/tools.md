@@ -246,7 +246,7 @@ A file can pass the check of a wrong schema, so read the description and the pat
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again.
+The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again under the same name. The address that `list` shows is enough for that.
 
 ### `add_dir`
 
@@ -279,7 +279,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-The reply has the settings in `config`. The web address of a catalog is shown without its login and query, which can hold a token.
+The reply has the settings in `config`. The web address of a catalog is shown without its login and query, which can hold a token. The server keeps the whole address.
 
 ## JSON with comments
 
