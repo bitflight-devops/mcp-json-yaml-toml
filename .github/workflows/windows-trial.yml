@@ -8,34 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  race:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-        fixed: [true]
-    runs-on: windows-latest
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      UV_PYTHON: "3.11"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - if: ${{ !matrix.fixed }}
-        shell: bash
-        run: |
-          cp trial/git_files_before.py packages/mcp_json_yaml_toml/schemas/git_files.py
-          sed -i '/files_fetched/d' packages/mcp_json_yaml_toml/tests/test_git_files.py
-      - timeout-minutes: 15
-        shell: bash
-        run: |
-          sed -i "s/for _ in range(6)\]/for _ in range(24)]/" packages/mcp_json_yaml_toml/tests/test_git_files.py
-          grep -c "range(24)" packages/mcp_json_yaml_toml/tests/test_git_files.py
-          failed=0
-          for n in $(seq 8); do
-            uv run pytest --no-cov -q -p no:cacheprovider -n 2 packages/mcp_json_yaml_toml/tests/test_git_files.py -k "many_start_without_a_copy and False" > out.txt 2>&1 || { failed=$((failed+1)); grep -aE "^E  " out.txt | head -12; }
-          done
-          echo "RESULT fixed=${{ matrix.fixed }}: $failed of 8 runs failed"
   e2e:
     strategy:
       fail-fast: false

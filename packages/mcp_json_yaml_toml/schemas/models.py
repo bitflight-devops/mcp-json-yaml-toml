@@ -53,7 +53,10 @@ class SchemaInfo:
         description: What the list that names it says about it.
         follows: The tag or branch that led to the commit in the URL, as an address has
             it.
-        file: The file of the project that has the URL as its $id. Empty if there is none.
+        file: The file that has the URL as its address: its path, or its address with the
+            full commit if it is in another repository. Empty if none is known.
+        looked_in: In which folders no file has the URL as its address, as a sentence.
+            Not in replies.
     """
 
     name: str
@@ -67,14 +70,19 @@ class SchemaInfo:
     description: OptionalText = ""
     follows: OptionalText = ""
     file: OptionalText = ""
+    looked_in: Annotated[str, Field(exclude=True)] = ""
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
 # that it is about: why an old commit of a Git repository was used, which keys of a side
-# file have no effect, because this server does not know them, and why a catalog above the
-# file does not count unless a side file names it
+# file have no effect, because this server does not know them, why a catalog above the
+# file does not count unless a side file names it, and why nobody could look beside a
+# catalog for the address of a schema
 SearchNotes = dict[
-    Literal["old_copies_used", "unknown_keys", "catalogs_not_trusted"], dict[str, str]
+    Literal[
+        "old_copies_used", "unknown_keys", "catalogs_not_trusted", "catalogs_not_read"
+    ],
+    dict[str, str],
 ]
 
 
@@ -91,9 +99,9 @@ class FoundSchemas:
         unavailable: Why each list of schemas that could not be loaded is missing, by its
             URL. It can have another schema for the file.
         notes: What a reader has to know about the search.
-        unread: The catalogs that the file itself names and that cannot be read, each
-            with its problem. Only if the search was asked for them, and only a side file
-            names some.
+        unread: The catalogs and folders that the file itself names and that cannot be
+            used, each with its problem. Only if the search was asked for them, and only a
+            side file names some.
     """
 
     schemas: list[SchemaInfo]
