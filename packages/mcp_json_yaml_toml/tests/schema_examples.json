@@ -1130,6 +1130,74 @@
         "check": "invalid",
         "schema": ".schemas/settings-1.2.json"
       }
+    },
+    {
+      "name": "a name that many schemas have does not count with another ending either",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": []
+        },
+        ".schemas/schema.json": "{",
+        "app.json": {
+          "$schema": "https://schemas.example.com/v1/schema.jsonschema"
+        }
+      },
+      "web": {
+        "https://schemas.example.com/v1/schema.jsonschema": {
+          "type": "array"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "https://schemas.example.com/v1/schema.jsonschema"
+      }
+    },
+    {
+      "name": "a broken file with another version in its name does not count",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": []
+        },
+        ".schemas/v1.json": "{",
+        "app.json": {
+          "$schema": "https://schemas.example.com/v1.2"
+        }
+      },
+      "web": {
+        "https://schemas.example.com/v1.2": {
+          "type": "array"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "https://schemas.example.com/v1.2"
+      }
+    },
+    {
+      "name": "an ending in capital letters counts too",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/shop.JSON": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/shop.JSON"
+      }
     }
   ]
 }

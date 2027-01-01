@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 # Names that many unrelated schemas use, so a match on the name alone proves nothing
 GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
+# The ending of a JSON file that can hold a schema. What follows another dot can be a version
+ENDING = re.compile(r"\.(json|jsonc|jsonschema)$", re.IGNORECASE)
+
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
 
@@ -284,16 +287,20 @@ class OwnFiles:
         """
         path = re.split(r"[?#]", url)[0]
         name = unquote(re.split(r"[/:]", path)[-1])
-        stems = {name, PurePath(name).stem}
+        stem = ENDING.sub("", name)
         files = [
             file
             for file in self.unread
-            if file.stem in stems and name not in GENERIC_SCHEMA_NAMES
+            if ENDING.sub("", file.name) == stem and stem not in GENERIC_SCHEMA_NAMES
         ]
         files += self.by_address.get(normalize_schema_url(url), [])
         return min(
             files,
-            key=lambda file: (file.name != name, file.stem not in stems, file.name),
+            key=lambda file: (
+                file.name != name,
+                ENDING.sub("", file.name) != stem,
+                file.name,
+            ),
             default=None,
         )
 
@@ -309,8 +316,7 @@ def read_own_files(catalog: Path) -> OwnFiles:
         own.unlisted = f"the folder {folder} cannot be listed ({e})"
         return own
     for file in files:
-        is_json = file.suffix.lower() in {".json", ".jsonc", ".jsonschema"}
-        if not is_json or file == catalog:
+        if not ENDING.search(file.name) or file == catalog:
             continue
         try:
             state = file.stat()
