@@ -26,3 +26,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - timeout-minutes: 10
         run: uv run pytest -m e2e --no-cov -rs -v -k test_certificates
+      - if: runner.os == 'macOS'
+        name: The test for a renewed CA fails without the fix
+        run: |
+          git checkout 28d8033 -- packages/mcp_json_yaml_toml/downloads.py
+          ! uv run pytest -m e2e --no-cov -v -k only_the_system_has_the_renewed_ca
