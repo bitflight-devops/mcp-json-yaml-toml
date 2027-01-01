@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.version.outputs.sha }}
       tag: ${{ steps.version.outputs.tag }}
@@ -73,8 +74,10 @@ jobs:
         if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          uv run --locked --only-group release git-cliff --tag "$TAG" --unreleased --output "$RUNNER_TEMP/notes.md"
+          uv run --locked --only-group release .github/scripts/write_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
           jq --raw-input --slurp --join-output '.[:120000]' "$RUNNER_TEMP/notes.md" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
