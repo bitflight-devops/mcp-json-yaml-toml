@@ -113,8 +113,6 @@ We did not compare the places that their errors name.
 
 The outline reads YAML with Blood's own library. `yaml.blood` adds what was missing: it applies merge keys, it takes each number that `yq` takes, such as `1_000` and `0b11`, and it gives a line that is not indented enough more spaces and reads the file again. [`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml), a program in Blood with the MIT license, has a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. We have only read it.
 
-The library gives the line of a fault, and not that of a value. But `Doc.as_bytes_with` gives no text if the file it is given ends before that text, so a few calls find where each text ends. This needs no second reading. It adds about 0.03 seconds and 7 MB to a file of 9.7 MB. The line is not known for a list without a key, for an object in braces without one, and for a text that does not stand in the file as it is, such as one with a `\`. On 1 January 2027, we compared 3.1 million values of 41,000 files with the marks of `libyaml`. 37 differ, because `libyaml` starts a value at its tag or its anchor, and these stood in a line above it.
-
 ## The first part
 
 The whole tool `data` is in the program now, from the file to the finished outline. Python passes on the parameters and looks for the schema of the file.
