@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Playbook `setup-schemas`: give each data file its schema
 
-Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. One is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema.
+Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. Schema files and the files in `.schemas/` are none. A data file is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema, also if it breaks that schema.
 
 From `setup-jyt`, start only after the user said yes to exploring the schemas.
 
@@ -53,6 +53,14 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
    }
    ```
 
-5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, or has no published schema.
+   If files have no schema and get the implied one of another tool, turn implied schemas off for them in the same `.schemas/config.json`. `explicitOnly` has globs like `fileMatch`:
 
-Tell the user what you wrote and where, which files have no schema, and to commit the changes.
+   ```json
+   {
+     "explicitOnly": ["data/logs/**"]
+   }
+   ```
+
+5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, has no schema, or has one that cannot be loaded from here.
+
+Leave the data as it is. Tell the user what you wrote and where, which files break their schema and how, which have no schema, which schemas could not be loaded and why, and to commit the changes.

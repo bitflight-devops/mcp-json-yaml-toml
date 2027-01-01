@@ -300,7 +300,7 @@ The server looks for copies at every check. A copy that you add, edit, or delete
 
 Somebody else can have another copy, or none. So `validate`, `data`, `find`, and the check after an edit name the copy that gave a schema its content. They also say who has the copy:
 
-- Only this computer has a copy in a directory from `add_dir` or `scan`, or in an extension, unless `MCP_SCHEMA_CACHE_DIRS` names the directory too. The command [`check`](commit-hook.md) leaves such a copy out, because somebody else with the same files does not have it. `validate` names it in `copies_only_on_this_computer`.
+- Only this computer has a copy in a directory from `add_dir` or `scan`, or in an extension. The command [`check`](commit-hook.md) leaves such a copy out, because somebody else with the same files does not have it. `validate` names it in `copies_only_on_this_computer`.
 - A directory from `MCP_SCHEMA_CACHE_DIRS` can be the same for everybody, because a CI job can set the variable in a file that is committed. `check` uses these copies, and names each one. `validate` names it in `copies_from_cache_dirs`.
 
 The check after an edit says so only if it has something to report about the schema.

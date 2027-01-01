@@ -163,8 +163,6 @@ def read_address(file: Path, written: int, changed: int, size: int) -> str | Non
         schema = load_json_with_comments(file.read_bytes())
     except ValueError:
         return None
-    if isinstance(schema, bool):
-        return ""
     return declared_id(schema) if isinstance(schema, dict) else None
 
 
