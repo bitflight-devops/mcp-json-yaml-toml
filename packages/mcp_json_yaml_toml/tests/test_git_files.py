@@ -27,7 +27,7 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager, git_files
-from mcp_json_yaml_toml.schemas.git_files import GitFiles, replace_damaged
+from mcp_json_yaml_toml.schemas.git_files import GitFiles, copy_name, replace_damaged
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
@@ -2175,6 +2175,40 @@ def test_commit_when_check_is_the_hook_in_a_linked_worktree_then_it_stays_the_sa
     assert changed == "data/orders/a.json"
     assert git(linked, "status", "--porcelain") == ""
     assert git(linked, "config", "--local", "--list") == settings_before
+
+
+# Windows opens a file like this while it moves the file into place
+HOLD = """
+param([string[]] $Files)
+$held = $Files | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'None') }
+'held'
+Start-Sleep -Milliseconds 500
+$held | ForEach-Object { $_.Close() }
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(os.name != "nt", reason="Only Windows refuses to open such a file")
+@pytest.mark.parametrize(
+    "path", [".schemas/catalog.json", "contracts/order.schema.json"]
+)
+def test_copy_when_another_process_is_moving_it_into_place_then_the_check_waits(
+    host: GitHost, shop: Path, manager: SchemaManager, path: str
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    first = validate(shop)
+    [copy] = manager.git_files.cache.glob(f"*/{commit}/{copy_name(path)}")
+    script = write(shop / "hold.ps1", HOLD)
+    shell = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+
+    with subprocess.Popen([*shell, str(copy)], stdout=subprocess.PIPE) as holder:
+        assert holder.stdout
+        assert holder.stdout.readline().strip() == b"held"
+        second = validate(shop)
+
+    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert second == first
 
 
 @pytest.mark.e2e
