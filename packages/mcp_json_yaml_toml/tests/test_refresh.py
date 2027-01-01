@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -16,11 +18,15 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.refresh import refresh_schemas
 from mcp_json_yaml_toml.schemas import git_files
 from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
+    HOLD,
     HOST,
     NO_ANSWER,
     ORDERS,
@@ -39,11 +45,12 @@ from mcp_json_yaml_toml.tests.test_git_files import (
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from pytest_mock import MockerFixture
 
     from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 
 pytestmark = pytest.mark.integration
 
@@ -77,9 +84,9 @@ class Web:
 @pytest.fixture(autouse=True)
 def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
     manager = start_manager(tmp_path, mocker)
-    # It gets the schemas that another one links to
-    module = "mcp_json_yaml_toml.services.schema_validation"
-    mocker.patch(f"{module}.schema_manager", manager)
+    # The second one gets the schemas that another schema links to
+    for user in ("refresh", "services.schema_validation"):
+        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
     return manager
 
 
@@ -244,7 +251,7 @@ def test_refresh_when_a_saved_copy_is_damaged_then_it_is_replaced(
     ],
 )
 def test_refresh_when_an_address_holds_a_token_then_the_reply_hides_it(
-    web: Web, address: str, shown: str
+    web: Web, capsys: pytest.CaptureFixture[str], address: str, shown: str
 ) -> None:
     web.texts[address] = catalog()
     add_list(address)
@@ -254,10 +261,13 @@ def test_refresh_when_an_address_holds_a_token_then_the_reply_hides_it(
     new = refresh()
     del web.texts[address]
     gone = refresh()
+    refresh_schemas()
+    printed = capsys.readouterr().out
 
     assert list(new["new"]) == list(gone["not_fetched"]) == [shown]
-    assert web.asked == [address, address]
-    assert SECRET not in str([new, gone])
+    assert f"Could not be fetched: {shown}: " in printed
+    assert web.asked == [address] * 3
+    assert SECRET not in str([new, gone, printed])
 
 
 def test_refresh_when_only_the_hidden_part_differs_then_each_address_is_named(
@@ -695,4 +705,131 @@ def test_check_when_a_refresh_is_under_way_then_the_saved_schema_counts(
     refresh()
 
     assert messages == [breaks("string")]
+    assert validate(shop)["schema_message"] == breaks("boolean")
+
+
+def test_command_refresh_when_something_is_new_then_it_says_what(
+    host: GitHost,
+    shop: Path,
+    web: Web,
+    manager: SchemaManager,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
+    old = host.publish("orders", ORDERS, "v2")
+    for address in (ORDER, RETURN, f"{V2}:{SCHEMA}"):
+        in_the_call(shop, address)
+    web.texts[ORDER] = id_is("boolean")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+
+    exit_codes = [refresh_schemas(), refresh_schemas()]
+
+    assert exit_codes == [0, 0]
+    assert capsys.readouterr().out.splitlines() == [
+        f"New: {V2}: commit {new}, before commit {old}",
+        f"New: {ORDER}: {download_path(manager.cache_dir, ORDER)}",
+        "3 saved addresses: 2 new, 1 unchanged.",
+        "3 saved addresses: 3 unchanged.",
+    ]
+
+
+def test_command_refresh_when_an_address_fails_then_the_exit_code_is_1(
+    shop: Path, web: Web, manager: SchemaManager, capsys: pytest.CaptureFixture[str]
+) -> None:
+    web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
+    for address in (ORDER, RETURN):
+        in_the_call(shop, address)
+    del web.texts[ORDER]
+    web.texts[RETURN] = id_is("boolean")
+    saved = {url: download_path(manager.cache_dir, url) for url in (ORDER, RETURN)}
+
+    exit_code = refresh_schemas()
+
+    assert exit_code == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"New: {RETURN}: {saved[RETURN]}",
+        (
+            f"Could not be fetched: {ORDER}: the server answered HTTP 404. This one stays: "
+            f"{saved[ORDER]}"
+        ),
+        "2 saved addresses: 1 new, 1 not fetched.",
+    ]
+
+
+def test_command_refresh_when_nothing_is_saved_then_it_says_so(
+    web: Web, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert refresh_schemas() == 0
+    assert capsys.readouterr().out == "0 saved addresses.\n"
+    assert web.asked == []
+
+
+@pytest.fixture
+def local_web() -> Generator[dict[str, str]]:
+    """Serve texts on this computer. Their addresses begin with the one at "base"."""
+    texts: dict[str, str] = {}
+
+    class Texts(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = texts[self.path].encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Texts) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        texts["base"] = f"http://127.0.0.1:{server.server_port}"
+        yield texts
+        server.shutdown()
+
+
+@pytest.mark.e2e
+def test_command_refresh_when_a_server_runs_then_its_next_check_uses_the_new_schema(
+    home: Path,
+    shop: Path,
+    local_web: dict[str, str],
+    start_server: Callable[..., MCPClient],
+) -> None:
+    url = f"{local_web['base']}/größe.json"
+    file = write(shop / NAME, json.dumps({"$schema": url, "id": 7}))
+    here = {"NO_PROXY": "127.0.0.1", "HOME": str(home), "USERPROFILE": str(home)}
+    server = start_server(**here)
+    call = {"action": "validate", "file_path": file}
+    local_web["/gr%C3%B6%C3%9Fe.json"] = id_is("string")
+    before = server.call_tool("data_schema", call)
+    local_web["/gr%C3%B6%C3%9Fe.json"] = id_is("boolean")
+
+    command = [*server_command(), "refresh"]
+    result = run(shop, *command, PYTHONIOENCODING="ascii", **here)
+
+    assert before["schema_message"] == breaks("string")
+    assert result.returncode == 0, result.stderr
+    first, last = result.stdout.splitlines()
+    assert first.startswith(f"New: {local_web['base']}/gr\\xf6\\xdfe.json: ")
+    assert last == "1 saved address: 1 new."
+    after = server.call_tool("data_schema", call)
+    assert after["schema_message"] == breaks("boolean")
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    os.name != "nt", reason="Only Windows refuses to replace such a file"
+)
+def test_refresh_when_a_program_has_the_saved_copy_open_then_it_waits_for_it(
+    shop: Path, web: Web, manager: SchemaManager
+) -> None:
+    web.texts[ORDER] = id_is("string")
+    in_the_file(shop, ORDER)
+    web.texts[ORDER] = id_is("boolean")
+    script = write(shop / "hold.ps1", HOLD)
+    shell = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+    saved = download_path(manager.cache_dir, ORDER)
+
+    with subprocess.Popen([*shell, str(saved)], stdout=subprocess.PIPE) as holder:
+        assert holder.stdout
+        assert holder.stdout.readline().strip() == b"held"
+        reply = refresh()
+
+    assert list(reply["new"]) == [ORDER]
     assert validate(shop)["schema_message"] == breaks("boolean")
