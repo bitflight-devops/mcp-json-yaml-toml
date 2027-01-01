@@ -850,8 +850,8 @@ class SchemaManager:
             if hides_a_part(uri):
                 if uri != shown_address(saved):
                     raise ValueError(
-                        f"{uri} stands for an address that is not saved as {name}. "
-                        "Pass the whole address"
+                        f"{shown_address(uri)} stands for an address that is not saved as "
+                        f"{name}. Pass the whole address"
                     )
                 uri = saved
             config.custom_catalogs[name] = uri

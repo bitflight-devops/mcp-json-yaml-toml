@@ -692,6 +692,7 @@ def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_
     [
         ("https://c.example/c.json?...", "stands for an address"),
         ("https://...", "stands for an address"),
+        ("https://new:hunter2@c.example/c.json?...", "stands for an address"),
         ("https:/new:hunter2@c.example/c.json", "starts with https://"),
     ],
 )
