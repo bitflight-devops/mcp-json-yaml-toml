@@ -292,7 +292,7 @@ The server uses the first of these that there is:
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
 2. The schema as the server downloaded it, if that was less than 24 hours ago.
 3. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
-4. A new download. If it fails, the last one, however old it is.
+4. A new download. If it fails, the last one, however old it is. The reply then says [how old it is and why](tools.md#validate).
 
 The server looks for copies at every check. A copy that you add, edit, or delete counts at once, unless something before it in this order counts.
 

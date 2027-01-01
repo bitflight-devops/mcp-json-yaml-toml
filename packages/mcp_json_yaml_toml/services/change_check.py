@@ -368,7 +368,7 @@ def check_schema(
     # What is said about an implied schema before the finding has the name and the address
     name = "" if schema.implied else f"{schema.name} ({address_of(schema)}): "
     try:
-        schema_path = schema_manager.get_schema_path(schema)
+        schema_path = schema_manager.get_schema_path(schema, found_schemas.notes)
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)

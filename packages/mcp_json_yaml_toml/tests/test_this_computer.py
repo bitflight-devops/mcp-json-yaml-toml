@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -618,6 +619,74 @@ def refuse_access(monkeypatch: pytest.MonkeyPatch, place: Path) -> None:
         return allowed(path, **options)
 
     monkeypatch.setattr(os, "stat", stat)
+
+
+def keep_download(manager: SchemaManager, content: str, days_old: float) -> None:
+    file = download_path(manager.cache_dir, PERSON)
+    write(file, content)
+    changed = time.time() - days_old * 86400
+    os.utime(file, (changed, changed))
+
+
+def told_by_validate(people: Path, _capsys: pytest.CaptureFixture[str]) -> str:
+    return json.dumps(validate(people).get("old_copies_used"))
+
+
+def told_by_check(people: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    return run_check(capsys, people)[1]
+
+
+def told_after_an_edit(people: Path, _capsys: pytest.CaptureFixture[str]) -> str:
+    return hook_report(people)
+
+
+def told_with_the_schema(people: Path, _capsys: pytest.CaptureFixture[str]) -> str:
+    return json.dumps(
+        to_jsonable_python(data(str(people / NAME), data_type="schema"))["message"]
+    )
+
+
+READERS = [told_by_validate, told_by_check, told_after_an_edit, told_with_the_schema]
+
+
+@pytest.mark.parametrize(("days_old", "age"), [(1.5, "1 day"), (30.5, "30 days")])
+@pytest.mark.parametrize("told_by", READERS)
+def test_schema_when_only_an_old_download_is_left_then_the_reply_says_how_old_it_is(
+    people: Path,
+    manager: SchemaManager,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    told_by: Callable[[Path, pytest.CaptureFixture[str]], str],
+    days_old: float,
+    age: str,
+) -> None:
+    web.clear()
+    keep_download(manager, age_is("integer"), days_old)
+
+    told = told_by(people, capsys)
+
+    assert PERSON in told
+    assert f"downloaded {age} ago, the server answered HTTP 404" in told
+
+
+@pytest.mark.parametrize(
+    ("online", "days_old"), [(True, 30), (False, 0.5)], ids=["refreshed", "recent"]
+)
+@pytest.mark.parametrize("told_by", READERS)
+def test_schema_when_its_download_is_not_old_then_the_reply_does_not_speak_of_it(
+    people: Path,
+    manager: SchemaManager,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    told_by: Callable[[Path, pytest.CaptureFixture[str]], str],
+    online: bool,
+    days_old: float,
+) -> None:
+    if not online:
+        web.clear()
+    keep_download(manager, age_is("integer"), days_old)
+
+    assert "downloaded" not in told_by(people, capsys)
 
 
 @pytest.mark.parametrize("named_by", ["add_dir", "environment", "extension"])

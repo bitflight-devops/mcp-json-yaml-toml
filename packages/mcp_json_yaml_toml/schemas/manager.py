@@ -87,7 +87,7 @@ if TYPE_CHECKING:
 
     from strong_typing.core import Schema
 
-    from mcp_json_yaml_toml.schemas.models import Source
+    from mcp_json_yaml_toml.schemas.models import SearchNotes, Source
 
 logger = logging.getLogger(__name__)
 
@@ -371,12 +371,15 @@ class SchemaManager:
             catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
             return {uri: catalog for uri, catalog in catalogs if catalog}
 
-    def get_schema_path(self, schema: SchemaInfo) -> Path:
+    def get_schema_path(
+        self, schema: SchemaInfo, notes: SearchNotes | None = None
+    ) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
 
         Args:
             schema: As ``find_schemas`` or ``with_copy`` returns it. Otherwise no copy on
                 this computer counts.
+            notes: Get the note about an old download, for a caller that makes a reply.
 
         Returns:
             Path to the schema file. A missing file that the user named is returned.
@@ -403,7 +406,7 @@ class SchemaManager:
             return path
 
         try:
-            return self.fetch_schema_to_cache(schema.url)
+            return self.fetch_schema_to_cache(schema.url, notes)
         except UnusableSchemaError as e:
             if not schema.looked_in:
                 raise
@@ -697,10 +700,14 @@ class SchemaManager:
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
-    def fetch_schema_to_cache(self, url: str) -> Path:
+    def fetch_schema_to_cache(self, url: str, notes: SearchNotes | None = None) -> Path:
         """Fetch a schema and return the cache path.
 
         Ensures the schema is cached locally and returns the path to the cache file.
+
+        Args:
+            url: Address of the schema.
+            notes: As for ``get_schema_path``.
 
         Returns:
             Path to the cached schema file.
@@ -709,7 +716,7 @@ class SchemaManager:
             UnusableSchemaError: If the fetch fails and no cache exists.
         """
         cache_path = download_path(self.cache_dir, url)
-        schema = self.fetch_schema(url)
+        schema = self.fetch_schema(url, notes)
 
         # A failed fetch may still leave a stale copy to use
         if cache_path.exists():
@@ -722,7 +729,7 @@ class SchemaManager:
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
-    def fetch_schema(self, url: str) -> Schema:
+    def fetch_schema(self, url: str, notes: SearchNotes | None = None) -> Schema:
         """Fetch a schema from a URL, using cache if available.
 
         A local copy does not count here. For a schema that another one links to, it can
@@ -730,6 +737,7 @@ class SchemaManager:
 
         Args:
             url: Address of the schema.
+            notes: As for ``get_schema_path``.
 
         Returns:
             Parsed schema dict.
@@ -752,16 +760,20 @@ class SchemaManager:
             schema = download_unless_failed(url, self.failed_downloads)
             self.write_cache(cache_path, schema)
         except DOWNLOAD_ERRORS as e:
+            why = f"{download_problem(e)} (the next try is a minute after a failed one)"
             if cache_path.exists():
                 try:
                     stale: Schema = load_json(cache_path.read_bytes())
+                    days = int((time.time() - cache_path.stat().st_mtime) // 86400)
                 except (OSError, ValueError):
                     pass
                 else:
+                    if notes is not None:
+                        age = f"{days} {'day' if days == 1 else 'days'}"
+                        told = notes.setdefault("old_copies_used", {})
+                        told[shown_address(url)] = f"downloaded {age} ago, {why}"
                     return stale
-            raise UnusableSchemaError(
-                f"{download_problem(e)} (the next try is a minute after a failed one)"
-            ) from e
+            raise UnusableSchemaError(why) from e
         return schema
 
     def scan_for_schema_dirs(

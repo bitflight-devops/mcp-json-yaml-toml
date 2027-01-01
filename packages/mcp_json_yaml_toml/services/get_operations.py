@@ -114,7 +114,7 @@ def read_found_schema(
 
     [schema] = schemas
     try:
-        schema_file = schema_manager.get_schema_path(schema)
+        schema_file = schema_manager.get_schema_path(schema, found.notes)
         content = read_schema(schema_file)
     except UnusableSchemaError as e:
         note = implied_note(path, found)

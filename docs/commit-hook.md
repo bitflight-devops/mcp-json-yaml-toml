@@ -73,6 +73,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be read | No                                 | The reason, once               |
 | `.schemas/config.json` names a catalog or a folder that cannot be read                                     | No                                 | The reason                     |
 | The server used an old copy of such a repository                                                           | Only if the file breaks the schema | The reason, once               |
+| The server used an old download of the schema, because a new one failed                                    | Only if the file breaks the schema | Its age and the reason, once   |
 | `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once                  |
 | Only your computer assigns a schema to the file                                                            | No                                 | The schema, once for each file |
 | A [copy of a schema](#copies-of-schemas) from `MCP_SCHEMA_CACHE_DIRS` was used                             | Only if the file breaks the schema | The copy, once                 |
@@ -102,7 +103,7 @@ To give everyone this check, name the schema in the file or in a [project schema
 
 ### Copies of schemas
 
-If a schema has a web address, `validate` can use a [local copy](schema-choice.md#local-copies-of-schemas) of it. `check` leaves out the copies that only your computer has: those from `add_dir`, `scan`, and editor extensions. It uses the schema at the address, and keeps a download for 24 hours. So for up to a day after the schema there changes, two people can get different results. If the schema cannot be downloaded, the last download counts, however old it is, and the output does not say so yet ([#358](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/358)). Without one, the file is `not checked`, and the reason names the copy that was left out:
+If a schema has a web address, `validate` can use a [local copy](schema-choice.md#local-copies-of-schemas) of it. `check` leaves out the copies that only your computer has: those from `add_dir`, `scan`, and editor extensions. It uses the schema at the address, and keeps a download for 24 hours. So for up to a day after the schema there changes, two people can get different results. If the schema cannot be downloaded, the last download counts, however old it is, and the output says how old. Without one, the file is `not checked`, and the reason names the copy that was left out:
 
 ```text
 The check leaves out /home/me/copies/person.json, a copy that only this computer has.

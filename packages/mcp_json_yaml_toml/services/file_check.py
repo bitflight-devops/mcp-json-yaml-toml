@@ -190,7 +190,7 @@ def check_with_found_schema(
     if note and found.unavailable:
         fields["not_searched"] = list_places(name_problems(found.unavailable))
     try:
-        file = schema_manager.get_schema_path(schema)
+        file = schema_manager.get_schema_path(schema, found.notes)
     except UnusableSchemaError as e:
         check = SchemaCheck("not checked", str(e))
     else:
