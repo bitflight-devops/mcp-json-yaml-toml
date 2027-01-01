@@ -42,7 +42,7 @@ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes
 
 S = TypeVar("S")
 T = TypeVar("T")
@@ -282,13 +282,27 @@ def refusal(address: GitAddress) -> str:
     return OUTSIDE if address.path.split("/")[0] in {"", ".."} else ""
 
 
-def shown_url(url: str) -> str:
-    """Get the URL of a schema or catalog as a message can show it."""
+def checked_address(schema: SchemaInfo) -> SchemaInfo:
+    """Give the address of a schema in a Git repository its one spelling.
+
+    Returns:
+        The same with the problem and without a login if the address must not be used.
+    """
+    if schema.problem:
+        return schema
     try:
-        parse_git_address(url)
-    except UnusableSchemaError:
-        return without_login(url)
-    return url
+        address = parse_git_address(schema.url)
+    except UnusableSchemaError as e:
+        return replace(schema, url=without_login(schema.url), problem=str(e))
+    return replace(schema, url=str(address)) if address else schema
+
+
+def followed_url(schema: SchemaInfo) -> str:
+    """Get the address of a schema with the tag or branch that led to its commit."""
+    if schema.problem or not schema.follows:
+        return schema.url
+    address = parse_git_address(schema.url)
+    return str(replace(address, ref=unquote(schema.follows))) if address else schema.url
 
 
 def without_login(url: str) -> str:
@@ -504,10 +518,7 @@ class GitLookup:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
         refresh_seconds: How long the repositories with an old copy here can still take.
             Only one that could not be refreshed uses up some of it.
-        old_copies: Why an old commit was used, for each repository that could not be
-            refreshed.
-        unknown_keys: The keys that this server does not know, for each side file that
-            has some.
+        told: What the search came across, for ``notes``.
     """
 
     def __init__(self, files: GitFiles, deadline: float) -> None:
@@ -515,8 +526,21 @@ class GitLookup:
         self.files = files
         self.deadline = deadline
         self.refresh_seconds = QUICK_FETCH_SECONDS
-        self.old_copies: dict[str, str] = {}
-        self.unknown_keys: dict[str, str] = {}
+        self.told: SearchNotes = {
+            "old_copies_used": {},
+            "unknown_keys": {},
+            "catalogs_not_trusted": {},
+        }
+
+    @property
+    def notes(self) -> SearchNotes:
+        """What a reader has to know about the search, without what never came up."""
+        # Repositories that were asked together answer in any order
+        return {
+            about: dict(sorted(places.items()))
+            for about, places in self.told.items()
+            if places
+        }
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
         """Do what ``at_commit`` does for several schemas at the same time."""
@@ -538,10 +562,13 @@ class GitLookup:
         copy = self.files.read(address, self.deadline, refresh_deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
-            self.old_copies[address.source] = why
+            self.told["old_copies_used"][address.source] = why
             left = refresh_deadline - time.monotonic()
             self.refresh_seconds = min(self.refresh_seconds, left)
-        return replace(place, url=str(copy.address)), copy.file
+        # The ID of a commit follows nothing, but the catalog can have followed a name
+        is_id = COMMIT_ID.fullmatch(address.ref)
+        follows = place.follows if is_id else quote(address.ref, PLAIN_MARKS)
+        return replace(place, url=str(copy.address), follows=follows), copy.file
 
     def at_commit(self, schema: SchemaInfo) -> SchemaInfo:
         """Fetch a schema, if it is in a Git repository.
@@ -550,18 +577,14 @@ class GitLookup:
             The same with the full commit in its URL. If it cannot be read, the same with
             the problem.
         """
-        if schema.problem:
-            return schema
-        try:
-            address = parse_git_address(schema.url)
-        except UnusableSchemaError as e:
-            return replace(schema, url=without_login(schema.url), problem=str(e))
+        schema = checked_address(schema)
+        address = None if schema.problem else parse_git_address(schema.url)
         if address is None:
             return schema
         try:
             found, file = self.find(schema, address)
         except UnusableSchemaError as e:
-            return replace(schema, url=str(address), problem=str(e))
+            return replace(schema, problem=str(e))
         return found if file else replace(found, problem=NOT_IN_COMMIT)
 
 
@@ -877,9 +900,10 @@ __all__ = [
     "RETRY_SECONDS",
     "GitFiles",
     "GitLookup",
+    "checked_address",
     "digest",
+    "followed_url",
     "parse_git_address",
-    "shown_url",
     "together",
     "without_login",
 ]

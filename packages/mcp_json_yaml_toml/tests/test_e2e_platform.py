@@ -386,7 +386,7 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
 
     missing = check()
     assert f"{recipe} was not checked" in missing
-    assert "../schemas/recipe.json" in missing
+    assert "/home/schemas/recipe.json, named by " in missing
 
     schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
     assert "80 is not of type 'string'" in check()

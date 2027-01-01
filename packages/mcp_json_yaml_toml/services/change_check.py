@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -37,11 +37,14 @@ from mcp_json_yaml_toml.services.schema_validation import (
     cut_middle,
     describe_error,
     find_problems_and_gap,
+    implied_note,
     missed_schema,
+    place_of,
     read_validator,
     search_note,
     several_schemas_message,
     unread_state,
+    way_to_choose,
 )
 from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
@@ -260,12 +263,29 @@ def check_file(
         found.append(unchecked(path, f"was not checked. {now.unread}"))
     elif not broken or isinstance(now.data, JsonLines):
         found_schemas = schemas_of(path, schema_manager, git_deadline)
-        found += check_schema(change, found_schemas, schema_manager)
+        about_schema = check_schema(change, found_schemas, schema_manager)
+        if about_schema:
+            about_schema[0] = introduce(about_schema[0], found_schemas)
+        found += about_schema
         note = check_json_text(change, settled, found_schemas.schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
     if not now.unread and not now.faults:
         settled = now.outside_json
     return CheckedFile(edited, tuple(filter(None, found)), note, settled)
+
+
+def introduce(finding: Finding, found: FoundSchemas) -> Finding:
+    """Say before the first finding about a schema how the schema was found.
+
+    Before it, because a long list of errors is cut at its end.
+    """
+    note = implied_note(finding.path, found)
+    return replace(
+        finding,
+        about_schema=note,
+        implied_schema=address_of(found.schemas[0]) if note else "",
+        about_search=search_note(found.notes),
+    )
 
 
 def new_outside(change: Change, settled: OutsideJson) -> OutsideJson:
@@ -320,7 +340,7 @@ def schemas_of(
             path, git_deadline=git_deadline, looks_for_catalogs=True
         )
     except (OSError, UnicodeDecodeError):
-        return FoundSchemas([], {}, {})
+        return FoundSchemas([])
 
 
 def check_schema(
@@ -337,41 +357,40 @@ def check_schema(
     if data is None or (isinstance(data, JsonLines) and not data.records):
         return []
     schemas = found_schemas.schemas
-    about_search = search_note(found_schemas)
     if not schemas:
-        return report_missing_lists(
-            change, schema_manager.catalog_problems, about_search
-        )
+        return report_missing_lists(change, found_schemas.unavailable)
     if len(schemas) > 1:
-        why = f"was not checked. {several_schemas_message(schemas)}"
-        return [unchecked(path, why, about_search)]
+        why = f"was not checked. {several_schemas_message(path, schemas)}"
+        return [unchecked(path, why)]
     [schema] = schemas
-    kind = "guessed schema" if schema.guessed else "schema"
-    name = f"{schema.name} ({address_of(schema)})"
+    kind = "implied schema" if schema.implied else "schema"
+    place = place_of(schema.url, schema.file)
+    # What is said about an implied schema before the finding has the name and the address
+    name = "" if schema.implied else f"{schema.name} ({address_of(schema)}): "
     try:
         schema_path = schema_manager.get_schema_path(schema)
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
-        state = f"was not checked. Its {kind} could not be used or looked up: {name}"
-        return [unchecked(path, f"{state}: {why}", about_search)]
+        state = f"was not checked. Its {kind} could not be used or looked up: "
+        # What is said before about an implied schema has the same call
+        call = "" if schema.implied else f"\n{way_to_choose(path)}"
+        return [unchecked(path, f"{state}{name}{why}", call)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
-        state = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{state}: {why}", about_search))
+        state = f"was not fully checked. Its {kind} could not check all of it: "
+        found.append(unchecked(path, f"{state}{name}{why}"))
     if problems:
         found.append(
             Finding(
                 path,
                 f"breaks its {kind}",
-                f" ({schema.url})",
+                "" if schema.implied else f" ({place})",
                 problems,
-                # The finding about the gap has it already
-                about_search="" if gap else about_search,
-                is_repeated=not schema.guessed,
+                is_repeated=not schema.implied,
             )
         )
     if found_schemas.unread:
@@ -379,9 +398,7 @@ def check_schema(
     return found
 
 
-def report_missing_lists(
-    change: Change, unavailable: dict[str, str], about_search: str
-) -> list[Finding]:
+def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
     if not unavailable:
@@ -392,14 +409,12 @@ def report_missing_lists(
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
     why = f"was not checked, and {missed_schema(reasons)}"
-    return [unchecked(change.path, why, about_search)]
+    return [unchecked(change.path, why, f"\n{way_to_choose(change.path)}")]
 
 
-def unchecked(path: Path, state: str, about_search: str = "") -> Finding:
+def unchecked(path: Path, state: str, note: str = "") -> Finding:
     """Say why a file was not checked, or not all of it."""
-    return Finding(
-        path, state.rstrip("."), about_search=about_search, is_repeated=False
-    )
+    return Finding(path, state.rstrip("."), note=note, is_repeated=False)
 
 
 def describe_new_errors(

@@ -8,16 +8,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
-
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.services.file_check import validate_file
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
-from mcp_json_yaml_toml.tools.schema import handle_schema_validate
+from mcp_json_yaml_toml.services.schema_validation import SEARCH_NOTES, place_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,8 +32,7 @@ class Outcome:
     counted_as: str
     problems: tuple[str, ...] = ()
     fails: bool = False
-    old_copies: dict[str, str] = field(default_factory=dict)
-    unknown_keys: dict[str, str] = field(default_factory=dict)
+    notes: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -51,8 +50,7 @@ def check_files(names: Sequence[str]) -> int:
         print("No files to check.")
         return 0
     outcomes = []
-    old_copies: dict[str, str] = {}
-    unknown_keys: dict[str, str] = {}
+    notes: dict[str, str] = {}
     told: dict[str, str] = {}
     for name in names:
         try:
@@ -64,20 +62,16 @@ def check_files(names: Sequence[str]) -> int:
             outcomes += [Outcome("not checked without yq", fails=True)] * rest
             break
         for problem in outcome.problems:
-            print(f"{name}: {problem}")
+            below = problem.replace("\n", "\n  ")
+            print(f"{name}: {below}")
         outcomes.append(outcome)
-        old_copies |= outcome.old_copies
-        unknown_keys |= outcome.unknown_keys
+        notes |= outcome.notes
     for problem in name_problems(schema_manager.catalog_problems):
         print(
             f"A list of schemas could not be loaded, so some can be missing: {problem}"
         )
-    for uri, why in old_copies.items():
-        print(
-            f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
-        )
-    for place, keys in unknown_keys.items():
-        print(f"Keys that this server does not know have no effect: {place}: {keys}")
+    for about, text in notes.items():
+        print(f"{about}: {text}")
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
@@ -100,10 +94,8 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
         file_format = detect_file_format(path)
         if is_turned_off(file_format):
             return Outcome("turned off by MCP_CONFIG_FORMATS")
-        result = handle_schema_validate(
-            str(path), None, None, None, None, schema_manager
-        )
-    except (ToolError, OSError) as e:
+        result = validate_file(str(path), None, None, None, None, schema_manager)
+    except (InputError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
     schema = result.get("schema_info", {})
     if "problem" in schema:
@@ -112,8 +104,11 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
             result["schema_message"] = f"not checked, for the same reason as {first}"
     return replace(
         judge(path, result),
-        old_copies=result.get("old_copies_used", {}),
-        unknown_keys=result.get("unknown_keys", {}),
+        notes={
+            f"{words}: {place}": text
+            for about, words in SEARCH_NOTES.items()
+            for place, text in result.get(about, {}).items()
+        },
     )
 
 
@@ -145,10 +140,11 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
     if not schema or check == "not checked":
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
-        return Outcome("valid for a guessed schema" if schema["guessed"] else check)
-    why = f"({schema['url']}): {result['schema_message']}"
-    if schema["guessed"]:
+        return Outcome("valid for an implied schema" if schema["implied"] else check)
+    message = result["schema_message"]
+    if schema["implied"]:
         return Outcome(
-            "invalid for a guessed schema", (f"breaks its guessed schema {why}",)
+            "invalid for an implied schema", (f"breaks its implied schema: {message}",)
         )
-    return Outcome(check, (f"breaks its schema {why}",), fails=True)
+    place = place_of(schema["url"], schema.get("file", ""))
+    return Outcome(check, (f"breaks its schema ({place}): {message}",), fails=True)

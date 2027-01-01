@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-GUESSED = "https://example.org/guessed.json"
+IMPLIED = "https://example.org/implied.json"
 CHOSEN = "https://example.org/chosen.json"
 LINKED = "https://example.org/linked.json"
 SCHEMA = {
@@ -27,7 +27,7 @@ SCHEMA = {
 }
 STORE = {
     "schemas": [
-        {"name": "app", "url": GUESSED, "fileMatch": ["app*.json", "app*.yaml"]}
+        {"name": "app", "url": IMPLIED, "fileMatch": ["app*.json", "app*.yaml"]}
     ]
 }
 LINES = {"fileMatch": ["*.jsonl"]}
@@ -40,7 +40,7 @@ class Web:
         self.cache = cache
         self.pages: dict[str, Any] = {
             SCHEMA_STORE_CATALOG_URL: STORE,
-            GUESSED: SCHEMA,
+            IMPLIED: SCHEMA,
             CHOSEN: SCHEMA,
         }
 
@@ -91,6 +91,7 @@ def test_check_when_the_list_of_schemas_cannot_be_loaded_then_says_so_for_each_f
 
     assert told.startswith(f"{tmp_path / 'app.json'} was not checked")
     assert f"{SCHEMA_STORE_CATALOG_URL}: no route to the server" in told
+    assert told.endswith(f'action="find", file_path="{tmp_path / "app.json"}"')
     assert "valid" not in told.replace("validate", "")
     assert not edit("app.json", mode="turbo", a=1)
     assert "other.json was not checked" in edit("other.json", a=1)
@@ -113,7 +114,7 @@ def test_check_when_the_list_fails_again_after_it_worked_then_says_so_again(
     ("url", "in_file", "called"),
     [
         pytest.param(CHOSEN, {"$schema": CHOSEN}, "Its schema", id="chosen"),
-        pytest.param(GUESSED, {}, "Its guessed schema", id="guessed"),
+        pytest.param(IMPLIED, {}, "Its implied schema", id="implied"),
     ],
 )
 @pytest.mark.parametrize(
@@ -140,6 +141,7 @@ def test_check_when_a_schema_from_the_web_cannot_be_used_then_says_so(
     assert called in told
     assert url in told
     assert why in told
+    assert told.count('data_schema action="find"') == 1
     assert not edit("app.json", **in_file, mode="turbo", a=1)
 
     web.change(url, SCHEMA)
@@ -208,7 +210,7 @@ def test_check_when_an_old_line_has_an_error_and_a_gap_then_still_checks_the_nex
 def test_check_when_the_old_file_was_broken_then_reports_an_error_in_the_repaired_one(
     tmp_path: Path, web: Web
 ) -> None:
-    web.change(GUESSED, {"const": "ok"})
+    web.change(IMPLIED, {"const": "ok"})
     path = tmp_path / "app.json"
     path.write_text('"bad', "utf-8")
     commit(tmp_path)
@@ -261,7 +263,7 @@ def test_check_when_the_reason_holds_the_whole_schema_then_cuts_it(
     web: Web, edit: Callable[..., str]
 ) -> None:
     unused = {f"unused{number}": {"type": "string"} for number in range(200)}
-    web.change(GUESSED, {"$ref": "#/$defs/missing", "$defs": unused})
+    web.change(IMPLIED, {"$ref": "#/$defs/missing", "$defs": unused})
 
     told = edit("app.json", mode="fast")
 

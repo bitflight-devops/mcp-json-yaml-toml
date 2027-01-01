@@ -51,7 +51,7 @@ telemetry = [
 ]
 
 [project.scripts]
-mcp-json-yaml-toml = "mcp_json_yaml_toml.server:main"
+mcp-json-yaml-toml = "mcp_json_yaml_toml.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
@@ -65,8 +65,6 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     {include-group = "release"},
-    "hatch-vcs>=0.5.0",
-    "hatchling>=1.14.0",
     "opentelemetry-sdk>=1.30.0",
     "prek>=0.2.19",
     "pytest-asyncio>=1.2.0",

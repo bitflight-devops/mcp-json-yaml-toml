@@ -6,8 +6,6 @@ import os
 import time
 from pathlib import Path
 
-from fastmcp.tools import tool
-
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -17,15 +15,21 @@ from mcp_json_yaml_toml.services.change_check import (
     check_file,
     start_time,
 )
-from mcp_json_yaml_toml.services.findings import CheckedFile, full_report, reminder
+from mcp_json_yaml_toml.services.findings import (
+    MAX_FILE_CHARS,
+    CheckedFile,
+    full_report,
+    reminder,
+    shorten,
+)
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 __all__ = ["check_changed_files"]
 
 
 # Claude Code cuts text over 10,000 characters to a short preview
 MAX_REPORT_CHARS = 9000
-MAX_FILE_CHARS = 3000
 MAX_NAMES_CHARS = 500
 
 # The hook of Pi and OMP waits 25 seconds. Git and a download can take 18 of them, and one
@@ -42,7 +46,7 @@ last_checks: dict[Path, tuple[int, int]] = {}
 settled: dict[str, OutsideJson] = {}
 
 
-@tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
+@agent_tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
 def check_changed_files(
     cwd: str,
     file_path: str = "",
@@ -101,8 +105,3 @@ def news(checked: CheckedFile, last: tuple[int, int] | None) -> str:
         return full_report(checked.findings)
     # An edit that failed leaves the file as it was
     return "" if checked.edited == edited else reminder(checked.findings)
-
-
-def shorten(text: str, limit: int) -> str:
-    """Cut text to a length, and say so."""
-    return text if len(text) <= limit else f"{text[:limit]}... (cut)"

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastmcp.tools import tool
 from pydantic import Field
 
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
@@ -19,16 +19,17 @@ from mcp_json_yaml_toml.services.get_operations import (
     get_server_info,
     get_structure,
 )
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 
-@tool(annotations={"readOnlyHint": True, "openWorldHint": False}, timeout=300.0)
+@agent_tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=300.0)
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     key_path: Annotated[
         str | None,
         Field(
-            description="Outline only the part at this path. Each path in an outline "
-            "fits, and so does a short form such as 'servers[0].name'"
+            description="Show only the part of the file or schema at this path. Each path in "
+            "an outline fits, and so does a short form such as 'servers[0].name'"
         ),
     ] = None,
     data_type: Annotated[
@@ -52,8 +53,16 @@ def data(
             "'.type'. Without it, the outline looks for one, and says that it is a guess"
         ),
     ] = None,
+    schema_url: Annotated[
+        str | None,
+        Field(
+            description="With data_type 'schema': show this schema instead of the one that "
+            "the file has. Takes a url from data_schema with action 'find'. Then the "
+            "file need not exist"
+        ),
+    ] = None,
 ) -> DataResponse | SchemaResponse | ServerInfoResponse:
-    """Show what a JSON, JSON Lines, YAML, or TOML file holds, or get its schema.
+    """Show what a JSON, JSON Lines, YAML, or TOML file holds, or show a schema.
 
     Use before you read from a file that is large or that you do not know. The outline
     has one line for each path: its type, how often it occurs, and its values, or how many
@@ -72,9 +81,11 @@ def data(
     if data_type == "meta":
         return get_server_info()
 
-    path = resolve_file_path(file_path)
+    if schema_url and data_type != "schema":
+        raise InputError("schema_url needs data_type 'schema'")
+    path = resolve_file_path(file_path, must_exist=not schema_url)
     if data_type == "schema":
-        return get_schema(path, schema_manager)
+        return get_schema(path, schema_manager, schema_url, key_path, page)
     return get_structure(
         path,
         schema_manager,

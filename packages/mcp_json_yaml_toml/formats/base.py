@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.config import require_format_enabled
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
 from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
@@ -28,7 +28,7 @@ def detect_file_format(file_path: str | Path) -> FormatType:
     """Detect format from file extension.
 
     Raises:
-        ToolError: If format cannot be detected
+        InputError: If format cannot be detected
     """
     path = Path(file_path)
     suffix = path.suffix.lower().lstrip(".")
@@ -38,7 +38,7 @@ def detect_file_format(file_path: str | Path) -> FormatType:
         return FormatType(suffix)
     except ValueError:
         valid_formats = [f.value for f in FormatType]
-        raise ToolError(
+        raise InputError(
             f"Cannot detect format from extension '.{suffix}'. "
             f"Supported formats: {', '.join(valid_formats)}"
         ) from None
@@ -56,12 +56,12 @@ def text_to_check(content: bytes, fmt: FormatType) -> str:
     readers of the other formats take a lone carriage return for a line break.
 
     Raises:
-        ToolError: If the content is not UTF-8 text.
+        InputError: If the content is not UTF-8 text.
     """
     try:
         text = content.decode()
     except UnicodeDecodeError as e:
-        raise ToolError(not_utf8(e)) from e
+        raise InputError(not_utf8(e)) from e
     if fmt == FormatType.TOML:
         return text
     return io.StringIO(text, newline=None).read()
@@ -101,7 +101,7 @@ def parse_content_for_validation(
         The parsed value, None if the format is not recognized, and its OutsideJson
 
     Raises:
-        ToolError: If parsing fails
+        InputError: If parsing fails
     """
     try:
         fmt = (
@@ -117,7 +117,7 @@ def parse_content_for_validation(
             check_toml(content)
         return parse_content(content, fmt)
     except Exception as e:
-        raise ToolError(f"Failed to parse content for validation: {e}") from e
+        raise InputError(f"Failed to parse content for validation: {e}") from e
 
 
 def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
@@ -125,20 +125,20 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
 
     Args:
         file_path: Raw file path string from tool input.
-        must_exist: If True (default), raise ToolError unless the path is
+        must_exist: If True (default), raise InputError unless the path is
             an existing file.
 
     Returns:
         Resolved absolute Path.
 
     Raises:
-        ToolError: If must_exist is True and the path does not exist or is a folder.
+        InputError: If must_exist is True and the path does not exist or is a folder.
     """
     path = Path(file_path).expanduser().resolve()
     if must_exist and not path.exists():
-        raise ToolError(f"File not found: {file_path}")
+        raise InputError(f"File not found: {file_path}")
     if must_exist and path.is_dir():
-        raise ToolError(f"Not a file but a folder: {file_path}")
+        raise InputError(f"Not a file but a folder: {file_path}")
     return path
 
 
@@ -147,7 +147,7 @@ def validate_document_index(document_index: int | None) -> int | None:
     if document_index is None:
         return None
     if document_index < 0:
-        raise ToolError("document_index must be >= 0")
+        raise InputError("document_index must be >= 0")
     return document_index
 
 
@@ -160,14 +160,14 @@ def validate_document_index_for_file(
         return None
 
     if input_format != FormatType.YAML:
-        raise ToolError("document_index is only supported for YAML input files")
+        raise InputError("document_index is only supported for YAML input files")
     path = Path(file_path)
     try:
         document_count = count_yaml_documents(path.read_text(encoding="utf-8"))
     except YQExecutionError as e:
-        raise ToolError(f"Cannot count the documents in {path}: {e}") from e
+        raise InputError(f"Cannot count the documents in {path}: {e}") from e
     if validated_index >= document_count:
-        raise ToolError(
+        raise InputError(
             f"Document index {validated_index} out of range (found {document_count} documents)"
         )
     return validated_index
@@ -179,7 +179,7 @@ def check_input_file(
     """Get the format of a file that a tool may read, and a document index it has.
 
     Raises:
-        ToolError: If the format is unknown or disabled, or the document is missing.
+        InputError: If the format is unknown or disabled, or the document is missing.
     """
     input_format = detect_file_format(path)
     require_format_enabled(input_format)

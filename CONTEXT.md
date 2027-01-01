@@ -27,9 +27,13 @@ A schema association that is saved on one machine, with the `data_schema` action
 `associate`.
 _Avoid_: saved choice, user assignment
 
-**Guess**:
-A schema that only a data file's name suggests, from an editor extension or
-SchemaStore.org. It can belong to another tool.
+**Explicit**:
+What a schema is if somebody assigned it to the data file: in the call, in a user schema association, in the file, or in an entry of the project's catalog, a shared catalog, or a catalog that the user added.
+_Avoid_: chosen
+
+**Implied**:
+What a schema is if only a pattern from SchemaStore.org or an editor extension links the data file to it. It can belong to another tool.
+_Avoid_: guess, guessed
 
 **Valid**:
 A schema checked the whole data file, and nothing in it breaks the schema.
@@ -80,8 +84,8 @@ _Avoid_: lead, include, delegate
 **Source**:
 Where a schema or a catalog is fetched from: a path, a Git repository at a version, or a
 web address. An association says which schema, and its source says where that is. The
-field `source` in a reply is something else: the kind of layer. There, `catalog` can be the
-project, a catalog that a user added, or SchemaStore.org.
+field `source` in a reply is something else: the kind of layer, such as `project`, `added`, or
+`schemastore`.
 _Avoid_: registry, index
 
 **Layer**:
@@ -105,7 +109,7 @@ The catalog in the home directory of a user. It applies to all projects on that 
 that have no root.
 
 **Public fallback**:
-The layer that counts last and holds only guesses: from SchemaStore.org, and from the
+The layer that counts last and holds only implied schemas: from SchemaStore.org, and from the
 extensions of an editor on this computer.
 _Avoid_: default index
 
@@ -119,7 +123,7 @@ _Avoid_: origin
 Root and home catalog are agreed and not built yet. Nor can a side file say yet where its schemas are, or for which data files the public fallback does not count. These two are only ideas:
 
 **Explicit source**:
-A source that counts only for the files that name it, and never through a guess.
+A source that counts only for the files that name it, and never for an implied schema.
 
 **Lockfile**:
 A committed list of the exact version of each source, so that everyone on a project checks

@@ -4,7 +4,7 @@
   entry: mcp-json-yaml-toml check --
   language: python
   files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
-  # Each process takes about a second to start
+  # A process takes much longer to start than to check a file
   require_serial: true
-  # The runners hide the output of a hook that passes, such as an error against a guessed schema
+  # The runners hide the output of a hook that passes, such as an error against an implied schema
   verbose: true

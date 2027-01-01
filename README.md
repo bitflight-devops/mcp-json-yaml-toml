@@ -30,7 +30,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when its edit tool broke a file, and what breaks its schema. It does not see files that a shell command changes. See [the check after each edit](docs/after-edit-check.md).
-- **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against a chosen schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
+- **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against an explicit schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
 - **Shows what a large file holds.** An outline shows paths, types, counts, and the few values that come again. For a log, it describes each kind of record, even if the file has gigabytes. The agent then reads the values it needs with its own tools.
 
 The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).
@@ -98,16 +98,16 @@ The server uses the first schema that it finds:
 5. The match for the name of the file in a catalog that you added.
 6. The match for the name of the file in an extension of VS Code or Cursor, or on SchemaStore.org.
 
-Somebody chose the schemas from 1 to 5. A schema from 6 is a guess, and the reply says so. If several schemas fit equally, the reply lists them and the server uses none. See [how the server finds the schema of a file](docs/schema-choice.md).
+The schemas from 1 to 5 are explicit: somebody assigned them. A schema from 6 is only implied by the path of the file, and the reply says so. If several schemas fit equally, the reply lists them and the server uses none. See [how the server finds the schema of a file](docs/schema-choice.md).
 
 ---
 
 ## Tools
 
-| Tool          | What it does                                                    |
-| ------------- | --------------------------------------------------------------- |
-| `data`        | Shows the structure of a file, or the schema that it has        |
-| `data_schema` | Checks files against their schemas, and finds and saves schemas |
+| Tool          | What it does                                                            |
+| ------------- | ----------------------------------------------------------------------- |
+| `data`        | Shows the structure of a file, or a schema                              |
+| `data_schema` | Checks files against their schemas, and lists, finds, and saves schemas |
 
 [The tools](docs/tools.md) describes every parameter.
 

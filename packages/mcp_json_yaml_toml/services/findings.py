@@ -12,8 +12,18 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-__all__ = ["CheckedFile", "Finding", "full_report", "reminder"]
+__all__ = [
+    "MAX_FILE_CHARS",
+    "CheckedFile",
+    "Finding",
+    "full_report",
+    "reminder",
+    "shorten",
+]
 
+# A longer report on a file is cut at its end, and the first error has to be in it
+MAX_FILE_CHARS = 3000
+MAX_ABOUT_CHARS = 1700
 MAX_REMINDER_CHARS = 300
 MAX_REMINDER_PATH_CHARS = 120
 CUT_CHARS = len(" [...] ")
@@ -29,8 +39,12 @@ class Finding:
         detail: More about it, for the full report only.
         problems: What is wrong in each place. Empty if it is the file as a whole.
         note: A sentence at the end, for the full report only.
-        about_search: Sentences before it, for the full report only: what
-            ``search_note`` says. A long list of problems is cut at its end.
+        about_schema: Lines before the path, for the full report only: what links the file
+            to an implied schema. They are no fault, so a change in them is no news.
+        implied_schema: Where that schema is. Another schema is news, even if the file
+            breaks it in the same way.
+        about_search: Sentences after these lines, for the full report only: what
+            ``search_note`` says.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
 
@@ -39,6 +53,8 @@ class Finding:
     detail: str = ""
     problems: tuple[str, ...] = ()
     note: str = ""
+    about_schema: str = field(default="", compare=False)
+    implied_schema: str = ""
     about_search: str = ""
     is_repeated: bool = True
 
@@ -69,12 +85,15 @@ def full_report(findings: Sequence[Finding]) -> str:
         if len(finding.problems) > MAX_ERRORS:
             problems.append(f"and {len(finding.problems) - MAX_ERRORS:,} more")
         listed = f": {'; '.join(problems)}" if problems else ""
-        if finding.about_search:
-            lines.append(finding.about_search)
-        lines.append(
-            f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
-        )
+        fault = f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
+        about = "\n".join(filter(None, (finding.about_schema, finding.about_search)))
+        lines += filter(None, (shorten(about, MAX_ABOUT_CHARS), fault))
     return "\n".join(lines)
+
+
+def shorten(text: str, limit: int) -> str:
+    """Cut the end of a text that is too long."""
+    return text if len(text) <= limit else f"{text[:limit]}... (cut)"
 
 
 def reminder(findings: Sequence[Finding]) -> str:
