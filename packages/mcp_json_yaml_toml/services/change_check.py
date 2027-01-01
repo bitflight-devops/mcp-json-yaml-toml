@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     read_validator,
     search_note,
     several_schemas_message,
+    unread_state,
 )
 from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
@@ -371,6 +372,8 @@ def check_schema(
                 is_repeated=not schema.guessed,
             )
         )
+    if found_schemas.unread:
+        found.append(unchecked(path, unread_state(found_schemas.unread)))
     return found
 
 

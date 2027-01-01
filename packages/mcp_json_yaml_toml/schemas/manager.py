@@ -26,11 +26,12 @@ from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.catalog_files import (
-    SIDE_FILE_PATH,
     SIDE_FILE_SCHEMA,
     extended_by,
     holds_catalog,
+    is_side_file,
     read_catalog,
+    unread_catalogs,
     written_in,
 )
 from mcp_json_yaml_toml.schemas.config_file import (
@@ -584,11 +585,15 @@ class SchemaManager:
         found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
+        unread = (
+            unread_catalogs(file_path, git_lookup) if is_side_file(file_path) else []
+        )
         # Repositories that were asked together answer in any order
         return FoundSchemas(
             schemas,
             dict(sorted(git_lookup.old_copies.items())),
             dict(sorted(git_lookup.unknown_keys.items())),
+            unread,
         )
 
     def search(
@@ -598,7 +603,7 @@ class SchemaManager:
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             named = SchemaInfo("Chosen in this call", url, "call", guessed=False)
-        elif file_path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}"):
+        elif is_side_file(file_path):
             # This server reads the file, so no other schema can say what it may hold
             url = SIDE_FILE_SCHEMA.as_uri()
             named = SchemaInfo("The side file", url, "server", guessed=False)

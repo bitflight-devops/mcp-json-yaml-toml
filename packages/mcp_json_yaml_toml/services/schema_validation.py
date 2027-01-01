@@ -212,6 +212,15 @@ def search_note(found: FoundSchemas) -> str:
     return " ".join(notes)
 
 
+def unread_state(catalogs: list[SchemaInfo]) -> str:
+    """Say of a side file that it names catalogs that could not be read."""
+    listed = list_places({catalog.url: catalog.problem for catalog in catalogs})
+    return (
+        "names catalogs that could not be read, and a file that needs one of them is "
+        f"not checked: {listed.rstrip('.')}"
+    )
+
+
 def list_places(places: dict[str, str]) -> str:
     """List the first places, each with what to say about it, and count the others."""
     listed = [
@@ -690,4 +699,5 @@ __all__ = [
     "search_note",
     "several_schemas_message",
     "unchecked_schema_message",
+    "unread_state",
 ]

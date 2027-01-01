@@ -31,18 +31,19 @@ from mcp_json_yaml_toml.schemas.loading import (
     parse_catalog,
     try_load_local_schema,
 )
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 
 if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
 __all__ = [
-    "SIDE_FILE_PATH",
     "SIDE_FILE_SCHEMA",
     "extended_by",
     "holds_catalog",
+    "is_side_file",
     "read_catalog",
+    "unread_catalogs",
     "written_in",
 ]
 
@@ -160,6 +161,28 @@ def read_extends(
         keys = ", ".join(said.unknown_keys)
         git_lookup.unknown_keys[written_in(side_file.url)] = keys
     return [(extended_place(text, side_file), files) for text, files in said.extends]
+
+
+def is_side_file(path: Path) -> bool:
+    """Tell whether a path leads to the side file of a project."""
+    return path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}")
+
+
+def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
+    """Find the catalogs that a side file names and that cannot be read, with the reason.
+
+    What is wrong with the side file itself is not told here.
+    """
+    try:
+        said = parse_side_file(side_file.read_bytes())
+    except (OSError, UnusableSchemaError):
+        return []
+    url = side_file.absolute().as_uri()
+    place = SchemaInfo("The side file", url, "catalog", guessed=False)
+    named = [extended_place(text, place) for text, _ in said.extends]
+    read = together(partial(read_catalog, git_lookup=git_lookup), named)
+    unread = {catalog.url: catalog for catalog, _ in read if catalog.problem}
+    return list(unread.values())
 
 
 def side_file_of(catalog: SchemaInfo) -> SchemaInfo | None:

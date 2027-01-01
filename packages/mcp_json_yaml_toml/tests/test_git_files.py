@@ -2108,6 +2108,68 @@ def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_coun
     assert "extends" in shown["schema"]["properties"]
 
 
+@pytest.mark.parametrize(
+    ("named", "shown", "reason"),
+    [
+        (f"git+{HOST}/orders.git#v44", f"git+{HOST}/orders.git#v44:", "ref v44"),
+        (f"git+{HOST}/orders.git#v4:parts", "parts/.schemas/catalog.json", "no such"),
+        ("../lib", "/lib/.schemas/catalog.json", "no such file"),
+    ],
+)
+def test_side_file_when_a_catalog_in_it_cannot_be_read_then_each_check_of_it_says_so(
+    host: GitHost,
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    named: str,
+    shown: str,
+    reason: str,
+) -> None:
+    host.publish("orders", ORDERS, "v4")
+    good = {"catalog": f"git+{HOST}/orders.git#v4", "files": ["data/orders/**"]}
+    extend(shop, good)
+    before = validate(shop, SIDE_FILE), hook_report(shop, SIDE_FILE)
+    extend(shop, good, named)
+
+    validated = validate(shop, SIDE_FILE)
+    exit_code = check_files([str(shop / SIDE_FILE)])
+
+    assert (before[0]["schema_check"], before[1]) == ("valid", "")
+    assert validated["schema_check"] == "not checked"
+    assert exit_code == 0
+    printed = capsys.readouterr().out
+    assert "1 file: 1 not checked." in printed
+    for text in validated["schema_message"], hook_report(shop, SIDE_FILE), printed:
+        assert shown in text
+        assert reason in text
+        assert "#v4:.schemas" not in text
+
+
+def test_side_file_when_it_has_two_mistakes_then_both_are_named(shop: Path) -> None:
+    write(shop / SIDE_FILE, '{"extend": [], "extends": ["../lib"]}')
+
+    validated = validate(shop, SIDE_FILE)
+
+    assert validated["schema_check"] == "invalid"
+    for text in validated["schema_message"], hook_report(shop, SIDE_FILE):
+        assert "'extend' was unexpected" in text
+        assert "/lib/.schemas/catalog.json: there is no such file" in text
+
+
+def test_check_when_many_files_need_a_catalog_then_its_problem_is_told_once(
+    host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git#v44")
+    files = [write(shop / f"data/orders/{name}.json", "{}") for name in "abc"]
+
+    check_files(files)
+
+    printed = capsys.readouterr().out
+    assert printed.count("ref v44") == 1
+    assert printed.count(f"not checked, for the same reason as {files[0]}") == 2
+    assert "3 files: 3 not checked." in printed
+
+
 @pytest.mark.parametrize("name", ["config.json", "schemas/config.json"])
 def test_config_json_when_it_is_in_another_folder_then_it_has_no_schema(
     shop: Path, name: str
