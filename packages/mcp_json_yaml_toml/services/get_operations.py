@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     several_schemas_message,
     unchecked_schema_message,
 )
+from mcp_json_yaml_toml.services.union_errors import cut_middle
 from mcp_json_yaml_toml.version import __version__
 from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
@@ -46,6 +47,9 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
+
+# What a schema says about itself comes beside an outline that fills most of a page
+MAX_ABOUT_CHARS = 1_000
 
 
 def get_server_info() -> ServerInfoResponse:
@@ -136,7 +140,11 @@ def outline_of_schema(part: Any, key: KeyPath) -> dict[str, str]:
     texts = {name: about.get(name) for name in ("title", "description")}
     example = f", such as {deeper}" if deeper else ""
     return {
-        **{name: value for name, value in texts.items() if isinstance(value, str)},
+        **{
+            name: cut_middle(value, MAX_ABOUT_CHARS)
+            for name, value in texts.items()
+            if isinstance(value, str)
+        },
         "outline": text,
         "message": (
             "This is an outline, because the schema is long. To see a part, pass its "

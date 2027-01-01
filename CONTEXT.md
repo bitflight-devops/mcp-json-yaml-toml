@@ -14,8 +14,8 @@ A rule that says which schema a data file has.
 _Avoid_: schema map, map, assignment, saved choice
 
 **Project schema association**:
-An entry in the project's `.schemas/catalog.json`, which everyone who works on the
-project shares.
+A schema association in the project's `.schemas/catalog.json`, which everyone who works on
+the project shares.
 _Avoid_: the project's map, schema map
 
 **Shared catalog**:
@@ -44,3 +44,68 @@ A schema checked the data file, and something in it breaks the schema.
 **Not checked**:
 No schema checked the whole data file: it cannot be parsed, it has no schema, several fit
 it equally, its schema could not be used, or only a part of it was checked.
+
+### Where a schema comes from
+
+**Schema catalog**:
+A file with a list of schema associations, in the format of SchemaStore.org. It is not an
+association itself.
+
+**Side file**:
+The file beside a schema catalog with what the format of SchemaStore.org has no place for:
+which catalogs it extends, where its schemas are, whether it is a root, and for which data
+files the public fallback does not count.
+
+**Extends**:
+What a catalog does when it names another one whose associations count where its own do not
+fit. Two schemas are never merged.
+_Avoid_: lead, include, delegate
+
+**Source**:
+Where a schema or a catalog is fetched from: a path, a Git repository at a version, or a
+web address. An association says which schema, and its source says where that is. The
+field `source` in a reply is something else: the kind of layer, such as `project`, `added`, or
+`schemastore`.
+_Avoid_: registry, index
+
+**Layer**:
+One place that can answer which schema a data file has, such as the file itself, the
+project, or this computer.
+
+**Precedence**:
+The order in which the layers count. The first one that answers wins.
+_Avoid_: priority
+
+**Scope**:
+Whom a layer applies to: one call, one computer, one project, every project that extends
+it, or everybody.
+
+**Root**:
+A catalog that ends the search in folders further up and in the home directory. What it
+extends still counts.
+
+**Home catalog**:
+The catalog in the home directory of a user. It applies to all projects on that computer
+that have no root.
+
+**Public fallback**:
+The layer that counts last and holds only implied schemas: from SchemaStore.org, and from the
+extensions of an editor on this computer.
+_Avoid_: default index
+
+**Provenance**:
+Which layer, catalog, and version a schema came from, and why the other layers did not
+apply.
+_Avoid_: origin
+
+### Words for ideas that are not built
+
+Side file, extends, root, and home catalog are agreed and not built yet. These two are only
+ideas:
+
+**Explicit source**:
+A source that counts only for the files that name it, and never for an implied schema.
+
+**Lockfile**:
+A committed list of the exact version of each source, so that everyone on a project checks
+with the same schemas.

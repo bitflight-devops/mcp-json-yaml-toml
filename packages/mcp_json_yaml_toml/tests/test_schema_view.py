@@ -56,6 +56,18 @@ def test_view_when_a_schema_is_long_then_gives_its_outline_and_what_it_is_for(
     assert shown["schema_file"] == long_schema
 
 
+def test_view_when_the_description_is_long_too_then_shows_how_it_starts(
+    project: Path,
+) -> None:
+    description = f"Settings of the app. {'More about it. ' * 9_000}"
+    url = write(project / "long.json", json.dumps({**LONG, "description": description}))
+
+    reply = view(project / "app.json", Path(url).as_uri())
+
+    assert reply["description"].startswith("Settings of the app. ")
+    assert len(reply.model_dump_json()) < 12_000
+
+
 def test_view_when_a_key_path_is_given_then_shows_that_part(
     project: Path, long_schema: str
 ) -> None:

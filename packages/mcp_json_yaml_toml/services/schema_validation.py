@@ -40,6 +40,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -183,7 +184,7 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
 
 def missed_schema(unavailable: dict[str, str]) -> str:
     """Say that a list of schemas is missing, as the end of a sentence about a file."""
-    problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
+    problems = "; ".join(name_problems(unavailable))
     return (
         "it can have a schema that was not found, because a list of schemas could not "
         f"be loaded ({problems})"
@@ -224,7 +225,7 @@ def implied_note(
     if unavailable and names_unavailable:
         lines.append(
             "A list of schemas could not be loaded, so the file can have another schema: "
-            f"{list_unread(unavailable)}"
+            f"{list_unread(name_problems(unavailable))}"
         )
     return "\n".join(lines)
 
@@ -238,16 +239,13 @@ def old_copies_note(old_copies: dict[str, str]) -> str:
     """
     if not old_copies:
         return ""
-    listed = list_unread(old_copies)
+    listed = list_unread([f"{place}: {why}" for place, why in old_copies.items()])
     return f"An old copy was used, because a refresh failed: {listed}."
 
 
-def list_unread(places: dict[str, str]) -> str:
-    """List the first places that could not be read, each with the reason."""
-    listed = [
-        cut_middle(f"{address}: {why}", MAX_UNREAD_CHARS)
-        for address, why in list(places.items())[:MAX_UNREAD]
-    ]
+def list_unread(places: list[str]) -> str:
+    """List the first places that could not be read, which each come with a reason."""
+    listed = [cut_middle(place, MAX_UNREAD_CHARS) for place in places[:MAX_UNREAD]]
     if len(places) > MAX_UNREAD:
         listed.append(f"and {len(places) - MAX_UNREAD} more")
     return "; ".join(listed)

@@ -30,6 +30,11 @@ from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
 from mcp_json_yaml_toml.schemas.lookup import Fit
+from mcp_json_yaml_toml.schemas.manager import (
+    is_web_address,
+    name_problems,
+    shown_address,
+)
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.json_note import json_note
@@ -193,7 +198,7 @@ def check_with_found_schema(
     note = implied_note(path, found, unavailable, names_unavailable=False)
     fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     if note and unavailable:
-        fields["not_searched"] = list_unread(unavailable)
+        fields["not_searched"] = list_unread(name_problems(unavailable))
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
@@ -275,13 +280,16 @@ def handle_schema_add_catalog(
     """Handle add_catalog action."""
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
-    saved_uri = schema_manager.add_custom_catalog(name, uri)
+    try:
+        saved_uri = schema_manager.add_custom_catalog(name, uri)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
         "action": "add_catalog",
         "name": name,
-        "uri": uri,
+        "uri": shown_address(saved_uri),
         "message": "Custom catalog added"
         if loaded
         else "Custom catalog added, but it could not be loaded",
@@ -299,9 +307,9 @@ def handle_schema_associate(
         raise ToolError("file_path required for associate action")
     file_path_obj = resolve_file_path(file_path)
 
-    url = schema_url
+    url, missed = schema_url, ""
     if not url and schema_name:
-        url = url_of(schema_name, file_path_obj, schema_manager)
+        url, missed = find_by_name(schema_name, file_path_obj, schema_manager)
     if not url:
         raise ToolError("Either schema_url or schema_name must be provided")
 
@@ -313,23 +321,31 @@ def handle_schema_associate(
         "schema_name": schema_name or "unknown",
         "schema_url": url,
         "message": "User schema association saved",
-    }
+    } | ({"not_searched": missed} if missed else {})
 
 
-def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
-    """Get the address of the known schema with a name.
+def find_by_name(
+    name: str, file: Path, schema_manager: SchemaManager
+) -> tuple[str, str]:
+    """Find the address of the known schema with a name.
+
+    Returns:
+        The address, and the places that could not be read, where another schema can have
+        the same name.
 
     Raises:
         ToolError: If no schema has the name, several do, or it cannot be used.
     """
-    survey = take_survey(schema_manager, file, everywhere=True)
+    # Of the folder, because the file can name the same schema at another version
+    folder = file.resolve().parent
+    survey = take_survey(schema_manager, folder, everywhere=True)
     named = {
         normalize_schema_url(known.schema.url): known.schema
         for known in survey.known
-        if known.schema.name == name and known.fit != Fit.NAMED
+        if known.schema.name == name
     }
+    missed = not_searched(file, survey, schema_manager)
     if not named:
-        missed = not_searched(file, survey, schema_manager)
         raise ToolError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
@@ -341,12 +357,14 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
             f"schema_url of one: {listed}"
         )
     [schema] = named.values()
-    # A path to a file that exists became a URL. Another one would start in the folder of
-    # the data file once it is saved
-    missing = "" if ":" in schema.url else "the file does not exist"
-    if problem := schema.problem or missing:
-        raise ToolError(f"'{name}' cannot be used ({address_of(schema)}): {problem}")
-    return followed_url(schema)
+    try:
+        # A download can fail now and work later
+        if not is_web_address(schema.url):
+            schema_manager.get_schema_path(schema)
+    except UnusableSchemaError as e:
+        message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
+        raise ToolError(message) from e
+    return followed_url(schema), missed
 
 
 def handle_schema_disassociate(
@@ -406,12 +424,11 @@ def not_searched(
     place: Path | None, survey: Survey, schema_manager: SchemaManager
 ) -> str:
     """Name the places of schemas that a search could not read, each with the reason."""
-    problems = schema_manager.catalog_problems | {
-        address_of(catalog): catalog.problem for catalog in survey.unread
-    }
+    problems = name_problems(schema_manager.catalog_problems)
+    problems += [f"{address_of(place)}: {place.problem}" for place in survey.unread]
     if place is None:
-        problems["The catalogs of a project"] = "pass file_path to search them too"
-    return "; ".join(f"{at}: {why}" for at, why in problems.items())
+        problems.append("The catalogs of a project: pass file_path to search them too")
+    return "; ".join(problems)
 
 
 def found_schema(known: KnownSchema, used: SchemaInfo | None) -> dict[str, Any]:
@@ -449,6 +466,8 @@ def why_none_is_used(survey: Survey) -> str:
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = load_config(schema_manager.config_path)
+    catalogs = config.custom_catalogs.items()
+    config.custom_catalogs = {name: shown_address(uri) for name, uri in catalogs}
     return {"success": True, "action": "list", "config": config}
 
 

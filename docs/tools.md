@@ -75,7 +75,7 @@ With `data_type` `schema`, the reply has the schema of the file. With a `schema_
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
 | `schema`               | The schema, or the part of it at the `key_path`, if it has up to 9,500 characters                      |
 | `outline`              | An [outline](#outlines) of a longer schema. Then `schema` is `null`, and a `key_path` leads to a part. |
-| `title`, `description` | What the longer schema says about itself                                                               |
+| `title`, `description` | What the longer schema says about itself. The middle of a long text is cut out                         |
 | `schema_file`          | The file with the whole schema                                                                         |
 | `schema_info`          | [Where the schema comes from](#schema_info)                                                            |
 
@@ -256,7 +256,7 @@ Shows which schemas a file could have, and how to give it one of them:
 | A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
 | `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
 
-With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that the project's catalogs lead to for that file. With a folder, or with a `file_path` and words, it reads all that they lead to. So does `associate` with a name. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that the project's catalogs lead to for that file. With a folder, or with a `file_path` and words, it reads all that they lead to. So does `associate` with a name. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
 
 | Field             | Meaning                                                                                                                                                                                     |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -281,7 +281,7 @@ A file can pass the check of a wrong schema, so read what the schema is for befo
 }
 ```
 
-`schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
+`schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If a place could not be read, the reply names it in `not_searched`, because it can have another schema with the name. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
 
 ### `disassociate`
 
@@ -306,7 +306,7 @@ A file can pass the check of a wrong schema, so read what the schema is for befo
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again.
+The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again under the same name. The address that `list` shows is enough for that.
 
 ### `add_dir`
 
@@ -339,7 +339,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-The reply has the settings in `config`. To see schemas, use [`find`](#find).
+The reply has the settings in `config`. To see schemas, use [`find`](#find). The web address of a catalog is shown without its login and query, which can hold a token. The server keeps the whole address.
 
 ## JSON with comments
 
