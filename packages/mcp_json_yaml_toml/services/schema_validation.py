@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
@@ -77,8 +78,8 @@ MAX_SCHEMAS = 20
 
 # The check after an edit cuts its report on a file at 3,000 characters, and these come
 # before the errors
-MAX_OLD_COPIES = 3
-MAX_OLD_COPY_CHARS = 500
+MAX_PLACES = 3
+MAX_PLACE_CHARS = 500
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
@@ -194,22 +195,31 @@ def guess_note(schema: SchemaInfo) -> str:
     )
 
 
-def old_copies_note(old_copies: dict[str, str]) -> str:
-    """Say that a search used old copies of repositories.
+def search_note(found: FoundSchemas) -> str:
+    """Say which old copies a search used, and which keys it did not know.
 
-    Args:
-        old_copies: Why each of them could not be refreshed. Without any, the note is
-            empty.
+    Returns:
+        Empty text if there is none of either.
     """
-    if not old_copies:
-        return ""
+    notes = []
+    if found.old_copies:
+        listed = list_places(found.old_copies)
+        notes.append(f"An old copy was used, because a refresh failed: {listed}.")
+    if found.unknown_keys:
+        listed = list_places(found.unknown_keys)
+        notes.append(f"Keys that this server does not know have no effect: {listed}.")
+    return " ".join(notes)
+
+
+def list_places(places: dict[str, str]) -> str:
+    """List the first places, each with what to say about it, and count the others."""
     listed = [
-        cut_middle(f"{address}: {why}", MAX_OLD_COPY_CHARS)
-        for address, why in list(old_copies.items())[:MAX_OLD_COPIES]
+        cut_middle(f"{place}: {text}", MAX_PLACE_CHARS)
+        for place, text in list(places.items())[:MAX_PLACES]
     ]
-    if len(old_copies) > MAX_OLD_COPIES:
-        listed.append(f"and {len(old_copies) - MAX_OLD_COPIES} more")
-    return f"An old copy was used, because a refresh failed: {'; '.join(listed)}."
+    if len(places) > MAX_PLACES:
+        listed.append(f"and {len(places) - MAX_PLACES} more")
+    return "; ".join(listed)
 
 
 SchemaResult = Literal["valid", "invalid", "not checked"]
@@ -673,10 +683,10 @@ __all__ = [
     "guess_note",
     "missed_schema",
     "no_schema_message",
-    "old_copies_note",
     "parse_content_for_validation",
     "read_schema",
     "read_validator",
+    "search_note",
     "several_schemas_message",
     "unchecked_schema_message",
 ]

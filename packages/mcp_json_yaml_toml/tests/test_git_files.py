@@ -1827,6 +1827,52 @@ def test_side_file_when_it_is_broken_then_own_entries_count_and_no_other_file_is
         assert reason in text
 
 
+NO_EFFECT = "Keys that this server does not know have no effect: "
+
+
+@pytest.mark.parametrize("is_shared", [False, True])
+def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_reply_names_it(
+    host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str], is_shared: bool
+) -> None:
+    host.publish("orders", ORDERS)
+    orders = {"catalog": f"git+{HOST}/orders.git", "file": ["data/returns/**"]}
+    content = json.dumps({
+        "root": True,
+        "sources": [],
+        "noGuesses": True,
+        "extends": [f"git+{HOST}/orders.git", orders],
+    })
+    place = write(shop / SIDE_FILE, content)
+    if is_shared:
+        commit = host.publish("product", {SIDE_FILE: content})
+        extend(shop, f"git+{HOST}/product.git")
+        place = f"git+{HOST}/product.git#{commit}:{SIDE_FILE}"
+    path = str(shop / "data/orders/a.json")
+    fine = write(shop / "data/orders/fine.json", '{"id": "7"}')
+
+    result = validate(shop)
+    shown = data(path, data_type="schema")
+    exit_code = check_files([fine, fine])
+
+    keys = "$.extends[1].file, $.noGuesses, $.sources"
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["unknown_keys"] == {place: keys}
+    for text in (shown["message"], hook_report(shop), capsys.readouterr().out):
+        assert text.count(f"{NO_EFFECT}{place}: {keys}") == 1
+    assert exit_code == 0
+    assert not hook_report(shop, "data/orders/fine.json")
+
+
+def test_side_file_when_an_unknown_key_holds_a_login_then_it_is_hidden(
+    shop: Path,
+) -> None:
+    write(shop / SIDE_FILE, json.dumps({f"git+https://dev:{SECRET}@a.example": []}))
+
+    [keys] = validate(shop)["unknown_keys"].values()
+
+    assert keys == "$.git+https://...@a.example"
+
+
 @pytest.mark.parametrize(
     "address", ["orders.git", "orders.git#main:.schemas/catalog.json"]
 )

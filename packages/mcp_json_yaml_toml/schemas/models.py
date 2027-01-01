@@ -48,10 +48,13 @@ class FoundSchemas:
             turns its schema off.
         old_copies: Why an old commit was used, for each Git repository that the search
             read and could not refresh. A newer one can name other schemas.
+        unknown_keys: The keys that this server does not know, for each side file that
+            the search read and that has some. They have no effect.
     """
 
     schemas: list[SchemaInfo]
     old_copies: dict[str, str]
+    unknown_keys: dict[str, str]
 
 
 @dataclass

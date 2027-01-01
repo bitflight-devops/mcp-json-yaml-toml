@@ -103,6 +103,8 @@ def handle_schema_validate(
         )
         if found.old_copies:
             checked["old_copies_used"] = found.old_copies
+        if found.unknown_keys:
+            checked["unknown_keys"] = found.unknown_keys
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 

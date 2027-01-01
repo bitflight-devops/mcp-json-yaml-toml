@@ -70,9 +70,11 @@ class SideFile:
 
     Attributes:
         extends: The other catalogs.
+        unknown_keys: The paths of the keys that this server does not know.
     """
 
     extends: list[Extended]
+    unknown_keys: list[str]
 
 
 def holds_catalog(folder: Path) -> bool:
@@ -154,6 +156,9 @@ def read_extends(
         said = parse_side_file(file.read_bytes())
     except (OSError, UnusableSchemaError) as e:
         return [(replace(side_file, problem=str(e)), EVERY_FILE)]
+    if said.unknown_keys:
+        keys = ", ".join(said.unknown_keys)
+        git_lookup.unknown_keys[written_in(side_file.url)] = keys
     return [(extended_place(text, side_file), files) for text, files in said.extends]
 
 
@@ -186,7 +191,7 @@ def side_file_validator() -> Draft202012Validator:
 
 
 def parse_side_file(content: bytes) -> SideFile:
-    """Read the content of a side file. A key that its schema does not have is left out.
+    """Read the content of a side file. An unknown key has no effect on the others.
 
     Raises:
         UnusableSchemaError: If it does not fit its schema otherwise.
@@ -195,15 +200,23 @@ def parse_side_file(content: bytes) -> SideFile:
         data = load_json_with_comments(content)
     except ValueError as e:
         raise UnusableSchemaError(f"it is not valid JSON: {e}") from e
+    unknown_keys = []
     for error in side_file_validator().iter_errors(data):
-        if error.validator != "additionalProperties":
-            raise UnusableSchemaError(f"{error.json_path}: {error.message}")
-    return SideFile([
+        match error.validator, error.instance, error.schema:
+            case "additionalProperties", dict(keys), {"properties": dict(known)}:
+                unknown_keys += [
+                    f"{error.json_path}.{without_login(key)}"
+                    for key in keys.keys() - known.keys()
+                ]
+            case _:
+                raise UnusableSchemaError(f"{error.json_path}: {error.message}")
+    extends = [
         Extended(named, EVERY_FILE)
         if isinstance(named, str)
         else Extended(named["catalog"], named.get("files", EVERY_FILE))
         for named in data.get("extends", [])
-    ])
+    ]
+    return SideFile(extends, sorted(unknown_keys))
 
 
 def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:

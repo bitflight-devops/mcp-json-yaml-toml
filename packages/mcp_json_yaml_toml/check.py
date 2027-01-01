@@ -32,6 +32,7 @@ class Outcome:
     problems: tuple[str, ...] = ()
     fails: bool = False
     old_copies: dict[str, str] = field(default_factory=dict)
+    unknown_keys: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -50,6 +51,7 @@ def check_files(names: Sequence[str]) -> int:
         return 0
     outcomes = []
     old_copies: dict[str, str] = {}
+    unknown_keys: dict[str, str] = {}
     for name in names:
         try:
             outcome = check_file(name)
@@ -63,6 +65,7 @@ def check_files(names: Sequence[str]) -> int:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
         old_copies |= outcome.old_copies
+        unknown_keys |= outcome.unknown_keys
     for uri, why in schema_manager.catalog_problems.items():
         print(
             f"A list of schemas could not be loaded, so some can be missing: {uri}: {why}"
@@ -71,6 +74,8 @@ def check_files(names: Sequence[str]) -> int:
         print(
             f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
         )
+    for place, keys in unknown_keys.items():
+        print(f"Keys that this server does not know have no effect: {place}: {keys}")
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
@@ -92,7 +97,11 @@ def check_file(name: str) -> Outcome:
         )
     except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    return replace(judge(path, result), old_copies=result.get("old_copies_used", {}))
+    return replace(
+        judge(path, result),
+        old_copies=result.get("old_copies_used", {}),
+        unknown_keys=result.get("unknown_keys", {}),
+    )
 
 
 def is_turned_off(file_format: FormatType) -> bool:

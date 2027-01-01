@@ -437,6 +437,8 @@ class GitLookup:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
         old_copies: Why an old commit was used, for each repository that could not be
             refreshed.
+        unknown_keys: The keys that this server does not know, for each side file that
+            has some.
     """
 
     def __init__(self, files: GitFiles, deadline: float) -> None:
@@ -444,6 +446,7 @@ class GitLookup:
         self.files = files
         self.deadline = deadline
         self.old_copies: dict[str, str] = {}
+        self.unknown_keys: dict[str, str] = {}
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
         """Do what ``at_commit`` does for several schemas at the same time."""

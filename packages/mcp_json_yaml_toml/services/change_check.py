@@ -38,8 +38,8 @@ from mcp_json_yaml_toml.services.schema_validation import (
     describe_error,
     find_problems_and_gap,
     missed_schema,
-    old_copies_note,
     read_validator,
+    search_note,
     several_schemas_message,
 )
 from mcp_json_yaml_toml.services.union_errors import UnionErrors
@@ -317,7 +317,7 @@ def schemas_of(
     try:
         return schema_manager.find_schemas(path, git_deadline=git_deadline)
     except (OSError, UnicodeDecodeError):
-        return FoundSchemas([], {})
+        return FoundSchemas([], {}, {})
 
 
 def check_schema(
@@ -334,14 +334,14 @@ def check_schema(
     if data is None or (isinstance(data, JsonLines) and not data.records):
         return []
     schemas = found_schemas.schemas
-    about_old_copies = old_copies_note(found_schemas.old_copies)
+    about_search = search_note(found_schemas)
     if not schemas:
         return report_missing_lists(
-            change, schema_manager.catalog_problems, about_old_copies
+            change, schema_manager.catalog_problems, about_search
         )
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(schemas)}"
-        return [unchecked(path, why, about_old_copies)]
+        return [unchecked(path, why, about_search)]
     [schema] = schemas
     kind = "guessed schema" if schema.guessed else "schema"
     name = f"{schema.name} ({address_of(schema)})"
@@ -351,14 +351,14 @@ def check_schema(
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
         state = f"was not checked. Its {kind} could not be used: {name}"
-        return [unchecked(path, f"{state}: {why}", about_old_copies)]
+        return [unchecked(path, f"{state}: {why}", about_search)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
         state = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{state}: {why}", about_old_copies))
+        found.append(unchecked(path, f"{state}: {why}", about_search))
     if problems:
         found.append(
             Finding(
@@ -367,7 +367,7 @@ def check_schema(
                 f" ({schema.url})",
                 problems,
                 # The finding about the gap has it already
-                about_old_copies="" if gap else about_old_copies,
+                about_search="" if gap else about_search,
                 is_repeated=not schema.guessed,
             )
         )
@@ -375,7 +375,7 @@ def check_schema(
 
 
 def report_missing_lists(
-    change: Change, unavailable: dict[str, str], about_old_copies: str
+    change: Change, unavailable: dict[str, str], about_search: str
 ) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
@@ -387,13 +387,13 @@ def report_missing_lists(
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
     why = f"was not checked, and {missed_schema(reasons)}"
-    return [unchecked(change.path, why, about_old_copies)]
+    return [unchecked(change.path, why, about_search)]
 
 
-def unchecked(path: Path, state: str, about_old_copies: str = "") -> Finding:
+def unchecked(path: Path, state: str, about_search: str = "") -> Finding:
     """Say why a file was not checked, or not all of it."""
     return Finding(
-        path, state.rstrip("."), about_old_copies=about_old_copies, is_repeated=False
+        path, state.rstrip("."), about_search=about_search, is_repeated=False
     )
 
 

@@ -29,8 +29,8 @@ from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
-    old_copies_note,
     read_schema,
+    search_note,
     several_schemas_message,
     unchecked_schema_message,
 )
@@ -67,7 +67,7 @@ def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
     """Handle GET operation with data_type='schema'."""
     found = schema_manager.find_schemas(path)
     response = read_found_schema(path, found.schemas, schema_manager)
-    if note := old_copies_note(found.old_copies):
+    if note := search_note(found):
         response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 

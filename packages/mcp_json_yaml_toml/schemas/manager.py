@@ -532,8 +532,12 @@ class SchemaManager:
         found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
-        # Repositories that were asked together fail in any order
-        return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
+        # Repositories that were asked together answer in any order
+        return FoundSchemas(
+            schemas,
+            dict(sorted(git_lookup.old_copies.items())),
+            dict(sorted(git_lookup.unknown_keys.items())),
+        )
 
     def search(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
