@@ -79,8 +79,8 @@ pub struct Describe {
     priv spine: Vec<Level>
     priv serial: u64
     priv spare: u64
-    pub repeated: Vec<jyt.source.Repeated>
-    pub repeated_count: u64
+    /// Which keys are there twice
+    pub odd: jyt.remark.Odd
     pub sample: jyt.sample.Sample
     priv rare: bool
     /// The parts of the file that the sample holds
@@ -111,7 +111,7 @@ pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, pa
     for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
     let root = jyt.path.write(steps)
     let d = Describe {
-        nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
+        nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, odd: jyt.remark.Odd.new()
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
     }
@@ -212,8 +212,7 @@ priv fn Describe.child(mut d: Describe, holder: u32, name: [u8]) -> u32 {
 }
 
 priv fn Describe.twice(mut d: Describe, tape: jyt.tape.Tape, at: u64, move path: str) {
-    d.repeated_count += 1
-    if d.repeated.len() < MOST_NOTES { d.repeated.push(jyt.source.Repeated { path, line: tape.line_of(at) }) }
+    d.odd.add(.Twice, path, if d.odd.is_full() { 0 } else { tape.line_of(at) })
 }
 
 priv fn Describe.is_data(d: Describe, node: u32) -> bool {

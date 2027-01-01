@@ -48,13 +48,15 @@ pub struct Reader {
     priv ended: bool
     priv comma: Comma
     priv at: u64
+    /// How many characters the line has before the piece
+    priv before: u64
     priv until: u64
     priv end_of_file: bool
     priv skip_line: bool
 }
 
 pub fn Reader.new(lines: bool) -> Reader {
-    Reader { lines, broken: [], broken_count: 0, since: jyt.since.Since.new(), broken_sum: 0, comment: 0, trailing_comma: 0, schema_named: .None, open: [], ended: false, comma: .None, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, broken: [], broken_count: 0, since: jyt.since.Since.new(), broken_sum: 0, comment: 0, trailing_comma: 0, schema_named: .None, open: [], ended: false, comma: .None, at: 0, before: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -70,7 +72,15 @@ pub fn Reader.go(mut r: Reader, from: u64, until: u64, mut tape: jyt.tape.Tape) 
 }
 
 /// The line of a place in bytes that start in `line`
-priv fn line_at(bytes: [u8], place: u64, line: u64) -> u64 { line + std.bytes.count_byte(bytes[0..place], '\n') }
+pub fn line_at(bytes: [u8], place: u64, line: u64) -> u64 { line + std.bytes.count_byte(bytes[0..place], '\n') }
+
+/// The column of a place in bytes, in characters. The line has `before` of them in front of the bytes.
+pub fn column(bytes: [u8], place: u64, before: u64 = 0) -> u64 {
+    let last = std.bytes.rfind_byte(bytes[0..place], '\n')
+    let count: u64 = 1
+    for c in bytes[if last is .Some(at) { at + 1 } else { 0 }..place] { if c & 0xc0 != 0x80 { count += 1 } }
+    if last is .Some(_) { count } else if std.bytes.starts_with(bytes[0..place], BOM) { count - 1 } else { count + before }
+}
 
 priv fn Comma.line(c: Comma, bytes: [u8], line: u64) -> u64 { match c { .None => 0, .At(place) => line_at(bytes, place, line), .Line(known) => known } }
 
@@ -125,9 +135,18 @@ priv fn token_at(bytes: [u8], mut at: u64, comments: bool) -> std.json.Token {
     token
 }
 
+/// The first character of a part that is not UTF-8
+priv fn no_text(bytes: [u8], from: u64, until: u64) -> Option<u64> {
+    let at = from
+    while at < until { at += std.bytes.utf8_step(bytes, at) catch { std.Malformed { .. } => { return .Some(at) } } }
+    .None
+}
+
 /// What is wrong at a place where the scanner finds no token. A text in quotes has faults of its own.
 priv fn fault(bytes: [u8], start: u64, wanted: str) -> Expected {
-    if start >= bytes.len || bytes[start] != '"' { return Expected { what: wanted.clone(), at: start } }
+    if start >= bytes.len || bytes[start] != '"' {
+        return Expected { what: if no_text(bytes, start, std.num.min(start + 1, bytes.len)) is .Some(_) { "UTF-8 text" } else { wanted.clone() }, at: start }
+    }
     let at = start + 1
     while at < bytes.len && bytes[at] != '"' {
         if bytes[at] < ' ' {
@@ -137,12 +156,13 @@ priv fn fault(bytes: [u8], start: u64, wanted: str) -> Expected {
         }
         if bytes[at] == '\\' {
             if at + 1 < bytes.len && std.bytes.find_byte("\"\\/bfnrtu", 0, 9, bytes[at + 1]) == 9 { return Expected { what: "one of \" \\ / b f n r t u after \\", at: at + 1 } }
+            if at + 2 < bytes.len && bytes[at + 1] == 'u' { for c in bytes[at + 2..std.num.min(at + 6, bytes.len)] { if !std.text.is_ascii_hexdigit(c) { return Expected { what: "four hex digits after \\u", at: at + 2 } } } }
             at += 1
         }
         at += 1
     }
     if at >= bytes.len { return Expected { what: "a second \"", at: bytes.len } }
-    try { let _ = std.text.from_utf8_slice(bytes[start + 1..at])? } catch { std.Malformed { at: bad } => { return Expected { what: "UTF-8 text", at: start + 1 + bad } } }
+    if no_text(bytes, start + 1, at) is .Some(bad) { return Expected { what: "UTF-8 text", at: bad } }
     Expected { what: wanted.clone(), at: start }
 }
 
@@ -299,7 +319,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
                 Expected { what, at } => {
                     tape.rows.truncate(mark)
                     r.open.clear()
-                    r.leave_out(line, tape.text.view_of()[start..end], "expected $what, at column ${at - start + 1}")
+                    r.leave_out(line, tape.text.view_of()[start..end], "expected $what, at column ${column(tape.text.view_of()[start..end], at - start)}")
                 }
             }
             r.ended = false
@@ -321,6 +341,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
     let done = std.num.min(r.at, tape.text.len())
     if r.comma is .At(_) { r.comma = .Line(r.comma.line(tape.text.view_of(), tape.line)) }
     tape.line += std.bytes.count_byte(tape.text.view_of()[0..done], '\n')
+    r.before = column(tape.text.view_of(), done, r.before) - 1
     tape.text.consume(done)
     tape.base += done
     tape.rows.clear()
@@ -346,7 +367,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
         } else {
             let was = r.at
             try { run(tape.text.view_of(), mut r, r.end_of_file, tape.line, mut tape.side, mut tape.rows)? } catch {
-                Expected { what, at } => { fail Broken { line: line_at(tape.text.view_of(), std.num.min(at, size), tape.line), what: "expected $what" } }
+                Expected { what, at } => { fail Broken { line: line_at(tape.text.view_of(), at, tape.line), what: "expected $what, at column ${column(tape.text.view_of(), at, r.before)}" } }
             }
             if r.end_of_file { return tape.rows.len() > 0 }
             r.cut(size, mut tape.rows)
@@ -363,7 +384,7 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { Broken } {
     tape.text.push_bytes(text)
     let r = Reader.new(false)
     try { run(tape.text.view_of(), mut r, true, 1, mut tape.side, mut tape.rows)? } catch {
-        Expected { what, at } => { fail Broken { line: line_at(text, std.num.min(at, text.len), 1), what: "expected $what" } }
+        Expected { what, at } => { fail Broken { line: line_at(text, at, 1), what: "expected $what, at column ${column(text, at)}" } }
     }
     tape
 }

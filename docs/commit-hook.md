@@ -83,7 +83,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                                           | No                                 | The reason, once               |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                                                      | No                                 | A note                         |
 | The file fits its schema, or has none                                                                                              | No                                 | Counted in the last line       |
-| The file has a key twice in one object of JSON, or YAML that other programs can refuse                                             | No                                 | A note                         |
+| The file has a key twice in one object of JSON, or YAML or TOML that other programs can refuse                                     | No                                 | A note                         |
 | The check is [turned off](#turn-the-check-off-for-a-file) for the file                                                             | No                                 | Counted in the last line       |
 
 [How a schema is chosen](schema-choice.md) says which schemas are implied. An implied schema can be the wrong one, so it never stops a commit.

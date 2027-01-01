@@ -176,8 +176,10 @@ The same rules apply to all formats:
 | A key that is twice in one object                             | Describes both values, and names the key and the line in the `advisory` |
 | A list or an object as a key in YAML, such as `{{ name }}: 1` | Describes the rest, and says so in the `advisory`                       |
 | YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
+| A `<<` in YAML whose value is no object and no list of them   | Describes it as a key, and names the lines in the `advisory`            |
+| A form that TOML 1.1 allows and TOML 1.0 does not             | Reads it, and names the form and the lines in the `advisory`            |
 | An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
-| Anything else that its format does not allow                  | Gives an error with the line                                            |
+| Anything else that its format does not allow                  | Gives an error with the line and the column                             |
 
 ### Reply
 
@@ -252,16 +254,16 @@ These parameters change what is checked:
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
-A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a JSON file is `not checked`, and a YAML or TOML file cannot be read.
+A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a file is `not checked`, and a YAML or TOML file is not read either, so a fault in it is not found.
 
 The reply keeps two results apart:
 
 | Field                          | Meaning                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
-| `parse_error`                  | Why the file does not parse, with the line                                                                                                                                                                                                                                                 |
+| `parse_error`                  | Why the file does not parse, with the line and the column                                                                                                                                                                                                                                  |
 | `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
-| `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML that other programs can refuse. It does not change the two results.                                                  |
+| `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML or TOML that other programs can refuse. It does not change the two results.                                          |
 | `schema_message`               | What is wrong, and what was not checked, with the reason. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                            |
 | `schema_info`                  | The [schema that was used](#schema_info)                                                                                                                                                                                                                                                   |
 | `not_searched`                 | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                                                                                                                                |
@@ -310,7 +312,7 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 #### Keys that are there twice
 
 - In JSON, both values are checked, and `note` names the key and the line.
-- In YAML, the file does not parse, and both values are still checked.
+- In YAML, the file does not parse, and both values are still checked. A second `<<` in one object counts too. `1` and `"1"` are two keys, and so are `{{ a }}` and `{{ b }}`.
 - In TOML, the file does not parse, and nothing of it is checked.
 
 ### `find`

@@ -53,6 +53,8 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 - a key that is there twice in one object of a JSON file
 - a line of YAML that is not indented enough
 - a list or an object as a key in YAML
+- a `<<` in YAML whose value cannot be merged, because it is no object and no list of objects
+- a form that TOML 1.1 allows and TOML 1.0 does not: a line break inside `{...}`, a comma before its `}`, the escapes `\e` and `\x`, or a time without seconds
 
 ## Schema errors
 
@@ -80,7 +82,7 @@ If the file has a schema, the check reports what breaks it. It does not list the
 | No explicit schema fits, and a side file lets [no implied one](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count                   | Nothing                                                                                                           |
 | The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and no other one is explicit                                      | Nothing                                                                                                           |
 
-A JSON file without data is broken. A YAML file without data, such as one that holds only comments, counts as `null`, and a TOML file without data as an empty table. A JSON Lines file without data has nothing to compare with a schema.
+A JSON file without a value is broken. An empty YAML file counts as `null`, and an empty TOML file as a table without keys. If a YAML or TOML file holds only comments, or a JSON Lines file is empty, there is no value to compare with a schema.
 
 The check does not compare the side file itself with the last commit, so it also reports what was wrong there before.
 

@@ -47,7 +47,7 @@ test "in draft 4, an integer is one in the spelling of each format" {
 
 test "without a value, there is no verdict, and without a schema nothing is checked" {
     for (name, text, empty, broken) in [
-        ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value."),
+        ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value, at column 13."),
         ("/a.jsonl", "\n", true, ""), ("/a.jsonl", "x\n", false, "Line 1 cannot be read: expected a value, at column 1."),
         ("/a.yaml", "a: 1\n b: 2\n", false, "Line 2 cannot be read: "),
         ("/a.toml", "a = 1\na = 2\n", false, "Line 2 cannot be read: "),
@@ -60,15 +60,43 @@ test "without a value, there is no verdict, and without a schema nothing is chec
     }
     let a = checked("/a.json", "{\"name\": 1}", "")?
     assert a.verdict == .Some("not checked") && a.faults.is_empty() && !a.empty
-    // To a program that reads YAML, nothing is null
-    for text in ["", "# why\n", "---\n---\n"] {
+    // To a program that reads YAML, an empty file is null, and to one that reads TOML it is a table
+    for text in ["", " \n\n"] {
         let a = checked("/a.yaml", text, PERSON)?
         assert a.empty && a.verdict == .Some("invalid") && a.faults == ["The file is null, and the schema takes an object."]
         assert checked("/a.yaml", text, "{\"type\": [\"object\", \"null\"]}")?.verdict == .Some("valid") && checked("/a.yaml", text, "")?.verdict == .Some("not checked")
+        let a = checked("/a.toml", text, PERSON)?
+        assert a.empty && a.faults == ["The file does not have \"name\", which the schema requires."]
     }
-    // A file of TOML is an object, also if nothing is in it
-    let a = checked("/a.toml", "# why\n", PERSON)?
-    assert a.empty && a.faults == ["The file does not have \"name\", which the schema requires."]
+    // A file with only comments is not empty, and has no value
+    for (name, text, broken) in [("/a.yaml", "# why\n", ""), ("/a.yaml", "---\n---\n", ""), ("/a.toml", "# why\n", ""), ("/a.json", "// why\n", "The file has no value."), ("/a.jsonc", "/* why */", "The file has no value.")] {
+        let a = checked(name, text, PERSON)?
+        assert !a.empty && a.verdict == .None && a.faults.is_empty() && std.text.join(a.broken, "|") == broken
+    }
+    // Nothing is listed, because the line was there before
+    assert !since("/a.jsonl", "x\n", "x\n")?.empty
+}
+
+test "a broken file still names its schema, if that is clear before the fault" {
+    for (name, text) in [("/a.yaml", "# yaml-language-server: $$schema=./b.json\na: [\n"), ("/a.toml", "#:schema ./b.json\na = \n")] { assert checked(name, text, "")?.schema_named == .Some("./b.json") }
+}
+
+test "a fault of YAML or TOML has its line and column" {
+    for (name, text, want) in [
+        ("/a.yaml", "\u{e9}: \"\u{e9}\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."), ("/a.yaml", "\u{feff}a: \"b\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."),
+        // The reader gives the last line more spaces
+        ("/a.yaml", "x:\n  a: \"one\ntwo\" z\n", "Line 3 cannot be read: unexpected trailing content on line, at column 6."), ("/a.toml", "a = 1\nb = 2\na = 3\n", "Line 3 cannot be read: duplicate key, at column 1."),
+    ] { assert checked(name, text, "")?.broken == [want.clone()] }
+}
+
+test "a quote or bracket that is never closed is named where it stands, and not at the end of the file" {
+    for (name, text, want) in [
+        ("/a.yaml", "b: 1\na: \"x\n  it's\n\nz: 1\n", "Line 2 cannot be read: the \" at column 4"), ("/a.yaml", "a: it's\nb: 'x''\n  \"y\n", "Line 2 cannot be read: the ' at column 4"),
+        ("/a.yaml", "a: [1,\n 2, {b: ']', c: [3]},\n\n", "Line 1 cannot be read: the [ at column 4"), ("/a.yaml", "a: [1,\n  {b: 2, c: it's, # }\n\n", "Line 2 cannot be read: the { at column 3"),
+        // Neither a comment nor a text without quotes starts anything
+        ("/a.yaml", "# an \"odd [ one\na: |\n  x [ y \"\nb: {c: 1\n", "Line 4 cannot be read: the { at column 4"), ("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [\n\"three\", [\n", "Line 5 cannot be read: the [ at column 10"),
+        ("/a.toml", "a = \"[\" # [\nb = \"\"\"x\n\\\"\"\"\n\nc = 1\n", "Line 2 cannot be read: the \"\"\" at column 5"), ("/a.toml", "[t]\na = [ '''\n]''', [1], {b = ']'},\n", "Line 2 cannot be read: the [ at column 5"), ("/a.toml", "a = [{b = 1}, {b = 1,\n", "Line 1 cannot be read: the { at column 15"),
+    ] { assert checked(name, text, "")?.broken == ["$want is never closed."] }
 }
 
 test "a file that cannot be opened, or asked for what it has not, has no answer" {
@@ -85,10 +113,12 @@ test "a document is named by its number, and one that holds nothing is not check
     assert a.summary == "Of 2 documents, 1 does not fit the schema."
     for (n, verdict, open) in [(0u64, "", ""), (1, "not checked", "Only document 1 of 3 was checked, and it fits the schema."), (2, "invalid", "Only document 2 of 3 was checked.")] {
         let a = checked("/a.yaml", text, PERSON, Ask { file: "", document: .Some(n) })?
-        assert (a.verdict ?? "") == verdict && a.empty == (n == 0) && std.text.join(a.undecided, "|") == open
+        assert (a.verdict ?? "") == verdict && !a.empty && std.text.join(a.undecided, "|") == open
         assert a.faults == if n == 2 { ["Line 8: .age is -1, and the schema takes a number of at least 0."] } else { [] }
     }
     assert checked("/a.yaml", "name: x\n", PERSON, Ask { file: "", document: .Some(0) })?.verdict == .Some("valid")
+    // What is missing at its top is not missing in the file
+    assert checked("/a.yaml", "$text---\n{}\n", PERSON, Ask { file: "", document: .Some(3) })?.faults == ["Document 3 does not have \"name\", which the schema requires."]
 }
 
 test "what the file names, and what is odd about it" {
@@ -96,7 +126,7 @@ test "what the file names, and what is odd about it" {
     assert a.schema_named == .Some("./b.json") && a.notes.len() == 1 && a.notes[0].contains("line 4")
     let names = std.text.join(["\"n$i\": {\"k\": 1, \"k\": 2}" for i in 0..20], ",\n")
     let a = checked("/a.json", "{\"$$schema\": \"none\", $names, \"n3\": 1}", "")?
-    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
+    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n0.k is there twice in one object: see line 1." && a.notes[1] == ".n1.k is there twice in one object: see line 2." && a.notes[5] == "16 further keys are twice in one object."
 }
 
 test "what was as odd in the older version is not said again" {
@@ -106,6 +136,58 @@ test "what was as odd in the older version is not said again" {
     let odd = "name: \"one\ntwo\"\n"
     assert since("/a.yaml", "name: x\n", odd)?.notes.len() == 1
     assert since("/a.yaml", odd, "\n$odd")?.notes.is_empty()
+    // Another thing that is odd is new
+    assert since("/a.yaml", "{{ a }}: 1\n", odd)?.notes[0].starts_with("Not indented enough for YAML 1.2")
+    assert since("/a.yaml", "a: \"one\ntwo\"\n", "{{ a }}: 1\n")?.notes[0].starts_with("A key {...}")
+    // So is one in another line
+    let (comma, both) = ("a = {b = 1,}\n", "a = {b = 1,}\nc = 07:32\n")
+    assert since("/a.toml", "", comma)?.notes == ["TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 1."]
+    assert since("/a.toml", comma, both)?.notes == ["TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 2."]
+    assert since("/a.toml", both, "\n$both")?.notes.is_empty()
+}
+
+test "a value with a tag that YAML defines is checked, and one with another tag is not" {
+    for (tag, verdict) in [("!!binary", "invalid"), ("!!str", "invalid"), ("!Ref", "not checked")] { assert (checked("/a.yaml", "name: $tag aGk=\nage: $tag aGk=\n", PERSON.replace("\"minimum\": 0", "\"type\": \"number\""))?.verdict ?? "") == verdict }
+}
+
+test "a key that is there twice is new if the older version has another one twice, or has it elsewhere" {
+    for (old, text, path, line) in [
+        ("a: 1\na: 2\nb: 1\n", "a: 1\nb: 1\nb: 2\n", ".b", 3u64), ("a: 1\na: 2\nb: 1\n", "a: 1\na: 2\nb: 1\nb: 2\n", ".b", 4), ("a: 1\na: 2\n", "a: 1\na: 2\na: 3\n", ".a", 3),
+        ("- {a: 1}\n- {a: 1, a: 2}\n", "- {a: 1,\n a: 2}\n- {a: 1, a: 2}\n", ".[0].a", 2), ("- {a: 1, a: 2}\n", "- {b: 1}\n- {a: 1, a: 2}\n", "", 0),
+        ("x: {<<: {}, <<: {}}\n", "x: {<<: {}, <<: {}}\ny:\n  <<: {}\n  <<: {}\n", ".y[\"<<\"]", 4),
+    ] {
+        let a = since("/a.yaml", old, text)?
+        assert a.broken == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line.", "YAML allows a key only once in an object."] }
+        assert a.verdict != .Some("valid")
+    }
+    for (old, text, path, line) in [
+        ("{\"a\": 1, \"a\": 2}", "{\"b\": 1,\n\"b\": 2}", ".b", 2u64), ("[{\"a\": 1}, {\"a\": 1, \"a\": 2}]", "[{\"a\": 1,\n\"a\": 2},\n{\"a\": 1, \"a\": 2}]", ".[0].a", 2), ("{\"a\": 1, \"a\": 2}", "{\"c\": [], \"a\": 1, \"a\": 2}", "", 0),
+    ] {
+        assert since("/a.json", old, text)?.notes == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line."] }
+    }
+}
+
+test "the print tells which keys of YAML are there twice, and not in which line" {
+    let prints = [checked("/a.yaml", text, "")?.print.clone() for text in ["a: 1\na: 2\nb: 1\nc: 1\n", "a: 1\nb: 1\nb: 2\nc: 1\n", "\n\na: 1\na: 2\nb: 1\nc: 1\n"]]
+    assert prints[0] != prints[1] && prints[0] == prints[2]
+}
+
+test "a document has the same keys twice whether it is asked for or not" {
+    let text = "name: x\ntags:\n  <<: {}\n  <<: {}\n"
+    for document in [Option<u64>.None, .Some(0)] {
+        let a = checked("/a.yaml", text, PERSON.replace("\"age\"", "\"more\""), Ask { file: "", document })?
+        assert a.broken == [".tags[\"<<\"] is there twice in one object: see line 4.", "YAML allows a key only once in an object."] && a.verdict == .Some("not checked")
+    }
+    assert checked("/a.yaml", "$text---\nname: y\n", PERSON, Ask { file: "", document: .Some(1) })?.broken.is_empty()
+}
+
+test "a << whose value cannot be merged is a key, and that is said with its line" {
+    for (text, line) in [("a:\n  <<:\n  b: 1\n", 2u64), ("a:\n  b: 1\n  <<: 1\n", 3), ("a:\n  <<: [{}, 1]\n", 2), ("x: &x 1\na:\n  <<: *x\n", 3)] {
+        let a = checked("/a.yaml", text, "{\"properties\": {\"a\": {\"required\": [\"<<\"]}}}")?
+        assert a.notes == ["The value of a << is neither an object nor a list of objects, so nothing is merged there: line $line. It is read here as the value of a key with the name <<."]
+        assert a.verdict == .Some("valid") && a.broken.is_empty()
+    }
+    assert checked("/a.yaml", "x: &x {b: 1}\na:\n  <<: [*x, {c: 1}]\n", "")?.notes.is_empty()
 }
 
 test "a date in TOML is the text that a format for dates asks for" {
@@ -131,9 +213,9 @@ test "a date in TOML is the text that a format for dates asks for" {
 }
 
 test "a file named .json with a value on each line cannot be read by every program" {
-    for (text, verdict) in [("{\"name\": \"a\"}\n{\"name\": \"b\"}\n", "not checked"), ("{\"name\": \"a\"}\n{\"name\": 1}\n", "invalid")] {
+    for (text, verdict) in [("{\"name\": \"a\"}\n\n{\"name\": \"b\"}\n", "not checked"), ("\n{\"name\": \"a\"}\n  {\"name\": 1}\n", "invalid")] {
         let a = checked("/a.json", text, PERSON)?
-        assert a.broken.len() == 1 && a.broken[0].starts_with("The file has one JSON value on each line") && a.notes.is_empty()
+        assert a.broken.len() == 1 && a.broken[0].starts_with("Line 3 has another JSON value after the first one, and the file is read as JSON Lines.") && a.notes.is_empty()
         assert a.verdict == .Some(verdict.clone())
         assert checked("/a.jsonl", text, PERSON)?.broken.is_empty()
         // The older version has it, too
@@ -143,7 +225,7 @@ test "a file named .json with a value on each line cannot be read by every progr
 }
 
 test "a YAML file with a key twice in one object cannot be read by every program" {
-    for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", "Line 4 has a key, or a second <<, that its object has already.")] {
+    for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", ".tags[\"<<\"] is there twice in one object: see line 4.")] {
         let a = checked("/a.yaml", text, "{\"type\": \"object\"}")?
         assert a.broken == [why.clone(), "YAML allows a key only once in an object."]
         assert a.verdict == .Some("not checked") && a.notes.is_empty()
@@ -151,7 +233,7 @@ test "a YAML file with a key twice in one object cannot be read by every program
     assert since("/a.yaml", "", "name: 1\nname: 2\n")?.faults == ["Line 1: .name is 1, and the schema takes a string.", "Line 2: .name is 2, and the schema takes a string."]
     // Only what the older version has not is told
     let old = "a:\n  b: 1\n  b: 2\n"
-    assert since("/a.yaml", old, "a: 1\na: 2\nc: {d: 1, d: 2}\n")?.broken.len() == 4
+    assert since("/a.yaml", old, "a: 1\na: 2\nc: {d: 1, d: 2}\n")?.broken.len() == 3
     let a = since("/a.yaml", old, "\n$old")?
     assert a.broken.is_empty() && a.verdict == .Some("invalid")
     assert a.summary == "Not listed, because the older version has the same: 2 faults and 1 key that is twice in one object."
@@ -178,7 +260,7 @@ test "comments and commas count in a file that says it is JSON, unless its schem
 test "a schema that cannot be used is said before anything is checked" {
     for (schema, want) in [
         ("[1]", "The schema cannot be used. It is not a schema: a schema is an object, true, or false."),
-        ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value."),
+        ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value, at column 1."),
         (" ", "The schema cannot be used. The schema is empty."),
         ("{\"message\": \"Not Found\"}", "The schema cannot be used. It has no rule that a file could break."),
         ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", or \"string\"."),
@@ -274,7 +356,7 @@ test "a file is checked when each linked schema is there, or the reason why it i
         assert "${a.verdict ?? ""}: ${std.text.join(a.faults, "|")}${std.text.join(a.undecided, "|")}" == want
     }
     let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
-    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object."]
+    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2."]
 }
 
 test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
@@ -339,6 +421,14 @@ test "a record that came first does not take the place of one that was there" {
     let large = "{\"tags\": [${"\"a\", ".repeat(300)}\"a\"], \"name\": "
     let told = since("/a.jsonl", "$large\"x\"}\n${large}1}", "${large}1}\n${large}1}")?.faults
     assert told == ["Line 1: .name is 1, and the schema takes a string."]
+}
+
+test "a file of YAML or TOML that is too large is not read" {
+    for name in ["/a.yaml", "/a.toml"] {
+        let a = checked(name, "a: [${" ".repeat(jyt.source.MOST_WHOLE)}", PERSON)?
+        assert a.verdict == .Some("not checked") && a.broken.is_empty() && a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
+        assert a.notes == ["The file was not read: it has more than 268435456 bytes."]
+    }
 }
 
 test "a file that is too large to check is still read" {

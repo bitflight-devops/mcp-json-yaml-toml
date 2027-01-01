@@ -56,6 +56,14 @@ pub fn below(parent: str, step: Step) -> str {
     }
 }
 
+/// Of a longer path, only the start and the end
+priv const LONG: u64 = 400
+
+pub fn short(path: str) -> str {
+    if path.len() <= LONG { return path.clone() }
+    "${path[0..path.floor_char_boundary(LONG / 2)]} ... ${path[path.floor_char_boundary(path.len() - LONG / 2)..]}"
+}
+
 /// The path of a field of what `parent` names.
 pub fn under(parent: str, names: Vec<str>) -> str {
     let out = parent.clone()
@@ -262,7 +270,7 @@ priv fn number_at(t: [u8], format: jyt.source.Format) -> Option<u64> {
     let decimal = jyt.yaml.decimal(t[if t[0] == '-' || t[0] == '+' { 1 } else { 0 }..n])
     // A path for TOML has 1e20 as 100000000000000000000, which the reader of TOML refuses
     let number = try {
-        match format { .Yaml => jyt.yaml.read("v: $word")?.tapes[0].rows[1].type is .Number, .Toml if !decimal => jyt.toml.read("v = $word")?.rows[1].type is .Number, _ => decimal }
+        match format { .Yaml => jyt.yaml.read("v: $word")?.tapes[0].rows[1].type is .Number, .Toml if !decimal => jyt.toml.read("v = $word")?.tape.rows[1].type is .Number, _ => decimal }
     } catch { jyt.json.Broken { .. } => false }
     if number { .Some(n) } else { .None }
 }
