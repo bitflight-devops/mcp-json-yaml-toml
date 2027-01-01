@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, follo
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
 from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit, decide
 from mcp_json_yaml_toml.schemas.manager import (
+    download_problem,
     name_problems,
     needs_download,
     shown_address,
@@ -101,15 +102,22 @@ def handle_schema_add_catalog(
         saved_uri = schema_manager.add_custom_catalog(name, uri)
     except ValueError as e:
         raise InputError(str(e)) from e
-    loaded = schema_manager.load_catalog(saved_uri) is not None
+    message = "Custom catalog added"
+    catalog = schema_manager.load_catalog(saved_uri)
+    _, error = schema_manager.failed_catalog_requests.get(saved_uri, (0.0, None))
+    if catalog is None:
+        message += ", but it could not be loaded"
+    elif error:
+        message += (
+            ", but it could not be loaded now, so the saved copy counts: "
+            f"{download_problem(error)}"
+        )
     return {
         "success": True,
         "action": "add_catalog",
         "name": name,
         "uri": shown_address(saved_uri),
-        "message": "Custom catalog added"
-        if loaded
-        else "Custom catalog added, but it could not be loaded",
+        "message": message,
     }
 
 

@@ -10,19 +10,19 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
-from mcp_json_yaml_toml.schemas.config_file import retry_while_in_use
+from mcp_json_yaml_toml.schemas.config_file import identity, retry_while_in_use
 from mcp_json_yaml_toml.schemas.git_files import (
     COULD_NOT_KEEP,
     FETCH_SECONDS,
     MAX_FETCHES,
     OutOfTimeError,
 )
-from mcp_json_yaml_toml.schemas.loading import parse_catalog
 from mcp_json_yaml_toml.schemas.manager import (
     ADDRESS,
     DOWNLOAD_ERRORS,
     download_json,
     download_problem,
+    is_catalog,
     save_download,
     shown_address,
 )
@@ -40,8 +40,9 @@ __all__ = ["Answer", "refresh_saved"]
 TOO_SLOW = "the server took too long"
 NOT_ASKED = "the time for this call ended before the server was asked"
 
-# A refresh starts no save in the last part of its time. Its reply could otherwise call an
-# address not fetched while the new version is being saved
+# A refresh replaces no file in the last part of its time. Its reply could otherwise call an
+# address not fetched, and the new version would take its place a moment later. On a busy
+# computer, with 32 saves at once, that step took up to 0.1 seconds
 SAVE_SECONDS = 0.5
 
 
@@ -68,7 +69,8 @@ class Saved:
     Attributes:
         address: As an answer shows it.
         copy: What stays if nothing can be fetched.
-        asked: When its server was asked before, by ``time.time``.
+        last_fetched: When the copy was fetched, by ``time.time``. A failure since then
+            does not make it later.
         fetch: Saves what the server has now, until ``time.monotonic`` reaches a deadline.
             It says where a new version is, or returns empty text if nothing changed. It
             raises UnusableSchemaError with the reason if it saved nothing.
@@ -76,15 +78,16 @@ class Saved:
 
     address: str
     copy: str
-    asked: float
+    last_fetched: float
     fetch: Callable[[float], str]
 
     def ask(self, deadline: float) -> Answer:
         """Ask for a new version. Without one, the copy stays."""
-        if time.monotonic() > deadline:
+        now = time.monotonic()
+        if now > deadline:
             return self.not_fetched(NOT_ASKED)
         try:
-            new = self.fetch(deadline)
+            new = self.fetch(min(deadline, now + FETCH_SECONDS))
         except UnusableSchemaError as e:
             return self.not_fetched(str(e))
         return Answer(self.address, "new" if new else "unchanged", new)
@@ -113,8 +116,9 @@ def refresh_saved(manager: SchemaManager, seconds: float = math.inf) -> list[Ans
         *saved_downloads(manager.cache_dir),
         *saved_commits(manager.git_files, started),
     ]
-    # If the time ends, the next refresh starts with those that this one did not reach
-    saved.sort(key=lambda one: one.asked)
+    # The oldest copies first. One that could not be fetched stays as old as it is, so the
+    # next refresh starts with it again
+    saved.sort(key=lambda one: one.last_fetched)
     executor = ThreadPoolExecutor(max_workers=MAX_FETCHES)
     try:
         asked = [(one, executor.submit(one.ask, end - SAVE_SECONDS)) for one in saved]
@@ -135,7 +139,7 @@ def refresh_saved(manager: SchemaManager, seconds: float = math.inf) -> list[Ans
 
 
 def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
-    """Find the schemas and lists that were downloaded.
+    """Find the schemas and schema catalogs that were downloaded.
 
     Yields:
         Each one, also if its copy cannot be read, so that an answer names it.
@@ -144,7 +148,7 @@ def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
         file = holder.with_suffix(".json")
         try:
             before = retry_while_in_use(file.read_bytes)
-            asked = file.stat().st_mtime
+            last_fetched = file.stat().st_mtime
             url = retry_while_in_use(holder.read_bytes).decode()
         except FileNotFoundError:
             continue  # Somebody deleted the copy to end the requests for it
@@ -153,7 +157,7 @@ def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
             yield Saved(str(holder), str(file), 0, partial(refuse, problem))
         else:
             fetch = partial(fetch_download, file, url, before)
-            yield Saved(shown_address(url), str(file), asked, fetch)
+            yield Saved(shown_address(url), str(file), last_fetched, fetch)
 
 
 def refuse(problem: str, _: float) -> NoReturn:
@@ -166,35 +170,39 @@ def refuse(problem: str, _: float) -> NoReturn:
 
 
 def fetch_download(file: Path, url: str, before: bytes, deadline: float) -> str:
-    """Download a schema or a list again, as ``Saved.fetch``.
+    """Download a schema or a schema catalog again, as ``Saved.fetch``.
 
     Raises:
         UnusableSchemaError: If it cannot be downloaded or saved, or if something else
-            than a list is where one was.
+            than a schema catalog is where one was.
     """
-    try:
-        content = dump_json(download_json(url)).encode()
-    except DOWNLOAD_ERRORS as e:
-        raise UnusableSchemaError(download_problem(e)) from e
-    if is_list(before) and not is_list(content):
-        raise UnusableSchemaError("the server did not send a list of schemas")
-    if time.monotonic() > deadline:
-        raise UnusableSchemaError(TOO_SLOW)
-    try:
-        save_download(file, url, content)
-    except OSError as e:
-        raise UnusableSchemaError(f"this computer could not save it: {e}") from e
-    return "" if content == before else str(file)
+    while True:
+        there = identity(file)
+        try:
+            data = download_json(url)
+        except DOWNLOAD_ERRORS as e:
+            raise UnusableSchemaError(download_problem(e)) from e
+        if holds_catalog(before) and not is_catalog(data):
+            raise UnusableSchemaError("the server did not send a schema catalog")
+        content = dump_json(data).encode()
+        try:
+            is_saved = save_download(file, url, content, there, deadline)
+        except OSError as e:
+            raise UnusableSchemaError(f"this computer could not save it: {e}") from e
+        if is_saved:
+            return "" if content == before else str(file)
+        if time.monotonic() > deadline:
+            raise UnusableSchemaError(TOO_SLOW)
+        # Another process saved something else meanwhile. Only the server can tell which
+        # of the two answers is the newer one
 
 
-def is_list(content: bytes) -> bool:
-    """Tell a list of schemas from a schema and from a file that lost a part."""
+def holds_catalog(copy: bytes) -> bool:
+    """Tell a saved schema catalog from a schema and from a file that lost a part."""
     try:
-        data = load_json(content)
+        return is_catalog(load_json(copy))
     except ValueError:
         return False
-    # Without the key, parse_catalog takes an empty object for a list
-    return parse_catalog(data) is not None and "schemas" in data
 
 
 def saved_commits(files: GitFiles, since: float) -> Iterator[Saved]:
@@ -217,7 +225,6 @@ def fetch_commit(
     Raises:
         UnusableSchemaError: If it cannot be fetched or saved.
     """
-    deadline = min(deadline, time.monotonic() + FETCH_SECONDS)
     try:
         commit = files.ask_again(pointer, since, deadline)
     except OutOfTimeError as e:

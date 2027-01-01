@@ -1699,9 +1699,7 @@ def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
 
     messages += [validate(shop)["schema_message"] for _ in range(2)]
 
-    assert messages == [
-        f"$.id: 7 is not of type '{wanted}'" for wanted in ("null", "boolean", "null")
-    ]
+    assert messages == ["$.id: 7 is not of type 'null'"] * 3
 
 
 def test_cache_when_git_fetched_into_it_then_no_cleanup_of_git_runs_there(
