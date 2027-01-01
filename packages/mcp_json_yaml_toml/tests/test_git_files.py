@@ -35,6 +35,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     run_git,
 )
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.own_files import read_address
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 from mcp_json_yaml_toml.tests.test_change_check import commit, git, patch
@@ -2562,14 +2563,22 @@ $held | ForEach-Object { $_.Close() }
 @pytest.mark.e2e
 @pytest.mark.skipif(os.name != "nt", reason="Only Windows refuses to open such a file")
 @pytest.mark.parametrize(
-    "path", [".schemas/catalog.json", "contracts/order.schema.json"]
+    ("path", "content"),
+    [
+        (".schemas/catalog.json", '{"id": 7}'),
+        ("contracts/order.schema.json", '{"id": 7}'),
+        (".schemas/other.json", '{"$schema": "urn:example:order", "id": 7}'),
+    ],
 )
 def test_copy_when_another_process_is_moving_it_into_place_then_the_check_waits(
-    host: GitHost, shop: Path, manager: SchemaManager, path: str
+    host: GitHost, shop: Path, manager: SchemaManager, path: str, content: str
 ) -> None:
-    commit = host.publish("orders", ORDERS)
+    write(shop / "data/orders/a.json", content)
+    own = json.dumps({"$id": "urn:example:order"} | json.loads(id_is("string")))
+    commit = host.publish("orders", ORDERS | {".schemas/other.json": own})
     extend(shop, f"git+{HOST}/orders.git")
     first = validate(shop)
+    read_address.cache_clear()
     [copy] = manager.git_files.cache.glob(f"*/{commit}/{copy_name(path)}")
     script = write(shop / "hold.ps1", HOLD)
     shell = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
