@@ -358,6 +358,27 @@ test "a record that came first does not take the place of one that was there" {
     assert told == ["Line 1: .name is 1, and the schema takes a string."]
 }
 
+/// Lines of a file, of which each takes this many of 1000 parts of all steps, with a schema for them
+priv fn costly(parts: u64) -> (str, str) {
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(parts)}{}]}"
+    (schema, "\"${"a".repeat(1_600_000)}\"\n")
+}
+
+test "a file that takes too many steps is told what was found until then" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(28)}2\n", schema)?
+    assert a.verdict == .Some("invalid")
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 30 does not fit the schema, and the check took too many steps to say why."]
+    assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
+}
+
+test "an older version that takes too many steps is not compared" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(8)}2\n", schema, Ask { file: "", before: .Some("${line.repeat(8)}2\n") })?
+    assert a.faults[0] == "Line 1 is 1, and the schema takes a string."
+    assert a.summary.ends_with("It is not known which of these faults are new, because the older version and this one take too many steps to compare.")
+}
+
 test "a file that is too large to check is still read" {
     let a = checked("/a.json", "${" ".repeat(jyt.source.MOST_WHOLE)}{\"$$schema\": \"./b.json\"}", PERSON)?
     assert a.schema_named == .Some("./b.json") && a.verdict == .Some("not checked") && a.faults.is_empty()

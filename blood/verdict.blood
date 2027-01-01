@@ -289,10 +289,9 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?
             s.exchange(mut old.lines)
             // Under another schema, the older version may have been right
-            if stage is .Same && seen.schema_named != old.schema_named {
-                c.run.found.since = jyt.since.Since.new()
-                old.unclear = "names another schema"
-            }
+            if stage is .Same && seen.schema_named != old.schema_named { old.unclear = "names another schema" }
+            if !(stage is .New) && c.run.is_out() { old.unclear = "and this one take too many steps to compare" }
+            if !old.unclear.is_empty() && !(stage is .Alone) { c.run.found.since = jyt.since.Since.new() }
         }
     }?
 }

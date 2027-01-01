@@ -32,6 +32,8 @@ pub enum Broken {
     /// Each form that can be meant takes other values here, and none takes this one. `missing` is the
     /// name, if the value does not have it at all
     Values { values: Vec<jyt.rules.Place>, missing: Option<jyt.rules.Place> },
+    /// The steps ran out before the rule was found that the value, or a part of it, breaks
+    Hidden,
 }
 
 /// One of several forms, which count from 0, and what does not fit it. `more` faults are neither kept nor
@@ -159,7 +161,7 @@ priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64)
             for form in forms { for g in form.faults { h = joined(h, g.id + g.times) } }
             h
         },
-        .Not => about(t, at),
+        .Not | .Hidden => about(t, at),
         .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(t, at)),
     }
     joined(joined(std.hash.xxh64(own.key(rule), 3), likeness), detail)

@@ -67,6 +67,12 @@ test "a schema that was put to a value before is put to it again from another sc
     assert says(schema, "{\"c\": [{\"n\": $LONG_LIST, \"x\": 1}]}") == "breaks\n/0/c/0/x not string (#/$$defs/strict/properties/x/type)"
 }
 
+test "a value with many parts gets more steps" {
+    let item = "\"${"a".repeat(1_000)}\""
+    let schema = "{\"items\": {\"allOf\": [${"{\"minLength\": 1}, ".repeat(11)}{}]}}"
+    assert says(schema, "[${"$item, ".repeat(7_000)}$item]") == "fits"
+}
+
 test "an answer that was open only because it waited for itself is not used again" {
     let schema = "{\"allOf\": [{\"$$ref\": \"#/$$defs/n\"}, {\"$$ref\": \"#/$$defs/m\"}], \"$$defs\": {\"n\": {\"anyOf\": [{\"$$ref\": \"#/$$defs/m\"}, {\"type\": \"integer\"}]}, \"m\": {${costly()}, \"anyOf\": [{\"$$ref\": \"#/$$defs/n\"}]}}}"
     assert says(schema, "5") == "fits"
@@ -77,8 +83,9 @@ test "a value that takes too many steps is open, and the findings say so" {
     let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$defs": {"b": {"$id": "b", "$dynamicAnchor": "n"}}, "allOf": [{"properties": {"a": {"$dynamicRef": "#n"}}}, {"properties": {"a": {"$dynamicRef": "#n"}}}]}"##
     assert says(schema, nested(12, "1", "")) == "fits"
     assert says(schema, nested(60, "1", "")).contains(" long (#")
-    // The rule for "b" gets no step then, and it is still no name that is left over
+    // The rule for "b" gets no step then, and nobody calls "b" a name that no rule takes
     let schema = "{\"allOf\": [{\"properties\": {\"a\": $schema}}, {\"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}"
-    assert says(schema, "{\"a\": ${nested(60, "1", "")}, \"b\": 1}").contains("\n? /0/b unseen (#/unevaluatedProperties)")
+    let answer = says(schema, "{\"a\": ${nested(60, "1", "")}, \"b\": 1}")
+    assert answer.starts_with("unsure\n") && !answer.contains("unknown")
     assert says(schema, "{\"a\": ${nested(12, "1", "")}, \"b\": 1}") == "fits"
 }

@@ -45,6 +45,7 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
             "none of ${all.len() + more.to_u64()} [${std.text.join(all, "; ")}]"
         },
         .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
+        .Hidden => "hidden",
         .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
     }
     let chosen = if f.chosen is .Some(c) { if f.guessed().is_none() { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
@@ -129,6 +130,7 @@ test "a rule about the value itself says which one it is" {
         (r#""const": {"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, "const (#/const)"),
         (r#""const": true"#, "true", "false", "const (#/const)"),
         (r#""enum": [1, "a", null]"#, r#"1.0, "a", null"#, "false", "enum (#/enum)"),
+        (r#""enum": [2, 3, 4, 5, 6, 7, 8, 1, "ab", {"a": 1, "b": [2]}]"#, r#"1.0, "\u0061b", {"b": [2e0], "a": 1}"#, "1.5", "enum (#/enum)"),
         (r#""minimum": 2"#, r#"2, 3, "a""#, "1.9", "minimum (#/minimum)"),
         (r#""exclusiveMinimum": 2"#, "2.1", "2", "above (#/exclusiveMinimum)"),
         (r#""maximum": 2"#, "2, 1", "2.1", "maximum (#/maximum)"),

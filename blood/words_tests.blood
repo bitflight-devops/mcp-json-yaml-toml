@@ -119,6 +119,14 @@ test "one sentence over all forms that the value can be meant as" {
     ] { assert of(rule, value)? == want }
 }
 
+test "a fault that nobody had the steps to explain is told all the same" {
+    // Each of 8 levels has 8 forms that take the next one, and the one at the end takes the first one again
+    let levels = ["\"g$i\": {\"anyOf\": [${"{\"$$ref\": \"#/$$defs/g${i + 1}\"}, ".repeat(7)}{\"$$ref\": \"#/$$defs/g${i + 1}\"}]}" for i in 0..8]
+    let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/$$defs/g0\"}}, \"$$defs\": {${std.text.join(levels, ", ")}, \"g8\": {\"type\": \"object\", \"properties\": {\"op\": {\"const\": \"x\"}, \"l\": {\"$$ref\": \"#/$$defs/g0\"}}}}}"
+    let all = said(schema, "{\"a\": {\"op\": \"x\", \"l\": {\"op\": \"y\"}}}")?
+    assert all[0] == "Line 1: .a does not fit the schema, and the check took too many steps to say why."
+}
+
 test "a form for another type is named too, if the value itself is wrong, and not a part of it" {
     let text = "{\"type\": \"string\"}"
     let object = "{\"type\": \"object\", \"required\": [\"b\"], \"properties\": {\"c\": {\"type\": \"null\"}}}"

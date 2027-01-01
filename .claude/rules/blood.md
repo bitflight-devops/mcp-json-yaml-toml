@@ -52,7 +52,7 @@ An outline never compares numbers as floats, and lists a value as it stands in t
 
 ## Memory
 
-A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood` for an outline, and in `found.blood`, `since.blood`, `words.blood`, and `verdict.blood` for a check. Give a new table one too, and say in the answer when it was reached. With `--before`, the new version is walked through up to three times, so that of the older one only the numbers of its faults are kept.
+A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood` for an outline, and in `found.blood`, `since.blood`, `words.blood`, and `verdict.blood` for a check. Give a new table one too, and say in the answer when it was reached. The time of a check has a limit too, so each loop over a value or a part of the schema counts its steps with `work` in `check.blood`, or takes them from `left`. With `--before`, the new version is walked through up to three times, so that of the older one only the numbers of its faults are kept.
 
 ## A new version of Blood
 

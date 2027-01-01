@@ -123,7 +123,8 @@ pub enum Repeats {
     Unclear(u64),
 }
 
-pub fn repeats(t: jyt.tape.Tape, list: u64) -> Repeats {
+/// Each pair that is compared takes one from `left`, and without any the answer is not clear.
+pub fn repeats(t: jyt.tape.Tape, list: u64, mut left: u64) -> Repeats {
     let items: Vec<(u64, u64)> = []
     let unclear: Option<u64> = .None
     let count: u64 = 0
@@ -139,6 +140,8 @@ pub fn repeats(t: jyt.tape.Tape, list: u64) -> Repeats {
         let j = k
         while j > 0 && items[j - 1].0 == items[k].0 {
             j -= 1
+            if left == 0 { return .Unclear(items[k].1) }
+            left -= 1
             if !(equal(t, items[j].1, t, items[k].1) is .Some(true)) { continue }
             let (first, second) = (items[j].1, items[k].1)
             if found is .Some(f) && f.1 < second { break }
