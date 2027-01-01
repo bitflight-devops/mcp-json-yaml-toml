@@ -15,7 +15,8 @@ from urllib.request import Request, urlopen
 from markdown_it import MarkdownIt
 from release_note import read_section
 
-COMMIT_ID = re.compile(r"/([0-9a-f]{40}|[0-9a-f]{64})(?=[/?#]|$)")
+# A link to a page with a full commit ID in its path, so that it still leads to the same text later
+LINK = re.compile(r"https?://[^?#]+/([0-9a-f]{40}|[0-9a-f]{64})(?=[/?#]|$)")
 HOW = "docs/agents/compare-projects.md says how to find such projects."
 
 
@@ -32,15 +33,15 @@ def read_links(body: str) -> list[str]:
     ]
 
 
-def is_missing(link: str) -> bool:
+def is_missing(link: str, commit: str) -> bool:
     """Say whether the address is broken, or its server has no such page. Any other fault proves nothing."""
     try:
-        # find_problems lets only http and https through, which is what the rule asks for
+        # LINK lets only http and https through, which is what the rule asks for
         with urlopen(Request(link, method="HEAD"), timeout=20) as answer:  # ruff: ignore[suspicious-url-open-usage]
             # GitLab sends a reader to its sign-in page instead of saying that there is no such project
-            return not COMMIT_ID.search(answer.url)
+            return commit not in answer.url
     except HTTPError as e:
-        return e.code in {404, 410} or not COMMIT_ID.search(e.url)
+        return e.code in {404, 410} or commit not in e.url
     except (InvalidURL, ValueError):
         return True
     except (HTTPException, OSError):
@@ -51,12 +52,11 @@ def find_problems(title: str, body: str, repository: str) -> list[str]:
     """Return what is wrong with the projects that the description names."""
     if not title.startswith(("feat(", "feat!", "feat:")):
         return []
+    ours = re.compile(f"https?://[^/]+/{re.escape(repository)}/", re.IGNORECASE)
     links = [
-        link
+        (link, found[1])
         for link in read_links(body)
-        if link.startswith(("http://", "https://"))
-        and COMMIT_ID.search(link)
-        and f"/{repository}/".lower() not in link.lower()
+        if (found := LINK.match(link)) and not ours.match(link)
     ]
     if not links:
         return [
@@ -68,8 +68,8 @@ def find_problems(title: str, body: str, repository: str) -> list[str]:
         ]
     return [
         f"`## Compared with` links to a page that does not exist: {link} {HOW}"
-        for link in links
-        if is_missing(link)
+        for link, commit in links
+        if is_missing(link, commit)
     ]
 
 

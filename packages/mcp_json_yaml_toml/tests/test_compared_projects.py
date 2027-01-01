@@ -28,11 +28,15 @@ class GitHub(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         folder = self.path.split("/")[-2]
-        sign_in = {"private": "/users/sign_in", "hidden": "/login/page"}.get(folder)
+        elsewhere = {
+            "private": "/users/sign_in",
+            "hidden": "/login/page",
+            "moved": f"/they/theirs/blob/{'f' * 40}/src/a.rs",
+        }.get(folder)
         status = {"gone": 404, "broken": 500, "users": 403}.get(folder, 200)
-        self.send_response(302 if sign_in else status)
-        if sign_in:
-            self.send_header("Location", sign_in)
+        self.send_response(302 if elsewhere else status)
+        if elsewhere:
+            self.send_header("Location", elsewhere)
         self.end_headers()
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
@@ -84,6 +88,7 @@ FEATURES = pytest.mark.parametrize(
         f"[a](HOST/they/theirs/blob/{SHA}{'f' * 24}/src/a.rs)",
         f"- <HOST/they/theirs/-/blob/{SHA}/a.go>",
         f"[a](HOST/they/theirs/tree/{SHA}#readme)",
+        f"[a](HOST/they/theirs/blob/{SHA}/we/ours/a.rs)",
         f"[a][1]\n\n## Scope\n\nAll.\n\n[1]: HOST/they/theirs/blob/{SHA}/src/a.rs",
         f"[a](HOST/they/theirs/blob/{SHA}/broken/a.go)",
         f"[a](http://127.0.0.1:1/they/theirs/blob/{SHA}/src/a.go)",
@@ -94,6 +99,7 @@ FEATURES = pytest.mark.parametrize(
         "sha256",
         "gitlab",
         "folder",
+        "our-name-in-theirs",
         "address-below",
         "server-fault",
         "no-server",
@@ -116,6 +122,7 @@ def test_check_when_a_feature_names_a_project_then_it_passes(
         TEMPLATE,
         compared("None found."),
         compared("[a](HOST/they/theirs/blob/main/src/a.rs)"),
+        compared(f"[a](HOST/they/theirs/blob/main/src/a.rs?at=/{SHA})"),
         compared(f"[a](blob/{SHA}/src/a.rs)"),
         compared(f"[a](HOST/We/ours/blob/{SHA}/src/a.py)"),
         compared(f"<!-- [a](HOST/they/theirs/blob/{SHA}/src/a.rs) -->"),
@@ -126,6 +133,7 @@ def test_check_when_a_feature_names_a_project_then_it_passes(
         "template",
         "text",
         "branch",
+        "commit-in-query",
         "no-host",
         "ours",
         "hint",
@@ -147,10 +155,18 @@ def test_check_when_a_feature_names_no_project_then_it_fails(
         f"HOST/they/theirs/blob/{SHA}/gone/a.rs",
         f"HOST/they/theirs/blob/{SHA}/private/a.rs",
         f"HOST/they/theirs/blob/{SHA}/hidden/a.rs",
+        f"HOST/they/theirs/blob/{SHA}/moved/a.rs",
         f"https://a..com/they/theirs/blob/{SHA}/a.rs",
         f"https://a.com:b/they/theirs/blob/{SHA}/a.rs",
     ],
-    ids=["not-found", "refused-sign-in", "sign-in", "broken-host", "broken-port"],
+    ids=[
+        "not-found",
+        "refused-sign-in",
+        "sign-in",
+        "other-commit",
+        "broken-host",
+        "broken-port",
+    ],
 )
 def test_check_when_a_link_leads_nowhere_then_it_names_that_link(
     tmp_path: Path, github: str, gone: str
