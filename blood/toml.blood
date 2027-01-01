@@ -67,7 +67,7 @@ priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
     }
 }
 
-/// The outline has no type for dates and times, so they are texts.
+/// JSON has no type for dates and times, so they are texts.
 priv fn type_of(text: [u8]) -> jyt.tape.Type {
     if text[0] == '"' || text[0] == '\'' { return .String }
     if std.bytes.eq(text, "true") || std.bytes.eq(text, "false") { return .Boolean }
@@ -90,6 +90,7 @@ priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.T
     let n = t.nodes[at]
     if !n.type.holds() {
         let text = file[n.from..n.until]
+        if n.type is .String && text[0] != '"' && text[0] != '\'' { tape.odd.insert(tape.rows.len(), .Date) }
         if n.type is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.type, key, text) }
         return
     }

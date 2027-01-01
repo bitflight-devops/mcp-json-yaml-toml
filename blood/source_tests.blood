@@ -1,0 +1,37 @@
+/// What the readers keep of a file besides its values
+namespace jyt.source
+
+/// Calls `use` with a file that holds `text`, after its first piece was read.
+priv fn first_piece(name: str, text: str, use: (Source) -> str) -> str fails { Fault, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write(name, std.bytes.of_str(text))?
+        read(File { path: name.clone() }) { mut s => try { let _ = s.next()?; .Ok(use(s)) } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+    }
+}
+
+/// The names of the values that JSON has no type for, with what is odd about them
+priv fn odd_in(name: str, text: str) -> str fails { Fault, std.sys.IoError } {
+    first_piece(name, text) { s =>
+        let found: Vec<str> = []
+        for i in 0..s.tape.rows.len() {
+            let key = std.text.from_utf8_lossy(s.tape.key(i))
+            if s.tape.odd.get_view(i) is .Some(odd) { found.push(match odd { .Date => "$key date", .Tag(tag) => "$key $tag" }) }
+        }
+        std.text.join(found, ", ")
+    }?
+}
+
+test "a date or time of TOML is known from a text that looks like one" {
+    let text = "day = 1979-05-27\ntext = '1979-05-27'\nnumber = 1979\n[a]\nlist = [07:32:00, \"07:32:00\", 1e-5]\ntable = {at = 1979-05-27T07:32:00Z}\n"
+    assert odd_in("/a.toml", text)? == "day date,  date, at date"
+}
+
+test "a tag that YAML does not define stands next to its value, and next to each copy of it" {
+    assert odd_in("/a.yaml", "a: !Ref name\nb: !Sub [x, !Ref y]\nc: {d: !If {e: 1}}\n")? == "a !Ref, b !Sub,  !Ref, d !If"
+    assert odd_in("/a.yaml", "one: &x !Ref name\ntwo: *x\nthree:\n  <<: {four: *x}\n")? == "one !Ref, two !Ref, four !Ref"
+    assert odd_in("/a.yaml", "%TAG !e! tag:example.com,2000:\n---\na: !e!b 1\nc: !!python/none x\n")? == "a tag:example.com,2000:b, c !!python/none"
+}
+
+test "a tag that YAML defines, a date in YAML, and a tag of a key say nothing" {
+    assert odd_in("/a.yaml", "a: !!str 1\nb: !!set {x}\nc: ! 1\nd: !<tag:yaml.org,2002:int> 1\ne: 2001-01-01\n!Ref f: 1\n")? == ""
+}

@@ -14,6 +14,8 @@ priv const MOST_AROUND: u64 = 500
 
 /// With any other tag, `<<` is a key
 priv const MERGE: [u8] = "tag:yaml.org,2002:merge"
+/// What the long form of the tags `!!...` starts with
+priv const CORE: str = "tag:yaml.org,2002:"
 
 pub struct Read {
     /// One for each document
@@ -117,6 +119,7 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
     if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
     w.left -= 1
     let id = w.target(at)?
+    if w.doc.tag(id) is .Some(tag) && own_tag(tag) is .Some(name) { w.tape.odd.insert(w.tape.rows.len(), .Tag(name)) }
     match w.doc.kind(id) {
         .Map => {
             let row = w.tape.begin(.Object, key)
@@ -135,6 +138,17 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
             w.tape.end(row)
         },
         _ => { w.scalar(id, key) },
+    }
+}
+
+/// A tag in its short form, or nothing if YAML defines it: a schema can check what stands behind such a
+/// tag. `!` alone names no type, and only makes a plain value a text.
+priv fn own_tag(tag: [u8]) -> Option<str> {
+    let name = std.text.from_utf8_lossy(tag)
+    if name.starts_with(CORE) { name = "!!${name[CORE.len()..name.len()]}" }
+    match name {
+        "!" | "!!str" | "!!int" | "!!float" | "!!bool" | "!!null" | "!!timestamp" | "!!map" | "!!seq" | "!!merge" | "!!set" | "!!omap" | "!!binary" => .None,
+        _ => .Some(name),
     }
 }
 
