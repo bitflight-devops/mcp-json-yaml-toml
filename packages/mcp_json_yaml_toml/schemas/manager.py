@@ -333,14 +333,16 @@ def save_download(
     Raises:
         OSError: If it cannot be written.
     """
+
+    def may_save() -> bool:
+        return time.monotonic() <= deadline and identity(path) == there
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    # First, so that each download that is saved can be asked for again
-    replace_file(path.with_suffix(ADDRESS), url.encode(), holds_secret=True)
-    is_saved = replace_file(
-        path,
-        content,
-        only_if=lambda: time.monotonic() <= deadline and identity(path) == there,
-    )
+    # First, so that each download that is saved can be asked for again. Not if somebody
+    # deleted both files meanwhile, because the address can hold a token
+    holder = path.with_suffix(ADDRESS)
+    replace_file(holder, url.encode(), holds_secret=True, only_if=may_save)
+    is_saved = replace_file(path, content, only_if=may_save)
     return is_saved or retry_while_in_use(path.read_bytes) == content
 
 

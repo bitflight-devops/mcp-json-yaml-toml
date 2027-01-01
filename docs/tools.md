@@ -373,11 +373,11 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
   "not_fetched": {
     "https://schemas.example.com/order.json": "the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json"
   },
-  "message": "To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one."
+  "message": "To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one. Files that need it can then stay unchecked until it can be fetched."
 }
 ```
 
-`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without a password, token, or query.
+`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without a password or a query. A token in its path is shown.
 
 The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
 

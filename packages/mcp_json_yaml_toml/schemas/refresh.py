@@ -43,7 +43,8 @@ NOT_ASKED = "the time for this call ended before the server was asked"
 # For a reply that names an address that could not be fetched
 WAY_OUT = (
     "To end the requests for an address until a check needs it again, delete the file that "
-    "stays, and the .url file beside it if there is one."
+    "stays, and the .url file beside it if there is one. Files that need it can then "
+    "stay unchecked until it can be fetched."
 )
 
 # A refresh replaces no file in the last part of its time. Its reply could otherwise call an

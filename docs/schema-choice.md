@@ -407,7 +407,7 @@ An address counts as new if the server there sends another schema, catalog, or c
 
 ```text
 Could not be fetched: https://schemas.example.com/order.json: the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json
-To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one.
+To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one. Files that need it can then stay unchecked until it can be fetched.
 3 saved addresses: 2 unchanged, 1 not fetched.
 ```
 
