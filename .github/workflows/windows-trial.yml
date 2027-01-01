@@ -1,4 +1,4 @@
-name: Windows trial
+name: Certificates trial
 
 on:
   push:
