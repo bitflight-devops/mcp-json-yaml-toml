@@ -224,7 +224,7 @@ If such a file has no explicit schema, it is `not checked`, and `schema_message`
 
 #### Versions
 
-A project follows the tag or branch that it names. The server looks for a new commit if its copy is more than an hour old.
+A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one.
 
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
@@ -232,11 +232,11 @@ A project follows the tag or branch that it names. The server looks for a new co
 
 A release can need something that the data of a project does not have yet. The check after an edit names only the errors that the edit brought in, so it leaves these out. To find them, run [`check`](ci-check.md) on all files of the project.
 
-If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so. The check after each edit says so if it reports that a file breaks its schema or was not checked. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
+If the server cannot reach a repository, it uses the saved commit. No reply says so, because nobody knows whether there is a newer one. If a file that the server needs was never read before, it is not saved, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
-For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits, unless an old copy was used.
+For up to an hour after a release, two people can have different commits, and for longer if the computer of one cannot reach the repository. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits.
 
-All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If an old copy of a repository is here, the server waits at most 8 seconds for a new commit of it. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
+All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If a commit of a repository is saved, the server waits at most 8 seconds for a new one. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
 
 The server asks for only the files that it needs. To find the file that has an address as its `$id`, it needs all JSON files beside the shared catalog, once for each commit. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
@@ -268,7 +268,7 @@ A pattern that ends in a slash fits no file, and a side file with one is not val
 
 If a file names its schema by a path, the path starts in the folder of that file. For a symbolic link, that is the folder of the real file.
 
-If there is no such schema file, the server does not check the file. There is one exception, for a name without a folder, such as `app.schema.json`. The server also looks for a file of that name in the directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas). The exception does not apply to `schema.json`.
+If there is no such schema file, the server does not check the file. There is one exception, for a name without a folder, such as `app.schema.json`. The server also looks for a file of that name in the directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas). The exception does not apply to `schema.json`. The command [`check`](commit-hook.md) looks only in the directories from `MCP_SCHEMA_CACHE_DIRS`.
 
 A path or URL must name a whole schema. If it names a part, such as `s.json#/$defs/port`, the file is not checked. [#202](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/202) is about such links.
 
@@ -287,12 +287,23 @@ Many schemas share a file name, so the server uses a local copy only if one of t
 
 If several files in a directory have the `$id` of the schema, the server uses the one with the file name from the URL. If no file has that name, it uses the first one in the order of their names.
 
-If several directories have a copy, the server chooses in this order:
+The server uses the first of these that there is:
 
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
-2. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
+2. The schema as the server downloaded it, if that was less than 24 hours ago.
+3. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
+4. A new download. If it fails, the last one, however old it is.
 
-The server reads the directories that you named at every check. A copy that you add, edit, or delete there counts at once. The server uses any other copy, and a schema that it downloaded, for 24 hours before it looks again.
+The server looks for copies at every check. A copy that you add, edit, or delete counts at once, unless something before it in this order counts.
+
+### What a reply says about a copy
+
+Somebody else can have another copy, or none. So `validate`, `data`, `find`, and the check after an edit name the copy that gave a schema its content. They also say who has the copy:
+
+- Only this computer has a copy in a directory from `add_dir` or `scan`, or in an extension, unless `MCP_SCHEMA_CACHE_DIRS` names the directory too. The command [`check`](commit-hook.md) leaves such a copy out, because somebody else with the same files does not have it. `validate` names it in `copies_only_on_this_computer`.
+- A directory from `MCP_SCHEMA_CACHE_DIRS` can be the same for everybody, because a CI job can set the variable in a file that is committed. `check` uses these copies, and names each one. `validate` names it in `copies_from_cache_dirs`.
+
+The check after an edit says so only if it has something to report about the schema.
 
 The server skips a copy that is not JSON, for example one that is half saved, and does not report it ([#236](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/236)). It then uses the next copy or the download. The `schema_file` in the result shows which file it used.
 

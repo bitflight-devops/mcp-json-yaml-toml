@@ -152,7 +152,6 @@ def implied_note(
 
 
 SEARCH_NOTES = {
-    "old_copies_used": "An old copy was used, because a refresh failed",
     "unknown_keys": "Keys that this server does not know have no effect",
     "catalogs_not_trusted": "Catalogs that are not trusted",
     "catalogs_not_read": "Places that could have the schema, and could not be read",
@@ -162,6 +161,13 @@ SEARCH_NOTES = {
     "only_on_this_computer": (
         "Only this computer assigns this schema to the file, and the commit check leaves "
         "that out"
+    ),
+    "copies_only_on_this_computer": (
+        "Only this computer has the copy that gives a schema its content, and the commit "
+        "check leaves that copy out"
+    ),
+    "copies_from_cache_dirs": (
+        "A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content"
     ),
 }
 

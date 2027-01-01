@@ -96,6 +96,9 @@ project, or this computer.
 The layer with what nobody else has: the user schema associations, and then the catalogs that the user added. It counts after the project and before the public fallback, and the command `check` leaves it out.
 _Avoid_: local, user layer
 
+**Local copy**:
+A file on this computer that has the content of a schema's address. It links no file to the schema, so it is no layer.
+
 **Precedence**:
 The order in which the layers count. The first one that answers wins.
 _Avoid_: priority

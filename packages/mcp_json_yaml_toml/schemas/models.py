@@ -54,9 +54,10 @@ class SchemaInfo:
         follows: The tag or branch that led to the commit in the URL, as an address has
             it.
         file: The file that has the URL as its address: its path, or its address with the
-            full commit if it is in another repository. Empty if none is known.
-        looked_in: In which folders no file has the URL as its address, as a sentence.
-            Not in replies.
+            full commit if it is in another repository. It can be a copy on this
+            computer. Empty if none is known.
+        looked_in: In which folders no file has the URL as its address, and which copy
+            does not count, as a sentence. Not in replies.
     """
 
     name: str
@@ -74,19 +75,21 @@ class SchemaInfo:
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
-# that it is about: why an old commit of a Git repository was used, which keys of a side
-# file have no effect, because this server does not know them, why a catalog above the
-# file does not count unless a side file names it, why nobody could look beside a catalog
-# for the address of a schema, which schemas only this computer assigns to a file, if that
-# was left out, and where only this computer assigns the schema that counts
+# that it is about: which keys of a side file have no effect, because this server does not
+# know them, why a catalog above the file does not count unless a side file names it, why
+# nobody could look beside a catalog for the address of a schema, which schemas only this
+# computer assigns to a file, if that was left out, and where only this computer assigns the
+# schema that counts. Then the copies that give a schema its content, each with the address:
+# those that only this computer has, and those from MCP_SCHEMA_CACHE_DIRS
 SearchNotes = dict[
     Literal[
-        "old_copies_used",
         "unknown_keys",
         "catalogs_not_trusted",
         "catalogs_not_read",
         "left_out",
         "only_on_this_computer",
+        "copies_only_on_this_computer",
+        "copies_from_cache_dirs",
     ],
     dict[str, str],
 ]

@@ -408,7 +408,7 @@ class TestExtractSchemaUrlFromContent:
             ("a.yaml", 'rows: [1, 2]\n$schema: "URL"\n'),
             ("a.yaml", '"\\x24schema": "URL"\n'),
             ("a.yaml", '? "$sch\\\n  ema"\n: "URL"\n'),
-            ("a.yaml", "# $SCHEMA: URL\nrows: 1\n"),
+            ("a.yaml", "#\t$schema: URL\nrows: 1\n"),
         ],
     )
     def test_extract_schema_url_when_named_in_an_unusual_way_then_returns_url(

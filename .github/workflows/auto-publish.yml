@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.version.outputs.sha }}
       tag: ${{ steps.version.outputs.tag }}
@@ -73,8 +74,10 @@ jobs:
         if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          uv run --locked --only-group release git-cliff --tag "$TAG" --unreleased --output "$RUNNER_TEMP/notes.md"
+          uv run --locked --only-group release .github/scripts/write_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
           jq --raw-input --slurp --join-output '.[:120000]' "$RUNNER_TEMP/notes.md" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -181,19 +184,15 @@ jobs:
           ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
 
-      - name: Set up Node.js for mcpb CLI
-        uses: actions/setup-node@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          node-version: "26"
+          enable-cache: false
 
-      - name: Build and validate MCPB bundle
+      - name: Pack the bundle
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          npm install -g @anthropic-ai/mcpb
-          jq --arg version "${TAG#v}" '.version = $version' manifest.json > "$RUNNER_TEMP/manifest.json"
-          mv "$RUNNER_TEMP/manifest.json" manifest.json
-          mcpb pack . "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
+        run: scripts/pack_bundle.sh "${TAG#v}" "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
 
       - name: Keep the bundle
         uses: actions/upload-artifact@v7

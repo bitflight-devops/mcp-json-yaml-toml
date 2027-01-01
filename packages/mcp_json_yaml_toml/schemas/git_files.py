@@ -92,7 +92,7 @@ MAX_AGE_SECONDS = 60 * 60
 # seconds for it
 FETCH_SECONDS = 30.0
 
-# The same for a check after an edit, and for a new commit where an old one is here. A
+# The same for a check after an edit, and for a new commit where another is saved. A
 # download can follow, and the hook of Pi and OMP waits 25 seconds for its check
 QUICK_FETCH_SECONDS = 8.0
 
@@ -333,7 +333,7 @@ class GitCopy:
     Attributes:
         file: The copy. None if the commit has nothing at the path.
         address: Where it comes from, with the full commit id as its ref.
-        refresh_problem: Why an old commit was used. Empty if it is up to date.
+        refresh_problem: Why a refresh failed, so that the saved commit counts.
     """
 
     file: Path | None
@@ -367,12 +367,12 @@ class GitFiles:
         Args:
             address: The file.
             deadline: When ``time.monotonic`` reaches this, Git is stopped.
-            refresh_deadline: An earlier one for the search for a new commit, if there is
-                an old one.
+            refresh_deadline: An earlier one for the search for a new commit, if one is
+                saved.
 
         Raises:
-            UnusableSchemaError: If its repository cannot be read, and there is no old
-                copy.
+            UnusableSchemaError: If its repository cannot be read, and no commit of it is
+                saved.
         """
         try:
             base = self.folder_for(address.repository)
@@ -502,10 +502,10 @@ class GitFiles:
     def find_commit(
         self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
     ) -> tuple[str, str]:
-        """Find the commit that a ref leads to, and ask for a new one if it is old.
+        """Find the commit that a ref leads to, and refresh it if it is not recent.
 
         Returns:
-            The commit, and why it is an old one or empty text.
+            The commit, and why a refresh failed or empty text.
         """
         known, asked = read_pointer(base / digest(address.ref))
         if COMMIT_ID.fullmatch(address.ref):
@@ -601,7 +601,7 @@ class GitLookup:
 
     Attributes:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
-        refresh_seconds: How long the repositories with an old copy here can still take.
+        refresh_seconds: How long the repositories with a saved commit can still take.
             Only one that could not be refreshed uses up some of it.
         told: What the search came across, for ``notes``.
     """
@@ -612,12 +612,13 @@ class GitLookup:
         self.deadline = deadline
         self.refresh_seconds = QUICK_FETCH_SECONDS
         self.told: SearchNotes = {
-            "old_copies_used": {},
             "unknown_keys": {},
             "catalogs_not_trusted": {},
             "catalogs_not_read": {},
             "left_out": {},
             "only_on_this_computer": {},
+            "copies_only_on_this_computer": {},
+            "copies_from_cache_dirs": {},
         }
 
     @property
@@ -662,8 +663,6 @@ class GitLookup:
         refresh_deadline = time.monotonic() + self.refresh_seconds
         copy = self.files.read(address, self.deadline, refresh_deadline)
         if copy.refresh_problem:
-            why = f"commit {copy.address.ref}, {copy.refresh_problem}"
-            self.told["old_copies_used"][address.source] = why
             left = refresh_deadline - time.monotonic()
             self.refresh_seconds = min(self.refresh_seconds, left)
         # The ID of a commit follows nothing, but the catalog can have followed a name

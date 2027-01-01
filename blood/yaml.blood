@@ -23,7 +23,8 @@ pub struct Read {
     /// Whether each document holds something. Tools that fill in templates can leave one that holds only a
     /// comment.
     pub holds: Vec<bool>
-    /// The line of the first key that is twice in one object, or 0
+    /// The line of a key that is twice in one object, or 0. Of several, it is the one that the reader meets
+    /// first, and that reads an inner object before the outer one
     pub twice: u64
     /// The lines that YAML 1.2 wants to start further right
     pub outside: Vec<u64>
