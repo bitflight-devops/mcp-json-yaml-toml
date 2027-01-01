@@ -197,7 +197,7 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     // Forms for another type are named too, if the one for this type takes every part of the value
     if n > 1 || (only && !others.is_empty() && good(looks[0]) == looks[0].described.len()) {
         let (forms, more) = forms_of(mut r, s, t, from, [l.index for l in looks], if n == 1 { 1 } else { room }, at)
-        if forms.is_empty() && room > 0 { return fault(mut r, s, t, at, place, .Hidden) }
+        if forms.is_empty() && room > 0 { return fault(mut r, s, t, at, place, .Hidden { long: r.left == 0 }) }
         if more == 0 && !(looks[0].refuses || looks[0].never) && keep_closest(mut forms) { only = false }
         if forms.len() != 1 || (only && !others.is_empty() && forms[0].faults.all({ (f: Fault) -> bool => f.at == at })) {
             if !only { others.clear() }
@@ -213,7 +213,7 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     if until - from > 1 && (sure || !only) { r.chosen = .Some(.{ of: until - from, only, typed }) }
     let answer = walk(mut r, s, t, .Tell, s.lists[(from + best).to_u64()], at)
     r.chosen = chosen
-    if answer is .Breaks { answer } else { fault(mut r, s, t, at, place, .Hidden) }
+    if answer is .Breaks { answer } else { fault(mut r, s, t, at, place, .Hidden { long: r.left == 0 }) }
 }
 
 /// What is wrong with the value in each of these forms, as far as there is room in the list, and how many forms are

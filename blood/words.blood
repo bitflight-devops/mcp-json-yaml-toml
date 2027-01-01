@@ -407,7 +407,7 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
             .Several(_) => { let _ = others.insert("a value that fits only one of its forms") },
             .Contains { found, least, .. } => { let _ = others.insert(if found == 0 && least == 1 && rule_at(s, f.place) is .Some(.Contains { node, .. }) { "a list with an item that is ${form(s, node, 0)}" } else { "a list with other items" }) },
             .Twice(_) => { let _ = others.insert("another item") },
-            .Hidden => { let _ = others.insert("another value") },
+            .Hidden { .. } => { let _ = others.insert("another value") },
             _ => { let _ = others.insert(limit(own, row, what, f.broken is .Above | .Below)) },
         }
     }
@@ -522,7 +522,7 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
         .Missing(_) => "does not have ${first_of(names, "and")}, which ${who.does("requires")}",
         .Needs(name) => "does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(own, f.place.row.to_u64())}",
         .Values { values, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${values_of(s, values).text("")}",
-        .Hidden => "does not fit ${who.name}, and the check took too many steps to say why",
+        .Hidden { long } => "does not fit ${who.name}, and ${if long { "the check took too many steps" } else { "the schema is nested too deep" }} to say why",
         .Twice(first) => "is $is, the same as ${path_of(t, root, first)}, and ${who.does("takes")} each item once",
         .Contains { found, least, most } => {
             let item = if rule_at(s, f.place) is .Some(.Contains { node, .. }) { form(s, node, 0) } else { "" }

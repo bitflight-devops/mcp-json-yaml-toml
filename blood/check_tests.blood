@@ -45,7 +45,7 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
             "none of ${all.len() + more.to_u64()} [${std.text.join(all, "; ")}]"
         },
         .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
-        .Hidden => "hidden",
+        .Hidden { .. } => "hidden",
         .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
     }
     let chosen = if f.chosen is .Some(c) { if f.guessed().is_none() { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }

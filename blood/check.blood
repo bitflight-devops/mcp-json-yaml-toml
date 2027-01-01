@@ -121,7 +121,7 @@ pub fn Run.whole(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64) -> 
     let answer = top(mut r, s, t, .Ask, at)
     if answer is .Fits { return .Fits }
     r.marks.clear()
-    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden, chosen: .None, times: 1 }) }
+    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden { long: r.left == 0 }, chosen: .None, times: 1 }) }
     if r.found.said > 0 { .Breaks } else { undecided(mut r, t, at, s.nodes[0].place) }
 }
 
