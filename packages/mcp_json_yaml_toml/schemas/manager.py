@@ -73,6 +73,7 @@ from mcp_json_yaml_toml.schemas.models import (
     FoundSchemas,
     SchemaCatalog,
     SchemaInfo,
+    Stop,
     UnusableSchemaError,
 )
 from mcp_json_yaml_toml.schemas.scanning import (
@@ -553,11 +554,7 @@ class SchemaManager:
         if looks_for_catalogs and is_side_file(file_path):
             unread = unusable_places(file_path, git_lookup)
         return FoundSchemas(
-            schemas,
-            step.candidates(),
-            dict(self.catalog_problems),
-            git_lookup.notes,
-            unread,
+            schemas, step.candidates(), step.missed, git_lookup.notes, unread, step.stop
         )
 
     def steps(
@@ -586,7 +583,8 @@ class SchemaManager:
             yield named_step(saved)
         in_file = extract_schema_url_from_content(file_path)
         if turns_schema_off(in_file):
-            yield Step(turns_off=True)
+            why = "The file turns its schema off with $schema=none"
+            yield Step(stop=Stop("content", why))
         elif in_file:
             url = resolve_reference(in_file, file_path)
             yield named_step(
@@ -601,6 +599,8 @@ class SchemaManager:
 
         yield from map(catalog_step, catalogs.levels())
         yield self.added_step(file_path)
+        if stop := catalogs.find_stop():
+            yield Step(stop=stop)
         yield self.public_step(file_path)
 
     def added_step(self, file_path: Path | None) -> Step:

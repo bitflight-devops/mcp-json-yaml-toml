@@ -164,7 +164,7 @@ def check_with_found_schemas(
     message = (
         several_schemas_message(path, schemas)
         if schemas
-        else no_schema_message(path, found.unavailable)
+        else no_schema_message(path, found)
     )
     fields = check_fields(SchemaCheck("not checked", message))
     return fields | {"schemas_found": len(schemas)}

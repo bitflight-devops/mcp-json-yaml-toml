@@ -40,10 +40,6 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
     SIDE_FILE_SCHEMA,
     side_file_validator,
 )
-from mcp_json_yaml_toml.schemas.loading import (
-    extract_schema_url_from_content,
-    turns_schema_off,
-)
 from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
@@ -170,27 +166,24 @@ def several_schemas_message(path: Path, schemas: list[SchemaInfo]) -> str:
     )
 
 
-def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
+def no_schema_message(path: Path, found: FoundSchemas) -> str:
     """Say why a file has no schema.
 
     Args:
         path: The file.
-        unavailable: Why each catalog that could not be loaded is missing, by its URL.
+        found: What the search for its schema found.
     """
-    if turns_schema_off(extract_schema_url_from_content(path)):
-        return (
-            "The file turns its schema off with $schema=none, so its keys and values "
-            "were not checked"
-        )
-    if not unavailable:
-        return (
-            "No schema matches this file's name, so its keys and values were not "
-            f"checked.\n{way_to_choose(path)}"
-        )
-    return (
-        f"The file was not checked, and {missed_schema(unavailable)}.\n"
-        f"{way_to_choose(path)}"
-    )
+    stop = found.stop
+    if stop and stop.source == "content":
+        return f"{stop.why}, so its keys and values were not checked"
+    if found.unavailable:
+        why = f"The file was not checked, and {missed_schema(found.unavailable)}"
+    elif stop:
+        why = "No schema is assigned to this file, so its keys and values were not checked"
+    else:
+        why = "No schema matches this file's name, so its keys and values were not checked"
+    stopped = f" {stop.why}." if stop else ""
+    return f"{why}.{stopped}\n{way_to_choose(path)}"
 
 
 def missed_schema(unavailable: dict[str, str]) -> str:

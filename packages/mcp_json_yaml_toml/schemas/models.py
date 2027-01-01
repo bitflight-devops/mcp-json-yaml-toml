@@ -86,6 +86,20 @@ SearchNotes = dict[
 ]
 
 
+@dataclass(frozen=True)
+class Stop:
+    """Why a search ends without a schema, although more places could have one.
+
+    Attributes:
+        source: What says so: the file, or a side file of the project or of a shared
+            catalog.
+        why: The reason, as a sentence without its point.
+    """
+
+    source: Source
+    why: str
+
+
 @dataclass
 class FoundSchemas:
     """What the search for the schema of a file found.
@@ -96,12 +110,13 @@ class FoundSchemas:
             turns its schema off.
         candidates: How many schemas fit the file in the step of the search that decided.
             For an implied schema, these are all that fit, because that step is the last.
-        unavailable: Why each list of schemas that could not be loaded is missing, by its
-            URL. It can have another schema for the file.
+        unavailable: Why each list of schemas that the search needed and could not load is
+            missing, by its URL. It can have another schema for the file.
         notes: What a reader has to know about the search.
         unread: The catalogs and folders that the file itself names and that cannot be
             used, each with its problem. Only if the search was asked for them, and only a
             side file names some.
+        stop: What ended the search, if it is no schema.
     """
 
     schemas: list[SchemaInfo]
@@ -109,6 +124,7 @@ class FoundSchemas:
     unavailable: dict[str, str] = field(default_factory=dict)
     notes: SearchNotes = field(default_factory=dict)
     unread: list[SchemaInfo] = field(default_factory=list)
+    stop: Stop | None = None
 
 
 @dataclass
