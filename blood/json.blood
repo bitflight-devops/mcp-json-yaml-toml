@@ -36,6 +36,10 @@ pub struct Reader {
     /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
     pub broken_count: u64
+    /// What an older version of the file had too is not in `broken`, and not counted there
+    pub since: jyt.since.Since
+    /// The sum of a number for each of them
+    pub broken_sum: u64
     /// The same as in `jyt.source.Source`
     pub comment: u64
     pub trailing_comma: u64
@@ -50,7 +54,7 @@ pub struct Reader {
 }
 
 pub fn Reader.new(lines: bool) -> Reader {
-    Reader { lines, broken: [], broken_count: 0, comment: 0, trailing_comma: 0, names: .None, open: [], ended: false, comma: .None, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, broken: [], broken_count: 0, since: jyt.since.Since.new(), broken_sum: 0, comment: 0, trailing_comma: 0, names: .None, open: [], ended: false, comma: .None, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -272,7 +276,11 @@ priv fn Reader.cut(mut r: Reader, size: u64, mut rows: Vec<jyt.tape.Row>) {
 /// Lines without JSON can be as many as the file has, so only the first ones are kept.
 priv const MOST_BROKEN: u64 = 5
 
-priv fn Reader.leave_out(mut r: Reader, line: u64, move what: str) {
+@overflow(wrap)
+priv fn Reader.leave_out(mut r: Reader, line: u64, text: [u8], move what: str) {
+    let id = std.hash.xxh64(text, 0)
+    if !r.since.tells(id, 0, 0) { return }
+    r.broken_sum += jyt.tape.mix(id, 1)
     r.broken_count += 1
     if r.broken.len() < MOST_BROKEN { r.broken.push(Broken { line, what }) }
 }
@@ -291,7 +299,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
                 Expected { what, at } => {
                     tape.rows.truncate(mark)
                     r.open.clear()
-                    r.leave_out(line, "expected $what, at column ${at - start + 1}")
+                    r.leave_out(line, tape.text.view_of()[start..end], "expected $what, at column ${at - start + 1}")
                 }
             }
             r.ended = false
@@ -330,7 +338,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
             if r.read_lines(mut tape) > 0 { return true }
             if r.end_of_file || tape.base + r.at >= r.until { return false }
             if want >= MOST_VALUE {
-                r.leave_out(tape.line, "is longer than ${MOST_VALUE} bytes")
+                r.leave_out(tape.line, tape.text, "is longer than ${MOST_VALUE} bytes")
                 r.skip_line = true
                 r.at = size
                 return true

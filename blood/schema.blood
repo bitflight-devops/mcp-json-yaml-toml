@@ -33,6 +33,20 @@ pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable
     } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
 }
 
+/// All values of a schema
+pub fn read(path: str) -> jyt.tape.Tape needs { std.sys.Fs } fails { Unusable } {
+    try {
+        jyt.source.read(jyt.source.File { path: path.clone(), schema: true }) { mut s =>
+            try {
+                if s.size > jyt.source.MOST_WHOLE { fail Unusable { text: "It has more than ${jyt.source.MOST_WHOLE} bytes." } }
+                if !s.next(s.size + 1)? { s.found_nothing()? }
+                let _ = one_schema(s)?
+                .Ok(std.mem.replace(mut s.tape, jyt.tape.Tape.new()))
+            } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+        }?
+    } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
+}
+
 priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { jyt.source.Fault, Unusable, jyt.outline.Refused } {
     let shown = Shown {}
     if whole(mut s)? && one(s.tape, ask.key_path) is .Some(at) {
@@ -51,6 +65,11 @@ priv fn whole(mut s: jyt.source.Source) -> bool needs { std.sys.Fs } fails { jyt
     let more = s.next(MOST_SHOWN) catch { jyt.source.Fault { .. } => { return false } }
     if !more { s.found_nothing()? }
     if s.tape.rows.is_empty() { return false }
+    one_schema(s)?
+}
+
+/// Whether nothing comes behind the piece of the source, which is not empty
+priv fn one_schema(s: jyt.source.Source) -> bool fails { Unusable } {
     if !(s.tape.rows[0].type is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
     if s.at_end() { return true }
     if s.format is .Yaml { fail Unusable { text: "It is not a schema: it has several documents." } }

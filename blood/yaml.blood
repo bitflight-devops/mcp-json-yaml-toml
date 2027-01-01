@@ -20,9 +20,9 @@ priv const CORE: str = "tag:yaml.org,2002:"
 pub struct Read {
     /// One for each document
     pub tapes: Vec<jyt.tape.Tape>
-    /// The first document that holds something. Tools that fill in templates can leave one before it
-    /// that holds only a comment.
-    pub first: Option<u64>
+    /// Whether each document holds something. Tools that fill in templates can leave one that holds only a
+    /// comment.
+    pub holds: Vec<bool>
     /// The line of the first key that is twice in one object, or 0
     pub twice: u64
     /// The lines that YAML 1.2 wants to start further right
@@ -121,19 +121,22 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     // A merge key can hide a value with an alias, and that alias needs an anchor too
     for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
-    let first: Option<u64> = .None
+    let holds: Vec<bool> = []
     let base: u64 = 0
     for i in 0..w.doc.doc_count() {
         w.tape.base = base
         if w.doc.doc_root(i) is .Some(root) {
-            if first is .None && !w.nothing(root) { first = .Some(i) }
+            holds.push(!w.nothing(root))
             w.value(root, "", w.line(root), 0)?
-        } else { w.tape.simple(.Null, "", "null", 0) }
+        } else {
+            holds.push(false)
+            w.tape.simple(.Null, "", "null", 0)
+        }
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
     outside.sort()
-    Read { tapes: move tapes, first, twice, outside, odd_keys: w.odd_keys }
+    Read { tapes: move tapes, holds: move holds, twice, outside, odd_keys: w.odd_keys }
 }
 
 /// Whether this is the root of a document without a value, and not a written `null` or `""`

@@ -147,5 +147,7 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         if before > 0 { text.push(" Pages 1 to $before list the names.") }
         text.push("\n")
     }
-    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole), names: s.names.clone() }
+    let all_notes = s.left_out()
+    all_notes.append_move(s.notes(notes(d), d.repeated, d.repeated_count, whole))
+    Answer { text, page: ask.page, pages, notes: move all_notes, names: s.names.clone() }
 }
