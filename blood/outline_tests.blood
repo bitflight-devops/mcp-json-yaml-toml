@@ -209,6 +209,17 @@ test "a step out of the items of a list beside objects carries a ?, because the 
     assert line(a.text, ".r[][].p?") == "number, 1x: 1"
     // The one object of .r[] has .q, so nothing is missing below it
     assert line(a.text, ".r[].q?[]") == "number, 1x: 2"
+    // Nobody counts what those fields hold either, so each later step carries one too
+    let b = told("/a.json", "{\"r\": [[{\"p\": {\"q\": 1}}], {\"s\": {\"p\": [2]}}]}", Ask { file: "" })?
+    assert line(b.text, ".r[][].p?.q?") == "number, 1x: 1"
+}
+
+test "a step out of a number carries a ? where yq reads it as the place of an item and as a name" {
+    let a = told("/a.json", "[{\"q\": {\"2\": {\"k\": 1}}}, {\"q\": [0, 0, [3]]}]", Ask { file: "" })?
+    assert line(a.text, ".[].q[\"2\"]?.k?") == "number, 1x: 1"
+    assert text_of("/a.json", "[{\"q\": {\"2\": {\"k\": 1}}}, {\"q\": [0, 0, [3]]}]", ".[].q[\"2\"].k")? == ".[].q[\"2\"]?.k?  number, 1x: 1\n"
+    // And a number in brackets is a name to yq where it goes into an object
+    assert text_of("/a.json", "[{\"q\": [0, 0, {\"k\": 1}]}, {\"q\": {\"2\": [5]}}]", ".[].q[2].k")? == ".[].q[2]?.k?  number, 1x: 1\n"
 }
 
 test "a select(...) asks for its field with a ?, because a list may stand beside the objects" {
