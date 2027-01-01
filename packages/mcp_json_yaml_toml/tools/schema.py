@@ -197,10 +197,11 @@ def find_by_name(
         )
     [known] = named.values()
     url = followed_url(known)
-    # As the saved association will lead to it
-    schema = replace(known, url=resolve_reference(url, file))
+    # As the saved association will lead to it, also to a file outside the project
+    saved = replace(known, url=resolve_reference(url, file), source="user")
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
-    schema = Catalogs(file, git_lookup).locate(schema)
+    located = Catalogs(file, git_lookup).locate(saved)
+    schema = replace(located, source=known.source)
     schema = schema_manager.with_copy(schema, git_lookup)
     try:
         # A download can fail now and work later

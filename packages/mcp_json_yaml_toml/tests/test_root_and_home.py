@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import lookup
@@ -633,3 +635,146 @@ def test_home_when_it_is_a_link_then_it_counts_once_and_last(
 
     assert "repository.json" in checked.stdout
     assert "home.json" not in checked.stdout
+
+
+ADDRESS = "https://schemas.example.com/order.json"
+
+
+def with_id(value_type: str) -> str:
+    return json.dumps({"$id": ADDRESS, **json.loads(id_is(value_type))})
+
+
+def serve(mocker: MockerFixture, content: str) -> None:
+    """Let each web address have a content, or fail if that is empty."""
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        if not content:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(200, text=content)
+
+    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=respond)
+
+
+def have_by_id(folder: Path, value_type: str = "boolean") -> str:
+    associate(folder)
+    return write(folder / ".schemas/order.json", with_id(value_type))
+
+
+def have_by_source(folder: Path, value_type: str = "boolean") -> str:
+    side_file(folder, sources={"https://schemas.example.com/": "../kept/"})
+    return write(folder / "kept/order.json", id_is(value_type))
+
+
+HAVE_IT = pytest.mark.parametrize("have_it", [have_by_id, have_by_source])
+
+
+def in_the_catalog(shop: Path) -> dict[str, Any]:
+    associate(shop, entry("Order", ADDRESS, "data/**"))
+    return validate(shop)
+
+
+def in_the_file(shop: Path) -> dict[str, Any]:
+    write(shop / NAME, json.dumps({"$schema": ADDRESS, "id": 7}))
+    return validate(shop)
+
+
+def in_the_call(shop: Path) -> dict[str, Any]:
+    return data_schema("validate", str(shop / NAME), schema_url=ADDRESS)
+
+
+def in_the_public_list(shop: Path) -> dict[str, Any]:
+    store = shop.parents[1] / "cache/catalog.json"
+    write(store, catalog(entry("Order", ADDRESS, "a.json")))
+    return validate(shop)
+
+
+@HAVE_IT
+@pytest.mark.parametrize("is_online", [True, False])
+@pytest.mark.parametrize(
+    "name_it", [in_the_catalog, in_the_file, in_the_call, in_the_public_list]
+)
+def test_address_when_a_folder_outside_has_it_then_it_means_the_same_as_for_others(
+    shop: Path,
+    outside: Path,
+    mocker: MockerFixture,
+    have_it: Callable[[Path], str],
+    name_it: Callable[[Path], dict[str, Any]],
+    *,
+    is_online: bool,
+) -> None:
+    serve(mocker, with_id("string") if is_online else "")
+    have_it(outside)
+
+    checked = name_it(shop)
+
+    if is_online:
+        assert breaks("string") in checked["schema_message"]
+    else:
+        assert checked["schema_check"] == "not checked"
+    assert "file" not in checked["schema_info"]
+    assert str(outside / ".schemas") not in checked["schema_message"]
+
+
+def in_the_catalog_outside(_shop: Path, outside: Path) -> None:
+    associate(outside, entry("Order", ADDRESS, "**/a.json"))
+
+
+def saved(shop: Path, _outside: Path) -> None:
+    data_schema("associate", str(shop / NAME), schema_url=ADDRESS)
+
+
+def added(shop: Path, _outside: Path) -> None:
+    place = shop.parent / "added.json"
+    write(place, catalog(entry("Order", ADDRESS, "a.json")))
+    data_schema("add_catalog", name="added", uri=str(place))
+
+
+@pytest.mark.parametrize("name_it", [in_the_catalog_outside, saved, added])
+@HAVE_IT
+def test_address_when_this_computer_names_it_then_the_project_and_then_outside_has_it(
+    shop: Path,
+    outside: Path,
+    mocker: MockerFixture,
+    have_it: Callable[..., str],
+    name_it: Callable[[Path, Path], None],
+) -> None:
+    serve(mocker, "")
+    file = have_it(outside)
+    name_it(shop, outside)
+
+    from_outside = validate(shop)
+    own = have_it(shop, "array")
+    from_the_project = validate(shop)
+
+    assert from_outside["schema_message"] == breaks("boolean")
+    assert from_outside["schema_info"]["file"] == file
+    assert from_the_project["schema_message"] == breaks("array")
+    assert from_the_project["schema_info"]["file"] == own
+
+
+def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
+    shop: Path, outside: Path, mocker: MockerFixture
+) -> None:
+    serve(mocker, "")
+    associate(shop)
+    associate(outside, entry("Order", ADDRESS, "**/a.json"))
+
+    message = validate(shop)["schema_message"]
+
+    places = f"{shop / '.schemas'}, {outside / '.schemas'}"
+    assert f"has this address in {places}." in message
+
+
+@pytest.mark.parametrize("list_it", [in_the_public_list, in_the_catalog])
+def test_associate_when_a_source_outside_leads_to_no_file_then_nothing_is_saved(
+    shop: Path, outside: Path, mocker: MockerFixture, list_it: Callable[[Path], object]
+) -> None:
+    serve(mocker, with_id("string"))
+    side_file(outside, sources={"https://schemas.example.com/": "gone/"})
+    list_it(shop)
+    other = write(shop / "other/b.json", "{}")
+
+    with pytest.raises(ToolError, match=r"'Order' cannot be used .*gone/order\.json"):
+        data_schema("associate", other, schema_name="Order")
+
+    assert "schema_info" not in data_schema("validate", other)
