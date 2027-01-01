@@ -35,3 +35,35 @@ test "a tag that YAML does not define stands next to its value, and next to each
 test "a tag that YAML defines, a date in YAML, and a tag of a key say nothing" {
     assert odd_in("/a.yaml", "a: !!str 1\nb: !!set {x}\nc: ! 1\nd: !<tag:yaml.org,2002:int> 1\ne: 2001-01-01\n!Ref f: 1\n")? == ""
 }
+
+/// Each value of a file with its line, as `key:line`. JSON is read in pieces of `piece` bytes.
+priv fn lines_in(name: str, text: str, piece: u64 = 1_000) -> str fails { Fault, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write(name, std.bytes.of_str(text))?
+        read(File { path: name.clone() }) { mut s => try {
+            let out: Vec<str> = []
+            while s.next(piece)? {
+                for i in 0..s.tape.rows.len() { if !(s.tape.rows[i].type is .Leave) { out.push("${std.text.from_utf8_lossy(s.tape.key(i))}:${s.tape.line_of(i)}") } }
+            }
+            .Ok(std.text.join(out, " "))
+        } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+    }
+}
+
+test "a value of JSON has the line of its key, or its own line if it has none" {
+    let text = "\n{\"a\":\n1, \"list\": [\n1,\n{\n\"b\": 2}\n, []]\n}"
+    for piece in [1_000u64, 20, 8] { assert lines_in("/a.json", text, piece)? == ":2 a:2 list:3 :4 :5 b:6 :7" }
+}
+
+test "a text that JSON spells in several ways has its own line, as a key and as a value" {
+    assert lines_in("/a.json", "[\n\"\\u00e9\",\n\"\\/\", {\n\"\\u0061\": \"\\u00e9\",\n\"\\\\\":\n\"\\/\"}]")? == ":1 :2 :3 :3 a:4 \\:5"
+}
+
+test "a line of a log is counted from the start of the file" {
+    for piece in [1_000u64, 10] { assert lines_in("/a.jsonl", "{\"a\": 1}\n\nx\n[\"\\u00e9\"]\r\n{\"b\": 2}", piece)? == ":1 a:1 :4 :4 :5 b:5" }
+}
+
+test "each key of TOML has its own line, also in tables that stand in another order" {
+    let text = "a = 1\r\n\r\n[t.u]\nb.c = [\n1,\n[2], {d = 3,\ne = 4}]\n[[list]]\nf = \"\"\"\n\n\"\"\"\n[t]\ng = 1\n[[list]]\n[list.sub]\n'\\' = 1979-05-27\n"
+    assert lines_in("/a.toml", text)? == ":1 a:1 t:12 u:3 b:4 c:4 :5 :6 :6 :6 d:6 e:7 g:13 list:8 :8 f:9 :14 sub:15 \\:16"
+}

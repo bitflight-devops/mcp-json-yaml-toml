@@ -87,9 +87,7 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let base: u64 = 0
     for i in 0..w.doc.doc_count() {
         w.tape.base = base
-        // The tree does not say in which line a value stands
-        w.tape.line = 0
-        if w.doc.doc_root(i) is .Some(root) { w.value(root, "", 0)? } else { w.tape.simple(.Null, "", "null") }
+        if w.doc.doc_root(i) is .Some(root) { w.value(root, "", 0)? } else { w.tape.simple(.Null, "", "null", 0) }
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
@@ -122,7 +120,7 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
     if w.doc.tag(id) is .Some(tag) && own_tag(tag) is .Some(name) { w.tape.odd.insert(w.tape.rows.len(), .Tag(name)) }
     match w.doc.kind(id) {
         .Map => {
-            let row = w.tape.begin(.Object, key)
+            let row = w.tape.begin(.Object, key, 0)
             w.enter(id)?
             let known: Set<str> = Set.new()
             w.entries(id, depth, mut known)?
@@ -130,7 +128,7 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
             w.tape.end(row)
         },
         .Seq => {
-            let row = w.tape.begin(.List, key)
+            let row = w.tape.begin(.List, key, 0)
             let item = w.doc.first_child(id)
             w.enter(id)?
             while item is .Some(child) { w.value(child, "", depth + 1)?; item = w.doc.next_child(id, child) }
@@ -202,14 +200,14 @@ priv fn Walk.name(w: Walk, at: yaml.NodeId) -> str fails { jyt.json.Broken } {
 }
 
 priv fn Walk.scalar(mut w: Walk, id: yaml.NodeId, key: [u8]) {
-    if w.doc.is_null(id) { w.tape.simple(.Null, key, "null"); return }
-    if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }); return }
+    if w.doc.is_null(id) { w.tape.simple(.Null, key, "null", 0); return }
+    if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }, 0); return }
     let text = w.doc.as_bytes(id) ?? ""
     let plain = w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None
     // The library has the numbers of YAML 1.2. yq also takes those of Go, such as 1_000 and 0b11
     let number = if plain && text.len > 0 && (std.text.is_ascii_digit(text[0]) || text[0] == '+' || text[0] == '-') && !infinite(text) { number_of_go(text) }
         else { w.doc.as_i64(id) is .Some(_) || w.doc.as_u64(id) is .Some(_) || w.doc.as_f64(id) is .Some(_) }
-    w.tape.simple(if number { .Number } else { .String }, key, text)
+    w.tape.simple(if number { .Number } else { .String }, key, text, 0)
 }
 
 /// A sign and `.inf`

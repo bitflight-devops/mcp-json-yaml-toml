@@ -126,12 +126,10 @@ priv fn fault(bytes: [u8], start: u64, wanted: str) -> Expected {
     Expected { what: wanted.clone(), at: start }
 }
 
-priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
+priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: jyt.tape.Side) -> jyt.tape.Span {
     let raw = bytes[start..end]
     if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return jyt.tape.Span { start: start.to_u32(), end: end.to_u32() } }
-    let from = side.len().to_u32()
-    side.push_str(std.json.key_str(raw) ?? "")
-    jyt.tape.Span { start: from + jyt.tape.SIDE, end: side.len().to_u32() + jyt.tape.SIDE }
+    side.put(std.json.key_str(raw) ?? "", start)
 }
 
 /// A longer text is neither shown whole nor the name of a kind, so its escapes stay as they are.
@@ -139,7 +137,7 @@ priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -
 pub const SPELLED: u64 = 256
 
 /// A text without its quotes. Most escapes have one spelling, but `\u00e9` and `\/` are `é` and `/`.
-priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
+priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: jyt.tape.Side) -> jyt.tape.Span {
     let as_it_is = jyt.tape.Span { start: start.to_u32(), end: end.to_u32() }
     if end - start > SPELLED { return as_it_is }
     let at = std.bytes.find_byte(bytes, start, end, '\\')
@@ -148,14 +146,12 @@ priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) 
     let text = std.json.key_str(bytes[start..end]) ?? ""
     // Half of a pair such as \ud800 is no character, so it stays as it is
     if text.contains("\u{fffd}") { return as_it_is }
-    let from = side.len().to_u32()
-    std.json.push_str_bytes(mut side, text)
-    jyt.tape.Span { start: from + 1 + jyt.tape.SIDE, end: side.len().to_u32() - 1 + jyt.tape.SIDE }
+    side.spell(text, start)
 }
 
 /// Write rows until the bytes end. `whole` says that nothing comes behind them.
 /// Otherwise an entry that could go on behind them is left, and `at` is where it starts.
-priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, mut rows: Vec<jyt.tape.Row>) fails { Expected } {
+priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: jyt.tape.Side, mut rows: Vec<jyt.tape.Row>) fails { Expected } {
     let relaxed = !r.lines
     let at = r.at
     loop {
