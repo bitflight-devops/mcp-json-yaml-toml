@@ -287,6 +287,15 @@ test "a file named .json with a value on each line is read as lines, and no othe
     }
 }
 
+test "a file named .json is read as lines also if its first line is longer than a piece" {
+    // The second value comes after pieces of the first one were counted, and none of them may count twice
+    let a = told("/a.json", "${long_list("{\"a\": ", "0")}}\n{\"b\": 1}\n{\"b\": 2}\n", Ask { file: "" })?
+    assert line(a.text, ".") == "object, 3x; holds: .a .b"
+    assert line(a.text, ".a[].id").starts_with("number, 60000x")
+    assert line(a.text, ".b") == "number, 2x (of 3): 1 1x, 2 1x"
+    assert a.notes.len() == 1 && a.notes[0].contains("read as JSON Lines")
+}
+
 test "what no format allows is refused with its line" {
     for (name, text, why) in [
         ("/a.toml", "[a]\nb = 18446744073709551616\n", "Line 2 cannot be read: integer out of range"), ("/a.toml", "a=1\rb=2\n", "Line 1 cannot be read: ")
