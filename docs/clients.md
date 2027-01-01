@@ -188,6 +188,16 @@ env:
   MCP_CONFIG_FORMATS: yaml,toml
 ```
 
+## Install the server on an Intel Mac
+
+Set `UV_NO_BUILD_PACKAGE` to `cryptography caio` before the first start, in the place that [Change the settings of the server](#change-the-settings-of-the-server) names for your client. To try it in a terminal:
+
+```bash
+UV_NO_BUILD_PACKAGE="cryptography caio" uvx mcp-json-yaml-toml --help
+```
+
+The newest versions of these two libraries have no package for Intel Macs, so `uvx` compiles them. That takes a few minutes, and it fails if the Mac has no OpenSSL to build with. With the variable, `uvx` takes the last versions that have a package: `cryptography` 48.0.1 and `caio` 0.13.0. They are older, so they miss later security fixes.
+
 ## Run your own copy of the server
 
 To try a change to the server, clone this repository and start the server from the clone. Replace the path with your own:
