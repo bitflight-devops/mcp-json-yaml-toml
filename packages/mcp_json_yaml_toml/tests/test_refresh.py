@@ -4,26 +4,35 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
+    HOST,
+    ORDERS,
+    GitHost,
     catalog,
     entry,
+    extend,
     id_is,
+    in_the_call,
     in_the_file,
+    start_host,
     start_manager,
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
 
     from pytest_mock import MockerFixture
 
@@ -36,6 +45,9 @@ RETURN = "https://schemas.example.com/return.json"
 LIST = "https://schemas.example.com/catalog.json"
 NAME = "data/orders/a.json"
 SECRET = "hunter2"
+
+V2 = f"git+{HOST}/orders.git#v2"
+SCHEMA = "contracts/order.schema.json"
 
 
 @dataclass
@@ -59,6 +71,11 @@ def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaMa
     module = "mcp_json_yaml_toml.services.schema_validation"
     mocker.patch(f"{module}.schema_manager", manager)
     return manager
+
+
+@pytest.fixture(autouse=True)
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    return start_host(tmp_path, monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -365,3 +382,200 @@ def test_address_when_it_is_saved_then_only_its_owner_can_read_it(
     saved = download_path(manager.cache_dir, address).with_suffix(ADDRESS)
     assert sorted(holders) == sorted([manager.config_path, saved])
     assert saved.stat().st_mode & 0o077 == 0
+
+
+def test_refresh_when_a_tag_moved_within_the_hour_then_the_server_is_asked(
+    host: GitHost, shop: Path
+) -> None:
+    old = host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    before = validate(shop)
+
+    reply = refresh()
+
+    assert before["schema_message"] == breaks("string")
+    assert reply == {
+        "success": True,
+        "action": "refresh",
+        "new": {V2: f"commit {new}, before commit {old}"},
+        "unchanged": 0,
+    }
+    after = validate(shop)
+    assert after["schema_message"] == breaks("boolean")
+    assert f"orders.git#{new}:" in after["schema_info"]["url"]
+
+
+def test_refresh_when_it_follows_another_then_a_tag_that_moved_since_is_new(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    refresh()
+    new = host.publish("orders", {SCHEMA: id_is("null")}, "v2")
+
+    reply = refresh()
+
+    assert new in reply["new"][V2]
+    assert validate(shop)["schema_message"] == breaks("null")
+    assert refresh()["unchanged"] == 1
+
+
+def test_refresh_when_a_repository_failed_a_moment_ago_then_it_is_asked_again(
+    host: GitHost, shop: Path, web: Web
+) -> None:
+    host.publish("orders", ORDERS, "v2")
+    web.texts[ORDER] = id_is("string")
+    extend(shop, V2)
+    validate(shop)
+    in_the_call(shop, ORDER)
+    host.rename("orders", "gone")
+    web.texts.clear()
+    failed = refresh()
+    host.rename("gone", "orders")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    web.texts[ORDER] = id_is("boolean")
+
+    reply = refresh()
+
+    assert sorted(failed["not_fetched"]) == [V2, ORDER]
+    assert sorted(reply["new"]) == [V2, ORDER]
+    assert new in reply["new"][V2]
+
+
+def test_refresh_when_a_repository_is_gone_then_its_commit_stays_and_is_named(
+    host: GitHost, shop: Path
+) -> None:
+    saved = host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    host.rename("orders", "gone")
+
+    reply = refresh()
+
+    assert reply["success"] is False
+    reason, stays = reply["not_fetched"][V2].split(". This one stays: ")
+    assert reason.startswith("fatal: ")
+    assert "minute" not in reason
+    assert stays.startswith(f"commit {saved}")
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+def test_refresh_when_the_named_file_of_a_dead_repository_is_deleted_then_it_is_not_asked(
+    host: GitHost, shop: Path
+) -> None:
+    saved = host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    host.rename("orders", "gone")
+    named = refresh()["not_fetched"][V2].partition(f"commit {saved} in ")[2]
+
+    Path(named).unlink()
+
+    assert refresh()["unchanged"] == 0
+
+
+def test_refresh_when_an_address_has_a_commit_id_then_no_server_is_asked(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git#{commit}")
+    validate(shop)
+    asked = host.was_asked_for("orders")
+
+    reply = refresh()
+
+    assert asked
+    assert host.was_asked_for("orders") == asked
+    assert reply == {"success": True, "action": "refresh", "new": {}, "unchanged": 0}
+
+
+def test_refresh_when_the_network_ends_after_it_then_a_check_has_all_files_of_the_new_commit(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    changed = {
+        ".schemas/catalog.json": catalog(entry("Order", f"../{SCHEMA}", "**/a.json")),
+        SCHEMA: id_is("boolean"),
+    }
+    new = host.publish("orders", changed, "v2")
+    refresh()
+    host.rename("orders", "gone")
+
+    after = validate(shop)
+
+    assert after["schema_message"] == breaks("boolean")
+    assert after["schema_info"]["pattern"] == "**/a.json"
+    assert f"orders.git#{new}:" in after["schema_info"]["url"]
+
+
+def test_refresh_when_two_tags_lead_to_one_commit_then_each_is_asked(
+    host: GitHost, shop: Path
+) -> None:
+    both = host.publish("orders", ORDERS, "v2", "v3")
+    for tag in ("v2", "v3"):
+        in_the_call(shop, f"git+{HOST}/orders.git#{tag}:{SCHEMA}")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v3")
+
+    reply = refresh()
+
+    about = f"commit {new}, before commit {both}"
+    assert reply["new"] == {f"git+{HOST}/orders.git#v3": about}
+    assert reply["unchanged"] == 1
+
+
+def test_refresh_when_a_tag_has_marks_of_an_address_then_it_is_asked_for(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "fix/#12")
+    address = f"git+{HOST}/orders.git#fix/%2312"
+    in_the_call(shop, f"{address}:{SCHEMA}")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "fix/#12")
+
+    assert new in refresh()["new"][address]
+
+
+@pytest.fixture
+def read_only(
+    manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[bool], None]:
+    """Let nothing be written to the saved files of Git, until the next call."""
+    make_folder = tempfile.TemporaryDirectory
+    state = {"read_only": False}
+
+    def refuse_the_cache(**options: Any) -> tempfile.TemporaryDirectory[str]:
+        place = str(options.get("dir", ""))
+        if state["read_only"] and place.startswith(str(manager.cache_dir)):
+            raise OSError(30, "Read-only file system")
+        return make_folder(**options)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse_the_cache)
+    return lambda is_on: state.update(read_only=is_on)
+
+
+def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_counts(
+    host: GitHost, shop: Path, manager: SchemaManager, read_only: Callable[[bool], None]
+) -> None:
+    saved = host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    validate(shop)
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    read_only(True)
+    manager.git_files = GitFiles(manager.git_files.cache)
+    in_the_session = validate(shop)
+
+    refused = refresh()
+    read_only(False)
+    reply = refresh()
+
+    assert refused["new"] == {}
+    assert "Read-only file system" in refused["not_fetched"][V2]
+    assert f"This one stays: commit {saved}" in refused["not_fetched"][V2]
+    assert saved in in_the_session["schema_info"]["url"]
+    assert new in reply["new"][V2]
+    assert new in validate(shop)["schema_info"]["url"]

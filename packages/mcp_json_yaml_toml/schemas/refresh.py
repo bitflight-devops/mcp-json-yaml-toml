@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -9,7 +10,12 @@ from typing import TYPE_CHECKING, Literal, NoReturn
 
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.config_file import retry_while_in_use
-from mcp_json_yaml_toml.schemas.git_files import MAX_FETCHES
+from mcp_json_yaml_toml.schemas.git_files import (
+    COULD_NOT_KEEP,
+    FETCH_SECONDS,
+    MAX_FETCHES,
+    OutOfTimeError,
+)
 from mcp_json_yaml_toml.schemas.loading import parse_catalog
 from mcp_json_yaml_toml.schemas.manager import (
     ADDRESS,
@@ -25,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
+    from mcp_json_yaml_toml.schemas.git_files import GitFiles, Pointer
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
 
 __all__ = ["Answer", "refresh_saved"]
@@ -71,8 +78,13 @@ def refresh_saved(manager: SchemaManager) -> list[Answer]:
     Returns:
         An answer for each address, sorted by it.
     """
+    started = time.time()
+    saved = [
+        *saved_downloads(manager.cache_dir),
+        *saved_commits(manager.git_files, started),
+    ]
     with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
-        answers = executor.map(ask_again, saved_downloads(manager.cache_dir))
+        answers = executor.map(ask_again, saved)
         return sorted(answers, key=lambda answer: answer.address)
 
 
@@ -145,3 +157,32 @@ def is_list(content: bytes) -> bool:
         return False
     # Without the key, parse_catalog takes an empty object for a list
     return parse_catalog(data) is not None and "schemas" in data
+
+
+def saved_commits(files: GitFiles, since: float) -> Iterator[Saved]:
+    """Find the commits of tags and branches in other repositories.
+
+    Yields:
+        Each tag or branch. Its repository is asked, unless it was asked after ``since``.
+    """
+    for file, pointer in files.saved():
+        copy = f"commit {pointer.commit} in {file}"
+        yield Saved(pointer.source, copy, partial(fetch_commit, files, pointer, since))
+
+
+def fetch_commit(files: GitFiles, pointer: Pointer, since: float) -> str:
+    """Fetch the commit that a tag or branch leads to now, as ``Saved.fetch``.
+
+    Raises:
+        UnusableSchemaError: If it cannot be fetched or saved.
+    """
+    try:
+        commit = files.ask_again(pointer, since, time.monotonic() + FETCH_SECONDS)
+    except OutOfTimeError as e:
+        # Its text is about the time that a check has
+        raise UnusableSchemaError("the server took too long") from e
+    except OSError as e:
+        raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
+    if commit == pointer.commit:
+        return ""
+    return f"commit {commit}, before commit {pointer.commit}"
