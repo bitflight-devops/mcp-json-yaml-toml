@@ -69,7 +69,8 @@ pub struct Doubt { pub at: u64, pub place: jyt.rules.Place, pub why: jyt.rules.W
 
 /// Values that are kept for one rule. The others are counted
 priv const SAME: u32 = 3
-/// Faults that are kept, and doubts
+/// Faults that are kept, and doubts. A fault of a rule that has none there is kept up to twice as many, so that the
+/// names that one rule refuses do not hide another rule
 priv const MOST_KEPT: u64 = 200
 /// Faults that are kept for one of several forms
 priv const MOST_IN_FORM: u64 = 20
@@ -120,10 +121,10 @@ priv fn remember(mut m: Map<u64, Answer>, key: u64, answer: Answer) {
 @derive(Copy)
 priv enum Room { New, Counted(u64), Full }
 
-priv fn room(mut f: Found, kind: u64, have: u64) -> Room {
+priv fn room(mut f: Found, kind: u64, have: u64, most: u64) -> Room {
     let k = f.kinds.lookup(kind) ?? Kind { count: 0, last: 0 }
-    if k.count == SAME || (k.count > 0 && have == f.most) { return .Counted(k.last) }
-    if have == f.most { return .Full }
+    if k.count == SAME || (k.count > 0 && have >= most) { return .Counted(k.last) }
+    if have >= most { return .Full }
     f.kinds.insert(kind, Kind { count: k.count + 1, last: have })
     .New
 }
@@ -173,7 +174,7 @@ priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64)
 
 @overflow(wrap)
 priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move fault: Fault) {
-    let detail = match fault.broken { .Never | .Unknown { .. } => std.hash.xxh64(t.key(fault.at), 1), .Missing(name) | .Needs(name) => name.to_u64(), _ => 0 }
+    let detail = match fault.broken { .Never | .Unknown { .. } | .Name(_) => std.hash.xxh64(t.key(fault.at), 1), .Missing(name) | .Needs(name) => name.to_u64(), _ => 0 }
     let kind = joined(kind_of_place(fault.place), detail)
     let here = joined(kind, fault.at)
     f.said += 1
@@ -184,8 +185,13 @@ priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move faul
     let item = f.way.item(t)
     if !f.since.tells(fault.id, if !f.since.compares() || t.after(item) - item > MOST_COMPARED { 0 } else { t.hash(item) }, jyt.tape.mix(f.number, f.way.place())) { return }
     f.sum += jyt.tape.mix(fault.id, 1)
-    match room(mut f, kind, f.faults.len()) {
-        .New => { f.faults.push(move fault) },
+    let rule = joined(kind_of_place(fault.place), 0)
+    let is_new = !f.kinds.contains(rule)
+    match room(mut f, kind, f.faults.len(), if is_new { 2 * f.most } else { f.most }) {
+        .New => {
+            if is_new && kind != rule { f.kinds.insert(rule, Kind { count: 0, last: 0 }) }
+            f.faults.push(move fault)
+        },
         .Counted(i) => { f.faults[i].times += 1 },
         .Full => { f.more_faults += 1 },
     }
@@ -207,7 +213,7 @@ priv fn add_doubt(mut f: Found, t: jyt.tape.Tape, move doubt: Doubt) {
     remember(mut f.told, here, .Unsure)
     f.way.go(t, doubt.at)
     f.sum += jyt.tape.mix(joined(exact, f.way.likeness()), 2)
-    match room(mut f, exact, f.doubts.len()) {
+    match room(mut f, exact, f.doubts.len(), f.most) {
         .New => {
             f.doubts.push(move doubt)
             if kind != exact { f.kinds.insert(kind, Kind { count: SAME, last: f.doubts.len() - 1 }) }

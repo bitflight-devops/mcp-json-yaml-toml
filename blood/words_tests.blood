@@ -175,6 +175,40 @@ test "a name that no form takes is said before what else is wrong" {
     assert said(schema, "{\"jobs\": {\"t\": {\"uses\": 1, \"run-on\": 1}}}")? == ["Line 1: .jobs.t[\"run-on\"] is not allowed by the schema, which takes only \"uses\" and \"name\"."]
 }
 
+test "the names of one object that it may not have come in one sentence, if the reason is the same" {
+    let only = "{\"properties\": {\"b\": {}, \"c\": {}}, \"additionalProperties\": false}"
+    for (rule, value, want) in [
+        (only.clone(), "{\"d\": 1, \"b\": 1, \"e f\": 2}", ".a has \"d\" and \"e f\", which the schema does not allow: it takes only \"b\" and \"c\"."),
+        ("{\"properties\": {\"d\": false, \"e\": false}}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow."),
+        ("{\"unevaluatedProperties\": false}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow, because no rule is about these names."),
+        ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"d\": 1, \"e\": 2, \"f\": 3, \"g\": 4}", ".a has \"d\", \"e\", \"f\", and \"g\", which the schema does not allow: it takes only the name \"b\" or \"c\"."),
+        ("{\"oneOf\": [${job("x")}, ${job("y")}]}", "{\"x\": 1, \"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow: it takes only \"x\" and \"name\"."),
+        // The same name twice is one name
+        (only.clone(), "{\"d\": 1, \"d\": 2}", ".a.d is not allowed by the schema, which takes only \"b\" and \"c\"."),
+    ] { assert of(rule, value)? == want }
+    let item = "{\"items\": $only}"
+    assert said(item, "[{\"d\": 1, \"e\": 2},\n{\"e\": 1, \"f\": 2}]")? == [
+        "Line 1: .[0] has \"d\" and \"e\", which the schema does not allow: it takes only \"b\" and \"c\".",
+        "Line 2: .[1] has \"e\" and \"f\", which the schema does not allow: it takes only \"b\" and \"c\".",
+    ]
+    assert said(item, "{\"d\": 1, \"e\": 2}\n", "/a.jsonl")?.is_empty()
+    assert said("{\"propertyNames\": {\"minLength\": 2, \"pattern\": \"^b\"}}", "{\"b\": 1, \"cc\": 2, \"dd\": 3}")? == [
+        "Line 1: .b is not allowed by the schema, which takes only a name with at least 2 characters.",
+        "The file has \"cc\" and \"dd\", which the schema does not allow: it takes only a name that matches ^b.",
+    ]
+}
+
+test "each name that is not allowed has the names that are like it in the sentence" {
+    let many = std.text.join(["\"name$i\": {}" for i in 10..40], ", ")
+    assert of("{\"properties\": {$many, \"timeout\": {}, \"retries\": {}}, \"additionalProperties\": false}", "{\"tiemout\": 1, \"retrys\": 2}")?.starts_with(".a has \"tiemout\" and \"retrys\", which the schema does not allow: it takes 32 other names, such as \"timeout\", \"retries\", ")
+}
+
+test "if the names are too long for one sentence, the others are counted" {
+    let long = "v".repeat(40)
+    let text = of("{\"additionalProperties\": false}", "{${std.text.join(["\"$long$i\": 1" for i in 10..60], ", ")}}")?
+    assert text.contains("\"${long}30\", \"${long}31\", and 28 more, which the schema does not allow: it takes no names here.")
+}
+
 priv fn two(a: str, b: str) -> str { "{\"properties\": {\"a\": $a, \"b\": $b}}" }
 
 test "the reader knows when the sentence is about the closest form only" {

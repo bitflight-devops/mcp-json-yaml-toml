@@ -24,6 +24,8 @@ priv const MOST_LISTED: u64 = 10
 priv const LIKELY: u64 = 5
 /// Names of the schema that are read for one sentence
 priv const MOST_READ: u64 = 10_000
+/// Bytes of the names in one sentence that an object may not have. The first one is there in any case
+priv const MOST_NAMES: u64 = 1_000
 /// Forms that are described in one sentence
 priv const MOST_FORMS: u64 = 4
 /// Rules that are described for one of them, beside the names of an object
@@ -33,8 +35,8 @@ priv const MOST_BELOW: u32 = 3
 /// Schemas inside each other that are looked at to describe one
 priv const MOST_INSIDE: u64 = 4
 
-/// A sentence, and the numbers of the faults that it is about
-pub struct Told { pub text: str, pub of: Vec<u64> }
+/// A sentence, the numbers of the faults that it is about, and the rule that they break
+pub struct Told { pub text: str, pub of: Vec<u64>, pub rule: jyt.rules.Place }
 
 /// A sentence, and the reason in it. Links that could not be used for the same reason differ in `link`
 pub struct Said { pub text: str, pub why: str, pub link: str }
@@ -154,12 +156,18 @@ priv fn alike(a: [u8], b: [u8]) -> u64 {
     (n + m) * 1000 / std.num.max(std.num.max(a.len, b.len), 1)
 }
 
-/// The items that are most like `name`, if there are too many for all of them
-priv fn likely(move items: Vec<str>, name: str) -> Vec<str> {
+/// The items that are most like these names, if there are too many for all of them. Each name gets its best ones in turn
+priv fn likely(move items: Vec<str>, names: [str]) -> Vec<str> {
     if items.len() <= MOST_LISTED { return items }
-    let order = [(1000 - alike(items[i], name), i) for i in 0..items.len()]
-    order.sort()
-    [items[i].clone() for (_, i) in order[0..LIKELY]]
+    let orders: Vec<Vec<(u64, u64)>> = []
+    for name in names[0..std.num.min(names.len, MOST_LISTED)] {
+        let order = [(1000 - alike(items[i], name), i) for i in 0..items.len()]
+        order.sort()
+        orders.push(move order)
+    }
+    let out: Set<str> = Set.new()
+    for n in 0..LIKELY { for order in orders { if out.len() < MOST_LISTED { let _ = out.insert(items[order[n].1].clone()) } } }
+    out.items_view().to_vec()
 }
 
 priv fn types(bits: u8) -> Vec<str> {
@@ -209,8 +217,8 @@ priv fn Takes.add(mut k: Takes, move text: str) { if !k.others.contains(text) { 
 
 priv fn Takes.add_values(mut k: Takes, values: Map<str, u8>) { for (v, type) in values.entries() { k.values.insert(v.clone(), type) } }
 
-/// All of it, joined by "or". `is` is the value in the file, and `start` stands before two or more.
-priv fn Takes.text(k: Takes, is: str, start: str = "") -> str {
+/// All of it, joined by "or". `is` has the values in the file, and `start` stands before two or more.
+priv fn Takes.text(k: Takes, is: [str], start: str = "") -> str {
     // A value says nothing beside its own type
     let values = [v.clone() for (v, type) in k.values.entries() if type & k.types == 0]
     let few = likely(values.clone(), is)
@@ -224,7 +232,7 @@ priv fn Takes.text(k: Takes, is: str, start: str = "") -> str {
     if out.is_empty() { "another value" } else { "${if out.len() > 1 { start } else { "" }}${listed(out, "or")}" }
 }
 
-priv fn one_of(move values: Map<str, u8>) -> str { Takes { values, types: 0, others: [], more: 0 }.text("") }
+priv fn one_of(move values: Map<str, u8>) -> str { Takes { values, types: 0, others: [], more: 0 }.text([""]) }
 
 /// A name that stands in a list of the schema
 priv fn name_at(s: jyt.rules.Schema, p: jyt.rules.Place, row: u32) -> str { quoted(s.tape_of(p).value(row.to_u64())) }
@@ -430,7 +438,7 @@ priv fn each(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault,
 priv fn choice(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault, what: str) -> str {
     let one = Takes.new()
     each(s, t, at, f, mut one, what)
-    one.text("", "either ")
+    one.text([""], "either ")
 }
 
 /// Add what a form takes instead of the value at `at`, which breaks these of its rules and `more` others.
@@ -467,7 +475,7 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
             if f.broken is .Missing(name) | .Needs(name) { let _ = inner.insert("with ${name_at(s, f.place, name)} in $path"); continue }
             let inside = Takes.new()
             instead(s, t, f.at, [f.clone()], 0, mut inside, "string")
-            let _ = inner.insert("with ${inside.text(literal(t, f.at))} at $path")
+            let _ = inner.insert("with ${inside.text([literal(t, f.at)])} at $path")
             continue
         }
         match f.broken {
@@ -558,18 +566,80 @@ priv fn cut(move text: str) -> str {
 
 /// Two rules often ask for the same. This is one sentence for the reader, also if one of them is only in the
 /// closest of several forms
-priv fn tell(mut out: Vec<Told>, who: Who, move whole: str, move of: Vec<u64>) {
+priv fn tell(mut out: Vec<Told>, who: Who, move whole: str, of: Vec<u64>, rule: jyt.rules.Place) {
     let text = cut(move whole)
     let sure = text.replace(who.name, who.sure)
-    for i in 0..out.len() { if out[i].text == text || out[i].text == sure { out[i].of.append_move(move of); return } }
-    out.push(Told { text, of })
+    for i in 0..out.len() { if out[i].text == text || out[i].text == sure { out[i].of.append_move(of.clone()); return } }
+    out.push(Told { text, of: of.clone(), rule })
+}
+
+/// Why an object may not have a name
+priv enum Reason {
+    Never,
+    /// It may have only the names and patterns in these rows of the schema
+    Only(Vec<(jyt.rules.Place, bool)>),
+    /// No rule is about the name
+    Unseen,
+    /// A name has to be one of these
+    Name(Takes),
+}
+
+priv fn same(a: Reason, b: Reason) -> bool {
+    match (a, b) {
+        (.Never, .Never) | (.Unseen, .Unseen) => true,
+        (.Only(x), .Only(y)) => x == y,
+        (.Name(x), .Name(y)) => x.text([""]) == y.text([""]),
+        _ => false,
+    }
+}
+
+/// A sentence about a value, or about names of an object that it may not have, all for the same reason. Later names are
+/// added to it, so its text comes last
+priv struct Draft { who: Who, of: Vec<u64>, rule: jyt.rules.Place, text: str, object: u64, names: Vec<u64>, reason: Reason }
+
+/// The reason, if all that is wrong is the name of the value at `at`
+priv fn unwanted(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault) -> Option<Reason> {
+    if f.broken is .Name(faults) { let k = Takes.new(); instead(s, t, at, faults, 0, mut k, "name"); return .Some(.Name(move k)) }
+    let others: Vec<(jyt.rules.Place, bool)> = []
+    if (f.broken is .Never && beside(s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut others) { return .None }
+    if !others.is_empty() { return .Some(.Only(move others)) }
+    if !(f.broken is .Unknown { .. }) { return .Some(.Never) }
+    .Some(if std.bytes.eq(s.tape_of(f.place).key(f.place.row.to_u64()), "unevaluatedProperties") { .Unseen } else { .Only([]) })
+}
+
+priv fn Draft.whole(d: Draft, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part) -> str {
+    if d.names.is_empty() { return d.text.clone() }
+    // The same name can be there twice
+    let all: Set<str> = Set.new()
+    for row in d.names { let _ = all.insert(key_at(t, row)) }
+    let names = all.items_view()
+    let one = names.len == 1
+    let who = d.who
+    let takes = match d.reason {
+        .Never | .Unseen => "",
+        .Only(others) => allowed(s, names, others),
+        .Name(k) => { let text = k.text(names); "${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text" },
+    }
+    if one { return "${subject(t, root, d.names[0], part)} is not allowed by ${who.name}${if d.reason is .Unseen { ", in which no rule is about this name" } else if takes.is_empty() { "" } else { ", which takes $takes" }}." }
+    let (n, size) = (0u64, 0u64)
+    for name in names { size += name.len(); if n > 0 && size > MOST_NAMES { break }; n += 1 }
+    let few = names[0..n].to_vec()
+    if n < names.len { few.push("${names.len - n} more") }
+    let why = if d.reason is .Unseen { ", because no rule is about these names" } else if takes.is_empty() { "" } else { ": ${if who.many { "they take" } else { "it takes" }} $takes" }
+    "${subject(t, root, d.object, part)} has ${listed(few, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not allow$why."
+}
+
+/// Add a name that its object may not have. Those of one object come in one sentence, if the reason is the same.
+priv fn refuse_name(mut drafts: Vec<Draft>, who: Who, object: u64, row: u64, move reason: Reason, move of: Vec<u64>, rule: jyt.rules.Place) {
+    for d in mut drafts { if !d.names.is_empty() && d.object == object && d.who.name == who.name && same(d.reason, reason) { d.names.push(row); d.of.append_move(move of); return } }
+    drafts.push(Draft { who: who.clone(), of, rule, text: "", object, names: [row], reason })
 }
 
 /// Sentences for the faults of one value, which starts at `root`, in the order of the file. `first` is the number
 /// of the first fault. Names that an object lacks come in one. What is sure about a value goes before what is only so
 /// for its closest form.
 pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, faults: [jyt.check.Fault], first: u64) -> Vec<Told> {
-    let out: Vec<Told> = []
+    let drafts: Vec<Draft> = []
     let order = [(faults[i].at, faults[i].guessed().is_some(), i) for i in 0..faults.len]
     order.sort()
     let done: Set<u64> = Set.new()
@@ -587,19 +657,33 @@ pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, f
         }
         let at = place_of(f)
         let who = who_of(s, f, part)
-        let rows = refused_by_all(f)
-        if rows.is_empty() || at != f.at { tell(mut out, who, "${subject(t, root, at, part)} ${says(s, t, root, at, f, who, names)}.", move of); continue }
+        let rows = if at == f.at { refused_by_all(f) } else { [] }
         for row in rows {
             let others: Vec<(jyt.rules.Place, bool)> = []
             if f.broken is .NoForm { forms, .. } { for form in forms { for g in form.faults { if g.at == row { let _ = refuse(g, mut others) } } } }
-            tell(mut out, who, "${subject(t, root, row, part)} is not allowed by ${who.name}${allowed(s, key_at(t, row), others)}.", std.mem.take(mut of))
+            refuse_name(mut drafts, who, at, row, if others.is_empty() { .Never } else { .Only(move others) }, std.mem.take(mut of), f.place)
         }
-        let rest = without(f, rows)
-        if rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
+        let rest = if rows.is_empty() { f.clone() } else { without(f, rows) }
+        if !rows.is_empty() && rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
         let place = place_of(rest)
-        tell(mut out, who, "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, Set.new())}.", [])
+        let way = jyt.way.Way.new(root)
+        way.go(t, place)
+        let object = way.around()
+        if place != root && t.rows[object].type is .Object && unwanted(s, t, place, rest) is .Some(reason) { refuse_name(mut drafts, who, object, place, move reason, move of, f.place) }
+        else { drafts.push(Draft { text: "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, names)}.", who: move who, of, rule: f.place, object, names: [], reason: .Never }) }
     }
+    let out: Vec<Told> = []
+    for d in drafts { tell(mut out, d.who, d.whole(s, t, root, part), d.of, d.rule) }
     out
+}
+
+/// Whether nothing may stand at `at`
+priv fn refused(f: jyt.check.Fault, at: u64) -> bool {
+    match f.broken {
+        .Never => f.at == at,
+        .NoForm { forms, .. } => !forms.is_empty() && forms.all({ (form: jyt.check.Form) -> bool => form.more == 0 && form.faults.all({ (g: jyt.check.Fault) -> bool => refused(g, at) }) }),
+        _ => false,
+    }
 }
 
 /// What is behind the subject. `at` is the value that the sentence is about.
@@ -607,15 +691,8 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
     let own = s.tape_of(f.place)
     let is = literal(t, at)
     if f.broken is .Never && beside(s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
-    let others: Vec<(jyt.rules.Place, bool)> = []
-    if refuse(f, mut others) { return "is not allowed by ${who.name}${if f.broken is .Unknown { .. } && others.is_empty() { if std.bytes.eq(own.key(f.place.row.to_u64()), "unevaluatedProperties") { ", in which no rule is about this name" } else { ", which takes no names here" } } else { allowed(s, key_at(t, at), others) }}" }
+    if refused(f, at) { return "is not allowed by ${who.name}" }
     match f.broken {
-        .Name(faults) => {
-            let k = Takes.new()
-            instead(s, t, f.at, faults, 0, mut k, "name")
-            let text = k.text(key_at(t, f.at))
-            "is not allowed by ${who.name}, which takes ${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text"
-        },
         .Missing(_) => "does not have ${first_of(names, "and")}, which ${who.does("requires")}",
         .Needs(name) => "does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(own, f.place.row.to_u64())}",
         .Values { values, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${one_of(values_of(s, values))}",
@@ -655,16 +732,16 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
             }
             let k = Takes.new()
             each(s, t, at, f, mut k, "string")
-            "is $is, and ${who.does("takes")} ${k.text(is)}"
+            "is $is, and ${who.does("takes")} ${k.text([is])}"
         },
         .MinItems | .MaxItems => "is a list with ${counted(jyt.check.size(t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
         .MinMembers | .MaxMembers => "is an object with ${counted(jyt.check.size(t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
-        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], 0, mut k, "string"); "is $is, and ${who.does("takes")} ${k.text(is)}" },
+        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], 0, mut k, "string"); "is $is, and ${who.does("takes")} ${k.text([is])}" },
     }
 }
 
-/// The names that an object may have, in the words behind one that it may not have
-priv fn allowed(s: jyt.rules.Schema, name: str, others: Vec<(jyt.rules.Place, bool)>) -> str {
+/// The names that an object may have, in the words behind some that it may not have
+priv fn allowed(s: jyt.rules.Schema, names: [str], others: Vec<(jyt.rules.Place, bool)>) -> str {
     let all: Set<str> = Set.new()
     let patterns: Set<str> = Set.new()
     for (place, by_pattern) in others {
@@ -676,14 +753,14 @@ priv fn allowed(s: jyt.rules.Schema, name: str, others: Vec<(jyt.rules.Place, bo
             i = own.after(i)
         }
     }
-    if all.is_empty() && patterns.is_empty() { return if others.is_empty() { "" } else { ", which takes no names here" } }
-    let few = likely(all.items_view().to_vec(), name)
+    if all.is_empty() && patterns.is_empty() { return "no names here" }
+    let few = likely(all.items_view().to_vec(), names)
     let text = if few.len() < all.len() { "${if all.len() + patterns.len() == MOST_READ { "at least " } else { "" }}${all.len()} other names, such as ${listed(few, "and")}" } else { "" }
     let shown = patterns.items_view()[0..std.num.min(patterns.len(), MOST_FORMS)].to_vec()
     if patterns.len() > MOST_FORMS { shown.push("names that match ${counted(patterns.len() - MOST_FORMS, "more pattern")}") }
-    if text.is_empty() { few.append_move(move shown); return ", which takes only ${listed(few, "and")}" }
+    if text.is_empty() { few.append_move(move shown); return "only ${listed(few, "and")}" }
     for i in 0..shown.len() { text.push(", ${if i + 1 == shown.len() { "and " } else { "" }}${shown[i]}") }
-    ", which takes $text"
+    text
 }
 
 /// The names for which the object at `at` is refused by a rule that forbids the schema `n`, or nothing if it is

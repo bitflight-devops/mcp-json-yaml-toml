@@ -560,6 +560,28 @@ test "a list is short, and its last sentence counts the rest" {
     assert a.faults.len() == 11 && a.faults[10] == "10 more faults are not listed."
 }
 
+/// An object with so many names, without the brackets
+priv fn names(n: u64) -> str { std.text.join(["\"k$i\": 1" for i in 0..n], ", ") }
+
+test "one kind of fault does not hide the others" {
+    let schema = "{\"properties\": {\"n\": {\"type\": \"integer\"}, \"l\": {\"items\": {\"type\": \"string\"}}}, \"additionalProperties\": false}"
+    let list = std.text.join(["$i" for i in 0..50], ", ")
+    let a = checked("/a.json", "{${names(100)}, \"n\": \"x\", \"l\": [$list]}", schema)?
+    assert a.faults.len() == 6 && a.faults[0].starts_with("The file has \"k0\", \"k1\", ") && a.faults[0].ends_with(", \"k98\", and \"k99\", which the schema does not allow: it takes only \"n\" and \"l\".")
+    assert a.faults[1] == "Line 1: .n is \"x\", and the schema takes a whole number."
+    assert a.faults[2] == "Line 1: .l[0] is 0, and the schema takes a string." && a.faults[5] == "47 more faults of the same kinds are not listed."
+    // More names than are kept
+    let a = checked("/a.json", "{${names(300)}, \"n\": \"x\"}", schema)?
+    assert a.faults[1..].to_vec() == ["Line 1: .n is \"x\", and the schema takes a whole number.", "100 more faults are not listed."]
+    // More sentences than are listed
+    let a = checked("/a.jsonl", "${std.text.join(["{\"k$i\": 1}" for i in 0..30], "\n")}\n{\"n\": \"x\"}", schema)?
+    assert a.faults.len() == 21 && a.faults[19] == "Line 31: .n is \"x\", and the schema takes a whole number." && a.faults[20] == "11 more faults are not listed."
+    // A new name beside old ones is told alone
+    let a = checked("/a.json", "{${names(101)}}", schema, Ask { file: "", before: .Some("{${names(100)}}") })?
+    assert a.faults == ["Line 1: .k100 is not allowed by the schema, which takes only \"n\" and \"l\"."]
+    assert a.summary == "Not listed, because the older version has the same: 100 faults."
+}
+
 test "the print is the same for the same findings, and another for others" {
     let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.print
     for (text, same) in [

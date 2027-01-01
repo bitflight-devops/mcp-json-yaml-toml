@@ -219,11 +219,21 @@ priv fn short(all: Vec<str>) -> Vec<str> {
 }
 
 priv fn faults_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
-    let out = short([f.text.clone() for f in seen.faults])
+    // If there is no room for all, each rule has its first sentence there, then its second one, and so on
+    let order: Vec<(u64, u64)> = []
+    for i in 0..seen.faults.len() {
+        let before: u64 = 0
+        for f in seen.faults[0..i] { if f.rule == seen.faults[i].rule { before += 1 } }
+        order.push((before, i))
+    }
+    order.sort()
+    let shown = [i for (_, i) in order[0..short([seen.faults[i].text.clone() for (_, i) in order]).len()]]
+    shown.sort()
+    let out = [seen.faults[i].text.clone() for i in shown]
     let all = found.more_faults
     for f in found.faults { all += f.times }
     let (told, like) = (0u64, 0u64)
-    for f in seen.faults[0..out.len()] { told += f.of.len(); for i in f.of { like += found.faults[i].times } }
+    for n in shown { let f = seen.faults[n]; told += f.of.len(); for i in f.of { like += found.faults[i].times } }
     if all > told { out.push("${counted(all - told, if all == like { "more fault of the same kind is" } else { "more fault is" }, if all == like { "more faults of the same kinds are" } else { "more faults are" })} not listed.") }
     out
 }

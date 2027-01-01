@@ -119,7 +119,7 @@ With this line, the check reports no real mistake in that folder either.
 
 ## Repeated reports
 
-The first report on a file lists the faults as [`validate`](tools.md#validate) does: up to 3 of the same kind, up to 20 in all, and how many more there are. After a later edit of the same file, the check compares its new result with that report:
+The first report on a file lists the faults as [`validate`](tools.md#validate) does: up to 3 of the same kind, in up to 20 sentences, and how many more there are. After a later edit of the same file, the check compares its new result with that report:
 
 | New result                                                                                       | What the check sends                                                                           |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |

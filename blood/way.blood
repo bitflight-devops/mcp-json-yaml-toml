@@ -48,6 +48,9 @@ pub fn Way.place(w: Way) -> u64 { w.stops[w.stops.len() - 1].place }
 /// How many objects and lists are around the value
 pub fn Way.depth(w: Way) -> u64 { w.stops.len() - 1 }
 
+/// The row of the object or list around the value, or of the value itself if nothing is around it
+pub fn Way.around(w: Way) -> u64 { w.stops[std.num.max(w.stops.len(), 2) - 2].row }
+
 /// The number of the value in the list or object around it
 pub fn Way.number(w: Way) -> u64 { w.stops[w.stops.len() - 1].number }
 
