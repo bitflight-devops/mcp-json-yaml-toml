@@ -18,19 +18,19 @@ if sys.platform == "darwin":
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Mapping
 
-# Where OpenSSL looks if no variable names another place
-OPENSSL_PLACES = ssl.get_default_verify_paths()
-
 # Where Linux systems keep the certificates that they trust. A Python that was built for
 # another system does not look there
 SYSTEM_FILES = (
-    OPENSSL_PLACES.openssl_cafile,
+    ssl.get_default_verify_paths().openssl_cafile,
     "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu
     "/etc/pki/tls/cert.pem",  # RHEL up to 9
     "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Newer RHEL, Fedora
     "/etc/ssl/ca-bundle.pem",  # SUSE
     "/etc/ssl/cert.pem",  # Alpine, Arch
 )
+if sys.platform == "win32":
+    # There, /etc is a folder that every user of the computer can create
+    SYSTEM_FILES = ()
 
 
 class UntrustedCertificateError(httpx.ConnectError):
@@ -115,7 +115,9 @@ def add_certificates(context: ssl.SSLContext) -> None:
             ):
                 with contextlib.suppress(ssl.SSLError):
                     context.load_verify_locations(cadata=certificate)
-    context.load_verify_locations(capath=OPENSSL_PLACES.openssl_capath)
+    # Where OpenSSL looks if no variable names another folder
+    folder = ssl.get_default_verify_paths().openssl_capath
+    context.load_verify_locations(capath=folder)
     # One by one, because OpenSSL itself looks into a folder only for a name that no
     # other certificate has. A company can renew its CA under the same name
     for file in [*SYSTEM_FILES, *files_of_folders()]:

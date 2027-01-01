@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from socketserver import ThreadingTCPServer
 from typing import TYPE_CHECKING
 
@@ -32,7 +34,6 @@ from mcp_json_yaml_toml.schemas.manager import download_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
 
     CertificateOf = Callable[[str], trustme.LeafCert]
 
@@ -389,6 +390,23 @@ def test_schema_when_windows_keeps_an_intermediate_ca_without_its_root_then_refu
 
     with pytest.raises(httpx.ConnectError, match="is not trusted"):
         download_schema(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere, /etc is protected")
+def test_schema_when_a_user_of_windows_creates_a_folder_named_etc_then_ignores_it(
+    company: trustme.CA, start_proxy: Callable[[CertificateOf], None], tmp_path: Path
+) -> None:
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        pytest.skip("it writes outside of the folder for tests")
+    with contextlib.ExitStack() as stack:
+        folder = Path("/etc/ssl")
+        folder.mkdir(parents=True)
+        stack.callback(shutil.rmtree, folder)
+        company.cert_pem.write_to_path(folder / "cert.pem")
+        start_proxy(company.issue_cert)
+
+        with pytest.raises(httpx.ConnectError, match="is not trusted"):
+            download_schema(tmp_path)
 
 
 @pytest.fixture

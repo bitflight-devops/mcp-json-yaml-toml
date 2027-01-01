@@ -22,7 +22,7 @@ When the server downloads yq, a schema, or a schema catalog, it trusts the certi
 | `SSL_CERT_FILE` | None    | A PEM file with more certificates, such as the CA certificate of a proxy that signs the connections. The server passes over a file that it cannot read. |
 | `SSL_CERT_DIR`  | None    | Folders with more certificates in PEM files, separated by `:`, or by `;` on Windows. The names of the files do not matter.                              |
 
-The downloads go through the proxy that `HTTPS_PROXY` names, except those from the hosts in `NO_PROXY`.
+The downloads go through the proxy that `HTTPS_PROXY` names, except those from the hosts in `NO_PROXY`. If the address of the proxy itself starts with `https://`, name its CA in `SSL_CERT_FILE`.
 
 If you start the server with `uvx`, uv first downloads the server itself, and has [its own rules for certificates](https://docs.astral.sh/uv/concepts/authentication/certificates/).
 
