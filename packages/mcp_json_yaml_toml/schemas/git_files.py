@@ -67,6 +67,7 @@ OTHER_SCHEME = (
     "only https:// and ssh:// addresses can be used after git+. An address such as "
     "git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 )
+NOT_IN_COMMIT = "the commit has no such file"
 OUTSIDE = "its path does not lead to a file inside the repository"
 ON_THIS_COMPUTER = (
     "a catalog in another repository names a file on this computer. In its place, it can "
@@ -271,12 +272,12 @@ class GitCopy:
     """The copy of a file from a Git repository.
 
     Attributes:
-        file: The copy.
+        file: The copy. None if the commit has nothing at the path.
         address: Where it comes from, with the full commit id as its ref.
         refresh_problem: Why an old commit was used. Empty if it is up to date.
     """
 
-    file: Path
+    file: Path | None
     address: GitAddress
     refresh_problem: str = ""
 
@@ -307,7 +308,8 @@ class GitFiles:
             deadline: When ``time.monotonic`` reaches this, Git is stopped.
 
         Raises:
-            UnusableSchemaError: If there is neither the file nor an old copy.
+            UnusableSchemaError: If its repository cannot be read, and there is no old
+                copy.
         """
         try:
             base = self.folder_for(address.repository)
@@ -405,11 +407,15 @@ class GitFiles:
 
         return self.unless_failed(address.source, refresh)
 
-    def read_file(self, base: Path, address: GitAddress, deadline: float) -> Path:
+    def read_file(
+        self, base: Path, address: GitAddress, deadline: float
+    ) -> Path | None:
         """Get the copy of a file from a commit that is in the cache."""
         file = base / address.ref / copy_name(address.path)
         if not file_exists(file):
             blob = find_blob(git_folder(base, address.ref), address, deadline)
+            if not blob:
+                return None
             self.unless_failed(
                 str(address), lambda: keep_file(base, address.ref, blob, file, deadline)
             )
@@ -454,6 +460,24 @@ class GitLookup:
         with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
             return list(executor.map(self.at_commit, schemas))
 
+    def find(
+        self, place: SchemaInfo, address: GitAddress
+    ) -> tuple[SchemaInfo, Path | None]:
+        """Find the file of a schema or catalog, and fetch it if needed.
+
+        Returns:
+            The place with the full commit in its URL, and the copy of the file. No copy
+            if the commit has no such file.
+
+        Raises:
+            UnusableSchemaError: If its repository cannot be read.
+        """
+        copy = self.files.read(address, self.deadline)
+        if copy.refresh_problem:
+            why = f"commit {copy.address.ref}, {copy.refresh_problem}"
+            self.old_copies[address.source] = why
+        return replace(place, url=str(copy.address)), copy.file
+
     def at_commit(self, schema: SchemaInfo) -> SchemaInfo:
         """Fetch a schema or catalog, if it is in a Git repository.
 
@@ -470,13 +494,10 @@ class GitLookup:
         if address is None:
             return schema
         try:
-            copy = self.files.read(address, self.deadline)
+            found, file = self.find(schema, address)
         except UnusableSchemaError as e:
             return replace(schema, url=str(address), problem=str(e))
-        if copy.refresh_problem:
-            why = f"commit {copy.address.ref}, {copy.refresh_problem}"
-            self.old_copies[address.source] = why
-        return replace(schema, url=str(copy.address))
+        return found if file else replace(found, problem=NOT_IN_COMMIT)
 
 
 def copy_name(path: str) -> str:
@@ -631,11 +652,11 @@ def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None
 
 
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
-    """Get the id of the content that a file has in a commit.
+    """Get the id of the content that a file has in a commit, or empty text without one.
 
     Raises:
         MissingCommitError: If Git cannot read the commit in the cache.
-        UnusableSchemaError: If the commit has no file at the path.
+        UnusableSchemaError: If something else than a file is at the path.
     """
     if not repository.is_dir():
         raise MissingCommitError(f"commit {address.ref} is not on this computer")
@@ -645,7 +666,7 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
         raise MissingCommitError(git_error(done.stderr))
     listed = done.stdout
     if not listed:
-        raise UnusableSchemaError(f"commit {address.ref} has no such file")
+        return ""
     mode, _, blob = listed.partition(b"\t")[0].decode().split()
     if mode in NO_FILES:
         raise UnusableSchemaError(f"in commit {address.ref}, {NO_FILES[mode]}")
@@ -761,6 +782,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 __all__ = [
     "CATALOG_PATH",
+    "NOT_IN_COMMIT",
     "ON_THIS_COMPUTER",
     "PREFIX",
     "RETRY_SECONDS",

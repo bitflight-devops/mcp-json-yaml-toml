@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
 )
 from mcp_json_yaml_toml.schemas.git_files import (
     CATALOG_PATH,
+    NOT_IN_COMMIT,
     ON_THIS_COMPUTER,
     RETRY_SECONDS,
     GitFiles,
@@ -362,11 +363,12 @@ def match_catalogs(
             address = parse_git_address(catalog.url)
             named_by = catalog.url if address else ""
             try:
-                entries = read_project_catalog(
-                    git_lookup.files.read(address, git_lookup.deadline).file
-                    if address
-                    else project_catalog
+                file = (
+                    git_lookup.find(catalog, address)[1] if address else project_catalog
                 )
+                if not file:
+                    return [replace(catalog, problem=NOT_IN_COMMIT)]
+                entries = read_project_catalog(file)
             except UnusableSchemaError as e:
                 return [replace(catalog, problem=str(e))]
             for entry in entries:
@@ -501,7 +503,10 @@ class SchemaManager:
             raise UnusableSchemaError(schema.problem)
         if address := parse_git_address(schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
-            return self.git_files.read(address, deadline).file
+            file = self.git_files.read(address, deadline).file
+            if not file:
+                raise UnusableSchemaError(NOT_IN_COMMIT)
+            return file
         if names_part(schema.url):
             raise UnusableSchemaError(NAMES_A_PART)
         if schema.url.startswith("file://"):

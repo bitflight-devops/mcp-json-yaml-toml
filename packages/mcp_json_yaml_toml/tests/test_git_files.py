@@ -824,6 +824,27 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
         assert f"{source}: commit " in text
 
 
+def test_refresh_when_it_fails_and_the_old_commit_lacks_the_file_then_the_old_copy_is_named(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    old = host.publish("orders", ORDERS, "v1")
+    refund = f"git+{HOST}/orders.git#v1:contracts/refund.schema.json"
+    associate(shop, entry("Refund", refund, "**"))
+    before = validate(shop)
+    host.publish("orders", {"contracts/refund.schema.json": id_is("string")}, "v1")
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    after = validate(shop)
+    told = hook_report(shop)
+
+    assert "old_copies_used" not in before
+    assert list(after["old_copies_used"]) == [f"git+{HOST}/orders.git#v1"]
+    assert "old copy was used" in told
+    for text in (before["schema_message"], after["schema_message"], told):
+        assert f"#{old}:contracts/refund.schema.json): the commit has no such" in text
+
+
 @pytest.mark.parametrize(("names_tag", "wanted"), [(True, "null"), (False, "string")])
 def test_association_when_the_owner_moves_a_tag_then_only_one_with_its_name_follows(
     host: GitHost,
