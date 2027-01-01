@@ -144,7 +144,8 @@ def judge_schema(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome
     if checked.report and not checked.report.verdict:
         return Outcome("without a value")
     if not checked.found.schemas and not checked.timed_out:
-        return Outcome("without a schema")
+        unread = checked.report and checked.report.is_unread
+        return Outcome("not checked" if unread else "without a schema")
     schema, result, message = checked.schema, checked.result, checked.message
     if schema and schema.problem:
         first = told.setdefault(f"{schema.url}: {schema.problem}", name)

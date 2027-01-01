@@ -254,13 +254,13 @@ These parameters change what is checked:
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
-A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a file is `not checked`, and a YAML or TOML file is not read either, so a fault in it is not found.
+A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a file is `not checked`, and a YAML or TOML file is not read either. Then `note` says so, and the reply has no `parses`.
 
 The reply keeps two results apart:
 
 | Field                          | Meaning                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
+| `parses`                       | `true` or `false`. It is not there if nobody read the whole file, because of its size or the time                                                                                                                                                                                          |
 | `parse_error`                  | Why the file does not parse, with the line and the column                                                                                                                                                                                                                                  |
 | `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
 | `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML or TOML that other programs can refuse. It does not change the two results.                                          |

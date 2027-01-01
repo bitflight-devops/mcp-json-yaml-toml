@@ -103,6 +103,11 @@ class FileReport:
     odd: dict[str, int]
     print: str
 
+    @property
+    def is_unread(self) -> bool:
+        """Whether nobody read the file, because it is too large for its format."""
+        return "unread" in self.odd
+
 
 @dataclass(frozen=True)
 class Schema:

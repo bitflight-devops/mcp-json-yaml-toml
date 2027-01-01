@@ -632,6 +632,26 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
     assert not edit(path, COMMENTS)
 
 
+@pytest.mark.parametrize("name", ["big.yaml", "big.toml"])
+def test_file_when_it_is_too_large_to_read_then_nobody_says_that_it_parses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    path = write(tmp_path, name, "a: [")
+    with path.open("r+b") as file:
+        file.truncate(2**28 + 1)
+    note = "The file was not read: it has more than 268435456 bytes."
+
+    validated = validate(path)
+    with_schema = validate(path, SCHEMA)
+    status = check_files([str(path)])
+
+    for reply in (validated, with_schema):
+        assert "parses" not in reply
+        assert (reply["schema_check"], reply["note"]) == ("not checked", note)
+    assert status == 0
+    assert capsys.readouterr().out == f"{path}: {note}\n1 file: 1 not checked.\n"
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize(
     ("name", "text"), [("app.jsonc", COMMENTS), ("app.jsonl", '{"a": 1}\n{"a": 2}\n')]

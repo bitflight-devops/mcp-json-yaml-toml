@@ -81,7 +81,7 @@ def handle_schema_validate(
         document=document_index,
     )
     reply: dict[str, Any] = {"file": str(path), "format": file_format}
-    if checked.report:
+    if checked.report and not checked.report.is_unread:
         reply["parses"] = not checked.report.broken
         if checked.report.broken:
             reply["parse_error"] = "\n".join(checked.report.broken)
