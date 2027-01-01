@@ -16,11 +16,14 @@ if TYPE_CHECKING:
 # With the last one, servers such as GitHub hide that a private file exists
 REFUSALS = frozenset({401, 403, 404})
 
-COMMENT = re.compile(r"^[ \t]*#.*\n?", re.MULTILINE)
-
-# A macro up to its empty line, a value in quotes, or a word
+# What can stand in the file. Each keyword goes with the value on its line, so that a
+# password can be any word, and a "#" in place of a keyword starts a comment
 PART = re.compile(
-    r'macdef\s.*?(?:\n\n|\Z)|"(?P<quoted>(?:\\.|[^"\\\n])*)"|\S+',
+    r"#[^\n]*"
+    r"|(?P<key>machine|login|password|account)[ \t]+"
+    r'(?:"(?P<quoted>(?:\\.|[^"\\\n])*)"|(?P<word>\S+))'
+    r"|(?P<other>default|machine|macdef\s.*?(?:\n[ \t]*\n|\Z))"
+    r"|\S+",
     re.DOTALL | re.IGNORECASE | re.ASCII,
 )
 
@@ -113,7 +116,9 @@ def find_login(file: Path, url: httpx.URL) -> tuple[str, str] | None:
     host would get the login.
 
     Raises:
-        UnreadableLoginsError: If the file is there and cannot be read.
+        UnreadableLoginsError: If the file is there and cannot be read, or if its entry
+            for the host has a second login or password. That can be the one of the next
+            host, whose name is then in a comment or has a typing error.
     """
     if url.scheme != "https":
         return None
@@ -127,41 +132,38 @@ def find_login(file: Path, url: httpx.URL) -> tuple[str, str] | None:
     except OSError as e:
         raise UnreadableLoginsError(f"cannot be read ({e.strerror})") from e
     host = url.raw_host.decode()
-    for name, entry in read_entries(text):
+    for name, values in read_entries(text):
+        entry = dict(values)
         login = entry.get("login", ""), entry.get("password", "")
         if name.lower() == host and any(login):
+            if len(entry) < len(values):
+                raise UnreadableLoginsError(
+                    "has a second login or password in the entry for it"
+                )
             return login
     return None
 
 
-def read_entries(text: str) -> Iterator[tuple[str, dict[str, str]]]:
-    """Read the file as curl does, and with it Git.
+def read_entries(text: str) -> Iterator[tuple[str, list[tuple[str, str]]]]:
+    """Read a file that Git takes.
 
-    The module ``netrc`` of Python refuses files that these take, such as one with a
-    comment after an empty line, and its error quotes a part of a password.
+    The module ``netrc`` of Python refuses some of them, such as one with a comment after
+    an empty line, and its error quotes a part of a password.
 
     Yields:
-        The name of each host and what its entry says. What belongs to no host, such as
-        the entry "default", has an empty name.
+        The name of each host and each keyword of its entry with the value. What belongs
+        to no host, such as the entry "default", has an empty name.
     """
     name = ""
-    entry: dict[str, str] = {}
-    parts = PART.finditer(COMMENT.sub("", text))
-    for part in parts:
-        key = part[0].lower()
-        if key in {"login", "password", "account"}:
-            entry[key] = value_of(next(parts, None))
-        elif key in {"machine", "default"} or key.startswith("macdef"):
-            yield name, entry
-            name = value_of(next(parts, None)) if key == "machine" else ""
-            entry = {}
-    yield name, entry
-
-
-def value_of(part: re.Match[str] | None) -> str:
-    """Get what a part of the file stands for. At the end of the file, that is nothing."""
-    if part is None:
-        return ""
-    if part["quoted"] is None:
-        return part[0]
-    return re.sub(r"\\(.)", r"\1", part["quoted"], flags=re.DOTALL)
+    values: list[tuple[str, str]] = []
+    for part in PART.finditer(text):
+        key = (part["key"] or "").lower()
+        value = part["word"] or re.sub(
+            r"\\(.)", r"\1", part["quoted"] or "", flags=re.DOTALL
+        )
+        if key == "machine" or part["other"]:
+            yield name, values
+            name, values = value, []
+        elif key:
+            values.append((key, value))
+    yield name, values

@@ -156,7 +156,10 @@ def test_schema_when_the_login_has_expired_then_the_message_names_it(
     [
         "",
         "default login reader password s3cret\n",
+        "machine evil.example\ndefault login reader password s3cret\n",
+        "machine evil.example\nmachine\nlogin reader password s3cret\n",
         "macdef init\nmachine evil.example login reader password s3cret\n",
+        "machine x # was machine evil.example\nlogin reader password s3cret\n",
     ],
 )
 def test_schema_when_the_file_does_not_name_the_host_then_no_login_is_sent(
@@ -169,6 +172,29 @@ def test_schema_when_the_file_does_not_name_the_host_then_no_login_is_sent(
         f"the server answered HTTP 401, and there is no login for {host} in {netrc}"
     )
     assert web.asked == [(url, "")]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "login ann password a\n#machine good.example\nlogin b password c",
+        "login ann password a\nmachne good.example\nlogin b password c",
+        "login ann\n#machine good.example\npassword c login b",
+        "password a\n#default\nlogin b password c",
+        pytest.param("password a\nlogin b\npassword c", id="two lines swapped"),
+    ],
+)
+def test_schema_when_an_entry_has_a_second_login_then_none_is_sent(
+    web: Web, netrc: Path, manager: SchemaManager, entry: str
+) -> None:
+    """The line that is missing between them is the one with the name of another host."""
+    netrc.write_text(f"machine evil.example {entry}", "utf-8")
+
+    assert why_not(manager, ELSEWHERE) == (
+        f"the server answered HTTP 401, and {netrc}, which can have a login for "
+        "evil.example, has a second login or password in the entry for it"
+    )
+    assert web.asked == [(ELSEWHERE, "")]
 
 
 def test_schema_when_there_is_no_file_then_the_message_names_the_missing_login(
@@ -274,6 +300,7 @@ def test_schema_when_a_redirect_only_looks_like_the_host_then_no_login_is_sent(
     ("host", "name"),
     [
         ("good.example", "GOOD.Example"),
+        ("good.example:8443", "good.example"),
         ("m\u00fcnchen.example", "xn--mnchen-3ya.example"),
     ],
 )
@@ -303,12 +330,24 @@ def test_schema_when_the_body_of_a_refusal_never_comes_then_the_login_is_sent(
     [
         pytest.param(f"# one of two\n\n# at work\n{NETRC}", id="comments"),
         pytest.param(f"#{EXPIRED}{NETRC}", id="entry in a comment"),
-        pytest.param(f"{NETRC}\n  # password 0ld", id="indented comment"),
+        pytest.param(f"{NETRC[:-1]} # password 0ld", id="comment behind the password"),
+        pytest.param(
+            NETRC.replace(" password", " # login of the bot\npassword"),
+            id="comment behind the name",
+        ),
+        pytest.param(f"{OTHER[:-1]} # no login\n{NETRC}", id="comment before an entry"),
         pytest.param(f"macdef init\n{EXPIRED}\n{NETRC}", id="macro"),
+        pytest.param(f"macdef init\n{EXPIRED} \t\n{NETRC}", id="macro before spaces"),
         pytest.param(f"{NETRC}macdef init\n{EXPIRED}", id="macro at the end"),
         pytest.param(NETRC.replace("login", "port 443 login"), id="unknown word"),
         pytest.param(NETRC.replace("login", "account login login"), id="account"),
-        pytest.param(NETRC.replace(" ", "\n\n  "), id="a line for each word"),
+        pytest.param(
+            NETRC.replace(" login", "\n\n  login").replace(" pass", "\n\tpass"),
+            id="a line for each part",
+        ),
+        pytest.param(
+            f"machine x login a password \n{NETRC}", id="empty password before"
+        ),
         pytest.param(NETRC.replace("machine", "MACHINE"), id="capitals"),
         pytest.param(f"{NETRC}{EXPIRED}", id="two entries"),
         pytest.param(f"machine good.example\n{NETRC}", id="empty entry"),
@@ -316,7 +355,7 @@ def test_schema_when_the_body_of_a_refusal_never_comes_then_the_login_is_sent(
         pytest.param(f"\ufeff{NETRC}", id="mark of the encoding"),
     ],
 )
-def test_schema_when_curl_finds_the_login_in_a_file_then_the_server_does_too(
+def test_schema_when_the_file_has_more_than_the_login_then_the_login_is_sent(
     web: Web, netrc: Path, manager: SchemaManager, text: str
 ) -> None:
     netrc.write_text(text, "utf-8")
@@ -339,7 +378,7 @@ def test_schema_when_curl_finds_the_login_in_a_file_then_the_server_does_too(
         (f'login ann password "a\n{OTHER}machine x password "b"', 'ann:"a'),
     ],
 )
-def test_schema_when_a_login_is_unusual_then_it_is_sent_as_curl_reads_it(
+def test_schema_when_a_login_is_unusual_then_it_is_sent_as_written(
     web: Web, netrc: Path, manager: SchemaManager, entry: str, login: str
 ) -> None:
     netrc.write_text(f"machine good.example {entry}", "utf-8")
@@ -484,6 +523,18 @@ def test_login_when_no_variable_names_the_file_then_the_one_at_home_counts(
 ) -> None:
     for name, text in files.items():
         (home_with_logins / name).write_text(text, "utf-8")
+
+    assert manager.fetch_schema(PRIVATE) == SCHEMA
+
+
+def test_login_when_the_variable_is_empty_then_the_file_at_home_counts(
+    web: Web,
+    home_with_logins: Path,
+    manager: SchemaManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (home_with_logins / ".netrc").write_text(NETRC, "utf-8")
+    monkeypatch.setenv("NETRC", "")
 
     assert manager.fetch_schema(PRIVATE) == SCHEMA
 

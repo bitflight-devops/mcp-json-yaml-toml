@@ -358,7 +358,7 @@ login ann
 password the-token
 ```
 
-Put a password with a space, a backslash, or a quotation mark in quotes, and write a backslash before each backslash and each quotation mark in it.
+Write each value on the line of its keyword. Put a password with a space, a backslash, or a quotation mark in quotes, and write a backslash before each backslash and each quotation mark in it.
 
 For a web address, these rules apply:
 
