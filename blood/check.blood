@@ -69,8 +69,11 @@ priv const MOST_DEPTH: u64 = 200
 priv const MOST_STEPS: u64 = 4_000_000
 /// And this many more for each value in it
 priv const STEPS_EACH: u64 = 1_000
-/// Steps for a whole file. The slowest schemas found need 10 seconds for them, and a million small records take a tenth
+/// Steps for a whole file. The slowest schemas found need 10 seconds for them
 priv const MOST_IN_FILE: u64 = 100_000_000
+/// And this many more for each byte of it. Records of a log take a step for 7 bytes, so the check of a file of any size
+/// comes to its end. With 2, a file of 200 MB with the slowest schema is done before Python stops waiting
+priv const STEPS_FOR_BYTE: u64 = 2
 /// Steps that it takes to note a fault or a doubt
 priv const FAULT: u64 = 8
 /// Steps for a mark. They also say how much memory the marks can need
@@ -94,14 +97,14 @@ pub fn Run.new(s: jyt.rules.Schema) -> Run {
     r
 }
 
-/// Forget what was found, and begin another walk through a version of a file.
-pub fn Run.begin(mut r: Run, stage: jyt.since.Stage) {
+/// Forget what was found, and begin another walk through a version of a file, which has so many bytes.
+pub fn Run.begin(mut r: Run, stage: jyt.since.Stage, bytes: u64) {
     let since = std.mem.replace(mut r.found.since, jyt.since.Since.new())
     r.found = nothing(MOST_KEPT, 0)
     r.found.since = move since
     r.found.since.begin(stage)
     // An older version takes up to three more walks
-    r.all = if stage is .Alone { MOST_IN_FILE } else { MOST_IN_FILE / 4 }
+    r.all = (MOST_IN_FILE + STEPS_FOR_BYTE * bytes) / (if stage is .Alone { 1 } else { 4 })
 }
 
 /// Whether a walk through a file took all steps, so that some of it was left out

@@ -313,7 +313,7 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             s.restart()
             old.remarks.begin(stage)
             old.lines.begin(stage)
-            c.run.begin(stage)
+            c.run.begin(stage, s.size)
             s.exchange(mut old.lines)
             walk(mut s, mut c, mut old.remarks, mut seen, stage is .Alone | .New, document)?
             s.exchange(mut old.lines)

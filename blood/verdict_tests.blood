@@ -450,16 +450,22 @@ test "a file of YAML or TOML that is too large is not read" {
 
 /// Lines of a file, of which each takes this many of 1000 parts of all steps, with a schema for them
 priv fn costly(parts: u64) -> (str, str) {
-    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(parts)}{}]}"
-    (schema, "\"${"a".repeat(1_600_000)}\"\n")
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(10 * parts)}{}]}"
+    (schema, "\"${"a".repeat(160_000)}\"\n")
 }
 
 test "a file that takes too many steps is told what was found until then" {
     let (schema, line) = costly(38)
-    let a = checked("/a.jsonl", "1\n${line.repeat(28)}2\n", schema)?
+    let a = checked("/a.jsonl", "1\n${line.repeat(30)}2\n", schema)?
     assert a.verdict == .Some("invalid")
-    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 30 does not fit the schema, and the check took too many steps to say why."]
-    assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 32 does not fit the schema, and the check took too many steps to say why."]
+    assert a.undecided[0].starts_with("Line 30 was not fully checked: the check took too many steps.")
+}
+
+test "a large file whose lines take few steps is checked to its end" {
+    let schema = "{\"allOf\": [${"{\"minLength\": 1}, ".repeat(28)}{}]}"
+    let a = checked("/a.jsonl", "\"${"a".repeat(1_600_000)}\"\n".repeat(40), schema)?
+    assert a.verdict == .Some("valid")
 }
 
 test "an older version that takes too many steps is not compared" {
