@@ -94,7 +94,7 @@ def check_change(
             path, schema_manager, deadline=deadline, git_deadline=git_deadline
         )
     except RefusedError:  # Such as a folder, or a file that is gone by now
-        return Told(odd=known)
+        return Told()
     except (CoreError, OSError) as e:
         # The same reason can name another folder each time
         return Told(

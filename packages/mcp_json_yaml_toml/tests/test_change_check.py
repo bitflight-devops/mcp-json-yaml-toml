@@ -404,6 +404,24 @@ def test_check_when_it_reads_the_last_commit_then_nobody_else_can_and_it_is_gone
     assert ("no answer" if fails else "hyper") in result
 
 
+def test_check_when_it_fails_once_then_does_not_repeat_a_note_from_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "app.json"
+
+    def edit() -> str:
+        path.write_text('{"mode": "fast"} // why', "utf-8")
+        return check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert "has comments" in edit()
+    with monkeypatch.context() as patched:
+        no_program = tmp_path / "jyt-core"
+        patched.setattr("mcp_json_yaml_toml.backends.core.CORE_PATH", no_program)
+        assert "could not be checked" in edit()
+
+    assert edit() == "{}"
+
+
 # Stands in for the program, and takes long to compare with an older version
 SLOW_TO_COMPARE = """#!{python}
 import os, sys, time

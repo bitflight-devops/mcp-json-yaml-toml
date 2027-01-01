@@ -152,7 +152,6 @@ def identity(checked: FileCheck) -> int:
     """Get a number that stays the same as long as the findings do."""
     return hash((
         checked.report.print if checked.report else "",
-        checked.timed_out,
         place_of(checked.schema.url, checked.schema.file) if checked.schema else "",
         "" if checked.timed_out or checked.schema_file else checked.message,
         unread_state(checked.found.unread),
