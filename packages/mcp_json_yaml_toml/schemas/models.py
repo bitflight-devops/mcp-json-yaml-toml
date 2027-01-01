@@ -9,10 +9,19 @@ from typing import Annotated, Literal
 from pydantic import Field
 from strong_typing.auxiliary import Alias
 
-# What assigns a schema to a file: the call, the user, the content of the file, the
-# project's catalog, a shared one, an added one, SchemaStore.org, or an editor extension
+# What assigns a schema to a file: the call, this server, the user, the content of the
+# file, the project's catalog, a shared one, an added one, SchemaStore.org, or an editor
+# extension
 Source = Literal[
-    "call", "user", "content", "project", "shared", "added", "schemastore", "ide"
+    "call",
+    "server",
+    "user",
+    "content",
+    "project",
+    "shared",
+    "added",
+    "schemastore",
+    "ide",
 ]
 
 # Replies leave it out if it is empty
@@ -34,10 +43,10 @@ class SchemaInfo:
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
             name it. Empty if nothing is known against it.
         named_by: Where the link to the file is written. A path if it can be edited
-            there: the file itself, the project's catalog, or an added one. Otherwise the
-            address of a catalog, with the full commit if it is in another repository, or
-            the ID of an editor extension. Empty for the call and for a user schema
-            association.
+            there: the file itself, the project's catalog, the side file that names a
+            catalog, or an added one. Otherwise the address of a catalog, with the full
+            commit if it is in another repository, or the ID of an editor extension.
+            Empty for the call and for a user schema association.
         pattern: The pattern of the file that links the two.
         description: What the list that names it says about it.
         follows: The tag or branch that led to the commit in the URL, as an address has
@@ -65,10 +74,17 @@ class FoundSchemas:
             turns its schema off.
         old_copies: Why an old commit was used, for each Git repository that the search
             read and could not refresh. A newer one can name other schemas.
+        unknown_keys: The keys that this server does not know, for each side file that
+            the search read and that has some. They have no effect.
+        unread: The catalogs that the file itself names and that cannot be read, each
+            with its problem. Only if the search was asked for them, and only a side file
+            names some.
     """
 
     schemas: list[SchemaInfo]
     old_copies: dict[str, str]
+    unknown_keys: dict[str, str]
+    unread: list[SchemaInfo] = field(default_factory=list)
 
 
 @dataclass

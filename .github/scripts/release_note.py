@@ -15,8 +15,8 @@ from markdown_it import MarkdownIt
 CONFIG = Path(__file__).parents[2] / "cliff.toml"
 
 
-def read_why(body: str) -> str:
-    """Return the text of the "## Why" section without its hints, or nothing."""
+def read_section(body: str, name: str) -> str:
+    """Return the text of the section with this name without its hints, or nothing."""
     lines = body.split("\n")
     tokens = MarkdownIt().parse(body)
     start, end = None, len(lines)
@@ -30,7 +30,7 @@ def read_why(body: str) -> str:
             if start is not None:
                 end = first
                 break
-            if following and following.content == "Why":
+            if following and following.content == name:
                 start = after
         elif token.type == "html_block" and token.content.lstrip().startswith("<!--"):
             rest = token.content.lstrip()
@@ -81,7 +81,7 @@ def find_problems(title: str, body: str) -> list[str]:
         problems.append(
             "The title does not start with a type, so git-cliff would leave this change out of the release. Start with the type, such as `fix(yaml): `."
         )
-    why = read_why(body)
+    why = read_section(body, "Why")
     if commit and not why:
         problems.append(
             "The release prints the `## Why` section of a change with this title, and the section is missing or empty."

@@ -19,6 +19,7 @@ import httpx
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.shared_download import download
 from mcp_json_yaml_toml.config import WRITABLE_HOME
+from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.programs import find_program
 
 GITHUB_REPO = "mikefarah/yq"
@@ -130,9 +131,9 @@ def fetch_checksums_from_github(version: str) -> dict[str, str]:
     headers = get_download_headers()
 
     try:
-        with httpx.Client(timeout=30.0) as client:
-            response = client.get(url, headers=headers, follow_redirects=True)
+        with open_download(url, headers=headers, timeout=30.0) as response:
             response.raise_for_status()
+            response.read()
             content = response.text
     except httpx.HTTPStatusError as e:
         raise YQError(

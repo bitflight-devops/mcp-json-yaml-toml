@@ -9,19 +9,25 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import urlsplit
 
 import httpx
 
+from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.schemas.catalog_files import (
+    SIDE_FILE_SCHEMA,
+    is_side_file,
+    unread_catalogs,
+)
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
     file_exists,
@@ -29,6 +35,8 @@ from mcp_json_yaml_toml.schemas.config_file import (
     replace_file,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
+    FETCH_SECONDS,
+    NOT_IN_COMMIT,
     RETRY_SECONDS,
     GitFiles,
     GitLookup,
@@ -40,6 +48,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     NAMES_A_PART,
     extract_schema_url_from_content,
     is_url,
+    local_path,
     match_in_any_folder,
     normalize_schema_url,
     parse_catalog,
@@ -91,11 +100,6 @@ MAX_CACHE_STEM_CHARS = 50
 
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
-
-# The time to fetch from all Git repositories that lead to the schema of a file, or to
-# those of all files of an edit. A download can follow, and the hook of Pi and OMP waits 25
-# seconds for its check
-FETCH_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
@@ -171,12 +175,14 @@ def shown_address(uri: str) -> str:
 
 
 def hides_a_part(address: str) -> bool:
-    """Tell whether an address is what ``shown_address`` made of another one."""
+    """Tell whether ``shown_address`` made an address, also if it was edited since."""
     try:
         parts = urlsplit(address)
     except ValueError:
         return False
-    return HIDDEN in {parts.netloc, parts.username, parts.query, parts.fragment}
+    login = parts.netloc.rpartition("@")[0]
+    pieces = [parts.netloc, parts.fragment, *re.split(r"[&=]", parts.query)]
+    return HIDDEN in {piece.strip() for piece in [*pieces, *login.split(":")]}
 
 
 def name_problems(catalog_problems: dict[str, str]) -> list[str]:
@@ -188,20 +194,6 @@ def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
-
-
-def local_path(uri: str) -> Path:
-    """Get the path that a file URL or a plain path names."""
-    if not uri.startswith("file://"):
-        return Path(uri)
-    # An empty part means the whole schema. Python before 3.14 takes it as the name's end
-    text = uri.removeprefix("file://").removesuffix("#")
-    try:
-        path = Path(url2pathname(text))
-    except (OSError, ValueError):  # From Python 3.14, for file:////server/share
-        path = Path(unquote(text))
-    # A person can write a file URL without escapes
-    return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
 
 
 def named_place(uri: str) -> str:
@@ -229,9 +221,7 @@ def download_json(url: str) -> Schema:
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
-    with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=DOWNLOAD_SECONDS
-    ) as response:
+    with open_download(url, timeout=DOWNLOAD_SECONDS) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes():
             body += chunk
@@ -467,7 +457,10 @@ class SchemaManager:
             raise UnusableSchemaError(schema.problem)
         if address := parse_git_address(schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
-            return self.git_files.read(address, deadline).file
+            file = self.git_files.read(address, deadline).file
+            if not file:
+                raise UnusableSchemaError(NOT_IN_COMMIT)
+            return file
         if names_part(schema.url):
             raise UnusableSchemaError(NAMES_A_PART)
         if schema.url.startswith("file://"):
@@ -508,6 +501,8 @@ class SchemaManager:
         file_path: Path,
         schema_url: str | None = None,
         git_deadline: float | None = None,
+        *,
+        looks_for_catalogs: bool = False,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -520,6 +515,8 @@ class SchemaManager:
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
                 asked any more. Without it, this search has FETCH_SECONDS.
+            looks_for_catalogs: Whether to find out which of the catalogs that the file
+                itself names cannot be read, if it is a side file.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -533,8 +530,16 @@ class SchemaManager:
         )
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
-        # Repositories that were asked together fail in any order
-        return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
+        unread = []
+        if looks_for_catalogs and is_side_file(file_path):
+            unread = unread_catalogs(file_path, git_lookup)
+        # Repositories that were asked together answer in any order
+        return FoundSchemas(
+            schemas,
+            dict(sorted(git_lookup.old_copies.items())),
+            dict(sorted(git_lookup.unknown_keys.items())),
+            unread,
+        )
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
@@ -549,6 +554,11 @@ class SchemaManager:
             yield named_step(
                 SchemaInfo("Chosen in this call", url, "call", implied=False)
             )
+        if is_side_file(file_path):
+            # This server reads the file, so no other schema can say what it may hold
+            url = SIDE_FILE_SCHEMA.as_uri()
+            yield named_step(SchemaInfo("The side file", url, "server", implied=False))
+            return
         if saved := self.user_association(file_path):
             yield named_step(saved)
         in_file = extract_schema_url_from_content(file_path)
@@ -595,11 +605,6 @@ class SchemaManager:
             file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
         )
         yield Step([*extensions, *public])
-
-    def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
-        """Get the schema of a file, or None if it has none or several fit equally."""
-        schemas = self.find_schemas(file_path).schemas
-        return schemas[0] if len(schemas) == 1 else None
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None

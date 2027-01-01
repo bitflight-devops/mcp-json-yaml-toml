@@ -29,8 +29,8 @@ class Finding:
         detail: More about it, for the full report only.
         problems: What is wrong in each place. Empty if it is the file as a whole.
         note: A sentence at the end, for the full report only.
-        about_old_copies: A sentence before it, for the full report only: why the search
-            for the schema used old copies. A long list of problems is cut at its end.
+        about_search: Sentences before it, for the full report only: what
+            ``search_note`` says. A long list of problems is cut at its end.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
 
@@ -39,7 +39,7 @@ class Finding:
     detail: str = ""
     problems: tuple[str, ...] = ()
     note: str = ""
-    about_old_copies: str = ""
+    about_search: str = ""
     is_repeated: bool = True
 
 
@@ -69,8 +69,8 @@ def full_report(findings: Sequence[Finding]) -> str:
         if len(finding.problems) > MAX_ERRORS:
             problems.append(f"and {len(finding.problems) - MAX_ERRORS:,} more")
         listed = f": {'; '.join(problems)}" if problems else ""
-        if finding.about_old_copies:
-            lines.append(finding.about_old_copies)
+        if finding.about_search:
+            lines.append(finding.about_search)
         lines.append(
             f"{finding.path} {finding.state}{finding.detail}{listed}.{finding.note}"
         )

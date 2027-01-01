@@ -13,24 +13,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from mcp_json_yaml_toml.schemas.config_file import file_exists
-from mcp_json_yaml_toml.schemas.git_files import (
+from mcp_json_yaml_toml.schemas.catalog_files import (
     CATALOG_PATH,
+    catalogs_by_distance,
+    holds_catalog,
+    read_project_catalog,
+    written_in,
+)
+from mcp_json_yaml_toml.schemas.git_files import (
     ON_THIS_COMPUTER,
     PREFIX,
-    leads_to_catalog,
     parse_git_address,
-    without_login,
 )
 from mcp_json_yaml_toml.schemas.loading import (
+    local_path,
     match_from_top,
     names_folder,
     normalize_schema_url,
-    parse_catalog,
     resolve_reference,
-    try_load_local_schema,
 )
-from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -124,10 +126,11 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
     A catalog applies below its project's folder, up to the top of a Git repository.
 
     Yields:
-        The path of each catalog that exists.
+        The path of each catalog that exists, or where it would be if only its side file
+        does.
     """
     for place in (folder, *folder.parents):
-        if file_exists(place / CATALOG_PATH):
+        if holds_catalog(place):
             yield place / CATALOG_PATH
         if (place / ".git").exists():
             break
@@ -158,8 +161,7 @@ def equal_entries(file: Path, catalog: Path) -> list[str]:
     return [
         entry.name or entry.url
         for entry in read_project_catalog(catalog)
-        if not leads_to_catalog(entry.url)
-        and best_fit(file, entry.fileMatch, match_from_top)[0] >= own_fit
+        if best_fit(file, entry.fileMatch, match_from_top)[0] >= own_fit
     ]
 
 
@@ -178,7 +180,7 @@ def project_steps(file_path: Path, git_lookup: GitLookup) -> Iterator[Step]:
 def catalog_steps(
     name: Path | None, project_catalog: Path, git_lookup: GitLookup
 ) -> Iterator[Step]:
-    """Search a project's catalog, and then those that it leads to for a file.
+    """Search a project's catalog, and then those that it extends for a file.
 
     Args:
         name: Path of the file from the folder that the patterns start in. Without it,
@@ -189,92 +191,46 @@ def catalog_steps(
     Yields:
         One step for all catalogs at the same distance, whose schemas count alike.
     """
-    url = project_catalog.as_uri()
-    catalogs = [
-        SchemaInfo("The project schema associations", url, "project", implied=False)
-    ]
-    seen: set[str] = set()
-    while catalogs:
+    for catalogs in catalogs_by_distance(project_catalog, name, git_lookup):
         step = Step()
-        further: dict[str, SchemaInfo] = {}
-        for catalog in catalogs:
+        for catalog, entries in catalogs:
             if catalog.problem:
                 step.unread.append(catalog)
-                continue
-            if catalog.url in seen:
-                continue
-            seen.add(catalog.url)
-            address = parse_git_address(catalog.url)
-            try:
-                entries = read_project_catalog(
-                    git_lookup.files.read(address, git_lookup.deadline).file
-                    if address
-                    else project_catalog
-                )
-            except UnusableSchemaError as e:
-                step.unread.append(replace(catalog, problem=str(e)))
-                continue
             for entry in entries:
-                is_route = leads_to_catalog(entry.url)
-                if is_route and not entry.fileMatch:
-                    further.setdefault(catalog.url, without_files(catalog, entry))
-                    continue
                 fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
-                if name and not fit:
-                    continue
-                named = named_in(catalog, entry, project_catalog)
-                if is_route:
-                    further.setdefault(named.url, named)
-                else:
-                    schema = replace(named, pattern=pattern)
+                if fit or not name:
+                    schema = replace(named_in(catalog, entry), pattern=pattern)
                     step.known.append(KnownSchema(schema, fit, entry.fileMatch))
         yield step
-        catalogs = git_lookup.at_commits(list(further.values()))
 
 
-def read_project_catalog(file: Path) -> list[SchemaEntry]:
-    """Read the entries of a catalog that a project keeps.
-
-    Raises:
-        UnusableSchemaError: If the file is not a catalog.
-    """
-    raw_catalog = try_load_local_schema(file)
-    catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
-    if catalog is None:
-        raise UnusableSchemaError(
-            "this file is not a catalog in the format of SchemaStore.org"
-        )
-    return catalog.schemas
-
-
-def address_in(project_catalog: Path, reference: str) -> tuple[str, str]:
-    """Get the address that an entry of a project's catalog means, and its problem.
+def address_in(catalog: Path, reference: str) -> tuple[str, str]:
+    """Get the address that an entry of a catalog on this computer means, and its problem.
 
     A path starts in the folder of the catalog, also if there is no such file. As a path,
     it would mean a file beside the data file once a reply passes it on.
     """
-    url = resolve_reference(reference, project_catalog)
+    url = resolve_reference(reference, catalog)
     # A colon in the first part ends a scheme, as in urn:acme:config, or a Windows drive
     if url.startswith(PREFIX) or ":" in url.partition("/")[0]:
         return url, ""
-    path = project_catalog.resolve().parent / unquote(url.partition("#")[0])
+    path = catalog.resolve().parent / unquote(url.partition("#")[0])
     return Path(os.path.normpath(path)).as_uri(), "there is no such file"
 
 
-def named_in(
-    catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
-) -> SchemaInfo:
-    """Get what an entry of a project's or a shared catalog names."""
+def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
+    """Get the schema that an entry of a project's or a shared catalog names."""
+    named_by = written_in(catalog.url)
     address = parse_git_address(catalog.url)
     if not address:
-        url, problem = address_in(project_catalog, entry.url)
+        url, problem = address_in(local_path(catalog.url), entry.url)
         return SchemaInfo(
             entry.name,
             url,
             "project",
             implied=False,
             problem=problem,
-            named_by=str(project_catalog),
+            named_by=named_by,
             description=entry.description,
         )
     url = address.beside(entry.url)
@@ -284,18 +240,8 @@ def named_in(
         "shared",
         implied=False,
         problem=ON_THIS_COMPUTER if url.lower().startswith("file:") else "",
-        named_by=catalog.url,
+        named_by=named_by,
         description=entry.description,
         # A path stays in the commit that the catalog was read from
         follows="" if url == entry.url else catalog.follows,
     )
-
-
-def without_files(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
-    """Say of a catalog that an entry leads to another one, but not for which files."""
-    entry_name = entry.name or without_login(entry.url)
-    problem = (
-        f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
-        'which says for which files. "**" stands for all files'
-    )
-    return replace(catalog, problem=problem)

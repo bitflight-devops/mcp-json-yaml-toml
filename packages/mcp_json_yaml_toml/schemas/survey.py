@@ -8,7 +8,11 @@ from itertools import chain, islice, tee
 from operator import itemgetter
 from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.schemas.git_files import GitLookup, checked_address
+from mcp_json_yaml_toml.schemas.git_files import (
+    FETCH_SECONDS,
+    GitLookup,
+    checked_address,
+)
 from mcp_json_yaml_toml.schemas.loading import (
     matching_words,
     normalize_schema_url,
@@ -20,7 +24,6 @@ from mcp_json_yaml_toml.schemas.lookup import (
     decide,
     project_catalogs,
 )
-from mcp_json_yaml_toml.schemas.manager import FETCH_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

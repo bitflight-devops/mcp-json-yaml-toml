@@ -201,12 +201,14 @@ The reply keeps two results apart:
 | `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
 | `schema_info`      | The [schema that was used](#schema_info)                                                                                                                                      |
 | `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
+| `unknown_keys`     | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                             |
 | `schema_file`      | The file with the schema                                                                                                                                                      |
 | `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                    |
 | `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                                                        |
 | `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                                              |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
+- If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
@@ -255,7 +257,7 @@ Shows which schemas a file could have, and how to give it one of them:
 | A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
 | `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
 
-With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that the project's catalogs lead to for that file. With a folder, or with a `file_path` and words, it reads all that they lead to. So does `associate` with a name. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files of the project bring in. So does `associate` with a name. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
 
 | Field             | Meaning                                                                                                                                                                                     |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -371,7 +373,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 - It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
 - It counts lines from 1, and it counts blank lines.
 - If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
-- After 40 seconds, it stops and says how many lines it checked.
+- After 40 seconds, or earlier if the schema took long to arrive, it stops and says how many lines it checked. The command `check` always takes the 40 seconds.
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.

@@ -6,11 +6,13 @@ They are the outline, the schema, and the server information.
 from __future__ import annotations
 
 import datetime
+import time
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -25,13 +27,14 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
+from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import MAX_CHARS, outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
-    old_copies_note,
     read_schema,
+    search_note,
     several_schemas_message,
     unchecked_schema_message,
 )
@@ -42,6 +45,7 @@ from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mcp_json_yaml_toml.backends.base import YQResult
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
@@ -88,7 +92,7 @@ def get_schema(
     key = parsed_key_path(key_path or ".")
     found = schema_manager.find_schemas(path, schema_url)
     response = read_found_schema(path, found.schemas, key, schema_manager)
-    if note := old_copies_note(found.old_copies):
+    if note := search_note(found):
         response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 
@@ -178,13 +182,45 @@ def parsed_key_path(key_path: str) -> KeyPath:
         raise ToolError(str(e)) from e
 
 
+UNAPPLIED_MERGE_KEY = (
+    'A key "<<" in this outline can be a merge key that was not applied. If it is, the keys '
+    "below it belong to the mapping around it, except for a key that this mapping has itself."
+)
+
+
+def read_with_merge_keys(
+    path: Path, key: KeyPath, document_index: int | None
+) -> tuple[YQResult, str] | None:
+    """Read a part of a YAML file again, with the merge keys behind aliases applied.
+
+    yq applies them only after it has replaced the aliases of the whole document. That cuts
+    off a value that contains itself without an error, so read the part without it first.
+
+    Returns:
+        What ``execute_on_file`` returns, or None if yq cannot or must not do that.
+    """
+    if "<<" in key.parts:
+        # The merge key that the path goes through is gone once it is applied
+        return None
+    if path.stat().st_size > MAX_ALIAS_CHECK_BYTES:
+        # execute_yq does not check what these aliases expand to. Measured: over 6 GB for 1 MB.
+        return None
+    expression = wrap_expression_for_document(
+        f"explode(.) | {read_expression(key)}", document_index
+    )
+    try:
+        return execute_on_file(path, f"[[{expression}]]", FormatType.YAML)
+    except YQExecutionError:
+        return None
+
+
 def read_documents(
     path: Path, key: KeyPath, document_index: int | None
 ) -> tuple[list[Any], str]:
     """Read the value at a key path in each document or JSON line of a file.
 
     Returns:
-        The values, and a note on JSON lines that were left out, if any.
+        The values, and a note on what they leave out or show in another place, if any.
 
     Raises:
         ToolError: If the file cannot be read
@@ -201,6 +237,11 @@ def read_documents(
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
+    if input_format == FormatType.YAML and '"<<":' in result.stdout:
+        if merged := read_with_merge_keys(path, key, document_index):
+            result, left_out = merged
+        else:
+            left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out
@@ -236,7 +277,12 @@ def get_structure(
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)
-    notes = [note for note in (yaml_key_faults(path, document_index), left_out) if note]
+    # An outline needs no schema, so it waits for one only as long as a check after an edit
+    deadline = time.monotonic() + QUICK_FETCH_SECONDS
+    found = schema_manager.find_schemas(path, git_deadline=deadline)
+    schema = found.schemas[0] if len(found.schemas) == 1 else None
+    about = (yaml_key_faults(path, document_index), left_out, search_note(found))
+    notes = [note for note in about if note]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
@@ -245,7 +291,7 @@ def get_structure(
             file=str(path),
             structure_summary="There is no data here, or only null",
             advisory=" ".join(notes) or None,
-            schema_info=schema_manager.get_schema_info_for_file(path),
+            schema_info=schema,
         )
 
     text, deeper = outline(documents, key.parts)
@@ -260,5 +306,5 @@ def get_structure(
         format="text",
         file=str(path),
         advisory=" ".join(notes) or None,
-        schema_info=schema_manager.get_schema_info_for_file(path),
+        schema_info=schema,
     )

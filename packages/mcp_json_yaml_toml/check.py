@@ -33,6 +33,7 @@ class Outcome:
     problems: tuple[str, ...] = ()
     fails: bool = False
     old_copies: dict[str, str] = field(default_factory=dict)
+    unknown_keys: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -51,9 +52,11 @@ def check_files(names: Sequence[str]) -> int:
         return 0
     outcomes = []
     old_copies: dict[str, str] = {}
+    unknown_keys: dict[str, str] = {}
+    told: dict[str, str] = {}
     for name in names:
         try:
-            outcome = check_file(name)
+            outcome = check_file(name, told)
         except YQBinaryNotFoundError as e:
             # Each more file could wait a minute for the same download
             print(f"{name}: {e}")
@@ -64,6 +67,7 @@ def check_files(names: Sequence[str]) -> int:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
         old_copies |= outcome.old_copies
+        unknown_keys |= outcome.unknown_keys
     for problem in name_problems(schema_manager.catalog_problems):
         print(
             f"A list of schemas could not be loaded, so some can be missing: {problem}"
@@ -72,14 +76,22 @@ def check_files(names: Sequence[str]) -> int:
         print(
             f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
         )
+    for place, keys in unknown_keys.items():
+        print(f"Keys that this server does not know have no effect: {place}: {keys}")
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
     return int(any(outcome.fails for outcome in outcomes))
 
 
-def check_file(name: str) -> Outcome:
-    """Check one file, unless a setting turns the check off for it."""
+def check_file(name: str, told: dict[str, str]) -> Outcome:
+    """Check one file, unless a setting turns the check off for it.
+
+    Args:
+        name: The file.
+        told: The first file for each schema or catalog that could not be read. Many
+            files can need the same one, and only the first says why it was not checked.
+    """
     try:
         # In full, because "~" at the start would stand for a home folder
         path = resolve_file_path(str(Path(name).absolute()))
@@ -93,7 +105,16 @@ def check_file(name: str) -> Outcome:
         )
     except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    return replace(judge(path, result), old_copies=result.get("old_copies_used", {}))
+    schema = result.get("schema_info", {})
+    if "problem" in schema:
+        first = told.setdefault(f"{schema['url']}: {schema['problem']}", name)
+        if first != name:
+            result["schema_message"] = f"not checked, for the same reason as {first}"
+    return replace(
+        judge(path, result),
+        old_copies=result.get("old_copies_used", {}),
+        unknown_keys=result.get("unknown_keys", {}),
+    )
 
 
 def is_turned_off(file_format: FormatType) -> bool:
