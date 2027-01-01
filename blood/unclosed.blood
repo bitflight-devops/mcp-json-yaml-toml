@@ -52,7 +52,7 @@ pub fn closed(text: [u8], from: u64) -> Option<u64> { let at: u64 = 0; if open(t
 
 /// The first quote or bracket that is open at the end, and the last one. In YAML, a quote can also be a part of a
 /// text without quotes, or of a comment. So `is_inside` says whether the package finds a file unfinished that ends
-/// there. Each try reads a part of the file twice, and `left` is how many bytes all of them may read.
+/// there. Each try reads a part of the file, and `left` is how many bytes all of them may read.
 pub fn in_yaml(text: [u8], mut left: u64, is_inside: |[u8]| -> bool) -> Option<(u64, u64)> {
     let at: u64 = 0
     while at < text.len {
@@ -64,7 +64,17 @@ pub fn in_yaml(text: [u8], mut left: u64, is_inside: |[u8]| -> bool) -> Option<(
         if left < text.len { return .None }
         left -= text.len
         if is_inside(text[0..at + 1]) && !is_inside(text[0..at]) { return .Some((at, last)) }
-        at += 1
+        // A text can have thousands that are none. So go on at a line that starts outside and has one that is open at its end
+        let (low, high) = (at, text.len)
+        loop {
+            let half = (low + high) / 2
+            let line = if std.bytes.rfind_byte(text[low..half], '\n') is .Some(i) { low + i + 1 } else { std.bytes.find_byte(text, half, high, '\n') + 1 }
+            if line >= high { break }
+            if left < line { return .None }
+            left -= line
+            if is_inside(text[0..line]) { high = line } else { low = line }
+        }
+        at = std.num.max(low, at + 1)
     }
     .None
 }

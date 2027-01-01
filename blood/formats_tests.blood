@@ -66,6 +66,15 @@ test "thousands of lines that are not indented enough are read, and counted" {
     assert a.notes.len() == 1 && a.notes[0].contains(": line 6, 8, 9, 14, 16, 17, 22, 24, 25, 30 and 8991 more.")
 }
 
+test "a bracket is found behind thousands of others that only stand in a text" {
+    for text in ["a: |\n${"  see [x\n".repeat(8000)}", "a:\n${"- say [x\n".repeat(8000)}", "a:\n${"- b: |\n   {x\n  c: [1,\n   2]\n".repeat(1000)}"] {
+        let n = std.bytes.count_byte(std.bytes.of_str(text), '\n')
+        let a = told("/a.yaml", "${text}y: [\n1\n]\n", Ask { file: "" })?
+        assert line(a.text, ".y[]") == "number, 1x: 1" && a.notes[0].contains(": line ${n + 2}, ${n + 3}.")
+        assert refused("/a.yaml", "${text}y: [\n  1\n", Ask { file: "" })? == "refused: Line ${n + 1} cannot be read: the [ at column 4 is never closed."
+    }
+}
+
 test "each key that is twice in YAML is named with its line, in the order of the file" {
     assert told("/a.yaml", "a: 1\nb: [{c: 1, c: 2}]\na: 3\n", Ask { file: "" })?.notes == [".b[0].c is there twice in one object: see line 2.", ".a is there twice in one object: see line 3."]
     assert told("/a.yaml", "{{ a }}: 1\n{{ a }}: 2\n", Ask { file: "" })?.notes[0] == ".[\"{...}\"] is there twice in one object: see line 2."

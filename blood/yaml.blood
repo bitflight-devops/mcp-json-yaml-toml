@@ -50,7 +50,8 @@ priv struct Walk {
 @derive(Copy)
 priv enum Step { Key(yaml.NodeId), Item(u64) }
 
-/// Bytes that are read again to find what a file means that YAML 1.2 does not allow. They take about 5 seconds
+/// Bytes that are read again to mend a file that YAML 1.2 does not allow, and as many to find all such lines at once.
+/// They take about 5 seconds each
 priv const MOST_READ: u64 = 300_000_000
 /// Bytes that are read at a time to find the next line that starts too far left
 priv const PART: u64 = 4096
@@ -103,8 +104,9 @@ priv fn content(text: [u8], from: u64) -> u64 {
 /// reading starts at a line with a key or an item, from which the package finds the same as from the start of the file.
 /// This is the line after the end of a bracket or of a text in quotes. It is also a line at which the reading stopped
 /// and which is no further right than the last start: a text in there would be further right.
-priv fn outside_of(text: [u8], mut left: u64) -> Vec<u64> {
+priv fn outside_of(text: [u8]) -> Vec<u64> {
     let out: Vec<u64> = []
+    let left = MOST_READ
     let from = content(text, 0)
     let size = PART
     while from < text.len {
@@ -163,7 +165,7 @@ priv fn tree(text: [u8], mut fixed: std.bytes.Bytes, mut outside: Vec<u64>) -> y
             fail jyt.json.Broken { line: e.line, what: "${e.msg}, at column ${column(now, e.offset, starts.contains(at))}" }
         }
         left -= now.len
-        if starts.is_empty() { starts = outside_of(text, mut left) }
+        if starts.is_empty() { starts = outside_of(text) }
         if !starts.contains(at) { starts.push(at); starts.sort() }
         let next = std.bytes.Bytes.new()
         let done: u64 = 0

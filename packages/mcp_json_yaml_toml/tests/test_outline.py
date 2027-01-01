@@ -91,6 +91,17 @@ def test_outline_when_the_file_has_faults_then_the_advisory_names_them(
     assert "Not indented enough for YAML 1.2" in str(response.advisory)
 
 
+def test_outline_when_a_line_outside_is_far_from_the_start_then_it_is_read(
+    tmp_path: Path,
+) -> None:
+    """The search for the bracket reads more than it may. One try for each line is enough."""
+    text = "a: |\n" + "  see [x\n" * 2_400_000 + "b: [\n1\n]\n"
+
+    response = outline(tmp_path / "a.yaml", text, key_path="b[0]")
+
+    assert response.result == ".b[0]  number, 1x: 1\n"
+
+
 def test_outline_when_the_file_is_sound_then_there_is_no_advisory(
     tmp_path: Path, empty_schema_store: None
 ) -> None:
