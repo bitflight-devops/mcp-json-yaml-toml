@@ -48,8 +48,8 @@ test "of two parts of a schema with the same name, the first one has it" {
 test "a name beyond ASCII is found however the link spells it" {
     for link in ["#\u{e9} b", "#%C3%A9%20b", "http://x.org/a#\u{e9} b"] {
         assert says_all([given("http://x.org/a", "{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"allOf\": [{\"$$ref\": \"$link\"}], \"definitions\": {\"a\": {\"$$id\": \"#\u{e9} b\", \"type\": \"string\"}}}")], "1") == "breaks\n/0 not string (#/definitions/a/type)"
-        assert says_all([given("http://x.org/a", "{\"$$ref\": \"$link\", \"$$defs\": {\"a\": {\"$$anchor\": \"\u{e9} b\", \"type\": \"string\"}}}")], "1") == "breaks\n/0 not string (#/$$defs/a/type)"
     }
+    assert says(r##"{"$ref": "#n%31", "$defs": {"a": {"$anchor": "n1", "type": "string"}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/type)"
 }
 
 test "a link by scope to a name that is not meant for that is a plain link" {
@@ -102,9 +102,10 @@ test "a schema can change which rules there are" {
 test "a rule that is written in a wrong way is open, and the others still count" {
     for (rule, want) in [
         (r#""type": "strin""#, "a type (#/type)"), (r#""type": ["string", 1]"#, "a type (#/type)"), (r#""enum": 1"#, "a list (#/enum)"), (r#""minimum": "1""#, "a number (#/minimum)"),
-        (r#""maxProperties": -1"#, "a count (#/maxProperties)"), (r#""pattern": 1"#, "a text (#/pattern)"), (r#""uniqueItems": 1"#, "true or false (#/uniqueItems)"), (r#""properties": []"#, "schemas (#/properties)"),
-        (r#""patternProperties": 1"#, "schemas (#/patternProperties)"), (r#""required": "a""#, "a list (#/required)"), (r#""required": [1]"#, "a text (#/required/0)"), (r#""dependentRequired": []"#, "an object (#/dependentRequired)"),
-        (r#""dependentRequired": {"a": "b"}"#, "a list (#/dependentRequired/a)"), (r#""prefixItems": {}"#, "schemas (#/prefixItems)"), (r#""allOf": {}"#, "schemas (#/allOf)"), (r#""dependentSchemas": 1"#, "schemas (#/dependentSchemas)"),
+        (r#""maxProperties": -1"#, "a count (#/maxProperties)"), (r#""pattern": 1"#, "a text (#/pattern)"), (r#""uniqueItems": 1"#, "true or false (#/uniqueItems)"), (r#""properties": []"#, "an object (#/properties)"),
+        (r#""patternProperties": 1"#, "an object (#/patternProperties)"), (r#""required": "a""#, "a list (#/required)"), (r#""required": [1]"#, "a text (#/required/0)"), (r#""dependentRequired": []"#, "an object (#/dependentRequired)"),
+        (r#""dependentRequired": {"a": "b"}"#, "a list (#/dependentRequired/a)"), (r#""prefixItems": {}"#, "schemas (#/prefixItems)"), (r#""allOf": {}"#, "schemas (#/allOf)"), (r#""dependentSchemas": 1"#, "an object (#/dependentSchemas)"),
+        (r#""allOf": []"#, "schemas (#/allOf)"), (r#""anyOf": []"#, "schemas (#/anyOf)"), (r#""oneOf": []"#, "schemas (#/oneOf)"),
         (r#""not": 1"#, "a schema (#/not)"), (r#""$ref": 1"#, "a text (#/$$ref)"),
     ] {
         assert says("{$rule}", "{}") == "unsure\n? /0 wants $want"
@@ -113,6 +114,7 @@ test "a rule that is written in a wrong way is open, and the others still count"
     assert says(r#"{"contains": true, "minContains": "a"}"#, "[]") == "unsure\n? /0 wants a count (#/minContains)"
     assert says(r#"{"contains": true, "maxContains": "a"}"#, "[1, 2], []") == "unsure\nbreaks\n/1 contains 0, not 1 to any (#/contains)\n? /0 wants a count (#/maxContains)\n? /1 wants a count (#/maxContains)"
     assert says(r#"{"required": [1, "a"]}"#, "{}") == "breaks\n/0 misses a (#/required)\n? /0 wants a text (#/required/0)"
+    assert says(r#"{"enum": []}"#, "1") == "breaks\n/0 never (#/enum)"
     // Nobody knows which names are the others
-    assert says(r#"{"properties": 1, "additionalProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0 wants schemas (#/properties)"
+    assert says(r#"{"properties": 1, "additionalProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0 wants an object (#/properties)"
 }

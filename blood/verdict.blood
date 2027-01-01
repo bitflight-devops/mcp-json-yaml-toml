@@ -247,9 +247,11 @@ priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
     .None
 }
 
-/// Why the schema cannot be used: it breaks the rules for schemas of its own version
-priv fn misfits(t: jyt.tape.Tape) -> Vec<str> {
-    let version = if t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { std.json.key_str(t.value(i)) ?? "" } else { jyt.rules.NEWEST }
+/// The version that a schema names
+priv fn version_of(t: jyt.tape.Tape) -> Option<str> { if t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { try { .Some(std.json.key_str(t.value(i))?) } catch { std.json.Bad { .. } => .None } } else { .None } }
+
+/// The faults of a schema by the rules for schemas of its version
+priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let address = version.split("#")[0].clone()
     let .Some(text) = jyt.metaschemas.text(address) else { return [] }
     let rules = jyt.rules.prepare([jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }]) catch { jyt.rules.Needed { .. } => { return [] } }
@@ -257,9 +259,7 @@ priv fn misfits(t: jyt.tape.Tape) -> Vec<str> {
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()
     seen.faults = jyt.words.of_faults(rules, t, 0, .Schema, run.found.faults[0..], 0)
-    let out = ["The schema cannot be used, because it breaks the rules of JSON Schema."].to_vec()
-    out.append_move(faults_of(seen, run.found))
-    out
+    faults_of(seen, run.found)
 }
 
 /// What the older version of a file had
@@ -316,15 +316,26 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     let any = jyt.json.read("true") ?? jyt.tape.Tape.new()
     let undecided: Vec<str> = []
     let own = any.clone()
+    let version = jyt.rules.NEWEST
     if ask.schema is .Some(path) {
-        try { own = jyt.schema.read(path)?; undecided = misfits(own) } catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
+        try {
+            own = jyt.schema.read(path)?
+            version = version_of(own) ?? version
+            let faults = misfits(own, version)
+            if !faults.is_empty() { undecided.push("The schema cannot be used, because it breaks the rules of JSON Schema."); undecided.append_move(faults) }
+        } catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
     }
     let given = ask.schema is .Some(_) && undecided.is_empty()
     let allowed = Allowed { comment: allows(own, 0, ["allowComments"]) == .Some(true), comma: allows(own, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
     let documents: Vec<jyt.rules.Document> = []
     documents.push(jyt.rules.Document { address: ask.address.clone(), given: .Tape(if given { move own } else { move any }) })
     for (address, path) in ask.linked {
-        documents.push(jyt.rules.Document { address: address.clone(), given: try { jyt.rules.Given.Tape(jyt.schema.read(path)?) } catch { jyt.schema.Unusable { text } => .Missing(text[0..text.len() - 1].clone()) } })
+        let given = try {
+            let t = jyt.schema.read(path)?
+            let faults = misfits(t, version_of(t) ?? version)
+            if faults.is_empty() { jyt.rules.Given.Tape(move t) } else { jyt.rules.Given.Missing("it breaks the rules of JSON Schema. ${faults[0][0..faults[0].len() - 1]}") }
+        } catch { jyt.schema.Unusable { text } => .Missing(text[0..text.len() - 1].clone()) }
+        documents.push(jyt.rules.Document { address: address.clone(), given: move given })
     }
     for (address, why) in ask.missing { documents.push(jyt.rules.Document { address: address.clone(), given: .Missing(why.clone()) }) }
     let schema = jyt.rules.prepare(move documents) catch { jyt.rules.Needed { addresses } => { return Answer { needs: move addresses } } }

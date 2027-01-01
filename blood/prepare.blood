@@ -220,7 +220,7 @@ priv fn read_limits(mut b: Builder, n: Node) {
         if types > 0 { push(mut b, .Type(types), i) } else { undecided(mut b, i, .Wants(.Type)) }
     }
     if row_of(b, .Const) is .Some(i) { push(mut b, .Const, i) }
-    if row_of(b, .Enum) is .Some(i) { if type_of(b, n, i) is .List { push(mut b, .Enum, i) } else { undecided(mut b, i, .Wants(.List)) } }
+    if row_of(b, .Enum) is .Some(i) { if !(type_of(b, n, i) is .List) { undecided(mut b, i, .Wants(.List)) } else { push(mut b, if after(b, n, i) == i + 1 { .Never } else { .Enum }, i) } }
     for word in [Word.Minimum, .Above, .Maximum, .Below, .Multiple] {
         let .Some(i) = row_of(b, word) else { continue }
         let .Some(number) = number_at(b, n, i) else { undecided(mut b, i, .Wants(.Number)); continue }
@@ -270,7 +270,7 @@ priv fn read_members(mut b: Builder, n: Node) {
     let complete = true
     if row_of(b, .Members) is .Some(list) {
         asks = true
-        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Schemas)); complete = false } else { m.names_row = list.to_u32() }
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); complete = false } else { m.names_row = list.to_u32() }
         let i = list + 1
         while m.names_row != NONE && i < after(b, n, list) {
             let c = child(mut b, n, i)
@@ -280,7 +280,7 @@ priv fn read_members(mut b: Builder, n: Node) {
     }
     if row_of(b, .ByPattern) is .Some(list) {
         asks = true
-        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Schemas)); complete = false } else { m.patterns_row = list.to_u32() }
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); complete = false } else { m.patterns_row = list.to_u32() }
         m.patterns = b.schema.by_pattern.len().to_u32()
         let i = list + 1
         while m.patterns_row != NONE && i < after(b, n, list) {
@@ -342,8 +342,8 @@ priv fn read_items(mut b: Builder, n: Node) {
 priv fn read_forms(mut b: Builder, n: Node) {
     for word in [Word.All, .Any, .One] {
         let .Some(i) = row_of(b, word) else { continue }
-        if !(type_of(b, n, i) is .List) { undecided(mut b, i, .Wants(.Schemas)); continue }
-        let (from, until) = children(mut b, n, i)
+        let (from, until) = if type_of(b, n, i) is .List { children(mut b, n, i) } else { (0u32, 0u32) }
+        if from == until { undecided(mut b, i, .Wants(.Schemas)); continue }
         push(mut b, match word { .All => Rule.All { from, until }, .Any => .Any { from, until }, _ => .One { from, until } }, i)
     }
     if row_of(b, .Not) is .Some(i) { let c = child(mut b, n, i); push(mut b, .Not(c), i) }
@@ -354,7 +354,7 @@ priv fn read_forms(mut b: Builder, n: Node) {
         push(mut b, .If { condition, then, other }, i)
     }
     if row_of(b, .When) is .Some(list) {
-        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Schemas)); return }
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); return }
         let i = list + 1
         while i < after(b, n, list) {
             let c = child(mut b, n, i)

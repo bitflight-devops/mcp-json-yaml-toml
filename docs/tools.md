@@ -281,7 +281,7 @@ The reply keeps two results apart:
 - If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message says what is wrong with the form that is closest. `the closest of 3 forms in the schema` marks this as a guess. Another form can be the right one. If all forms ask for the same kind of thing, the message says so once, such as `.steps[0] has none of "uses" and "run", and the schema requires one of them.`
 - The check follows the version of JSON Schema that the schema names in `$schema`: draft 4, draft 6, draft 7, 2019-09, or 2020-12. Without a name, it is 2020-12. With a schema of another version, the file is `not checked`.
 - The check ignores `format`, except for [dates in TOML](#dates-without-quotes).
-- If the schema links to others on the web, the server first downloads them all, with those that they link to. Only then does it open the file to check it. If a schema cannot be downloaded, and the file needs it, that part of the file is `not checked`, and the message has the reason. A link to a file on the computer is not followed.
+- If the schema links to others on the web, the server first downloads them all, with those that they link to. Only then does it open the file to check it. If a schema cannot be downloaded or breaks the rules of JSON Schema, and the file needs it, that part of the file is `not checked`, and the message has the reason. A link to a file on the computer is not followed.
 - A call ends after about 50 seconds. If the linked schemas are not all there by then, the message says so, and the next call goes on with the rest. If the program needs longer for the file, the file is `not checked`.
 
 #### Dates without quotes
@@ -307,7 +307,7 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 
 #### Keys that are there twice
 
-- In JSON, both values are checked, and `note` names the key and the line.
+- In JSON, both values are checked, and `note` names the key and the line. So the file is also `invalid` if only the first value does not fit, although many programs read only the last one.
 - In YAML, the file does not parse, and both values are still checked.
 - In TOML, the file does not parse, and nothing of it is checked.
 
