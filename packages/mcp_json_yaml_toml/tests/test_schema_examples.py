@@ -97,7 +97,7 @@ def test_associate_when_a_public_list_has_the_address_too_then_the_projects_file
     data_schema("associate", other, schema_name="Own")
 
     checked = data_schema("validate", other)
-    assert checked["schema_info"]["source"] == "user"
+    assert checked["schema_info"]["source"] == ("content" if names_it else "user")
     assert checked["schema_check"] == "invalid"
 
 

@@ -59,12 +59,15 @@ def validate_file(
     document_index: int | None,
     schema_manager: SchemaManager,
     deadline: float = math.inf,
+    *,
+    for_everyone: bool = False,
 ) -> dict[str, Any]:
     """Handle validate action.
 
     That a file parses and that it fits a schema are two results, and only a schema
     check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
-    JSON lines stops.
+    JSON lines stops. What only this computer has is left out if the result is
+    ``for_everyone``.
     """
     if not file_path:
         raise InputError("file_path required for validate action")
@@ -93,7 +96,9 @@ def validate_file(
         check = check_data(data, file, document_index, deadline)
         checked = check_fields(check) | {"schema_file": str(file)}
     else:
-        found = schema_manager.find_schemas(path, schema_url, looks_for_catalogs=True)
+        found = schema_manager.find_schemas(
+            path, schema_url, looks_for_catalogs=True, for_everyone=for_everyone
+        )
         checked = check_with_found_schemas(
             path, data, found, document_index, schema_manager, deadline
         )

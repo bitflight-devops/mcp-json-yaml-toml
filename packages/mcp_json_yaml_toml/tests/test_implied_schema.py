@@ -188,13 +188,14 @@ def test_note_when_a_list_cannot_be_read_then_the_number_is_a_minimum_and_says_w
     printed = check_output(path, capsys)
 
     unread = "https://...@team.example/catalog.json?...: no route to the server"
-    for text in (told, validated["schema_message"], printed):
+    for text in (told, validated["schema_message"]):
         assert "There are at least 0 other possible schema it matches." in text
     assert f"so the file can have another schema: {unread}\n" in told
     assert validated["not_searched"] == unread
-    # The command says it once for all files
-    assert printed.count(unread) == 1
-    assert "hunter2" not in str([told, validated, printed])
+    # No list of this computer counts for the command
+    assert "There are 0 other possible schema it matches." in printed
+    assert unread not in printed
+    assert "hunter2" not in str([told, validated])
 
 
 def test_report_when_it_is_cut_then_still_says_what_the_schema_is_and_how_to_find_more(
