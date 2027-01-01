@@ -8,45 +8,18 @@ permissions:
   contents: read
 
 jobs:
-  held:
-    strategy:
-      fail-fast: false
-      matrix:
-        fixed: [true, false]
-    runs-on: windows-latest
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      UV_PYTHON: "3.11"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - if: ${{ !matrix.fixed }}
-        shell: bash
-        run: |
-          sed -i 's/retry_while_in_use(file.read_bytes)/file.read_bytes()/' packages/mcp_json_yaml_toml/schemas/own_files.py
-          git diff --stat
-      - timeout-minutes: 10
-        shell: bash
-        run: |
-          uv run pytest --no-cov -q -p no:cacheprovider packages/mcp_json_yaml_toml/tests/test_git_files.py -k "another_process_is_moving" > out.txt 2>&1 || true
-          grep -aE "^E  |^FAILED|passed|failed" out.txt | cut -c1-400
-  e2e:
+  cost:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        python: ["3.15", "3.11"]
     runs-on: ${{ matrix.os }}
-    env:
-      GITHUB_TOKEN: ${{ github.token }}
-      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - shell: bash
+      - timeout-minutes: 15
+        shell: bash
         run: |
-          uv build --wheel
-          uv tool install dist/*.whl
-          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
-      - timeout-minutes: 20
-        run: uv run pytest -m e2e --no-cov -rs
+          uv build --wheel -q
+          uv tool install -q dist/*.whl
+          PATH="$(uv tool dir --bin):$PATH" uv run --no-project python trial/measure_repeat.py
