@@ -10,6 +10,7 @@ import contextlib
 import functools
 import hashlib
 import math
+import mmap
 import os
 import posixpath
 import re
@@ -22,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, TypeVar
+from typing import IO, TYPE_CHECKING, TypeVar
 from urllib.parse import quote, unquote, urlsplit
 
 import portalocker
@@ -747,9 +748,19 @@ def run_git(
             raise kind("the Git server took too long") from None
         finally:
             stop(process)
-        output.seek(0)
-        errors.seek(0)
-        return subprocess.CompletedProcess(args, code, output.read(), errors.read())
+        return subprocess.CompletedProcess(args, code, content(output), content(errors))
+
+
+def content(file: IO[bytes]) -> bytes:
+    """Get what a file holds without a move of its position.
+
+    A program that Git left behind shares the position, and would write over the start.
+    """
+    size = os.fstat(file.fileno()).st_size
+    if not size:
+        return b""
+    with mmap.mmap(file.fileno(), size, access=mmap.ACCESS_READ) as view:
+        return view[:]
 
 
 def git_environment() -> dict[str, str]:

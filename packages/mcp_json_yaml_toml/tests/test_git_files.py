@@ -691,6 +691,23 @@ def test_git_when_it_is_a_batch_file_then_it_is_not_started(
     assert not (shop / "mark").exists()
 
 
+def test_git_when_it_leaves_a_program_that_still_prints_then_its_reason_is_whole(
+    shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left = "(i=0; while [ $i -lt 20000 ]; do echo late; i=$((i+1)); done) >&2 &\n" * 4
+    lines = f"echo 'fatal: the reason' >&2\n{left}sleep 0.05\nexit 128\n"
+    program = Path(write(shop / "git.sh", f"#!/bin/sh\n{lines}"))
+    program.chmod(0o755)
+    monkeypatch.setattr(
+        "mcp_json_yaml_toml.schemas.git_files.find_program", lambda _: str(program)
+    )
+    # One time, the two can miss each other by luck
+    for version in range(12):
+        associate(shop, entry("Orders", f"git+{HOST}/orders.git#v{version}", "**"))
+
+        assert "fatal: the reason" in validate(shop)["schema_message"]
+
+
 SSH = """#!/bin/sh
 [ "$1" = -G ] && exit 0
 for command; do :; done
