@@ -118,7 +118,12 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
             "Cannot detect format from extension '.csv'",
             "could not be read",
         ),
-        ("implied.json", 0, "implied schema (", "invalid for an implied schema"),
+        (
+            "implied.json",
+            0,
+            "breaks its implied schema: ",
+            "invalid for an implied schema",
+        ),
         ("several/a.json", 0, "2 schemas fit this file", "not checked"),
         ("comment.json", 0, "has comments", "without a schema"),
         ("far/a.json", 0, "could not be used", "not checked"),
@@ -152,7 +157,7 @@ def test_check_when_a_file_has_a_result_then_only_a_certain_error_fails(
     *problems, count = capsys.readouterr().out.splitlines()
     assert count == f"1 file: 1 {counted_as}."
     assert bool(problems) == bool(shown)
-    assert all(problem.startswith(f"{name}: ") for problem in problems)
+    assert all(line.startswith((f"{name}: ", "  ")) for line in problems)
     assert shown in "\n".join(problems)
 
 

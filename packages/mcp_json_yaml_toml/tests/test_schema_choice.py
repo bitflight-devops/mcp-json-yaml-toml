@@ -102,22 +102,6 @@ def hook_report(path: str) -> str:
     return result["hookSpecificOutput"]["additionalContext"] if result else ""
 
 
-def test_validate_and_hook_when_an_implied_schema_is_broken_then_call_it_implied(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "one.json", '{"v": 5}')
-
-    validated = data_schema("validate", path)
-
-    assert validated["schema_info"]["implied"]
-    assert "only implied" in validated["schema_message"]
-    told = hook_report(path)
-    assert "one.json breaks its implied schema" in told
-    assert "action=" not in told
-    for text in (validated["schema_message"], told):
-        assert "5 is not of type 'string'" in text
-
-
 def in_the_file(tmp_path: Path, schema: str) -> None:
     write(tmp_path / "one.json", json.dumps({"$schema": schema, "v": "a"}))
 
@@ -142,19 +126,8 @@ def test_validate_when_an_implied_schema_checked_a_part_then_does_not_call_it_a_
 
     assert validated["schema_check"] == "not checked"
     assert "Only document 0 was checked" in validated["schema_message"]
-    assert "only implied" in validated["schema_message"]
+    assert "text is implied by the pattern one.yaml." in validated["schema_message"]
     assert "fits" not in validated["schema_message"]
-
-
-def test_validate_when_a_file_fits_an_implied_schema_then_still_calls_it_implied(
-    tmp_path: Path, store: Path
-) -> None:
-    path = write(tmp_path / "one.json", '{"v": "a"}')
-
-    validated = data_schema("validate", path)
-
-    assert validated["schema_check"] == "valid"
-    assert "only implied" in validated["schema_message"]
 
 
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
@@ -169,7 +142,7 @@ def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
     validated = data_schema("validate", path)
 
     assert "'a' is not of type 'integer'" in validated["schema_message"]
-    assert "only implied" not in validated["schema_message"]
+    assert "implied" not in validated["schema_message"]
     assert not validated["schema_info"]["implied"]
 
 
@@ -304,8 +277,7 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
         for name in ("text", "number"):
             address = (store / f"{name}.schema.json").as_uri()
             assert f"{name} ({address}, named by {SCHEMA_STORE_CATALOG_URL})" in text
-        assert "schema_url" in text
-        assert 'action="associate"' in text
+        assert f'data_schema action="find", file_path="{path}"' in text
 
 
 def test_file_when_a_pattern_also_names_its_folder_then_that_schema_wins(

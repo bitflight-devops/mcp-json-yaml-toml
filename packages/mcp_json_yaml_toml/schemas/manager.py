@@ -63,6 +63,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Step,
     best_fit,
     decide,
+    each_once,
     named_step,
     project_steps,
     with_own_files,
@@ -103,7 +104,7 @@ DOWNLOAD_SECONDS = 10.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
-CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
+LISTED_SOURCES = frozenset({"project", "shared", "added", "ide", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -463,8 +464,8 @@ class SchemaManager:
 
         Raises:
             UnusableSchemaError: If the schema has a problem, it cannot be downloaded, a
-                catalog names a file that is missing, or the URL names only a part of a
-                schema.
+                catalog or an extension names a file that is missing, or the URL names
+                only a part of a schema.
         """
         if problem := known_problem(schema):
             raise UnusableSchemaError(problem)
@@ -478,7 +479,7 @@ class SchemaManager:
             return Path(schema.file)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source in CATALOG_SOURCES and not file_exists(path):
+            if schema.source in LISTED_SOURCES and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
@@ -545,16 +546,21 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        found = git_lookup.at_commits(
-            decide(self.steps(file_path, schema_url, git_lookup))
+        step = decide(self.steps(file_path, schema_url, git_lookup))
+        found = git_lookup.at_commits(step.chosen())
+        schemas = with_own_files(
+            each_once(found), file_path.resolve().parent, git_lookup
         )
-        # Two refs can lead to the same commit
-        schemas = list({schema.url: schema for schema in found}.values())
-        schemas = with_own_files(schemas, file_path.resolve().parent, git_lookup)
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
-        return FoundSchemas(schemas, git_lookup.notes, unread)
+        return FoundSchemas(
+            schemas,
+            step.candidates(),
+            dict(self.catalog_problems),
+            git_lookup.notes,
+            unread,
+        )
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup

@@ -399,7 +399,7 @@ def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named
     assert both["schema_check"] == "not checked"
     for text in (both["schema_message"], hook_report(shop)):
         assert "2 schemas fit this file equally" in text
-        assert "To follow a tag or a branch, write its name in place of the ID." in text
+        assert f'action="find", file_path="{shop / "data/orders/a.json"}"' in text
         for version in (old, new):
             assert f"{HOST}/orders.git#{version}:contracts/order.schema.json" in text
 
@@ -888,6 +888,25 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
     for text in (asked["message"], printed, told):
         assert "old copy was used" in text
         assert f"{source}: commit " in text
+
+
+def test_refresh_when_it_fails_and_a_schema_is_implied_then_what_implies_it_is_first(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    public = Path(write(shop / "public.json", id_is("string"))).as_uri()
+    write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
+    path = write(shop / "data/returns/a.json", '{"id": 7}')
+    validate(shop, "data/returns/a.json")
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    first, *_, old_copy, errors = hook_report(shop, "data/returns/a.json").splitlines()
+
+    assert first.startswith(f"The file {path} associated schema Public is implied by")
+    assert old_copy.startswith("An old copy was used, because a refresh failed: ")
+    assert errors.startswith(f"{path} breaks its implied schema: ")
 
 
 def test_refresh_when_it_fails_and_the_old_commit_lacks_the_file_then_the_old_copy_is_named(
@@ -1822,8 +1841,9 @@ def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choos
     text = hook_report(shop)
 
     assert "20 schemas fit this file equally" in text
-    assert 'action="associate"' in text
-    assert "write its name in place of the ID" in text
+    assert (
+        f'data_schema action="find", file_path="{shop / "data/orders/a.json"}"' in text
+    )
 
 
 @pytest.mark.usefixtures("offline")
@@ -2690,7 +2710,8 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
     assert order["used"]
     assert order["url"] == f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
     assert (order["source"], order["follows"]) == ("shared", "v1")
-    assert "write the text of follows" in listed["next"]["version"]
+    for reply in (listed, data_schema("find", str(shop))):
+        assert "write the text of follows" in reply["next"]["version"]
     assert asked_for_the_list == 0
     [bill] = searched["schemas"]
     at_commit = f"git+{HOST}/billing.git#{billing}:.schemas"
@@ -3019,3 +3040,103 @@ def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
         data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
 
     assert validate(shop)["schemas_found"] == 0
+
+
+def test_associate_when_a_shared_catalog_has_the_same_file_then_the_projects_counts(
+    host: GitHost, shop: Path
+) -> None:
+    own = Path(write(shop / "own.schema.json", id_is("string"))).as_uri()
+    host.publish(
+        "orders", {".schemas/catalog.json": catalog(entry("O", own, "x.json"))}
+    )
+    extend(shop, f"git+{HOST}/orders.git")
+    associate(shop, entry("O", own, "x.json"))
+
+    saved = data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
+
+    assert saved["schema_url"] == own
+
+
+def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_count(
+    shop: Path,
+) -> None:
+    missing = Path(shop.anchor) / "no-such-catalog.json"
+    extend(shop, os.path.relpath(missing, shop / ".schemas").replace(os.sep, "/"))
+    associate(shop, entry("Own", "https://example.com/own.json", "**"))
+
+    [found] = find(shop)["schemas"]
+
+    assert (found["name"], found["used"]) == ("Own", True)
+
+
+def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still_counts(
+    shop: Path, manager: SchemaManager
+) -> None:
+    extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
+    url = "https://example.com/own.json"
+    write(manager.get_cache_path_for_url(url), id_is("string"))
+    associate(shop, entry("Own", url, "data/**"))
+
+    assert validate(shop)["schema_check"] == "invalid"
+
+
+def test_check_when_a_catalog_is_missing_then_the_schemas_in_its_folder_still_count(
+    shop: Path,
+) -> None:
+    extend(shop, "../shared/catalog.json")
+    url = "https://example.com/own.json"
+    own = json.dumps({"$id": url, **json.loads(id_is("string"))})
+    file = write(shop / "shared/own.json", own)
+    associate(shop, entry("Own", url, "data/**"))
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "invalid"
+    assert result["schema_info"]["file"] == file
+
+
+@pytest.mark.parametrize("refs", [("v1", "main"), ("main", "v1")])
+def test_file_when_two_refs_lead_to_one_commit_then_it_follows_the_first(
+    host: GitHost, shop: Path, refs: tuple[str, str]
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    orders = f"git+{HOST}/orders.git"
+    extend(shop, *(f"{orders}#{ref}" for ref in refs))
+    by_catalog = validate(shop)["schema_info"]
+    path = "contracts/order.schema.json"
+    associate(shop, *(entry(ref, f"{orders}#{ref}:{path}", "**") for ref in refs))
+    by_entry = validate(shop)["schema_info"]
+
+    assert [by_catalog["follows"], by_entry["follows"]] == [refs[0], refs[0]]
+    assert by_entry["name"] == refs[0]
+    [searched] = find(shop, "order")["schemas"]
+    assert (searched["used"], searched["follows"]) == (True, refs[0])
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ORDERS,
+        {
+            SIDE_FILE: extends("../more/catalog.json"),
+            "more/catalog.json": ORDERS[".schemas/catalog.json"],
+            "contracts/order.schema.json": id_is("string"),
+        },
+    ],
+    ids=["own-catalog", "catalog-that-it-extends"],
+)
+def test_associate_when_two_refs_lead_to_one_commit_then_the_refusal_names_both(
+    host: GitHost, shop: Path, files: dict[str, str]
+) -> None:
+    host.publish("orders", files, "v1")
+    orders = f"git+{HOST}/orders.git"
+    places = {"v1": "data/**", "main": "other/**"}
+    extend(
+        shop, *({"catalog": f"{orders}#{r}", "files": [f]} for r, f in places.items())
+    )
+
+    with pytest.raises(ToolError) as refused:
+        data_schema("associate", str(shop / "data/orders/a.json"), schema_name="Order")
+
+    for ref in places:
+        assert f"{orders}#{ref}:contracts/order.schema.json" in str(refused.value)

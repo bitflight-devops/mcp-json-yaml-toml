@@ -200,8 +200,9 @@ The reply keeps two results apart:
 | `parse_error`      | Why the file does not parse                                                                                                                                                   |
 | `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                          |
 | `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                               |
-| `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
+| `schema_message`   | The errors, or why the file was not checked. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)            |
 | `schema_info`      | The [schema that was used](#schema_info)                                                                                                                                      |
+| `not_searched`     | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                   |
 | `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
 | `unknown_keys`     | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                             |
 | `schema_file`      | The file with the schema                                                                                                                                                      |
