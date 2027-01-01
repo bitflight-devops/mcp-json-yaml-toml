@@ -48,7 +48,7 @@ class Survey:
         unread: The places of schemas that cannot be read, each with its problem.
         turned_off: Whether the file says that it has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
-        notes: What a reader has to know about the search.
+        git_lookup: Read the catalogs of the search.
         catalogs: Those that count for the file or folder, if the search was about one.
     """
 
@@ -58,8 +58,13 @@ class Survey:
     unread: list[SchemaInfo]
     turned_off: bool
     missed: dict[str, str]
-    notes: SearchNotes
+    git_lookup: GitLookup
     catalogs: Catalogs | None
+
+    @property
+    def notes(self) -> SearchNotes:
+        """What a reader has to know about the search, also in ``located``."""
+        return self.git_lookup.notes
 
     def located(self, schema: SchemaInfo) -> SchemaInfo:
         """Get a schema with the file that has its address, as ``Catalogs.locate`` does."""
@@ -119,14 +124,14 @@ def take_survey(
         steps.append(schema_manager.added_step(None))
         if everywhere:
             steps.append(schema_manager.public_step(None))
-    return make_survey(steps, chosen, at_commits, git_lookup.notes, catalogs)
+    return make_survey(steps, chosen, at_commits, git_lookup, catalogs)
 
 
 def make_survey(
     steps: list[Step],
     chosen: list[SchemaInfo],
     at_commits: list[SchemaInfo],
-    notes: SearchNotes,
+    git_lookup: GitLookup,
     catalogs: Catalogs | None,
 ) -> Survey:
     """Collect what all steps found.
@@ -135,7 +140,7 @@ def make_survey(
         steps: The steps of the search.
         chosen: What ``decide`` got from them.
         at_commits: The same, with the full commit in each address of a Git repository.
-        notes: As in the survey.
+        git_lookup: As in the survey.
         catalogs: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
@@ -163,7 +168,7 @@ def make_survey(
         list(unread.values()),
         any(step.turns_off for step in steps),
         dict(chain.from_iterable(step.missed.items() for step in steps)),
-        notes,
+        git_lookup,
         catalogs,
     )
 

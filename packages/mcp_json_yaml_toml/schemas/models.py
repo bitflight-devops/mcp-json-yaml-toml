@@ -55,8 +55,8 @@ class SchemaInfo:
             it.
         file: The file that has the URL as its address: its path, or its address with the
             full commit if it is in another repository. Empty if none is known.
-        looked_in: In which folders no file has the URL as its address, as sentences. Not
-            in replies.
+        looked_in: In which folders no file has the URL as its address, as a sentence.
+            Not in replies.
     """
 
     name: str
