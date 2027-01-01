@@ -1,0 +1,97 @@
+/// Values that nobody can decide, and what they leave open.
+namespace jyt.check
+
+/// A schema with a rule that stays open for a value, that value, and the reason
+priv fn open_cases() -> Vec<(str, str, str)> {
+    [
+        (r#"{"minLength": 3}"#, r#""!date""#, "date"),
+        (r#"{"type": "integer"}"#, r#""!tag !env""#, "tag !env"),
+        (r#"{"pattern": "a\\Z"}"#, r#""a""#, "pattern a\\Z: escape Z"),
+        (r#"{"$ref": "b.json"}"#, "1", "not given: file:///b.json"),
+        (r#"{"multipleOf": 0}"#, "1", "divisor"),
+        (r##"{"$ref": "#/$defs/list"}"##, "${"[".repeat(400)}${"]".repeat(400)}", "deep"),
+        (r##"{"$ref": "#/$defs/circle"}"##, "1", "endless"),
+    ]
+}
+
+priv fn with_defs(rule: str) -> str { "{$rule, \"$$defs\": {\"list\": {\"items\": {\"$$ref\": \"#/$$defs/list\"}}, \"circle\": {\"$$ref\": \"#/$$defs/circle\"}}}" }
+
+test "a value that is open stays open behind every rule that asks for its answer" {
+    for (schema, value, why) in open_cases() {
+        for (rule, data) in [
+            ("\"allOf\": [OPEN]", "VALUE"), ("\"anyOf\": [false, OPEN]", "VALUE"), ("\"oneOf\": [false, OPEN]", "VALUE"), ("\"oneOf\": [true, OPEN]", "VALUE"), ("\"not\": OPEN", "VALUE"), ("\"not\": {\"not\": OPEN}", "VALUE"),
+            ("\"if\": OPEN, \"then\": false", "VALUE"), ("\"if\": OPEN, \"else\": false", "VALUE"), ("\"if\": true, \"then\": OPEN", "VALUE"), ("\"if\": false, \"else\": OPEN", "VALUE"),
+            ("\"contains\": OPEN", "[VALUE]"), ("\"contains\": OPEN, \"minContains\": 0, \"maxContains\": 0", "[VALUE]"), ("\"contains\": {\"not\": OPEN}", "[VALUE]"),
+            ("\"items\": OPEN", "[VALUE]"), ("\"properties\": {\"a\": OPEN}", "{\"a\": VALUE}"), ("\"additionalProperties\": OPEN", "{\"a\": VALUE}"), ("\"not\": {\"properties\": {\"a\": OPEN}}", "{\"a\": VALUE}"),
+            ("\"unevaluatedItems\": OPEN", "[VALUE]"), ("\"unevaluatedProperties\": OPEN", "{\"a\": VALUE}"),
+        ] {
+            let said = says(with_defs(rule.replace("OPEN", schema)), data.replace("VALUE", value))
+            assert said.starts_with("unsure\n? ")
+            assert said.contains(why)
+            assert !said.contains("\n/")
+        }
+    }
+}
+
+test "every rule that is open for the same value is said" {
+    for rule in [r#""if": {"$ref": "b.json"}, "then": {"$ref": "c.json"}"#, r#""if": {"$ref": "b.json"}, "else": {"$ref": "c.json"}"#, r#""anyOf": [{"$ref": "b.json"}, {"$ref": "c.json"}]"#] {
+        let said = says("{$rule}", "1")
+        assert said.contains("\n? /0 not given: file:///b.json (") && said.contains("\n? /0 not given: file:///c.json (")
+    }
+    assert says(r#"{"if": {"$ref": "b.json"}, "then": false, "else": false}"#, "1") == "breaks\n/0 never (#/then, the closest of 2)"
+}
+
+test "a number that no program can hold is open" {
+    for (rule, line) in [(r#""type": "integer""#, "number (#/type)"), (r#""minimum": 3"#, "number (#/minimum)"), (r#""const": 1"#, "number (#/const)")] { assert says("{$rule}", "1e3000000000") == "unsure\n? /0 $line" }
+    assert says(r#"{"const": [1]}"#, "[1e3000000000]") == "unsure\n? /0/0 number (#/const)"
+    assert says(r#"{"type": "string"}"#, "1e3000000000") == "breaks\n/0 not string (#/type)"
+}
+
+test "what is open does not matter where the other rules decide" {
+    for (schema, value, _) in open_cases() {
+        for rule in ["\"anyOf\": [OPEN, true]", "\"not\": {\"allOf\": [OPEN, false]}", "\"if\": OPEN, \"then\": true"] { assert says(with_defs(rule.replace("OPEN", schema)), value) == "fits" }
+        assert says(with_defs("\"contains\": OPEN, \"minContains\": 0".replace("OPEN", schema)), "[$value]") == "fits"
+        for rule in ["\"allOf\": [OPEN, false]", "\"oneOf\": [true, OPEN, true]", "\"not\": {\"anyOf\": [OPEN, true]}", "\"if\": OPEN, \"then\": false, \"else\": false"] { assert says(with_defs(rule.replace("OPEN", schema)), value).starts_with("breaks\n/0 ") }
+    }
+}
+
+test "a date is a text or nothing that JSON knows" {
+    assert says(r#"{"type": "string"}"#, r#""!date""#) == "unsure\n? /0 date (#/type)"
+    for (rule, line) in [(r#""type": ["integer", "object"]"#, "not object integer (#/type)"), (r#""const": 5"#, "const (#/const)"), (r#""enum": [5, null]"#, "enum (#/enum)")] { assert says("{$rule}", r#""!date""#) == "breaks\n/0 $line" }
+    for rule in [r#""const": "2020-01-01""#, r#""enum": [5, "x"]"#, r#""pattern": "a""#, r#""maxLength": 3"#] { assert says("{$rule}", r#""!date""#).starts_with("unsure\n? /0 date (") }
+    for rule in [r#""minimum": 5"#, r#""items": false"#, r#""minProperties": 3"#] { assert says("{$rule}", r#""!date""#) == "fits" }
+}
+
+test "a tag leaves every rule open that looks at the value" {
+    for rule in [r#""type": "string""#, r#""minimum": 5"#, r#""items": false"#, r#""required": ["a"]"#, r#""const": 1"#] { assert says("{$rule}", r#""!tag !x""#).starts_with("unsure\n? /0 tag !x (") }
+    assert says("{}", r#""!tag !x""#) == "fits"
+    assert says("false", r#""!tag !x""#) == "breaks\n/0 never (#)"
+}
+
+test "a value with a date or tag in it is equal to nothing for sure, and different from some" {
+    assert says(r#"{"const": [1, "a"]}"#, r#"[1, "!date"], [2, "!date"]"#) == "unsure\nbreaks\n/1 const (#/const)\n? /0/1 date (#/const)"
+    assert says(r#"{"enum": [["a"], ["b", "c"]]}"#, r#"["!tag x"]"#) == "unsure\n? /0/0 tag x (#/enum)"
+    assert says(r#"{"uniqueItems": true}"#, r#"[1, "!date"], ["!date"], [1, "!date", 1]"#) == "unsure\nfits\nbreaks\n/2/2 the same as /2/0 (#/uniqueItems)\n? /0/1 date (#/uniqueItems)"
+}
+
+test "a name that a pattern cannot be looked for in leaves open which rule it has" {
+    let schema = r#"{"patternProperties": {"a\\Z": {"type": "string"}}, "additionalProperties": OTHERS}"#
+    let why = "pattern a\\Z: escape Z (#/patternProperties/a\\Z)"
+    assert says(schema.replace("OTHERS", "true"), r#"{"a": "x"}, {"a": 1}"#) == "fits\nunsure\n? /1/a $why"
+    assert says(schema.replace("OTHERS", "false"), r#"{"a": "x"}, {"a": 1}"#) == "unsure\nunsure\n? /0/a unseen (#/additionalProperties)\n? /1/a $why\n? /1/a unseen (#/additionalProperties)"
+}
+
+test "what an open rule looked at is open for the rest" {
+    let schema = r##"{"anyOf": [{"properties": {"a": true, "k": {"$ref": "b.json"}}}], "unevaluatedProperties": false}"##
+    assert says(schema, r#"{"a": 1}"#) == "fits"
+    assert says(schema, r#"{"a": 1, "c": 1}"#) == "breaks\n/0/c unknown (#/unevaluatedProperties)"
+    assert says(schema, r#"{"a": 1, "k": 1}"#).contains("? /0/a unseen (#/unevaluatedProperties)")
+    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k not given: file:///b.json (#/anyOf/0/properties/k/$$ref)"
+    assert says(r#"{"patternProperties": {"a\\Z": true}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
+    assert says(r#"{"if": {"$ref": "b.json"}, "then": {"properties": {"a": true}}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
+}
+
+test "the same reason for many values is counted" {
+    let items = ["$i" for i in 0..10]
+    assert says(r#"{"items": {"$ref": "b.json"}}"#, "[${std.text.join(items, ", ")}]") == "unsure\n? /0/0 not given: file:///b.json (#/items/$$ref)\n? /0/1 not given: file:///b.json (#/items/$$ref)\n? /0/2 not given: file:///b.json (#/items/$$ref) x8"
+}

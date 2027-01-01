@@ -1,0 +1,99 @@
+/// What a schema links to, and which version of JSON Schema it has.
+namespace jyt.check
+
+priv fn given(address: str, text: str) -> jyt.rules.Document { jyt.rules.Document { address: address.clone(), given: .Tape(file(text)) } }
+
+test "a link leads into the same file, another file, or a schema that this program has" {
+    assert says(r##"{"$ref": "#/$defs/a~1b/items/0", "$defs": {"a/b": {"items": [{"type": "string"}]}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/b/items/0/type)"
+    let other = r#"{"$id": "http://x.org/b.json", "$defs": {"c": {"$anchor": "here", "type": "null"}}}"#
+    for link in ["http://x.org/b.json#here", "http://x.org/b.json#/$$defs/c"] {
+        assert says_all([given("http://x.org/a.json", "{\"$$ref\": \"$link\"}"), given("http://x.org/b.json", other)], "1") == "breaks\n/0 not null (1#/$$defs/c/type)"
+    }
+    assert says(r##"{"$ref": "#/$defs/a~01b", "$defs": {"a/b": {"type": "string"}, "a~1b": {"type": "null"}}}"##, "1") == "breaks\n/0 not null (#/$$defs/a~1b/type)"
+    // A link without a host is meant from the address of the file that it stands in
+    assert says_all([given("http://x.org/d/a.json", r##"{"$ref": "../b.json#/$defs/c"}"##), given("http://x.org/b.json", other)], "null") == "fits"
+    assert says(r#"{"$ref": "http://json-schema.org/draft-07/schema#"}"#, r#"{"type": "strin"}, {"type": "string"}"#) == "breaks\nfits\n/0/type enum (1#/definitions/simpleTypes/enum, the only one of 2)"
+    assert says(r#"{"$ref": "https://json-schema.org/draft/2020-12/schema"}"#, r#"{"properties": {"a": {"minLength": -1}}}"#).starts_with("breaks\n/0/properties/a/minLength minimum (")
+}
+
+test "a schema inside another one can have an address and a version of its own" {
+    let inner = r#"{"$id": "http://x.org/d/b", "$schema": "http://json-schema.org/draft-07/schema#", "items": [{"$ref": "c"}], "prefixItems": [false]}"#
+    assert says_all([given("file:///a.json", "{\"$$ref\": \"http://x.org/d/b\", \"$$defs\": {\"b\": $inner}}"), given("http://x.org/d/c", r#"{"type": "string"}"#)], "[1]") == "breaks\n/0/0 not string (1#/type)"
+    // Also where the link leads to a place that only the link calls a schema
+    let schema = r##"{"$ref": "#/$defs/b/more/x", "$defs": {"b": {"$id": "http://x.org/d/b", "more": {"x": {"$ref": "c"}}}}}"##
+    assert says_all([given("file:///a.json", schema), given("http://x.org/d/c", r#"{"type": "string"}"#)], "1") == "breaks\n/0 not string (1#/type)"
+}
+
+test "a link by scope to a name that is not meant for that is a plain link" {
+    let schema = r##"{"$id": "http://x.org/a", "$ref": "one", "$defs": {
+        "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}}},
+        "two": {"$id": "two", "$dynamicRef": "#n", "$defs": {"n": {"$anchor": "n", "type": "string"}}},
+        "three": {"$id": "three", "$dynamicAnchor": "n"}}}"##
+    assert says(schema, r#"{"x": ""}"#) == "fits"
+}
+
+test "a link that leads nowhere is open, and the findings say why" {
+    assert says(r#"{"$ref": "b.json"}"#, "1") == "unsure\n? /0 not given: file:///b.json (#/$$ref)"
+    assert says_all([given("file:///a.json", r##"{"$ref": "b.json#/x"}"##), jyt.rules.Document { address: "file:///b.json", given: .Missing("no such file") }], "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/$$ref)"
+    assert says(r##"{"$ref": "#/$defs/a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#/$$defs/a (#/$$ref)"
+    assert says(r##"{"$ref": "#a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#a (#/$$ref)"
+    // The same file is the same reason, wherever the schema asks for it, and so is the same tag
+    let twice = says(r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "[1, 2, 3, 4]")
+    assert twice.ends_with("/0/2 not given: file:///b.json (#/prefixItems/2/$$ref) x2")
+    let gone = says_all([given("file:///a.json", r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#), jyt.rules.Document { address: "file:///b.json", given: .Missing("no such file") }], "[1, 2, 3, 4]")
+    assert gone.ends_with("/0/2 missing: file:///b.json, no such file (#/prefixItems/2/$$ref) x2")
+    assert says(r#"{"prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}, {"type": "string"}]}"#, r#"["!tag !x", "!tag !x", "!tag !x", "!tag !x"]"#).ends_with("/0/2 tag !x (#/prefixItems/2/type) x2")
+    // Only a value that needs the link is open
+    assert says(r#"{"type": "object", "properties": {"a": {"$ref": "b.json"}}}"#, r#"{"b": 1}, {"a": 1}, 1"#) == "fits\nunsure\nbreaks\n/2 not object (#/type)\n? /1/a not given: file:///b.json (#/properties/a/$$ref)"
+}
+
+test "a schema that leads to itself on the same value is open" {
+    assert says(r##"{"$ref": "#"}"##, "1") == "unsure\n? /0 endless (#)"
+    assert says(r##"{"$ref": "#/$defs/a", "$defs": {"a": {"allOf": [{"$ref": "#/$defs/b"}]}, "b": {"$ref": "#/$defs/a", "type": "string"}}}"##, r#"1, "a""#) == "breaks\nunsure\n/0 not string (#/$$defs/b/type)\n? /0 endless (#/$$defs/a)\n? /1 endless (#/$$defs/a)"
+}
+
+test "in draft 7, a link hides the rules beside it" {
+    let schema = r##"{"properties": {"a": {"$ref": "#/definitions/b", "type": "string", "$id": "http://x.org/"}}, "definitions": {"b": {"minimum": 3}}}"##
+    assert says_old(schema, r#"{"a": 1}"#) == "breaks\n/0/a minimum (#/definitions/b/minimum)"
+    assert says(r##"{"properties": {"a": {"$ref": "#/definitions/b", "type": "string"}}, "definitions": {"b": {"minimum": 3}}}"##, r#"{"a": 1}"#) == "breaks\n/0/a not string (#/properties/a/type)\n/0/a minimum (#/definitions/b/minimum)"
+}
+
+test "draft 7 has no rules that are newer" {
+    for rule in [r##""$dynamicRef": "#a""##, r#""unevaluatedProperties": false"#, r#""dependentSchemas": {"a": false}"#, r#""dependentRequired": {"a": ["b"]}"#, r#""prefixItems": [false]"#] { assert says_old("{$rule}", r#"{"a": 1}, [1]"#) == "fits\nfits" }
+    // A name that `$id` gives is no address, and an address beside a link is none
+    assert says_old(r##"{"type": "object", "properties": {"x": {"$ref": "#foo"}, "y": {"$ref": "#"}}, "definitions": {"a": {"$id": "#foo", "type": "string"}}}"##, r#"{"x": "", "y": {}}"#) == "fits"
+    assert says_old(r##"{"$ref": "http://x.org/b", "definitions": {"a": {"$id": "http://x.org/b", "$ref": "#/definitions/c"}, "c": true}}"##, "1") == "unsure\n? /0 not given: http://x.org/b (#/$$ref)"
+}
+
+test "a version that is not known leaves everything open" {
+    assert says(r#"{"$schema": "http://json-schema.org/draft-04/schema#", "type": "string"}"#, r#"1, "a""#) == "unsure\nunsure\n? /0 version http://json-schema.org/draft-04/schema (#)\n? /1 version http://json-schema.org/draft-04/schema (#)"
+    // No version means the newest one
+    assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]").starts_with("breaks")
+}
+
+test "a schema can change which rules there are" {
+    let own = r#"{"$id": "http://x.org/own", "$schema": "https://json-schema.org/draft/2020-12/schema", "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/applicator": true, "http://x.org/vocab/more": MORE}}"#
+    let schema = r#"{"$schema": "http://x.org/own", "properties": {"a": false, "b": {"minimum": 3}, "c": {"contains": true, "minContains": 2}}, "unevaluatedProperties": false}"#
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "false"))], r#"{"b": 1, "c": [1], "d": 1}, {"a": 1}"#) == "fits\nbreaks\n/1/a never (#/properties/a)"
+    let more = own.replace("http://x.org/vocab/more", "https://json-schema.org/draft/2020-12/vocab/unevaluated").replace("MORE", "true")
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", more)], r#"{"b": 1, "d": 1}"#) == "breaks\n/0/d unknown (#/unevaluatedProperties)"
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "true"))], "1") == "unsure\n? /0 vocabulary http://x.org/vocab/more (#)"
+}
+
+test "a rule that is written in a wrong way is open, and the others still count" {
+    for (rule, want) in [
+        (r#""type": "strin""#, "a type (#/type)"), (r#""type": ["string", 1]"#, "a type (#/type)"), (r#""enum": 1"#, "a list (#/enum)"), (r#""minimum": "1""#, "a number (#/minimum)"),
+        (r#""maxProperties": -1"#, "a count (#/maxProperties)"), (r#""pattern": 1"#, "a text (#/pattern)"), (r#""uniqueItems": 1"#, "true or false (#/uniqueItems)"), (r#""properties": []"#, "schemas (#/properties)"),
+        (r#""patternProperties": 1"#, "schemas (#/patternProperties)"), (r#""required": "a""#, "a list (#/required)"), (r#""required": [1]"#, "a text (#/required/0)"), (r#""dependentRequired": []"#, "an object (#/dependentRequired)"),
+        (r#""dependentRequired": {"a": "b"}"#, "a list (#/dependentRequired/a)"), (r#""prefixItems": {}"#, "schemas (#/prefixItems)"), (r#""allOf": {}"#, "schemas (#/allOf)"), (r#""dependentSchemas": 1"#, "schemas (#/dependentSchemas)"),
+        (r#""not": 1"#, "a schema (#/not)"), (r#""$ref": 1"#, "a text (#/$$ref)"),
+    ] {
+        assert says("{$rule}", "{}") == "unsure\n? /0 wants $want"
+        assert says("{$rule, \"minProperties\": 1}", "{}") == "breaks\n/0 min members (#/minProperties)\n? /0 wants $want"
+    }
+    assert says(r#"{"contains": true, "minContains": "a"}"#, "[]") == "unsure\n? /0 wants a count (#/minContains)"
+    assert says(r#"{"contains": true, "maxContains": "a"}"#, "[1, 2], []") == "unsure\nbreaks\n/1 contains 0, not 1 to any (#/contains)\n? /0 wants a count (#/maxContains)\n? /1 wants a count (#/maxContains)"
+    assert says(r#"{"required": [1, "a"]}"#, "{}") == "breaks\n/0 misses a (#/required)\n? /0 wants a text (#/required/0)"
+    // Nobody knows which names are the others
+    assert says(r#"{"properties": 1, "additionalProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0 wants schemas (#/properties)"
+}

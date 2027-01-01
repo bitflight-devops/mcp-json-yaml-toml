@@ -1,0 +1,253 @@
+namespace jyt.check
+
+/// The names and numbers that lead to a row
+priv fn path(t: jyt.tape.Tape, at: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < at {
+        let c = i + 1
+        let n: u64 = 0
+        while t.after(c) <= at { c = t.after(c); n += 1 }
+        out.push("/")
+        out.push(if t.rows[i].type is .List { "$n" } else { std.text.from_utf8_lossy(t.key(c)) })
+        i = c
+    }
+    out
+}
+
+/// A place in a schema. The number of its file is there if it is not the first one
+priv fn place_text(s: jyt.rules.Schema, p: jyt.rules.Place) -> str { "${if p.file == 0 { "" } else { "${p.file}" }}#${path(s.files[p.file.to_u64()].tape, p.row.to_u64())}" }
+
+/// A value of the schema, if it is short
+priv fn own_text(s: jyt.rules.Schema, file: u32, row: u32) -> str {
+    let t = s.files[file.to_u64()].tape
+    if t.rows[row.to_u64()].type is .Object | .List { "..." } else { std.text.from_utf8_lossy(t.value(row.to_u64())) }
+}
+
+priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
+    let file = f.place.file
+    let what = match f.broken {
+        .Never => "never",
+        .Unknown { names, patterns } => "unknown${if names is .Some(row) { ", names at ${place_text(s, .{ file, row })}" } else { "" }}${if patterns is .Some(row) { ", patterns at ${place_text(s, .{ file, row })}" } else { "" }}",
+        .Type(bits) => { let out = "not"; let bit: u8 = 1; for name in jyt.rules.TYPES { if bits & bit != 0 { out.push(" $name") }; bit <<= 1 }; out },
+        .Const => "const", .Enum => "enum", .Minimum => "minimum", .Above => "above", .Maximum => "maximum", .Below => "below", .Multiple => "multiple",
+        .MinLength => "min length", .MaxLength => "max length", .Pattern => "pattern", .MinItems => "min items", .MaxItems => "max items", .MinMembers => "min members", .MaxMembers => "max members",
+        .Twice(first) => "the same as ${path(t, first)}",
+        .Missing(name) => "misses ${own_text(s, file, name)}",
+        .Needs(name) => "needs ${own_text(s, file, name)}",
+        .Name(faults) => "its name [${std.text.join([fault_text(s, t, g) for g in faults], "; ")}]",
+        .Contains { found, least, most } => "contains $found, not $least to ${if most is .Some(n) { "$n" } else { "any" }}",
+        .Not => "not that",
+        .NoForm { forms, tied } => "none of $tied [${std.text.join(["${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}" for g in forms], "; ")}]",
+        .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
+        .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
+    }
+    let chosen = if f.chosen is .Some(c) { if c.only { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
+    "${path(t, f.at)} $what (${place_text(s, f.place)}$chosen)${if f.times > 1 { " x${f.times}" } else { "" }}"
+}
+
+priv fn doubt_text(s: jyt.rules.Schema, t: jyt.tape.Tape, d: Doubt) -> str {
+    let why = match d.why {
+        .Version(name) => "version $name", .Vocabulary(name) => "vocabulary $name",
+        .Wants(w) => "wants ${match w { .Schema => "a schema", .Schemas => "schemas", .Object => "an object", .Type => "a type", .List => "a list", .Number => "a number", .Count => "a count", .Text => "a text", .Boolean => "true or false" }}",
+        .NotGiven(address) => "not given: $address", .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
+        .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .NotAscii => "not ASCII", .TooLong => "too long" }}",
+        .Date => "date", .Tag(name) => "tag $name", .Number => "number", .Divisor => "divisor", .Deep => "deep", .Long => "long", .Unseen => "unseen",
+    }
+    "${path(t, d.at)} $why (${place_text(s, d.place)})${if d.times > 1 { " x${d.times}" } else { "" }}"
+}
+
+/// A file in memory. A text "!date" becomes a date of TOML, and "!tag x" a value with the tag x of YAML.
+priv fn file(text: str) -> jyt.tape.Tape {
+    let t = jyt.json.read(std.bytes.of_str(text)) catch { jyt.json.Broken { what, .. } => { assert what == "nothing wrong in $text"; return jyt.tape.Tape.new() } }
+    for i in 0..t.rows.len() {
+        if std.bytes.eq(t.value(i), "!date") { t.odd.insert(i, .Date) }
+        if t.value(i).len > 5 && std.bytes.eq(t.value(i)[0..5], "!tag ") { let name = std.text.from_utf8_lossy(t.value(i)[5..]); t.odd.insert(i, .Tag(move name)) }
+    }
+    t
+}
+
+/// The findings of a schema and its files for one value after the other
+priv fn says_all(move documents: Vec<jyt.rules.Document>, data: str) -> str {
+    let s = jyt.rules.prepare(move documents)
+    let run = Run.new(s)
+    let t = file("[$data]")
+    let lines: Vec<str> = []
+    let i: u64 = 1
+    while i < t.after(0) {
+        lines.push(match run.whole(s, t, i) { .Fits => "fits", .Unsure => "unsure", .Breaks => "breaks" })
+        i = t.after(i)
+    }
+    // The values stand in a list here, and the paths start behind it
+    for f in run.found.faults { lines.push(fault_text(s, t, f)) }
+    for d in run.found.doubts { lines.push("? ${doubt_text(s, t, d)}") }
+    if run.found.more_faults > 0 { lines.push("${run.found.more_faults} more faults") }
+    if run.found.more_doubts > 0 { lines.push("${run.found.more_doubts} more doubts") }
+    std.text.join(lines, "\n")
+}
+
+priv fn says(schema: str, data: str) -> str { says_all([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(schema)) }], data) }
+
+/// The same with the version that is named in most schemas
+priv fn says_old(schema: str, data: str) -> str { says("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", ${schema[1..]}", data) }
+
+/// The findings for the lines of a file, where each line has a table of its own
+priv fn says_lines(schema: str, lines: Vec<str>) -> str {
+    let s = jyt.rules.prepare([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(schema)) }])
+    let run = Run.new(s)
+    let out: Vec<str> = []
+    for line in lines {
+        let t = file(line)
+        let (faults, doubts) = (run.found.faults.len(), run.found.doubts.len())
+        out.push(match run.whole(s, t, 0) { .Fits => "fits", .Unsure => "unsure", .Breaks => "breaks" })
+        for i in faults..run.found.faults.len() { out.push(fault_text(s, t, run.found.faults[i])) }
+        for i in doubts..run.found.doubts.len() { out.push("? ${doubt_text(s, t, run.found.doubts[i])}") }
+    }
+    std.text.join(out, "\n")
+}
+
+test "a rule about the value itself says which one it is" {
+    for (rule, good, bad, want) in [
+        (r#""type": "string""#, r#""a""#, "1", "not string (#/type)"),
+        (r#""type": ["null", "integer"]"#, "null, 1, 1.0, 1e2", "1.5", "not null integer (#/type)"),
+        (r#""type": "number""#, "1, 1.5", "true", "not number (#/type)"),
+        (r#""const": {"a": [1, "x"]}"#, r#"{"a": [1.0, "\u0078"]}"#, r#"{"a": [1, "y"]}"#, "const (#/const)"),
+        (r#""const": {"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, "const (#/const)"),
+        (r#""const": true"#, "true", "false", "const (#/const)"),
+        (r#""enum": [1, "a", null]"#, r#"1.0, "a", null"#, "false", "enum (#/enum)"),
+        (r#""minimum": 2"#, r#"2, 3, "a""#, "1.9", "minimum (#/minimum)"),
+        (r#""exclusiveMinimum": 2"#, "2.1", "2", "above (#/exclusiveMinimum)"),
+        (r#""maximum": 2"#, "2, 1", "2.1", "maximum (#/maximum)"),
+        (r#""exclusiveMaximum": 2"#, "1.9", "2.0", "below (#/exclusiveMaximum)"),
+        (r#""multipleOf": 0.01"#, "19.99", "0.005", "multiple (#/multipleOf)"),
+        (r#""minLength": 2"#, r#""ab", "ä\u00e4", 1"#, r#""ä""#, "min length (#/minLength)"),
+        (r#""maxLength": 1"#, r#""ä", "\n", 10"#, r#""ab""#, "max length (#/maxLength)"),
+        (r#""pattern": "^a\\d""#, r#""a1b", 1"#, r#""ba1""#, "pattern (#/pattern)"),
+        (r#""pattern": "^a\nb$""#, r#""a\nb""#, r#""a b""#, "pattern (#/pattern)"),
+        (r#""minItems": 1"#, "[[]], {}", "[]", "min items (#/minItems)"),
+        (r#""maxItems": 1"#, "[[1, 2]], {}", "[1, 2]", "max items (#/maxItems)"),
+        (r#""minProperties": 1"#, r#"{"a": {}}, []"#, "{}", "min members (#/minProperties)"),
+        (r#""maxProperties": 1"#, r#"{"a": {"b": 1, "c": 1}}"#, r#"{"a": 1, "b": 1}"#, "max members (#/maxProperties)"),
+        (r#""not": {"type": "string"}"#, "1", r#""a""#, "not that (#/not)"),
+    ] {
+        for line in says("{$rule}", good).split("\n") { assert line == "fits" }
+        assert says("{$rule}", bad) == "breaks\n/0 $want"
+    }
+    assert says("false", "1") == "breaks\n/0 never (#)"
+    assert says("true", "1") == "fits"
+}
+
+test "a name that an object may not have says where the schema lists those it may have" {
+    let schema = r#"{"properties": {"a": {"type": "string"}, "\u0062": true}, "patternProperties": {"^x-": {"type": "integer"}}, "additionalProperties": false}"#
+    assert says(schema, r#"{"a": "", "b": 1, "x-a": 1}"#) == "fits"
+    assert says(schema, r#"{"a": 1, "c": 1, "x-a": ""}"#) == "breaks\n/0/a not string (#/properties/a/type)\n/0/c unknown, names at #/properties, patterns at #/patternProperties (#/additionalProperties)\n/0/x-a not integer (#/patternProperties/^x-/type)"
+    assert says(r#"{"additionalProperties": false}"#, r#"{"a": 1}"#) == "breaks\n/0/a unknown (#/additionalProperties)"
+    assert says(r#"{"properties": {"a": true}, "additionalProperties": {"type": "integer"}}"#, r#"{"a": "", "b": ""}"#) == "breaks\n/0/b not integer (#/additionalProperties/type)"
+}
+
+test "a name that an object needs is the one that the schema lists" {
+    assert says(r#"{"required": ["a", "b"], "properties": {"b": true}}"#, r#"{"b": 1}, {}, []"#) == "breaks\nbreaks\nfits\n/0 misses a (#/required)\n/1 misses a (#/required)\n/1 misses b (#/required)"
+    assert says(r#"{"required": ["a\nb"]}"#, r#"{"a\nb": 1}, {"a": 1}"#) == "fits\nbreaks\n/1 misses a\\nb (#/required)"
+    assert says(r#"{"dependentRequired": {"a": ["b", "c"]}}"#, r#"{"a": 1, "c": 1}, {"b": 1}"#) == "breaks\nfits\n/0 needs b (#/dependentRequired/a)"
+    assert says(r#"{"dependentSchemas": {"a": {"maxProperties": 1}}}"#, r#"{"a": 1, "c": 1}, {"b": 1, "c": 1}"#) == "breaks\nfits\n/0 max members (#/dependentSchemas/a/maxProperties)"
+    assert says_old(r#"{"dependencies": {"a": ["b"], "c": {"required": ["d"]}}}"#, r#"{"a": 1, "c": 1}"#) == "breaks\n/0 needs b (#/dependencies/a)\n/0 misses d (#/dependencies/c/required)"
+}
+
+test "a name that the schema says twice counts once" {
+    assert says(r#"{"required": ["a", "a"]}"#, r#"{"a": 1}, {}"#) == "fits\nbreaks\n/1 misses a (#/required)"
+    // As in any file, the last of two entries holds
+    assert says(r#"{"properties": {"a": {"type": "string"}, "a": {"type": "integer"}}}"#, r#"{"a": 1}, {"a": ""}"#) == "fits\nbreaks\n/1/a not integer (#/properties/a/type)"
+}
+
+test "all names that an object needs are looked for, however many there are" {
+    let names = ["\"n$i\"" for i in 0..100]
+    let members = ["$name: 1" for name in names]
+    let schema = "{\"required\": [${std.text.join(names, ", ")}]}"
+    assert says(schema, "{${std.text.join(members, ", ")}}") == "fits"
+    assert says(schema, "{${std.text.join(members[0..99].to_vec(), ", ")}}") == "breaks\n/0 misses n99 (#/required)"
+}
+
+test "a name is checked like a text" {
+    assert says(r#"{"propertyNames": {"maxLength": 2, "pattern": "^a"}}"#, r#"{"abc": 1, "ab": 1, "b": 1}, [], "abc""#) == "breaks\nfits\nfits\n/0/abc its name [/0/abc max length (#/propertyNames/maxLength)] (#/propertyNames)\n/0/b its name [/0/b pattern (#/propertyNames/pattern)] (#/propertyNames)"
+    assert says(r#"{"propertyNames": {"pattern": "a\\Z"}}"#, r#"{"a": 1}"#) == "unsure\n? /0/a pattern a\\Z: escape Z (#/propertyNames/pattern)"
+}
+
+test "items are checked by their place" {
+    let schema = r#"{"prefixItems": [{"type": "string"}, true], "items": {"type": "integer"}}"#
+    assert says(schema, r#"["a"], ["a", "b", 1], {"0": 1}"#) == "fits\nfits\nfits"
+    assert says(schema, r#"[1, "b", "c"]"#) == "breaks\n/0/0 not string (#/prefixItems/0/type)\n/0/2 not integer (#/items/type)"
+    assert says_old(r#"{"items": [{"type": "string"}], "additionalItems": false}"#, r#"[1, 2]"#) == "breaks\n/0/0 not string (#/items/0/type)\n/0/1 never (#/additionalItems)"
+}
+
+test "items that have to be there are counted" {
+    let schema = r#"{"contains": {"type": "string"}, "minContains": 2, "maxContains": 3}"#
+    assert says(schema, r#"["a", 1, "b"], {}"#) == "fits\nfits"
+    assert says(schema, r#"["a", 1], ["a", "b", "c", "d"]"#) == "breaks\nbreaks\n/0 contains 1, not 2 to 3 (#/contains)\n/1 contains 4, not 2 to 3 (#/contains)"
+    assert says(r#"{"contains": {"type": "string"}}"#, "[1]") == "breaks\n/0 contains 0, not 1 to any (#/contains)"
+    assert says_old(r#"{"contains": {"type": "string"}, "minContains": 2}"#, r#"["a"]"#) == "fits"
+}
+
+test "the first item that is there twice is said with the one that it repeats" {
+    let schema = r#"{"uniqueItems": true}"#
+    assert says(schema, r#"[1, "1", [1], {"a": 1, "b": 2}, {"a": 1}, true, null, false]"#) == "fits"
+    assert says(schema, r#"[3, {"a": 1, "b": [2]}, 4, {"b": [2.0], "a": 1e0}, 3]"#) == "breaks\n/0/3 the same as /0/1 (#/uniqueItems)"
+    assert says(schema, r#"[{"a": 1}, 3, 4, 3, {"a": 1}]"#) == "breaks\n/0/3 the same as /0/1 (#/uniqueItems)"
+    // A long text is kept as it is spelled
+    let long = "a".repeat(300)
+    assert says(schema, "[\"$long\\n\", \"$long\\u000a\"]") == "breaks\n/0/1 the same as /0/0 (#/uniqueItems)"
+    assert says("{\"const\": \"$long\\n\"}", "\"$long\\u000a\"") == "fits"
+    assert says(r#"{"uniqueItems": false}"#, "[1, 1]") == "fits"
+}
+
+test "what no other rule looked at can be forbidden" {
+    let schema = r#"{"allOf": [{"properties": {"a": true}}], "anyOf": [{"properties": {"b": {"type": "string"}}, "required": ["b"]}, true], "unevaluatedProperties": false}"#
+    assert says(schema, r#"{"a": 1, "b": "x"}"#) == "fits"
+    assert says(schema, r#"{"a": 1, "b": 1, "c": 1}"#) == "breaks\n/0/b unknown (#/unevaluatedProperties)\n/0/c unknown (#/unevaluatedProperties)"
+    assert says(r#"{"prefixItems": [true], "contains": {"type": "string"}, "unevaluatedItems": {"type": "null"}}"#, r#"[1, "a", 2, null]"#) == "breaks\n/0/2 not null (#/unevaluatedItems/type)"
+    // What breaks another rule was still looked at
+    assert says(r#"{"allOf": [{"properties": {"a": {"type": "string"}}}], "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "breaks\n/0/a not string (#/allOf/0/properties/a/type)"
+}
+
+test "a rule that many values break is said for the first ones, and the others are counted" {
+    let schema = r#"{"items": {"properties": {"a": {"type": "string"}, "b": {"type": "string"}}}}"#
+    let items = ["{\"a\": $i}" for i in 0..10]
+    assert says(schema, "[${std.text.join(items, ", ")}, {\"b\": 1}]") == "breaks\n/0/0/a not string (#/items/properties/a/type)\n/0/1/a not string (#/items/properties/a/type)\n/0/2/a not string (#/items/properties/a/type) x8\n/0/10/b not string (#/items/properties/b/type)"
+    // Each name that is missing or not allowed is a fault of its own
+    assert says(r#"{"items": {"additionalProperties": false}}"#, r#"[{"a": 1}, {"a": 1}, {"a": 1}, {"b": 1}, {"a": 1}]"#) == "breaks\n/0/0/a unknown (#/items/additionalProperties)\n/0/1/a unknown (#/items/additionalProperties)\n/0/2/a unknown (#/items/additionalProperties) x2\n/0/3/b unknown (#/items/additionalProperties)"
+}
+
+test "what is found in a file with many lines has a limit" {
+    let s = jyt.rules.prepare([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(r#"{"additionalProperties": false, "type": "object"}"#)) }])
+    let run = Run.new(s)
+    for i in 0..50 {
+        let t = file("{${std.text.join(["\"n${i * 5 + k}\": 1" for k in 0..5], ", ")}}")
+        assert run.whole(s, t, 0) is .Breaks
+    }
+    assert run.found.faults.len() == 200
+    assert run.found.more_faults == 50
+    // One more of a kind that is kept is counted there
+    assert run.whole(s, file(r#"{"n0": 1}"#), 0) is .Breaks
+    assert run.found.more_faults == 50
+    assert run.found.faults[0].times == 2
+    for i in 0..250 { assert run.whole(s, file("\"!tag n$i\""), 0) is .Unsure }
+    assert run.found.doubts.len() == 200
+    assert run.found.more_doubts == 50
+}
+
+test "a fault that several rules lead to is said once" {
+    assert says(r##"{"allOf": [{"$ref": "#/$defs/a"}, {"$ref": "#/$defs/a"}], "$defs": {"a": {"properties": {"x": {"type": "string"}}}}}"##, r#"{"x": 1}"#) == "breaks\n/0/x not string (#/$$defs/a/properties/x/type)"
+    assert says(r#"{"allOf": [{"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "1") == "unsure\n? /0 not given: file:///b.json (#/allOf/0/$$ref)"
+}
+
+test "two rules of the same kind are two faults" {
+    let schema = r#"{"allOf": [{"required": ["a"]}, {"required": ["b"]}, {"type": "array"}, {"type": "string"}]}"#
+    assert says(schema, "{}") == "breaks\n/0 misses a (#/allOf/0/required)\n/0 misses b (#/allOf/1/required)\n/0 not array (#/allOf/2/type)\n/0 not string (#/allOf/3/type)"
+    // The place of a list and its first name can be 4 and 5, 6 and 7, and so on
+    let many = ["{\"required\": [\"n$i\"]}" for i in 0..20]
+    assert says("{\"allOf\": [${std.text.join(many, ", ")}]}", "{}").split("\n").len() == 21
+}
+
+test "what was found in one line says nothing about the next one" {
+    let schema = r#"{"properties": {"a": {"type": "string"}, "b": {"$ref": "b.json"}}}"#
+    assert says_lines(schema, [r#"{"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, r#"{"b": 1}"#, r#"{"a": ""}"#]) == "breaks\n/a not string (#/properties/a/type)\nbreaks\n/a not string (#/properties/a/type)\nunsure\n? /b not given: file:///b.json (#/properties/b/$$ref)\nunsure\n? /b not given: file:///b.json (#/properties/b/$$ref)\nfits"
+}

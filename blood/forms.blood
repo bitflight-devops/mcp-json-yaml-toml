@@ -1,0 +1,239 @@
+/// `anyOf` and `oneOf`: which of several forms a value fits, or is closest to.
+namespace jyt.check
+
+/// A name whose value has to be one of those at a rule, which is `const` or `enum`
+@derive(Copy)
+priv struct Fixed { name: u64, at: Option<u64>, hit: bool, rule: jyt.rules.Place, list: bool, entry: jyt.rules.Place }
+
+/// How a value looks to one of several forms that it does not fit
+priv struct Look {
+    index: u32
+    /// How many looks at forms this one is inside
+    level: u32
+    /// The form takes no value of this type, or none at all
+    refuses: bool
+    /// The names and items that the form describes: twice their row, and one more if it does not fit
+    described: Vec<u64>
+    fixed: Vec<Fixed>
+}
+
+/// Forms that are listed if a value is equally close to them, and forms inside those
+priv const MOST_FORMS: u64 = 64
+priv const MOST_INNER_FORMS: u64 = 8
+/// Forms inside forms for the same value that are looked at, to find the closest one
+priv const MOST_LOOKS: u32 = 8
+/// The value itself is one that a form fixes, and not one of its names
+priv const ITSELF: u64 = 0
+
+priv fn blank(index: u32, level: u32) -> Look { Look { index, level, refuses: false, described: [], fixed: [] } }
+
+priv fn describe(mut l: Look, at: u64, answer: Answer) { l.described.push(at * 2 + (if answer is .Fits { 0 } else { 1 })) }
+
+/// Note a name whose schema has one fixed value or a few.
+@inline(never)
+priv fn note_fixed(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, name: u64, n: u32, at: Option<u64>) {
+    let entry = s.nodes[n.to_u64()].place
+    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    for i in node.from..node.until {
+        let step = s.steps[i.to_u64()]
+        if !(step.rule is .Const | .Enum) { continue }
+        let rule = jyt.rules.Place { file: node.place.file, row: step.row }
+        let list = step.rule is .Enum
+        let hit = if at is .Some(row) { is_one_of(s.files[rule.file.to_u64()].tape, rule.row.to_u64(), list, t, row) ?? true } else { false }
+        r.look.fixed.push(Fixed { name, at, hit, rule, list, entry })
+        return
+    }
+}
+
+/// Note a fixed value of the value itself. A form whose values are all of another type does not take it.
+@inline(never)
+priv fn note_own(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Place, list: bool, at: u64, hit: bool) {
+    let own = s.files[rule.file.to_u64()].tape
+    let type = t.rows[at].type
+    if !hit && !(if list { has_type(own, rule.row.to_u64(), type) } else { own.rows[rule.row.to_u64()].type == type }) { r.look.refuses = true }
+    r.look.fixed.push(Fixed { name: ITSELF, at: .Some(at), hit, rule, list, entry: rule })
+}
+
+@inline(never)
+priv fn choose(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, from: u32, until: u32, one: bool, at: u64) -> Answer {
+    let fits: u64 = 0
+    let unsure: u64 = 0
+    let first = from
+    for i in from..until {
+        match walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) {
+            .Fits => {
+                fits += 1
+                if fits == 1 { first = i }
+                // Who asks for the marks needs those of every form
+                if r.track == 0 && fits == (if one { 2 } else { 1 }) { break }
+            },
+            .Unsure => { unsure += 1 },
+            .Breaks => {},
+        }
+    }
+    if one && fits > 1 {
+        let forms: Vec<u32> = []
+        if r.mode is .Tell { for i in from..until { if walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) is .Fits { forms.push(i - from) } } }
+        return fault(mut r, t, at, place, .Several(move forms))
+    }
+    if fits > 0 && (unsure == 0 || !one) {
+        if r.mode is .Weigh { let _ = node(mut r, s, t, s.lists[first.to_u64()], at) }
+        return .Fits
+    }
+    if unsure > 0 {
+        if r.mode is .Ask | .Weigh { return .Unsure }
+        for i in from..until { if walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) is .Unsure { let _ = explain(mut r, s, t, s.lists[i.to_u64()], at) } }
+        return undecided(mut r, at, place)
+    }
+    match r.mode {
+        .Ask | .Doubt => .Breaks,
+        .Weigh => {
+            if r.look.level < MOST_LOOKS { weigh(mut r, s, t, from, until, at) }
+            .Breaks
+        },
+        .Tell => tell_closest(mut r, s, t, place, from, until, at),
+    }
+}
+
+/// Add how the value looks to the closest of several forms inside a form.
+@inline(never)
+priv fn weigh(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, until: u32, at: u64) {
+    let looks = look_at(mut r, s, t, from, until, at)
+    if looks.is_empty() || looks[0].refuses { r.look.refuses = true }
+    if looks.is_empty() { return }
+    for d in looks[0].described { r.look.described.push(d) }
+    for f in looks[0].fixed { if f.hit { r.look.fixed.push(f) } }
+    // The outer form fixes a value if each of these does, and then to all that they take
+    for l in looks { for f in l.fixed { if all_miss(looks, f) { r.look.fixed.push(f) } } }
+}
+
+/// How the value looks to each form that can be meant, with the closest ones first
+@inline(never)
+priv fn look_at(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, until: u32, at: u64) -> Vec<Look> {
+    let level = r.look.level + 1
+    let outer = std.mem.replace(mut r.look, blank(0, 0))
+    let looks: Vec<Look> = []
+    for i in from..until {
+        r.look = blank(i - from, level)
+        let mark = r.marks.len()
+        let _ = walk(mut r, s, t, .Weigh, s.lists[i.to_u64()], at)
+        r.marks.truncate(mark)
+        let look = std.mem.replace(mut r.look, blank(0, 0))
+        tidy(mut look)
+        looks.push(move look)
+    }
+    r.look = move outer
+    // A form cannot be meant if it takes another type, or another value for a name than a form that takes this one
+    leave_out(mut looks, [l.refuses for l in looks])
+    let hits: Set<u64> = Set.new()
+    for l in looks { for f in l.fixed { if f.hit { let _ = hits.insert(f.name) } } }
+    leave_out(mut looks, [l.fixed.any({ (f: Fixed) -> bool => !f.hit && hits.contains(f.name) }) for l in looks])
+    if t.rows[at].type is .Object && t.after(at) > at + 1 { leave_out(mut looks, [l.described.is_empty() for l in looks]) }
+    looks.sort_by({ (a: Look, b: Look) -> std.Ordering => closer(a, b) })
+    looks
+}
+
+/// Leave out some forms, if others stay.
+priv fn leave_out(mut looks: Vec<Look>, out: Vec<bool>) {
+    if !out.any({ (o: bool) -> bool => !o }) { return }
+    let i: u64 = 0
+    looks.retain({ (_: Look) -> bool => { i += 1; !out[i - 1] } })
+}
+
+/// Count a name that several rules of a form describe only once. It fits if it fits all of them.
+priv fn tidy(mut l: Look) {
+    l.described.sort()
+    let kept: Vec<u64> = []
+    for d in l.described { if kept.is_empty() || kept[kept.len() - 1] / 2 != d / 2 { kept.push(d) } else { kept[kept.len() - 1] = d } }
+    l.described = move kept
+}
+
+priv fn hits(l: Look) -> u64 { let n: u64 = 0; for f in l.fixed { if f.hit { n += 1 } }; n }
+priv fn good(l: Look) -> u64 { let n: u64 = 0; for d in l.described { if d % 2 == 0 { n += 1 } }; n }
+
+/// Whether every form fixes the value of the same name, and the value has none of these.
+priv fn all_miss(looks: Vec<Look>, f: Fixed) -> bool { looks.all({ (l: Look) -> bool => l.fixed.any({ (g: Fixed) -> bool => g.name == f.name && !g.hit }) }) }
+
+/// The fixed values that are right come first, then what fits, and then what is described.
+priv fn closer(a: Look, b: Look) -> std.Ordering {
+    for (x, y) in [(hits(b), hits(a)), (good(b), good(a)), (b.described.len(), a.described.len())] { if x != y { return x.cmp(y) } }
+    .Equal
+}
+
+/// Say what does not fit the form that a value is closest to, or which forms it is equally close to.
+@inline(never)
+priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, from: u32, until: u32, at: u64) -> Answer {
+    let looks = look_at(mut r, s, t, from, until, at)
+    if looks.len() > 1 && no_value(mut r, s, t, place, looks, at) { return .Breaks }
+    let only = looks.len() == 1
+    if looks.len() > 1 { let n: u64 = 1; while n < looks.len() && closer(looks[0], looks[n]) is .Equal { n += 1 }; looks.truncate(n) }
+    let best: u32 = if looks.is_empty() { from } else { from + looks[0].index }
+    if looks.len() > 1 {
+        let most = if r.listed == 0 { MOST_FORMS } else if r.listed == 1 { MOST_INNER_FORMS } else { 0 }
+        let forms: Vec<Form> = []
+        for l in looks { if forms.len() < most { let faults = apart(mut r, s, t, .Tell, s.lists[(from + l.index).to_u64()], at).faults; forms.push(Form { index: l.index, faults: move faults }) } }
+        let tied = looks.len() - forms.len()
+        if tied == 0 { keep_closest(mut forms, s, looks[0].refuses) }
+        if forms.len() != 1 { return fault(mut r, t, at, place, .NoForm { tied: forms.len().to_u32() + tied.to_u32(), forms: move forms }) }
+        best = from + forms[0].index
+    }
+    let chosen = r.chosen
+    // What is only the closest form around here stays that, also if this one is the only one that can be meant
+    let sure = !(chosen is .Some(c)) || (if chosen is .Some(c) { c.only } else { true })
+    if until - from > 1 && (sure || !only) { r.chosen = .Some(.{ of: until - from, only }) }
+    let answer = walk(mut r, s, t, .Tell, s.lists[best.to_u64()], at)
+    r.chosen = chosen
+    answer
+}
+
+/// Of forms that look the same, keep those with the fewest faults, and one of those with the same faults.
+@inline(never)
+priv fn keep_closest(mut forms: Vec<Form>, s: jyt.rules.Schema, all_refuse: bool) {
+    let fewest = std.u64.MAX
+    for f in forms { fewest = std.num.min(fewest, f.faults.len()) }
+    let kept: Vec<Form> = []
+    for f in std.mem.take(mut forms) {
+        if !all_refuse && f.faults.len() > fewest { continue }
+        if kept.any({ (k: Form) -> bool => same_faults(s, k.faults, f.faults) }) { continue }
+        kept.push(f.clone())
+    }
+    forms = move kept
+}
+
+/// Whether two forms ask for the same. Their rules can stand in several places of the schema.
+priv fn same_faults(s: jyt.rules.Schema, a: Vec<Fault>, b: Vec<Fault>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].at != b[i].at { return false }
+        let same = match (a[i].broken, b[i].broken) {
+            (.Type(x), .Type(y)) => x == y,
+            (.Missing(x), .Missing(y)) => std.bytes.eq(s.files[a[i].place.file.to_u64()].tape.value(x.to_u64()), s.files[b[i].place.file.to_u64()].tape.value(y.to_u64())),
+            _ => a[i].place == b[i].place,
+        }
+        if !same { return false }
+    }
+    true
+}
+
+/// If all forms that can be meant fix the value of the same name, and the value has none of these, that one
+/// fault says more than any other.
+@inline(never)
+priv fn no_value(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, looks: Vec<Look>, at: u64) -> bool {
+    for f in looks[0].fixed {
+        if !all_miss(looks, f) { continue }
+        let values: Vec<jyt.rules.Place> = []
+        let seen: Set<u64> = Set.new()
+        for l in looks { for g in l.fixed {
+            if g.name != f.name { continue }
+            let own = s.files[g.rule.file.to_u64()].tape
+            let (row, end) = if g.list { (g.rule.row.to_u64() + 1, own.after(g.rule.row.to_u64())) } else { (g.rule.row.to_u64(), g.rule.row.to_u64() + 1) }
+            while row < end {
+                if seen.insert(jyt.same.likeness(own, row) ?? row) { values.push(.{ file: g.rule.file, row: row.to_u32() }) }
+                row = own.after(row)
+            }
+        } }
+        let _ = fault(mut r, t, f.at ?? at, place, .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } })
+        return true
+    }
+    false
+}

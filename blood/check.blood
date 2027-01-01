@@ -1,0 +1,520 @@
+/// Puts a prepared schema to a value.
+///
+/// There are three answers, because a rule that nobody can decide is neither kept nor broken. The answer
+/// for a whole value depends on such a rule only where the other rules leave it open.
+namespace jyt.check
+
+@derive(Copy, std.Eq)
+pub enum Answer { Fits, Unsure, Breaks }
+
+/// What a walk through a value is for
+@derive(Copy, std.Eq)
+priv enum Mode {
+    /// Only the answer. The first broken rule ends it
+    Ask,
+    /// How close the value is to a form that it does not fit
+    Weigh,
+    /// What leaves the answer open
+    Doubt,
+    /// All that is wrong, and all that leaves the answer open
+    Tell,
+}
+
+pub struct Run {
+    /// What was found in all values so far
+    pub found: Found
+    priv mode: Mode
+    priv depth: u64
+    /// Nodes that may still be put to a value
+    priv left: u64
+    /// How many rules want to know what the others looked at, and that: rows of names and items
+    priv track: u64
+    priv marks: Vec<u32>
+    /// The schemas with an address around this one, if a link asks for them
+    priv scope: Vec<u32>
+    /// The nodes with a link to them that wait for an answer. Those from `here` on are for this value
+    priv open: Vec<u32>
+    priv here: u64
+    /// How often one of them was needed for its own answer
+    priv circles: u64
+    /// Answers that took many steps, by node and value. Few of them are about a value without parts
+    priv known: Map<u64, Answer>
+    priv known_simple: bool
+    /// How many nodes around this value have rules that can ask for the same part of it. With none, no answer
+    /// for a part that is done is asked for again
+    priv shared: u64
+    priv look: Look
+    /// For the faults that are found next
+    priv chosen: Option<Chosen>
+    /// Forms that are listed inside each other
+    priv listed: u64
+    priv engines: Vec<Option<jyt.pattern.Engine>>
+}
+
+/// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a
+/// program has 1 MB for its calls, and the worst schema found needs 450 KB. Files of SchemaStore need 25 nodes
+priv const MOST_DEPTH: u64 = 300
+/// Nodes that are put to one value. Forms inside forms can need any number, and no file of SchemaStore needs
+/// more than 15,000. It is a count and no time, so that every computer gives the same answer
+priv const MOST_STEPS: u64 = 1_000_000
+/// And this many more for each value in it
+priv const STEPS_EACH: u64 = 1_000
+/// An answer that took fewer steps is quicker found than remembered
+priv const WORTH: u64 = 16
+/// A mark of something that a rule looked at only if an undecided rule is kept
+priv const PERHAPS: u32 = 0x8000_0000
+priv const NONE: u32 = jyt.rules.NONE
+
+pub fn Run.new(s: jyt.rules.Schema) -> Run {
+    let r = Run { found: nothing(MOST_KEPT), mode: .Ask, depth: 0, left: 0, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [] }
+    for _ in s.patterns { r.engines.push(.None) }
+    r
+}
+
+/// Put the whole schema to one value. What is wrong with it is then in `found`, behind what was there or
+/// counted there. The answer comes from that: it is `Breaks` if there is a fault, and `Unsure` if there are
+/// only doubts.
+pub fn Run.whole(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64) -> Answer {
+    forget(mut r.known)
+    r.known_simple = false
+    forget(mut r.found.told)
+    r.found.said = 0
+    r.found.unsure = 0
+    let steps = MOST_STEPS + STEPS_EACH * (t.after(at) - at)
+    r.left = steps
+    if node(mut r, s, t, 0, at) is .Fits { return .Fits }
+    r.left = steps
+    r.marks.clear()
+    let _ = walk(mut r, s, t, .Tell, 0, at)
+    if r.found.said > 0 { .Breaks } else { undecided(mut r, at, s.nodes[0].place) }
+}
+
+priv fn worse(mut worst: Answer, a: Answer) { if a is .Breaks || (a is .Unsure && worst is .Fits) { worst = a } }
+
+/// The only way to the answer `Breaks`
+priv fn fault(mut r: Run, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, move broken: Broken) -> Answer {
+    match r.mode {
+        .Ask | .Doubt => {},
+        .Weigh => { if broken is .Type(_) | .Never { r.look.refuses = true } },
+        .Tell => { add_fault(mut r.found, t, Fault { at, place, broken: move broken, chosen: r.chosen, times: 1 }) },
+    }
+    .Breaks
+}
+
+/// The only way to the answer `Unsure`
+priv fn doubt(mut r: Run, at: u64, place: jyt.rules.Place, move why: jyt.rules.Why) -> Answer {
+    if r.mode is .Doubt | .Tell { add_doubt(mut r.found, Doubt { at, place, why: move why, times: 1 }) }
+    .Unsure
+}
+
+/// The answer for a value of which a part is undecided. The reasons are told, unless the steps ran out
+/// before they were found.
+priv fn undecided(mut r: Run, at: u64, place: jyt.rules.Place) -> Answer { if r.found.unsure == 0 { doubt(mut r, at, place, .Long) } else { .Unsure } }
+
+/// Walk through the same value for another purpose.
+@inline
+priv fn walk(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, n: u32, at: u64) -> Answer {
+    let before = std.mem.replace(mut r.mode, mode)
+    let answer = node(mut r, s, t, n, at)
+    r.mode = before
+    answer
+}
+
+/// Forget the answers for a part of a value, if nobody asks for it again. A large map makes each look slow.
+@inline
+priv fn drop_known(mut r: Run) { if r.shared == 0 && r.known.len() > FEW { r.known = Map.new() } }
+
+/// Check a part of a value.
+@inline
+priv fn inside(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u64) -> Answer {
+    let track = std.mem.replace(mut r.track, 0)
+    let here = std.mem.replace(mut r.here, r.open.len())
+    // How close a value is to a form depends on which of its parts fit, and not on what is wrong in them
+    let answer = if r.mode is .Weigh { walk(mut r, s, t, .Ask, n, at) } else { node(mut r, s, t, n, at) }
+    if r.mode is .Weigh { describe(mut r.look, at, answer) }
+    r.track = track
+    r.here = here
+    answer
+}
+
+@inline
+priv fn ask_inside(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u64) -> Answer {
+    let before = std.mem.replace(mut r.mode, .Ask)
+    let answer = inside(mut r, s, t, n, at)
+    r.mode = before
+    answer
+}
+
+/// The answer for a node and a value that met before, if it has all that this walk is for
+priv fn recall(r: Run, key: u64) -> Option<Answer> {
+    if r.mode is .Weigh { return .None }
+    // Who asks for the marks needs the walk, unless the schema around this one breaks too
+    match r.known.lookup(key) {
+        .Some(.Breaks) => { if r.mode is .Ask | .Doubt { return .Some(.Breaks) } },
+        .Some(.Unsure) => { if r.mode is .Ask && r.track == 0 { return .Some(.Unsure) } },
+        .Some(.Fits) => { if r.track == 0 { return .Some(.Fits) } },
+        .None => {},
+    }
+    if r.mode is .Ask || r.track > 0 { .None } else { r.found.told.lookup(key) }
+}
+
+priv fn node(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, start: u32, at: u64) -> Answer {
+    let n = s.nodes[start.to_u64()].to
+    let node = s.nodes[n.to_u64()]
+    if node.from == node.until { return .Fits }
+    // Most forms are for another type, and that is quick to see
+    if r.mode is .Ask && t.odd.is_empty() && s.steps[node.from.to_u64()].rule is .Type(types) && types & type_of(t, at) == 0 && !(types & jyt.rules.INTEGER != 0 && t.rows[at].type is .Number) { return .Breaks }
+    let key = (n.to_u64() << 32) | at
+    if node.linked {
+        if (r.known_simple || t.after(at) > at + 1) && recall(r, key) is .Some(answer) { return answer }
+        for i in r.here..r.open.len() { if r.open[i] == n { r.circles += 1; return doubt(mut r, at, node.place, .Endless) } }
+        r.open.push(n)
+    }
+    let (left, circles, mark) = (r.left, r.circles, r.marks.len())
+    let answer = steps(mut r, s, t, node, at)
+    if r.track == 0 || (answer is .Breaks && !(r.mode is .Tell)) { r.marks.truncate(mark) }
+    else if answer is .Unsure { doubt_marks(mut r, mark) }
+    if node.linked {
+        r.open.truncate(r.open.len() - 1)
+        // An answer that is open only because this one waited for itself is another one elsewhere, and with
+        // links by scope, the same node can ask for other things
+        if !s.by_scope && left - r.left >= WORTH && (!(answer is .Unsure) || circles == r.circles) {
+            remember(mut r.known, key, answer)
+            if t.after(at) == at + 1 { r.known_simple = true }
+            if r.mode is .Tell | .Doubt && !(answer is .Fits) { remember(mut r.found.told, key, answer) }
+        }
+    }
+    answer
+}
+
+priv fn doubt_marks(mut r: Run, from: u64) { for i in from..r.marks.len() { r.marks[i] = r.marks[i] | PERHAPS } }
+
+/// Put the rules of a node to a value.
+@inline
+priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules.Node, at: u64) -> Answer {
+    if r.depth == MOST_DEPTH { return doubt(mut r, at, node.place, .Deep) }
+    if r.left == 0 { return doubt(mut r, at, node.place, .Long) }
+    r.left -= 1
+    r.depth += 1
+    if s.by_scope { r.scope.push(node.base) }
+    if node.tracks { r.track += 1 }
+    if node.shares { r.shared += 1 }
+    let mark = r.marks.len()
+    let odd = !t.odd.is_empty() && t.odd.contains(at)
+    let worst: Answer = .Fits
+    for i in node.from..node.until {
+        let step = s.steps[i.to_u64()]
+        let place = jyt.rules.Place { file: node.place.file, row: step.row }
+        worse(mut worst, if odd { odd_step(mut r, s, t, step.rule, place, at, mark) } else { one_step(mut r, s, t, step.rule, place, at, mark) })
+        if worst is .Breaks && r.mode is .Ask { break }
+    }
+    if node.tracks { r.track -= 1 }
+    if node.shares { r.shared -= 1 }
+    if s.by_scope { r.scope.truncate(r.scope.len() - 1) }
+    r.depth -= 1
+    worst
+}
+
+/// A rule for a value whose type is open
+@inline(never)
+priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
+    // These hold for any type, or only put other schemas to the value
+    if rule is .Never | .Undecided(_) | .Link(_) | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } { return one_step(mut r, s, t, rule, place, at, mark) }
+    let why: jyt.rules.Why = if t.odd.get_view(at) is .Some(.Tag(name)) { .Tag(name.clone()) } else { .Date }
+    if why is .Tag(_) { return doubt(mut r, at, place, move why) }
+    // A date is a text, or nothing that JSON knows
+    match rule {
+        .Type(types) => if types & jyt.rules.STRING == 0 { fault(mut r, t, at, place, .Type(types)) } else { doubt(mut r, at, place, .Date) },
+        .Const => if s.files[place.file.to_u64()].tape.rows[place.row.to_u64()].type is .String { doubt(mut r, at, place, .Date) } else { fault(mut r, t, at, place, .Const) },
+        .Enum => if has_type(s.files[place.file.to_u64()].tape, place.row.to_u64(), .String) { doubt(mut r, at, place, .Date) } else { fault(mut r, t, at, place, .Enum) },
+        .MinLength(_) | .MaxLength(_) | .Pattern(_) => doubt(mut r, at, place, .Date),
+        _ => .Fits,
+    }
+}
+
+/// Whether a value of a type is in a list.
+priv fn has_type(t: jyt.tape.Tape, list: u64, type: jyt.tape.Type) -> bool {
+    let i = list + 1
+    while i < t.after(list) { if t.rows[i].type == type { return true }; i = t.after(i) }
+    false
+}
+
+priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
+    let type = t.rows[at].type
+    match rule {
+        .Members(m) => if type is .Object { members(mut r, s, t, place, s.members[m.to_u64()], at) } else { .Fits },
+        .Names(n) => if type is .Object { names(mut r, s, t, place, n, at) } else { .Fits },
+        .When(n) => if type is .Object && find(t, at, s.files[place.file.to_u64()].tape.key(place.row.to_u64())) { node(mut r, s, t, n, at) } else { .Fits },
+        .Items { from, until, rest } => if type is .List { items(mut r, s, t, from, until, rest, at) } else { .Fits },
+        .Contains { node, least, most } => if type is .List { contains(mut r, s, t, place, node, least, most, at) } else { .Fits },
+        .Link(n) => node(mut r, s, t, n, at),
+        .Type(types) if types & type_of(t, at) != 0 => .Fits,
+        .Dynamic { node: n, name } => node(mut r, s, t, s.in_scope(r.scope, name, n), at),
+        .All { from, until } => {
+            let worst: Answer = .Fits
+            for i in from..until {
+                worse(mut worst, node(mut r, s, t, s.lists[i.to_u64()], at))
+                if worst is .Breaks && r.mode is .Ask { break }
+            }
+            worst
+        },
+        .Any { from, until } => choose(mut r, s, t, place, from, until, false, at),
+        .One { from, until } => choose(mut r, s, t, place, from, until, true, at),
+        .Not(n) => not(mut r, s, t, place, n, at),
+        .If { condition, then, other } => branch(mut r, s, t, place, condition, then, other, at),
+        .NoMoreItems(n) => if type is .List { others(mut r, s, t, place, n, at, mark) } else { .Fits },
+        .NoMoreMembers(n) => if type is .Object { others(mut r, s, t, place, n, at, mark) } else { .Fits },
+        _ => simple(mut r, s, t, rule, place, at),
+    }
+}
+
+priv fn find(t: jyt.tape.Tape, at: u64, name: [u8]) -> bool {
+    let i = at + 1
+    while i < t.after(at) { if std.bytes.eq(t.key(i), name) { return true }; i = t.after(i) }
+    false
+}
+
+/// Whether a text has a pattern.
+priv fn finds(mut r: Run, s: jyt.rules.Schema, pattern: u32, text: [u8]) -> bool fails { jyt.pattern.Problem } {
+    let p = pattern.to_u64()
+    if r.engines[p] is .None { r.engines[p] = .Some(jyt.pattern.prepare(std.bytes.of_str(s.patterns[p]))) }
+    if r.engines[p] is .Some(engine) { engine.finds(text)? } else { false }
+}
+
+@inline(never)
+priv fn members(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, m: jyt.rules.Members, at: u64) -> Answer {
+    let has_others = m.others != NONE
+    let forbids = has_others && s.forbids(m.others)
+    let bits: u64 = 0
+    let worst: Answer = .Fits
+    let i = at + 1
+    while i < t.after(at) {
+        let named = false
+        let perhaps = false
+        if s.member(m.of, t.key(i)) is .Some(e) {
+            bits |= e.bit
+            if e.node != NONE {
+                named = true
+                if r.mode is .Weigh { note_fixed(mut r, s, t, std.hash.xxh64(t.key(i), 0), e.node, .Some(i)) }
+                worse(mut worst, inside(mut r, s, t, e.node, i))
+            }
+        }
+        for k in m.patterns..m.until {
+            let (pattern, n, row) = s.by_pattern[k.to_u64()]
+            let found = finds(mut r, s, pattern, t.key(i)) catch { problem => {
+                perhaps = true
+                if !(ask_inside(mut r, s, t, n, i) is .Fits) { worse(mut worst, doubt(mut r, i, .{ file: place.file, row }, .Pattern { pattern: s.patterns[pattern.to_u64()].clone(), problem })) }
+                false
+            } }
+            if found { named = true; worse(mut worst, inside(mut r, s, t, n, i)) }
+        }
+        if !named && has_others {
+            let rule = jyt.rules.Place { file: place.file, row: m.others_row }
+            if perhaps { if !(ask_inside(mut r, s, t, m.others, i) is .Fits) { worse(mut worst, doubt(mut r, i, rule, .Unseen)) } }
+            else if forbids { worst = fault(mut r, t, i, rule, .Unknown { names: row_or_none(m.names_row), patterns: row_or_none(m.patterns_row) }) }
+            else if !s.allows_all(m.others) { worse(mut worst, inside(mut r, s, t, m.others, i)) }
+        }
+        if r.track > 0 { if named || has_others { r.marks.push(i.to_u32()) } else if perhaps { r.marks.push(i.to_u32() | PERHAPS) } }
+        if worst is .Breaks && r.mode is .Ask { return worst }
+        drop_known(mut r)
+        i = t.after(i)
+    }
+    if bits == m.bits && !m.many { return worst }
+    if r.mode is .Ask && bits != m.bits { return .Breaks }
+    worse(mut worst, missing(mut r, s, t, .{ file: place.file, row: m.required }, m.of, at))
+    worst
+}
+
+priv fn row_or_none(row: u32) -> Option<u32> { if row == NONE { .None } else { .Some(row) } }
+
+/// The names in a list of the schema that an object does not have. `of` is the number of its names, or `NONE`
+/// if it needs them because of another name.
+@inline(never)
+priv fn missing(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, of: u32, at: u64) -> Answer {
+    let own = s.files[place.file.to_u64()].tape
+    let list = place.row.to_u64()
+    let there: Set<u64> = Set.new()
+    let i = at + 1
+    while i < t.after(at) { let _ = there.insert(std.hash.xxh64(t.key(i), 0)); i = t.after(i) }
+    let worst: Answer = .Fits
+    for i in list + 1..own.after(list) {
+        if !(own.rows[i].type is .String) { continue }
+        let room = ""
+        let name = jyt.same.plain(own.value(i), mut room)
+        let id = std.hash.xxh64(name, 0)
+        // The list can have a name twice
+        if !there.insert(id) { continue }
+        if r.mode is .Weigh && of != NONE && s.member(of, name) is .Some(e) && e.node != NONE { note_fixed(mut r, s, t, id, e.node, .None) }
+        worst = fault(mut r, t, at, place, if of == NONE { .Needs(i.to_u32()) } else { .Missing(i.to_u32()) })
+        if r.mode is .Ask { break }
+    }
+    worst
+}
+
+@inline(never)
+priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
+    let worst: Answer = .Fits
+    // Rows of another table would be taken for rows of this one
+    let known = std.mem.take(mut r.known)
+    let i = at + 1
+    while i < t.after(at) {
+        let name = jyt.tape.Tape.new()
+        name.simple(.String, "", t.key(i))
+        let answer = ask_inside(mut r, s, name, n, 0)
+        if answer is .Breaks {
+            let faults: Vec<Fault> = []
+            if r.mode is .Tell { faults = apart(mut r, s, name, .Tell, n, 0).faults; for f in mut faults { f.at = i } }
+            let _ = fault(mut r, t, i, place, .Name(move faults))
+        }
+        if answer is .Unsure && r.mode is .Doubt | .Tell {
+            let found = apart(mut r, s, name, .Doubt, n, 0)
+            for d in found.doubts { let _ = doubt(mut r, i, d.place, d.why.clone()) }
+            let _ = undecided(mut r, i, place)
+        }
+        worse(mut worst, answer)
+        if worst is .Breaks && r.mode is .Ask { break }
+        forget(mut r.known)
+        i = t.after(i)
+    }
+    r.known = move known
+    worst
+}
+
+/// What a walk finds, apart from what was found before
+@inline(never)
+priv fn apart(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, n: u32, at: u64) -> Found {
+    let found = std.mem.replace(mut r.found, nothing(MOST_IN_FORM))
+    let chosen = std.mem.replace(mut r.chosen, .None)
+    let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
+    r.listed += 1
+    let _ = walk(mut r, s, t, mode, n, at)
+    r.listed -= 1
+    r.track = track
+    r.here = here
+    r.chosen = chosen
+    std.mem.replace(mut r.found, move found)
+}
+
+@inline(never)
+priv fn items(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, until: u32, rest: u32, at: u64) -> Answer {
+    let worst: Answer = .Fits
+    let next = from
+    let i = at + 1
+    while i < t.after(at) {
+        let n = if next < until { s.lists[next.to_u64()] } else { rest }
+        if next < until { next += 1 }
+        if n == NONE { break }
+        worse(mut worst, inside(mut r, s, t, n, i))
+        if r.track > 0 { r.marks.push(i.to_u32()) }
+        if worst is .Breaks && r.mode is .Ask { break }
+        drop_known(mut r)
+        i = t.after(i)
+    }
+    worst
+}
+
+@inline(never)
+priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, least: u32, most: u32, at: u64) -> Answer {
+    let sure: u64 = 0
+    let perhaps: u64 = 0
+    let i = at + 1
+    while i < t.after(at) {
+        let answer = ask_inside(mut r, s, t, n, i)
+        if answer is .Fits { sure += 1 } else if answer is .Unsure { perhaps += 1 }
+        if r.track > 0 && !(answer is .Breaks) { r.marks.push(if answer is .Fits { i.to_u32() } else { i.to_u32() | PERHAPS }) }
+        i = t.after(i)
+    }
+    let limit = if most == NONE { std.u64.MAX } else { most.to_u64() }
+    if sure + perhaps < least.to_u64() || sure > limit { return fault(mut r, t, at, place, .Contains { found: sure, least, most: row_or_none(most) }) }
+    if sure >= least.to_u64() && sure + perhaps <= limit { return .Fits }
+    if r.mode is .Ask | .Weigh { return .Unsure }
+    i = at + 1
+    while i < t.after(at) {
+        if ask_inside(mut r, s, t, n, i) is .Unsure { let _ = explain(mut r, s, t, n, i) }
+        i = t.after(i)
+    }
+    undecided(mut r, at, place)
+}
+
+/// Say why a schema cannot be decided for a value, and nothing of what it breaks.
+@inline(never)
+priv fn explain(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u64) -> Answer {
+    let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
+    let answer = walk(mut r, s, t, .Doubt, n, at)
+    r.track = track
+    r.here = here
+    answer
+}
+
+@inline(never)
+priv fn not(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
+    let mark = r.marks.len()
+    let answer = walk(mut r, s, t, .Ask, n, at)
+    r.marks.truncate(mark)
+    match answer {
+        .Fits => fault(mut r, t, at, place, .Not),
+        .Breaks => .Fits,
+        .Unsure => {
+            if r.mode is .Ask | .Weigh { return .Unsure }
+            let _ = explain(mut r, s, t, n, at)
+            undecided(mut r, at, place)
+        },
+    }
+}
+
+/// `if` with `then` and `else`
+@inline(never)
+priv fn branch(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, condition: u32, then: u32, other: u32, at: u64) -> Answer {
+    let mark = r.marks.len()
+    let answer = walk(mut r, s, t, .Ask, condition, at)
+    if !(answer is .Unsure) {
+        let n = if answer is .Fits { then } else { other }
+        return if n == NONE { .Fits } else { node(mut r, s, t, n, at) }
+    }
+    let one: Answer = if then == NONE { .Fits } else { walk(mut r, s, t, .Ask, then, at) }
+    let two: Answer = if other == NONE { .Fits } else { walk(mut r, s, t, .Ask, other, at) }
+    doubt_marks(mut r, mark)
+    if one is .Fits && two is .Fits { return .Fits }
+    if one is .Breaks && two is .Breaks {
+        // Nobody knows which of the two is meant
+        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false }))
+        let answer = node(mut r, s, t, then, at)
+        r.chosen = chosen
+        return answer
+    }
+    if r.mode is .Ask | .Weigh { return .Unsure }
+    let _ = explain(mut r, s, t, condition, at)
+    if one is .Unsure { let _ = explain(mut r, s, t, then, at) }
+    if two is .Unsure { let _ = explain(mut r, s, t, other, at) }
+    undecided(mut r, at, place)
+}
+
+/// The marks for the names or items of a value. The sure one comes first among marks of the same row
+@inline(never)
+priv fn seen(r: Run, t: jyt.tape.Tape, at: u64, mark: u64) -> Vec<u32> {
+    let (low, high) = (at.to_u32(), t.after(at).to_u32())
+    let seen = [m for m in r.marks.view_of()[mark..r.marks.len()] if (m & ~PERHAPS) > low && (m & ~PERHAPS) < high]
+    seen.sort_by({ (a: u32, b: u32) -> std.Ordering => if a & ~PERHAPS == b & ~PERHAPS { a.cmp(b) } else { (a & ~PERHAPS).cmp(b & ~PERHAPS) } })
+    seen
+}
+
+/// The rule for the names and items that no other rule of the schema looked at
+@inline(never)
+priv fn others(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, at: u64, mark: u64) -> Answer {
+    let seen = seen(r, t, at, mark)
+    let forbids = s.forbids(n)
+    let worst: Answer = .Fits
+    let k: u64 = 0
+    let i = at + 1
+    while i < t.after(at) {
+        while k < seen.len() && (seen[k] & ~PERHAPS).to_u64() < i { k += 1 }
+        if k == seen.len() || (seen[k] & ~PERHAPS).to_u64() > i {
+            if forbids && t.rows[at].type is .Object { worst = fault(mut r, t, i, place, .Unknown { names: .None, patterns: .None }) }
+            else { worse(mut worst, inside(mut r, s, t, n, i)) }
+            if r.track > 0 { r.marks.push(i.to_u32()) }
+        } else if seen[k] & PERHAPS != 0 && !(ask_inside(mut r, s, t, n, i) is .Fits) { worse(mut worst, doubt(mut r, i, place, .Unseen)) }
+        if worst is .Breaks && r.mode is .Ask { break }
+        i = t.after(i)
+    }
+    worst
+}
