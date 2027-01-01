@@ -205,6 +205,10 @@ def test_outline_when_the_program_breaks_down_then_says_so(
 def test_outline_when_the_program_takes_too_long_then_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Python is the program here, because on Windows an outline can be done in time."""
+    (tmp_path / "outline").write_text("import time\ntime.sleep(20)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "CORE_PATH", Path(sys.executable))
     monkeypatch.setattr(core, "CORE_SECONDS", 0)
 
     with pytest.raises(ToolError, match="took longer than 0 seconds"):
