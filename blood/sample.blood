@@ -3,15 +3,18 @@ namespace jyt.sample
 
 /// A longer text is kept as its first bytes, one more than this.
 pub const SHORT: u64 = 64
-/// Of a longer list, some items are kept: the first ones, and others from all over it
+/// Of a longer list, the first items are kept, and about `ITEMS` from all over it.
 priv const FIRST: u64 = 16
 priv const ITEMS: u64 = 64
-/// Objects are what a plan is about, so more of them are kept
+/// A plan is about objects, so up to this many are kept if they are small
 priv const OBJECTS: u64 = 2048
 priv const DEPTH: u64 = 48
 
 /// Values that it holds at most, which is 11 MB
 priv const MOST: u64 = 400_000
+/// What a list aims at with more than `ITEMS`. These objects take only half of the room in all, so a
+/// list that comes late still has its `ITEMS`.
+priv const ROOM: u64 = 50_000
 
 /// The parts of a file that every sample of it holds: `count` parts of `size` bytes, at equal distances.
 @derive(Copy)
@@ -48,13 +51,17 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, wh
     s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: .{ start: 0, end: 0 }, next: place.to_u32() + 1 })
     let end = from.after(at)
     let child = at + 1
-    // Which ones is as good as chance, so it cannot fall in step with an order in the list
     let count: u64 = 0
     if row.kind is .List { let item = child; while item < end { count += 1; item = from.after(item) } }
-    let most = if child < end && from.rows[child].kind.holds() { OBJECTS } else { ITEMS }
+    let objects = ITEMS
     let i: u64 = 0
     while depth < DEPTH && child < end && s.tape.rows.len() < MOST {
-        if row.kind is .Object || count <= most || i < FIRST || (jyt.tape.mix(i, count) >> 32) % count < most { s.write(from, child, depth + 1, whole) }
+        let size = s.tape.rows.len() - place
+        if i == FIRST { objects = std.num.clamp(ROOM * FIRST / size, ITEMS, OBJECTS) }
+        // Two rounds, because after one the choice can fall in step with an order in the list
+        let turn = if count > ITEMS && i >= FIRST { (jyt.tape.mix(jyt.tape.mix(i, count), count) >> 32) % count } else { 0 }
+        let more = turn < objects && from.rows[child].kind is .Object && size < 2 * ROOM && s.tape.rows.len() < MOST / 2
+        if turn < ITEMS || more { s.write(from, child, depth + 1, whole) }
         child = from.after(child)
         i += 1
     }

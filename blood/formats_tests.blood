@@ -151,7 +151,10 @@ test "a number behind a point can be an item in one step and a name in the next"
 test "a number in a key path that fits items and names is about the first kind, and says so" {
     let found = told("/a.json", "[[\"b\", \"c\"], {\"0\": \"a\"}, {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
     assert found.text == ".[][0]  string, 1x: \"b\"\n"
-    assert found.notes.len() == 1 && found.notes[0].starts_with("The number in this key path fits items of lists here and names of objects.")
+    assert found.notes == ["A number behind a point in this key path fits items of lists and names of objects. This outline is about the items. For the names, write [\"0\"] there."]
+    let names = told("/a.json", "[{\"0\": \"a\"}, [\"b\", \"c\"], {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
+    assert names.text == ".[][\"0\"]  string, 2x: \"a\" 1x, \"d\" 1x\n"
+    assert names.notes[0].ends_with("This outline is about the names. For the items, write [0] there.")
     assert told("/a.json", "[[1], [2]]", Ask { file: "", key_path: ".[].0" })?.notes == []
 }
 
@@ -172,11 +175,22 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
     }
 }
 
+test "a part of a YAML file is found however deep it is" {
+    let text = "${std.text.repeat("[", 100)}1${std.text.repeat("]", 100)}\n"
+    let found = told("/a.yaml", text, Ask { file: "", key_path: std.text.repeat("[0]", 99) })?
+    assert found.text.ends_with("[]  number, 1x: 1\n")
+    assert found.notes == []
+    // Each alias adds a level to those that the library counts
+    let chained = "l0: &l0 [1]\n"
+    for i in 1..1_200 { chained.push("l$i: &l$i [*l${i - 1}]\n") }
+    assert refused("/a.yaml", chained, Ask { file: "" })? == "refused: The file cannot be read: its aliases make more than 1000 levels."
+}
+
 test "a number in YAML is what yq takes for one" {
-    for text in ["1_000", "1_0.5", "-0x1F", "0X1F", "+0x1", "0b11", "-0b11", "017", "0o17", "0O17", "0xffffffffffffffff", "-0x8000000000000000", "1_", ".5", "1.", "1.e3", "+.5", "1e3", "0x_1", "089", "99999999999999999999999", "-0", ".inf", "-.INF", ".nan"] {
+    for text in ["1_000", "1_0.5", "-0x1F", "0X1F", "+0x1", "0b11", "-0b11", "017", "0o17", "0O17", "0xffffffffffffffff", "-0x8000000000000000", "1_", ".5", "1.", "1e+3", "1.e3", "+.5", "1e3", "0x_1", "089", "99999999999999999999999", "-0", ".inf", "-.INF", ".nan"] {
         assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "number, 1x: $text"
     }
-    for text in ["0x1234567890abcdef1234", "-0x8000000000000001", "_1", "._5", "0x", "1:30", "12e", "0b12", "1.5.2", "1,000", "inf", "0x1p4", "1e400", "1-2", "-a", "2001-01-01"] {
+    for text in ["0x1234567890abcdef1234", "-0x8000000000000001", "_1", "._5", "0x", "1:30", "12e", "0b12", "1.5.2", "1,000", "inf", "0x1p4", "1e400", "0x+7", "-0o+7", "1-2", "-a", "2001-01-01"] {
         assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "string, 1x: \"$text\""
     }
 }

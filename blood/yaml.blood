@@ -5,9 +5,9 @@ namespace jyt.yaml
 priv const MOST_NODES: u64 = 40_000_000
 /// An alias stands for a copy, so a small file can hold very much. This many may come in that way.
 priv const MOST_COPIED: u64 = 8_000_000
-/// Deeper than an outline goes, so it loses nothing by it and says itself that the file goes on
-priv const MOST_DEPTH: u64 = 80
-/// How many mappings can merge into each other in a chain. Each one needs room on the stack.
+/// The library allows fewer levels, and an alias can add more. Each one needs room on the stack.
+priv const MOST_DEPTH: u64 = 1_000
+/// How many mappings can merge into each other in a chain, which needs room on the stack too
 priv const MOST_MERGED: u64 = 200
 
 pub struct Read {
@@ -98,19 +98,19 @@ priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Br
 priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
     if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
     w.left -= 1
+    if depth > MOST_DEPTH { fail jyt.json.Broken { line: 0, what: "its aliases make more than $MOST_DEPTH levels" } }
     let id = w.target(at)?
     match w.doc.kind(id) {
         .Map => {
             let row = w.tape.begin(.Object, key)
             w.around.push(id)
-            if depth < MOST_DEPTH { w.entries(id, depth, Set.new())? }
+            w.entries(id, depth, Set.new())?
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
         },
         .Seq => {
             let row = w.tape.begin(.List, key)
             let item = w.doc.first_child(id)
-            if depth >= MOST_DEPTH { item = .None }
             w.around.push(id)
             while item is .Some(child) { w.value(child, "", depth + 1)?; item = w.doc.next_child(id, child) }
             w.around.truncate(w.around.len() - 1)
@@ -137,7 +137,8 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, above: Set<str>)
         let _ = names.insert(name)
     }
     for from in merged {
-        if w.around.len() > MOST_DEPTH + MOST_MERGED { fail jyt.json.Broken { line: 0, what: "more than $MOST_MERGED of its mappings merge into each other with <<" } }
+        // One for each level, and one for each mapping of the chain
+        if w.around.len() > depth + MOST_MERGED { fail jyt.json.Broken { line: 0, what: "more than $MOST_MERGED of its mappings merge into each other with <<" } }
         w.around.push(from)
         names = w.entries(from, depth, names)?
         w.around.truncate(w.around.len() - 1)
@@ -193,7 +194,7 @@ priv fn number_of_go(text: [u8]) -> bool {
     if rest.len > 2 && rest[0] == '0' && !std.text.is_ascii_digit(rest[1]) && rest[1] != '.' && rest[1] != 'e' && rest[1] != 'E' {
         // In another base it has to fit into 64 bits. An address with more digits is a text
         let base: u8 = match rest[1] { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => { return false } }
-        return try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { _ => false }
+        return rest[2] != '+' && try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { _ => false }
     }
     decimal(rest) && (std.num.parse_f64(std.text.from_utf8_lossy(rest)) ?? std.f64.INFINITY) < std.f64.INFINITY
 }

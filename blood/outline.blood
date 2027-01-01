@@ -166,7 +166,10 @@ priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Ve
     if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
     if d.full { out.push("There are more paths than the 20000 that are described.") }
     if d.deep { out.push("What is nested more than 64 levels deep is not described.") }
-    if d.both { out.push("The number in this key path fits items of lists here and names of objects. This outline is about the first of them that the file has, and not about the others. For those, write [0] or [\"0\"].") }
+    if d.both is .Some(step) {
+        let (chosen, others, instead) = match d.steps[step] { .Item(n) => ("items", "names", "[\"$n\"]"), .Name(n) => ("names", "items", "[$n]"), _ => ("", "", "") }
+        out.push("A number behind a point in this key path fits items of lists and names of objects. This outline is about the $chosen. For the $others, write $instead there.")
+    }
     if d.unsure > 0 { out.push("$LATE: ${d.unsure}. They count as the kind null.") }
     if d.unclear > 0 { out.push("$LATE: ${d.unclear}. They are left out.") }
     out

@@ -281,7 +281,7 @@ priv fn add_features(t: jyt.tape.Tape, object: u64, above: u64, top: u32, depth:
 priv fn bits(logs: Vec<f64>, n: u64, a: u64) -> f64 {
     if a == 0 { return 0.5 }
     if a >= n { return 2.0 }
-    2.0 + (n + 1).to_f64().log2() + logs[n] - logs[a] - logs[n - a]
+    2.0 + logs[n + 1] - logs[a] - logs[n - a]
 }
 
 priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
@@ -292,7 +292,7 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
     for o in objects { if seen.insert(w.tape.hash(o.to_u64())) { all.push(o.to_u64()) } }
     let n = all.len()
     if n < 4 { return [] }
-    while w.logs.len() <= n { w.logs.push(w.logs[w.logs.len() - 1] + w.logs.len().to_f64().log2()) }
+    while w.logs.len() <= n + 1 { w.logs.push(w.logs[w.logs.len() - 1] + w.logs.len().to_f64().log2()) }
 
     let tops: Map<str, u64> = Map.new()
     let fields: Map<str, u64> = Map.new()
@@ -381,11 +381,13 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         if of.len() < n || groups.len() < 2 { continue }
         // The names beside a field that stands deeper count: they can differ with it
         let own = if c.path.len() > 1 { NONE } else { (tops.lookup_str(c.path[0]) ?? 0).to_u32() }
-        let (saved, apart) = weigh(w.logs, f, of, groups.len(), dense, some, own)
+        let t = Table.new(f, of, groups.len(), dense, some)
+        let saved = t.saved(w.logs, f, of.len(), some, own)
         // A field that stands in every object goes before one that some lack
         let whole = c.fits == n
         let better = best.is_empty() || (whole && !best_whole) || (whole == best_whole && (saved > best_saved || (saved == best_saved && groups.len() < best_groups)))
-        if saved >= SAVED && apart >= APART && better {
+        // To compare each pair of kinds takes long, so it comes last
+        if saved >= SAVED && better && t.apart() >= APART {
             best = c.path.clone()
             best_saved = saved
             best_groups = groups.len()
@@ -395,12 +397,13 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
     best
 }
 
-/// How many of the bits a field saves, and the share of pairs of its kinds that differ for sure:
-/// one always has a feature that the other never has.
-priv fn weigh(logs: Vec<f64>, f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some: Vec<u32>, field: u32) -> (f64, f64) {
+/// How many objects of each kind have each feature
+priv struct Table { wide: u64, sizes: Vec<u64>, cells: Vec<u32> }
+
+priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some: Vec<u32>) -> Table {
     let wide = some.len()
     let sizes = Vec.filled<u64>(groups, 0)
-    let table = Vec.filled<u32>(groups * wide, 0)
+    let cells = Vec.filled<u32>(groups * wide, 0)
     let from: u64 = 0
     for i in 0..of.len() {
         let g = of[i].to_u64()
@@ -408,32 +411,42 @@ priv fn weigh(logs: Vec<f64>, f: Features, of: Vec<u32>, groups: u64, dense: Vec
         let end = f.ends[i].to_u64()
         for j in from..end {
             let s = dense[f.sets[j].to_u64()]
-            if s != NONE { table[g * wide + s.to_u64()] += 1 }
+            if s != NONE { cells[g * wide + s.to_u64()] += 1 }
         }
         from = end
     }
+    Table { wide, sizes: move sizes, cells: move cells }
+}
+
+/// The share of the bits that the kinds save
+priv fn Table.saved(t: Table, logs: Vec<f64>, f: Features, objects: u64, some: Vec<u32>, field: u32) -> f64 {
     let before: f64 = 0.0
     let after: f64 = 0.0
-    for s in 0..wide {
+    for s in 0..t.wide {
         if f.top[some[s].to_u64()] == field { continue }
-        let plain = bits(logs, of.len(), f.count[some[s].to_u64()].to_u64())
+        let plain = bits(logs, objects, f.count[some[s].to_u64()].to_u64())
         let split: f64 = 0.0
-        for g in 0..groups { split = split + bits(logs, sizes[g], table[g * wide + s].to_u64()) }
+        for g in 0..t.sizes.len() { split = split + bits(logs, t.sizes[g], t.cells[g * t.wide + s].to_u64()) }
         before = before + plain
         after = after + (if split < plain { split } else { plain })
     }
-    if before <= 0.0 { return (0.0, 0.0) }
+    if before <= 0.0 { 0.0 } else { (before - after) / before }
+}
+
+/// The share of pairs of kinds that differ for sure: one always has a feature that the other never has.
+priv fn Table.apart(t: Table) -> f64 {
+    let groups = t.sizes.len()
     let apart: u64 = 0
     for a in 1..groups {
         for b in 0..a {
-            for s in 0..wide {
-                let x = table[a * wide + s].to_u64()
-                let y = table[b * wide + s].to_u64()
-                if (x == 0 && y == sizes[b]) || (y == 0 && x == sizes[a]) { apart += 1; break }
+            for s in 0..t.wide {
+                let x = t.cells[a * t.wide + s].to_u64()
+                let y = t.cells[b * t.wide + s].to_u64()
+                if (x == 0 && y == t.sizes[b]) || (y == 0 && x == t.sizes[a]) { apart += 1; break }
             }
         }
     }
-    ((before - after) / before, (2 * apart).to_f64() / (groups * (groups - 1)).to_f64())
+    (2 * apart).to_f64() / (groups * (groups - 1)).to_f64()
 }
 
 // ---- The numbers that several records repeat

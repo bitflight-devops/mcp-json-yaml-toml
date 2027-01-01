@@ -256,3 +256,25 @@ test "records that come late in a list tell kinds apart like the lines of a log 
 test "no name is taken for another whose path ends like it" {
     assert line(told("/a.jsonl", "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n", Ask { file: "" })?.text, ".[\"foo\\\"]\"]") == "string, 1x (of 2): \"q\""
 }
+
+test "a large list that comes first takes no kinds from a later one" {
+    // 2,000 objects with 210 fields, and then 60 records
+    let text = "{\"big\": ["
+    for i in 0..2_000u64 { text.push(if i == 0 { "{" } else { ", {" }); for f in 0..210u64 { text.push(if f == 0 { "\"f0\": 1" } else { ", \"f$f\": 1" }) }; text.push("}") }
+    text.push("], \"events\": [")
+    for i in 0..60u64 { text.push(if i == 0 { "" } else { ", " }); text.push(if i % 2 == 0 { "{\"type\": \"order\", \"total\": $i, \"customer\": $i}" } else { "{\"type\": \"error\", \"message\": \"m$i\"}" }) }
+    text.push("]}")
+    // YAML reads the same text as one value, and JSON in pieces
+    for name in ["/a.yaml", "/a.json"] {
+        assert line(told(name, text, Ask { file: "" })?.text, ".events[] | select(.type == \"error\")") == "30x; holds: .message"
+    }
+}
+
+test "kinds are found at any length of a list, also if they take turns" {
+    for count in [8_718u64, 13_395, 19_925, 30_000] {
+        let text = "{\"r\": [\"head\""
+        for i in 1..count { text.push(if i >= 16 && i % 4 == 2 { ", {\"type\": \"error\", \"message\": \"m$i\"}" } else { ", {\"type\": \"order\", \"total\": $i, \"c\": 1}" }) }
+        text.push("]}")
+        assert line(told("/a.yaml", text, Ask { file: "" })?.text, ".r[] | select(.type == \"error\")").ends_with("x; holds: .message")
+    }
+}
