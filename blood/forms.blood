@@ -74,7 +74,7 @@ priv fn choose(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     if one && fits > 1 {
         let forms: Vec<u32> = []
         if r.mode is .Tell { for i in from..until { if walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) is .Fits { forms.push(i - from) } } }
-        return fault(mut r, t, at, place, .Several(move forms))
+        return fault(mut r, s, t, at, place, .Several(move forms))
     }
     if fits > 0 && (unsure == 0 || !one) {
         if r.mode is .Weigh { let _ = node(mut r, s, t, s.lists[first.to_u64()], at) }
@@ -83,7 +83,7 @@ priv fn choose(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     if unsure > 0 {
         if r.mode is .Ask | .Weigh { return .Unsure }
         for i in from..until { if walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) is .Unsure { let _ = explain(mut r, s, t, s.lists[i.to_u64()], at) } }
-        return undecided(mut r, at, place)
+        return undecided(mut r, t, at, place)
     }
     match r.mode {
         .Ask | .Doubt => .Breaks,
@@ -165,16 +165,17 @@ priv fn closer(a: Look, b: Look) -> std.Ordering {
 priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, from: u32, until: u32, at: u64) -> Answer {
     let looks = look_at(mut r, s, t, from, until, at)
     if looks.len() > 1 && no_value(mut r, s, t, place, looks, at) { return .Breaks }
-    let only = looks.len() == 1
-    if looks.len() > 1 { let n: u64 = 1; while n < looks.len() && closer(looks[0], looks[n]) is .Equal { n += 1 }; looks.truncate(n) }
+    // Whether every form that can be meant asks for the same, or is in the list
+    let only = true
+    if looks.len() > 1 { let n: u64 = 1; while n < looks.len() && closer(looks[0], looks[n]) is .Equal { n += 1 }; only = n == looks.len(); looks.truncate(n) }
     let best: u32 = if looks.is_empty() { from } else { from + looks[0].index }
     if looks.len() > 1 {
         let most = if r.listed == 0 { MOST_FORMS } else if r.listed == 1 { MOST_INNER_FORMS } else { 0 }
         let forms: Vec<Form> = []
         for l in looks { if forms.len() < most { let faults = apart(mut r, s, t, .Tell, s.lists[(from + l.index).to_u64()], at).faults; forms.push(Form { index: l.index, faults: move faults }) } }
         let tied = looks.len() - forms.len()
-        if tied == 0 { keep_closest(mut forms, s, looks[0].refuses) }
-        if forms.len() != 1 { return fault(mut r, t, at, place, .NoForm { tied: forms.len().to_u32() + tied.to_u32(), forms: move forms }) }
+        if tied == 0 && keep_closest(mut forms, s, looks[0].refuses) { only = false }
+        if forms.len() != 1 { return fault(mut r, s, t, at, place, .NoForm { tied: forms.len().to_u32() + tied.to_u32(), only, forms: move forms }) }
         best = from + forms[0].index
     }
     let chosen = r.chosen
@@ -186,18 +187,21 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     answer
 }
 
-/// Of forms that look the same, keep those with the fewest faults, and one of those with the same faults.
+/// Of forms that look the same, keep those with the fewest faults, and one of those with the same faults. The
+/// answer says whether any had more faults.
 @inline(never)
-priv fn keep_closest(mut forms: Vec<Form>, s: jyt.rules.Schema, all_refuse: bool) {
+priv fn keep_closest(mut forms: Vec<Form>, s: jyt.rules.Schema, all_refuse: bool) -> bool {
     let fewest = std.u64.MAX
     for f in forms { fewest = std.num.min(fewest, f.faults.len()) }
     let kept: Vec<Form> = []
+    let more = false
     for f in std.mem.take(mut forms) {
-        if !all_refuse && f.faults.len() > fewest { continue }
+        if !all_refuse && f.faults.len() > fewest { more = true; continue }
         if kept.any({ (k: Form) -> bool => same_faults(s, k.faults, f.faults) }) { continue }
         kept.push(f.clone())
     }
     forms = move kept
+    more
 }
 
 /// Whether two forms ask for the same. Their rules can stand in several places of the schema.
@@ -232,7 +236,7 @@ priv fn no_value(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.r
                 row = own.after(row)
             }
         } }
-        let _ = fault(mut r, t, f.at ?? at, place, .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } })
+        let _ = fault(mut r, s, t, f.at ?? at, place, .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } })
         return true
     }
     false

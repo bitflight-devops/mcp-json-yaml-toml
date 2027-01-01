@@ -24,8 +24,9 @@ pub enum Broken {
     /// The value fits what it may not fit
     Not,
     /// The value fits none of the forms at the rule, and is equally close to these. The list is empty if
-    /// forms are inside forms inside forms. `tied` counts those that are not in the list too
-    NoForm { forms: Vec<Form>, tied: u32 },
+    /// forms are inside forms inside forms. `tied` counts those that are not in the list too. `only` says that
+    /// the value cannot be meant as any other form
+    NoForm { forms: Vec<Form>, tied: u32, only: bool },
     /// The value may fit only one form, and fits these, which count from 0
     Several(Vec<u32>),
     /// Each form that can be meant takes other values here, and none takes this one. `missing` is the
@@ -51,6 +52,8 @@ pub struct Fault {
     pub chosen: Option<Chosen>
     /// How many values break this rule in the same way, if this is the last one that is kept
     pub times: u64
+    /// A number for what it is, which changes elsewhere in the file leave as it is. See `identity`
+    pub id: u64 = 0
 }
 
 /// A rule that cannot be decided for a value
@@ -75,6 +78,15 @@ pub struct Found {
     pub doubts: Vec<Doubt>
     /// Faults and doubts that are neither kept nor counted in one that is
     pub more_faults: u64, pub more_doubts: u64
+    /// What an older version of the file had too is not in `faults`, and not counted here
+    pub since: jyt.since.Since
+    /// The sum of a number for each fault and doubt, kept or not
+    pub sum: u64
+    /// Linked schemas that were needed and not given
+    pub needs: Vec<str>
+    priv way: jyt.way.Way
+    /// The number of the value that is checked, among all that were
+    priv number: u64
     priv most: u64
     priv kinds: Map<u64, Kind>
     /// What was said about the value that is checked, so that nothing is said twice
@@ -84,7 +96,8 @@ pub struct Found {
     priv unsure: u64
 }
 
-priv fn nothing(most: u64) -> Found { Found { faults: [], doubts: [], more_faults: 0, more_doubts: 0, most, kinds: Map.new(), told: Map.new(), said: 0, unsure: 0 } }
+/// For what is found in the value at `root`
+priv fn nothing(most: u64, root: u64) -> Found { Found { faults: [], doubts: [], more_faults: 0, more_doubts: 0, since: jyt.since.Since.new(), sum: 0, needs: [], way: jyt.way.Way.new(root), number: 0, most, kinds: Map.new(), told: Map.new(), said: 0, unsure: 0 } }
 
 /// Empty a map. A large one would cost as much again for each line of a file.
 priv fn forget(mut m: Map<u64, Answer>) { if m.len() > FEW { m = Map.new() } else if !m.is_empty() { m.clear() } }
@@ -112,13 +125,56 @@ priv fn joined(a: u64, b: u64) -> u64 { jyt.tape.mix(jyt.tape.mix(a, 0), b) }
 
 priv fn kind_of_place(place: jyt.rules.Place) -> u64 { (place.file.to_u64() << 32) | place.row.to_u64() }
 
-priv fn add_fault(mut f: Found, t: jyt.tape.Tape, move fault: Fault) {
+/// An item with more values than this is not compared with those of the old version. Each fault in it would
+/// take a walk through all of it
+priv const MOST_COMPARED: u64 = 256
+
+/// What a value is, as far as a rule about its type or itself looks at it
+priv fn about(t: jyt.tape.Tape, at: u64) -> u64 { if t.rows[at].type.holds() { if t.rows[at].type is .Object { 1 } else { 2 } } else { t.hash(at) } }
+
+/// A number that two faults share if they break rules that ask for the same, at the same path apart from
+/// positions in lists, with the same name or value. Where the rule stands does not count: a change elsewhere in
+/// an object can make another form the closest one, and the fault is still the same for the reader.
+@overflow(wrap)
+priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64) -> u64 {
+    let own = s.files[f.place.file.to_u64()].tape
+    let rule = f.place.row.to_u64()
+    let at = f.at
+    let detail = match f.broken {
+        // The path has the name
+        .Unknown { .. } | .Name(_) => 0,
+        .Never => if t.key(at).len > 0 { 0 } else { about(t, at) },
+        .Missing(name) | .Needs(name) => own.hash(name.to_u64()),
+        .Values { missing: .Some(name), .. } => std.hash.xxh64(s.files[name.file.to_u64()].tape.key(name.row.to_u64()), 2),
+        .Const | .Enum | .Twice(_) | .Values { .. } => t.hash(at),
+        .Type(bits) => joined(bits.to_u64(), about(t, at)),
+        .MinItems | .MaxItems | .MinMembers | .MaxMembers => joined(own.hash(rule), size(t, at)),
+        .Contains { found, .. } => found,
+        .Several(forms) => { let h = about(t, at); for i in forms { h = joined(h, i.to_u64()) }; h },
+        .NoForm { forms, .. } => {
+            let h = about(t, at)
+            for form in forms { for g in form.faults { h = joined(h, g.id + g.times) } }
+            h
+        },
+        .Not => about(t, at),
+        .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(t, at)),
+    }
+    joined(joined(std.hash.xxh64(own.key(rule), 3), likeness), detail)
+}
+
+@overflow(wrap)
+priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move fault: Fault) {
     let detail = match fault.broken { .Never | .Unknown { .. } => std.hash.xxh64(t.key(fault.at), 1), .Missing(name) | .Needs(name) => name.to_u64(), _ => 0 }
     let kind = joined(kind_of_place(fault.place), detail)
     let here = joined(kind, fault.at)
     f.said += 1
     if f.told.contains(here) { return }
     remember(mut f.told, here, .Breaks)
+    f.way.go(t, fault.at)
+    fault.id = identity(s, t, fault, f.way.likeness())
+    let item = f.way.item(t)
+    if !f.since.tells(fault.id, if !f.since.compares() || t.after(item) - item > MOST_COMPARED { 0 } else { t.hash(item) }, jyt.tape.mix(f.number, f.way.place())) { return }
+    f.sum += jyt.tape.mix(fault.id, 1)
     match room(mut f, kind, f.faults.len()) {
         .New => { f.faults.push(move fault) },
         .Counted(i) => { f.faults[i].times += 1 },
@@ -126,7 +182,9 @@ priv fn add_fault(mut f: Found, t: jyt.tape.Tape, move fault: Fault) {
     }
 }
 
-priv fn add_doubt(mut f: Found, move doubt: Doubt) {
+@overflow(wrap)
+priv fn add_doubt(mut f: Found, t: jyt.tape.Tape, move doubt: Doubt) {
+    if doubt.why is .NotGiven(address) && !f.needs.contains(address) { f.needs.push(address.clone()) }
     // What is wrong with a value or a link says more than where the schema asks for it
     let kind = match doubt.why {
         .Date => 1, .Number => 2, .Deep => 3, .Long => 4,
@@ -139,6 +197,8 @@ priv fn add_doubt(mut f: Found, move doubt: Doubt) {
     f.unsure += 1
     if f.told.contains(here) { return }
     remember(mut f.told, here, .Unsure)
+    f.way.go(t, doubt.at)
+    f.sum += jyt.tape.mix(joined(kind, f.way.likeness()), 2)
     match room(mut f, kind, f.doubts.len()) {
         .New => { f.doubts.push(move doubt) },
         .Counted(i) => { f.doubts[i].times += 1 },
