@@ -463,6 +463,9 @@ def test_check_when_an_edit_repeats_a_key_then_says_so_once(
 N_TWICE = '{"n": 1, "n": 2}'
 TWICE = "is there twice in one object: see line"
 NO_SECONDS = "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line"
+NOT_INDENTED = (
+    "Not indented enough for YAML 1.2, so some programs refuse the file: line"
+)
 
 
 @pytest.mark.parametrize(
@@ -496,6 +499,33 @@ NO_SECONDS = "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: lin
             f"[{N_TWICE},\n{N_TWICE}]",
             [f".[0].n {TWICE} 1.", f".[1].n {TWICE} 2."],
             id="the-key-in-one-more-item",
+        ),
+        pytest.param(
+            "a.toml", "a = [07:32]\n", "a = [1, 08:45]\n", [], id="another-time-there"
+        ),
+        pytest.param(
+            "a.toml",
+            'a = "\\e[0m"\n',
+            'a = "\\e[1m, \\e[0m"\n',
+            [],
+            id="another-text-there",
+        ),
+        pytest.param(
+            "a.yaml", "a: [1,\n2]\n", "a: [1,\n3]\n", [], id="another-value-there"
+        ),
+        pytest.param(
+            "a.yaml",
+            "a: [1,\n2]\n",
+            "a: [1,\n2]\nb: [1,\n2]\n",
+            [f"{NOT_INDENTED} 2, 4. It is read here as yq reads it."],
+            id="under-another-key",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = {b = 07:32, c = 1}\n",
+            "a = {b = 07:32, c = 07:45}\n",
+            [f"{NO_SECONDS} 1."],
+            id="one-more-in-the-line",
         ),
         pytest.param(
             "a.toml",

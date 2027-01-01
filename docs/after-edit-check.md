@@ -56,6 +56,8 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 - a `<<` in YAML whose value cannot be merged, because it is no object and no list of objects
 - a form that TOML 1.1 allows and TOML 1.0 does not: a line break inside `{...}`, a comma before its `}`, the escapes `\e` and `\x`, or a time without seconds
 
+Each of these is known by its kind and its key path, without the position in a list. So the note does not come again if you change the value there or move it. It comes again if there is one more than at the last check. A line that is not indented enough belongs to the last key before it. The note on a list or an object as a key names no key, so it comes only once.
+
 ## Schema errors
 
 If the file has a schema, the check reports what breaks it. It does not list the errors that the last commit had too, and says how many it left out. If the file in the last commit named another schema or could not be read, the check lists all errors, and says that it does not know which are new. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.

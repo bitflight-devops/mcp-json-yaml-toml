@@ -54,24 +54,16 @@ pub fn Remarks.takes(mut r: Remarks) -> bool {
     r.all.len() < MOST
 }
 
-/// Note what is odd in the line that holds `at`, once. It is the same if the text of the line is.
-pub fn Remarks.line(mut r: Remarks, text: [u8], about: About, line: u64, at: u64) {
-    let n = r.all.len()
-    while n > 0 && r.all[n - 1].line == line { if r.all[n - 1].about == about { return }; n -= 1 }
-    if !r.takes() { return }
-    let start = at
-    while start > 0 && text[start - 1] != '\n' { start -= 1 }
-    let kind: u64 = match about { .Break => 4, .Comma => 5, .Escape => 6, .Minutes => 7, _ => 8 }
-    let id = std.hash.xxh64(text[start..std.bytes.find_byte(text, at, text.len, '\n')], kind)
-    r.all.push(Remark { about, line, id, place: jyt.tape.mix(line, kind) })
-}
+/// A number for the kind, for `Remark.id`
+pub fn number(about: About) -> u64 { match about { .Twice => 1, .Merge => 2, .Key => 3, .Break => 4, .Comma => 5, .Escape => 6, .Minutes => 7, _ => 8 } }
 
 /// Keys that are named, and lines. The others are counted
 priv const MOST_KEYS: u64 = 5
 priv const MOST_LINES: u64 = 10
 
-/// `first` has the path, the line, and the name of each, and `rest` the names of the other ones
-priv struct Kind { about: About, first: Vec<(str, u64, str)>, count: u64, rest: Set<str> }
+/// `first` has the path, the line, and the name of each, and `rest` the names of the other ones. Except for keys
+/// that are there twice, this counts lines, and `last` is the last of them
+priv struct Kind { about: About, first: Vec<(str, u64, str)>, last: u64, count: u64, rest: Set<str> }
 
 /// A sentence, and the names of all that it is about
 pub struct Note { pub text: str, pub ids: Vec<str> }
@@ -104,11 +96,12 @@ pub fn Odd.is_full(o: Odd) -> bool { o.kinds.any({ (k: Kind) -> bool => k.about 
 
 pub fn Odd.add(mut o: Odd, about: About, path: str, line: u64, id: u64 = 0) {
     let i = for i in 0..o.kinds.len() { if o.kinds[i].about == about { break i } } else { o.kinds.len() }
-    if i == o.kinds.len() { o.kinds.push(Kind { about, first: [], count: 0, rest: Set.new() }) }
+    if i == o.kinds.len() { o.kinds.push(Kind { about, first: [], last: 0, count: 0, rest: Set.new() }) }
     let n = o.kinds[i].first.len()
-    if !(about is .Twice) && n > 0 && o.kinds[i].first[n - 1].1 == line { return }
-    o.kinds[i].count += 1
-    if n < (if about is .Twice { MOST_KEYS } else { MOST_LINES }) { o.kinds[i].first.push((jyt.path.short(path), line, name_of(about, id))) } else { let _ = o.kinds[i].rest.insert(name_of(about, id)) }
+    let again = !(about is .Twice) && n > 0 && o.kinds[i].last == line
+    o.kinds[i].last = line
+    if !again { o.kinds[i].count += 1 }
+    if !again && n < (if about is .Twice { MOST_KEYS } else { MOST_LINES }) { o.kinds[i].first.push((jyt.path.short(path), line, name_of(about, id))) } else { let _ = o.kinds[i].rest.insert(name_of(about, id)) }
 }
 
 priv fn newer(what: str, lines: str) -> str { "TOML 1.1 allows $what, and TOML 1.0 does not: $lines." }
@@ -120,7 +113,7 @@ priv fn Odd.text(o: Odd, k: Kind) -> Vec<Note> {
         if !left.is_empty() { out.push(Note { text: "${if o.more { "More than " } else { "" }}$left further keys are twice in one object.", ids: [id.clone() for id in k.rest.items_view()] }) }
         return out
     }
-    let lines = "line ${std.text.join(["$line" for (_, line, _) in k.first], ", ")}${if left.is_empty() { "" } else { " and ${if o.more { "more than " } else { "" }}$left more" }}"
+    let lines = "line ${std.text.join(["$line" for (_, line, _) in k.first], ", ")}${if !left.is_empty() { " and ${if o.more { "more than " } else { "" }}$left more" } else if o.more { " and maybe more" } else { "" }}"
     let ids = [id.clone() for (_, _, id) in k.first]
     for id in k.rest.items_view() { ids.push(id.clone()) }
     [Note { ids: move ids, text: match k.about {

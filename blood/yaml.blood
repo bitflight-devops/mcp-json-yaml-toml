@@ -42,6 +42,9 @@ priv struct Walk {
     remarks: jyt.remark.Remarks
     /// The number of the document
     document: u64
+    /// The lines that start too far left and are not noted yet, the last one first, and the last key before them
+    outside: Vec<u64>
+    before: (u64, u64)
 }
 
 @derive(Copy)
@@ -132,13 +135,14 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let file: [u8] = if outside.is_empty() { text } else { fixed }
     let lines = lines_of(doc, file)
     let own = doc.node_count()
-    let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: jyt.remark.Remarks.new(), document: 0 }
+    outside.sort()
+    outside.reverse()
+    let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: jyt.remark.Remarks.new(), document: 0, outside: move outside, before: (0, 0) }
     // A merge key can hide a value with an alias, and that alias needs an anchor too
     for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
     let holds: Vec<bool> = []
     let base: u64 = 0
-    outside.sort()
     for i in 0..w.doc.doc_count() {
         w.document = i
         if w.doc.doc_root(i) is .Some(root) { w.look(root, 0, i)? }
@@ -154,8 +158,8 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
+    w.outside_before(text.len + 1)
     let Walk { remarks, .. } = move w
-    for line in outside { remarks.line(text, .Indent, line, start_of(text, line)) }
     Read { tapes: move tapes, holds: move holds, remarks: move remarks }
 }
 
@@ -164,8 +168,15 @@ priv fn Walk.remark(mut w: Walk, about: jyt.remark.About, line: u64, id: u64, pl
     if !w.remarks.takes() { return }
     let path = ""
     if about is .Twice { for step in w.way { path = jyt.path.below(path, match step { .Key(at) => .Name(w.name(at) ?? ""), .Item(n) => .Item(n.to_i64()) }) } }
-    let kind: u64 = match about { .Twice => 1, .Merge => 2, _ => 3 }
-    w.remarks.all.push(jyt.remark.Remark { about, path: jyt.path.short(path), line, id: jyt.tape.mix(id, kind), place, document: .Some(w.document) })
+    w.remarks.all.push(jyt.remark.Remark { about, path: jyt.path.short(path), line, id: jyt.tape.mix(id, jyt.remark.number(about)), place, document: if about is .Indent { .None } else { .Some(w.document) } })
+}
+
+/// Note the lines above `line` that start too far left. Each belongs to the last key before it that is in no
+/// bracket, whatever stands in it.
+priv fn Walk.outside_before(mut w: Walk, line: u64) {
+    while w.outside.len() > 0 && w.outside[w.outside.len() - 1] < line {
+        w.remark(.Indent, w.outside.try_pop() ?? 0, w.before.0, w.before.1)
+    }
 }
 
 /// Look for what is odd in a value that the file holds, also if a merge key hides it. What is behind an alias
@@ -191,6 +202,7 @@ priv fn Walk.look(mut w: Walk, at: yaml.NodeId, id: u64, place: u64) fails { jyt
         let key = if merges { 2 } else { w.content_of(part, 0) }
         let (id_here, place_here) = (jyt.tape.mix(id, key), jyt.tape.mix(place, key))
         let line = w.lines[part.idx.to_u64()].to_u64()
+        if line > 0 && !w.doc.is_flow(at) { w.outside_before(line); w.before = (id_here, place_here) }
         w.way.push(.Key(part))
         if !known.insert(key) { w.remark(.Twice, line, id_here, place_here) }
         if !(w.doc.kind(w.target(part)?) is .Scalar) { w.remark(.Key, line, id_here, place_here) }

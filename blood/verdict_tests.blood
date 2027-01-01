@@ -144,6 +144,9 @@ test "what was as odd in the older version is not said again" {
     assert since("/a.toml", "", comma)?.notes == ["TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 1."]
     assert since("/a.toml", comma, both)?.notes == ["TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 2."]
     assert since("/a.toml", both, "\n$both")?.notes.is_empty()
+    // Of several under the same key, the new one is the one whose item had none
+    assert since("/a.toml", "a = [1, 07:32]\n", "a = [07:32,\n07:32]\n")?.notes[0].ends_with(": line 1.")
+    assert since("/a.yaml", "- k: 1\n- k: [1,\n2]\n", "- k: [1,\n2]\n- k: [1,\n2]\n")?.notes[0].contains(": line 2. ")
 }
 
 test "a value with a tag that YAML defines is checked, and one with another tag is not" {
@@ -591,9 +594,16 @@ test "something odd has another name if it is something else, and not if only it
         ("/a.json", twice(7), "\n\n${twice(7)}", true), ("/a.json", twice(7), twice(8), false),
         ("/a.toml", commas(12), "\n\n${commas(12)}", true), ("/a.toml", commas(12), commas(13), false),
         ("/a.yaml", "{{ a }}: 1\n", "b: 1\n{{ c }}: 1\n", true),
+        // What stands there can change, and an item of a list can move
+        ("/a.toml", "[a]\n\"\\e\" = [{at = 07:32, s = \"\\e\"}]\n", "a.\"\\x1b\" = [1, {s = \"b\\x41\", at = 08:45:00, at2 = 1}]\n", false),
+        ("/a.toml", "[a]\n\"\\e\" = [{at = 07:32, s = \"\\e\"}]\n", "a.\"\\x1b\" = [1, {s = \"b\\x41\", at = 08:45}]\n", true),
+        ("/a.toml", "[[a]]\nat = 07:32\n", "[[a]]\n[[a]]\nat = 08:45\n", true), ("/a.toml", "a = 07:32\n", "b = 07:32\n", false), ("/a.toml", "a = [07:32]\n", "a = [07:32, 07:32]\n", false),
+        ("/a.toml", "a = {\nx = 1}\n", "a = {\nx = 2,\ny = 3}\n", true), ("/a.toml", "a = {\nx = 1}\n", "a = {\nx = 1,}\n", false),
+        ("/a.yaml", "k: [1,\n2]\n", "j: 1\nk: [1,\n  4, 5,\n3]\n", true), ("/a.yaml", "k: {a: 1,\nb: 2}\n", "k: {a: 1,\nc: [3]}\n", true),
+        ("/a.yaml", "k: [1,\n2]\n", "j: [1,\n2]\n", false), ("/a.yaml", "k: [1,\n2]\n", "k: [1,\n2,\n3]\n", false), ("/a.yaml", "- k: [1,\n2]\n", "- 1\n- k: [1,\n3]\n", true),
     ] {
         let (a, b) = (checked(name, one, "")?, checked(name, other, "")?)
-        assert (std.json.encode(a.odd) == std.json.encode(b.odd)) == same
+        assert (a.odd.len() == b.odd.len() && a.odd.keys().all({ (id: str) -> bool => a.odd.lookup(id) == b.odd.lookup(id) })) == same
         assert a.note_ids.len() == a.notes.len() && a.notes.len() > 0
         for about in b.note_ids { assert !about.is_empty(); for id in about { assert b.odd.contains(id) } }
     }
