@@ -41,6 +41,22 @@ A schema checked the data file, and something in it breaks the schema.
 No schema checked the whole data file: it cannot be parsed, it has no schema, several fit
 it equally, its schema could not be used, or only a part of it was checked.
 
+### The shape of a data file
+
+**Outline**:
+A summary of a data file with each label path once, and with the types, the count, the size, and a few values of what is there. It describes what the file holds, not what a schema allows.
+_Avoid_: map, collection, keys
+
+**Key path**:
+The way to one value in a data file, such as `users[0].role`.
+
+**Label path**:
+The way to all values that share it, such as `.users[].role`.
+
+**Dictionary**:
+An object whose keys are data, such as IDs, and whose entries are alike. An outline describes its entries together.
+_Avoid_: map, collection
+
 ### Where a schema comes from
 
 **Schema catalog**:
