@@ -286,7 +286,7 @@ def is_cache_valid(path: Path) -> bool:
     """Check if a cached file is valid and not expired."""
     try:
         changed = path.stat().st_mtime
-    except OSError:
+    except (OSError, ValueError):  # ValueError for a NUL character in the name
         return False
     return time.time() - changed < CACHE_EXPIRY_SECONDS
 

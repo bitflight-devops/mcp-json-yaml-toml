@@ -608,28 +608,38 @@ def test_copy_when_the_download_is_damaged_then_it_counts_as_without_a_download(
     assert f"The check leaves out {copy}, a copy" in run_check(capsys, people)[1]
 
 
-@pytest.mark.parametrize("refused", ["add_dir", "environment", "extension", "cache"])
-def test_check_when_a_place_for_copies_cannot_be_examined_then_it_is_ignored(
-    people: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch, refused: str
-) -> None:
-    """Python 3.13 raises the error that newer versions take for a missing folder."""
-    if refused == "add_dir":
-        place = Path(copy_in_an_added_folder(people, age_is("string"))).parent
-    elif refused == "environment":
-        place = Path(write(people.parent / "shared/p.json", age_is("string"))).parent
-        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(place))
-    elif refused == "extension":
-        place = Path(copy_of_an_extension(people, age_is("string"))).parent
-    else:
-        place = download_path(manager.cache_dir, PERSON)
+def refuse_access(monkeypatch: pytest.MonkeyPatch, place: Path) -> None:
+    """Make a place one of which Python 3.13 raises an error, and not that it is missing."""
     allowed = os.stat
 
-    def refuse_place(path: Any, **options: Any) -> os.stat_result:
+    def stat(path: Any, **options: Any) -> os.stat_result:
         if path in (place, str(place)):
             raise PermissionError
         return allowed(path, **options)
 
-    monkeypatch.setattr(os, "stat", refuse_place)
+    monkeypatch.setattr(os, "stat", stat)
+
+
+@pytest.mark.parametrize("named_by", ["add_dir", "environment", "extension"])
+def test_check_when_a_folder_for_copies_cannot_be_examined_then_it_is_ignored(
+    people: Path, monkeypatch: pytest.MonkeyPatch, named_by: str
+) -> None:
+    if named_by == "add_dir":
+        copy = copy_in_an_added_folder(people, age_is("string"))
+    elif named_by == "extension":
+        copy = copy_of_an_extension(people, age_is("string"))
+    else:
+        copy = write(people.parent / "shared/person.json", age_is("string"))
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+    refuse_access(monkeypatch, Path(copy).parent)
+
+    assert f"breaks its schema ({PERSON}): {NOT_A_NUMBER}" in hook_report(people)
+
+
+def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(
+    people: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse_access(monkeypatch, download_path(manager.cache_dir, PERSON))
 
     assert hook_report(people)
 

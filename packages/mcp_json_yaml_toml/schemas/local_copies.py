@@ -60,8 +60,8 @@ def find_copies(
 
     Args:
         url: The address of the schema, or the name of a file without a folder.
-        for_everyone: Whether the copies that not only this computer has go first, in
-            an order that does not depend on this computer.
+        for_everyone: Whether the folders of MCP_SCHEMA_CACHE_DIRS go first, in their
+            order there.
         is_downloaded: Whether the cache has a download that is not too old. It counts
             before the copies that nobody named.
 
