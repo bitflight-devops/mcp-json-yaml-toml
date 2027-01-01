@@ -39,7 +39,7 @@ _Avoid_: guess, guessed
 The content of a data file can be read as its format: JSON, JSON Lines, YAML, or TOML.
 
 **Schema valid**:
-A schema checked the whole data file, and nothing in it breaks the schema. The check goes no further than the schema, so it is as good as the schema is.
+A schema checked the whole data file, and nothing in it breaks the schema. The check goes no further than the schema, and it does not judge the schema. How good a schema is belongs to whoever writes it.
 _Avoid_: valid, without saying which of the two
 
 **Invalid**:
