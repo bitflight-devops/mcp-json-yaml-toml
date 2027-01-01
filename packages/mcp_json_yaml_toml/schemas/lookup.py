@@ -312,8 +312,9 @@ class Catalogs:
         """Name the file that has the address of a schema, or say why none is known.
 
         So an address leads to the same schema, whether a catalog, a file, or a call names
-        it. The nearest file counts. If the nearest source leads to a file that is missing,
-        no other schema takes its place, because that would hide a wrong path.
+        it. The nearest file counts. If a source leads to a file that is missing, and no
+        catalog at the same distance has one, nothing further away takes its place, because
+        that would hide a wrong path.
         """
         if schema.problem or not is_address(schema.url):
             return schema

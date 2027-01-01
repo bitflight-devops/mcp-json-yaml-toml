@@ -34,7 +34,7 @@
       }
     },
     "sources": {
-      "description": "In which folders of this repository the schemas with an address are. Each key is the start of web addresses and ends with a whole part, such as https://schemas.example.com/product/contracts/. The rest of an address is the path of the file below the folder. The longest key that fits an address counts. If the file is missing, no other schema takes its place. So a key such as https://schemas.example.com/ also takes the addresses of schemas that are in other repositories.",
+      "description": "In which folders of this repository the schemas with an address are. Each key is the start of web addresses and ends with a whole part, such as https://schemas.example.com/product/contracts/. The rest of an address is the path of the file below the folder. The longest key that fits an address counts. If the file is missing, no catalog further away and no copy on the web takes its place. So a key such as https://schemas.example.com/ also takes the addresses of schemas that are in other repositories.",
       "$comment": "uniqueStarts is a rule of this server: no two keys may be the same start in another spelling.",
       "if": { "type": "object" },
       "else": {
