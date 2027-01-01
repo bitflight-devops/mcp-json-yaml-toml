@@ -273,7 +273,10 @@ def handle_schema_add_catalog(
     """Handle add_catalog action."""
     if not name or not uri:
         raise ToolError("name and uri required for add_catalog action")
-    saved_uri = schema_manager.add_custom_catalog(name, uri)
+    try:
+        saved_uri = schema_manager.add_custom_catalog(name, uri)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
