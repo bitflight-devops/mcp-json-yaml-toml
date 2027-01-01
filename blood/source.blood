@@ -33,6 +33,10 @@ pub linear struct Source {
     pub size: u64
     /// The last piece
     pub tape: jyt.tape.Tape
+    /// The line of the first comment in JSON, and of the first comma behind the last value of an object or
+    /// list. 0 if there is none up to the end of the last piece
+    pub comment: u64
+    pub trailing_comma: u64
     priv reader: jyt.json.Reader
     /// The line of a second value in JSON that should have only one, or 0
     priv second: u64
@@ -76,7 +80,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
         errdefer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
-        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -142,7 +146,12 @@ pub fn Source.go(mut s: Source, from: u64, until: u64) { s.reader.go(from, until
 /// bytes comes in one.
 pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs } fails { Fault } {
     try {
-        if s.format is .Lines | .Document { return s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)? }
+        if s.format is .Lines | .Document {
+            let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
+            s.comment = s.reader.comment
+            s.trailing_comma = s.reader.trailing_comma
+            return more
+        }
         if !s.loaded { s.load()? }
     } catch {
         std.sys.IoError { .. } => { fail unreadable(s.file) }

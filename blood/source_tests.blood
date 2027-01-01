@@ -67,3 +67,21 @@ test "each key of TOML has its own line, also in tables that stand in another or
     let text = "a = 1\r\n\r\n[t.u]\nb.c = [\n1,\n[2], {d = 3,\ne = 4}]\n[[list]]\nf = \"\"\"\n\n\"\"\"\n[t]\ng = 1\n[[list]]\n[list.sub]\n'\\' = 1979-05-27\n"
     assert lines_in("/a.toml", text)? == ":1 a:1 t:12 u:3 b:4 c:4 :5 :6 :6 :6 d:6 e:7 g:13 list:8 :8 f:9 :14 sub:15 \\:16"
 }
+
+/// The lines of the first comment and the first trailing comma of JSON, which is read in pieces of `piece` bytes
+priv fn outside_json(text: str, piece: u64) -> (u64, u64) fails { Fault, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a.json", std.bytes.of_str(text))?
+        read(File { path: "/a.json" }) { mut s => try { while s.next(piece)? {}; .Ok((s.comment, s.trailing_comma)) } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+    }
+}
+
+test "the first comment and the first trailing comma of JSON are named with their lines" {
+    for (text, comment, comma) in [
+        ("{\"a\": \"// no, \",\n\"b\": [1,\n2]}\n", 0u64, 0u64), ("// one\n{}\n", 1, 0), ("{}\n/* one\n*/\n// two", 2, 0)
+        ("{\"a\"\n/* one */: 1}", 2, 0), ("{\"a\": 1, \"b\":\n// one\n2}", 2, 0), ("[1,\n2// one\n, 3]", 2, 0)
+        ("[\n[1,\n\n], [2,]]", 0, 2), ("{\"a\": 1,\n}", 0, 1), ("{\"a\": 1}\n{\"b\": 2}\n[1,]\n// one\n", 0, 0), ("[1\n,\n// one\n/* two */\n{},\n\n/* three */\n]", 3, 5)
+    ] {
+        for piece in [1_000u64, 16, 6, 3] { assert outside_json(text, piece)? == (comment, comma) }
+    }
+}
