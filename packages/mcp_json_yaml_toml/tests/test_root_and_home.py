@@ -48,7 +48,7 @@ LEFT_OUT = (
     "What assigns a schema to this file is not in its project, and the check leaves that "
     "out: "
 )
-ONLY_HERE = (
+OUTSIDE = (
     "What assigns this schema to the file is not in its project, and the commit check "
     "leaves that out: "
 )
@@ -277,7 +277,7 @@ def home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture(params=["above", "home"])
 def outside(shop: Path, home: Path, request: pytest.FixtureRequest) -> Path:
-    """A folder that only this computer has: the one with the repository, or the home."""
+    """A folder outside the project: the one with the repository, or the home."""
     return shop.parent if request.param == "above" else home
 
 
@@ -297,8 +297,8 @@ def test_outside_when_it_has_a_schema_then_this_computer_uses_it_and_check_names
     named_by = outside / ".schemas/catalog.json"
     assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["source"] == "computer"
-    assert checked["only_on_this_computer"] == {url: f"named by {named_by}"}
-    assert hook_report(shop).startswith(f"{ONLY_HERE}{url}: named by {named_by}.\n")
+    assert checked["outside_the_project"] == {url: f"named by {named_by}"}
+    assert hook_report(shop).startswith(f"{OUTSIDE}{url}: named by {named_by}.\n")
     assert told == left_out(shop, f"{url}, named by {named_by}") + for_others[1]
     assert exit_code == for_others[0] == 0
 
@@ -335,7 +335,7 @@ def test_outside_when_the_project_has_the_schema_then_nothing_there_is_read(
 
     assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["source"] == "project"
-    assert checked.keys().isdisjoint(["unknown_keys", "only_on_this_computer"])
+    assert checked.keys().isdisjoint(["unknown_keys", "outside_the_project"])
 
 
 def test_folders_above_when_several_fit_then_the_nearest_counts(
@@ -974,7 +974,7 @@ def test_check_when_a_catalog_outside_is_in_git_then_no_server_is_asked_for_it(
     url = checked["schema_info"]["url"]
     assert url.endswith(":.schemas/order.json")
     place = f"{checked['schema_info']['named_by']}, extended by {extended_by}"
-    assert checked["only_on_this_computer"] == {url: f"named by {place}"}
+    assert checked["outside_the_project"] == {url: f"named by {place}"}
     named = left_out(shop, f"{url}, named by {place}")
     assert known == (0, named + for_others[1])
     assert host.was_asked_for("orders") == asked

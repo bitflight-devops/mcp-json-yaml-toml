@@ -25,6 +25,9 @@ Source = Literal[
     "ide",
 ]
 
+# Which folders with a catalog a search reads: those of the project, or those outside it
+FolderSource = Literal["project", "computer"]
+
 # Replies leave it out if it is empty
 OptionalText = Annotated[str, Field(exclude_if=not_)]
 
@@ -75,7 +78,7 @@ class SchemaInfo:
     looked_in: Annotated[str, Field(exclude=True)] = ""
 
     @property
-    def only_here(self) -> bool:
+    def is_outside(self) -> bool:
         """Whether nothing in the file's project assigns it, so ``check`` leaves it out."""
         return self.source in {"user", "computer", "added"}
 
@@ -94,7 +97,7 @@ SearchNotes = dict[
         "catalogs_not_trusted",
         "catalogs_not_read",
         "left_out",
-        "only_on_this_computer",
+        "outside_the_project",
         "copies_only_on_this_computer",
         "copies_from_cache_dirs",
     ],
@@ -107,8 +110,8 @@ class Stop:
     """Why a search ends without a schema, although more places could have one.
 
     Attributes:
-        source: What says so: the file, or a side file of the project or of a shared
-            catalog.
+        source: What says so: the file, or a side file of the project, of a shared
+            catalog, or of a folder outside the project.
         why: The reason, as a sentence without its point.
     """
 

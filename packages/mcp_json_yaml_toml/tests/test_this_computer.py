@@ -115,7 +115,7 @@ def test_file_when_the_project_and_this_computer_name_a_schema_then_the_project_
 
     checked = validate(shop)
     assert checked["schema_message"] == f"{BREAKS} 'string'"
-    assert "only_on_this_computer" not in checked
+    assert "outside_the_project" not in checked
     assert f"{BREAKS} 'string'" in hook_report(shop)
     assert run_check(capsys, shop) == for_others
     assert for_others[0] == 1
@@ -272,7 +272,7 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
     for place in (f"named by {added}", "saved for this file"):
         told = hook_report(shop)
 
-        assert validate(shop)["only_on_this_computer"] == {url: place}
+        assert validate(shop)["outside_the_project"] == {url: place}
         assert told.startswith(f"{words}{place}.\n{shop / NAME} breaks its schema")
         for part in ("data", "schema"):
             shown = to_jsonable_python(data(str(shop / NAME), data_type=part))
@@ -298,7 +298,7 @@ def test_validate_when_schemas_of_this_computer_fit_equally_then_it_names_none_a
     checked = validate(shop)
 
     assert checked["schemas_found"] == 2
-    assert "only_on_this_computer" not in checked
+    assert "outside_the_project" not in checked
 
 
 def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_local(
@@ -309,7 +309,7 @@ def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_lo
     checked = validate(shop)
 
     assert checked["schema_info"]["url"] == manager.config_path.as_uri()
-    assert "only_on_this_computer" not in checked
+    assert "outside_the_project" not in checked
 
 
 def test_file_when_it_turns_its_schema_off_then_a_saved_one_does_not_count(

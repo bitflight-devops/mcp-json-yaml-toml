@@ -149,7 +149,7 @@ def what_counts_first(file: Path, schema_manager: SchemaManager) -> str:
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     catalogs = Catalogs(file, git_lookup)
     step = decide(schema_manager.steps(file, None, catalogs))
-    if any(schema.only_here for schema in step.chosen()):
+    if any(schema.is_outside for schema in step.chosen()):
         return ""
     if step.stop:
         return step.stop.why
