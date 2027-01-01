@@ -33,7 +33,7 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 
 ### Validators in Blood
 
-An earlier version of this page said that there is none, which was wrong. On 31 December 2026 we ran four of the five that we found with Blood 0.0.29 on the [official tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/b662859). All five have the MIT license and were less than two weeks old. Hebilicious is written for Blood 0.0.21, and 0.0.29 refuses its calls of `.to_owned()` on a `u64`. We ran a copy without these calls, which change nothing, so the code behind the link does not give that result by itself.
+An earlier version of this page said that there is none, which was wrong. On 31 December 2026 we ran four of the five that we found with Blood 0.0.29 on the [official tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/b662859). All five have the MIT license and were less than two weeks old. Hebilicious is written for Blood 0.0.21, and 0.0.29 refuses its calls of `.to_owned()` on a `u64`. We ran a copy without these calls, so the code behind the link does not give that result by itself.
 
 | Package                                                                                                                         | Versions of JSON Schema | Required tests passed                      | Lines  |
 | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------ | ------ |
