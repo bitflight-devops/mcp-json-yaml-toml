@@ -2,8 +2,8 @@
 namespace jyt.schema
 
 pub struct Shown {
-    /// The part as JSON. It is nothing if the part has more characters than a page of an outline, or if
-    /// JSON would hide something: a key that is there twice, or a number that JSON cannot write,
+    /// The part as JSON. It is nothing if the part has more characters than a page of an outline, or
+    /// more levels than a reply can have, or if JSON would hide something: a key that is there twice, or a number that JSON cannot write,
     /// or that is too large for most programs
     pub value: str = ""
     /// What the part says about itself if it has an outline. The middle of a long text is cut out
@@ -21,6 +21,9 @@ priv const CUT: str = " [...] "
 
 /// A larger schema only has outlines, because its values would take too much memory at once
 priv const MOST_SHOWN: u64 = 33_554_432
+
+/// FastMCP fails to write a reply of about 250 levels
+priv const MOST_LEVELS: u64 = 200
 
 pub fn show(move ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
     // A schema can have any extension, and is JSON if that says nothing. It is never JSON Lines
@@ -105,6 +108,7 @@ priv fn json(t: jyt.tape.Tape, at: u64) -> Option<str> {
                 out.push_str(":")
             }
         }
+        if row.kind.holds() && open.len() == MOST_LEVELS { return .None }
         match row.kind {
             .Object => { out.push_str("{"); open.push(i) },
             .List => { out.push_str("["); open.push(i) },

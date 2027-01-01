@@ -58,6 +58,14 @@ test "the limit counts characters and not bytes" {
     assert seen("a.json", "{\"a\": \"${quoted}e\"}", ".a")?.starts_with("outline: ")
 }
 
+test "a part with more levels than a reply can have has an outline" {
+    for (levels, shown) in [(200u64, true), (201, false)] {
+        let value = "${std.text.repeat("[", levels)}${std.text.repeat("]", levels)}"
+        let whole = seen("a.json", "{\"a\": $value}", ".a")?
+        assert if shown { whole == value } else { whole.starts_with("outline: ||.a  list, 1x") }
+    }
+}
+
 test "what JSON would hide has an outline" {
     assert seen("a.json", "{\"x\": {\"a\": 1, \"\\u0061\": 2}}")?.contains(".x.a is there twice in one object")
     assert seen("a.json", "{\"x\": {\"a\": 1}, \"y\": {\"a\": 2}}")? == "{\"x\":{\"a\":1},\"y\":{\"a\":2}}"

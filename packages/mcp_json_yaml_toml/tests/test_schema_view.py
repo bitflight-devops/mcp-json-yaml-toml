@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
-from mcp_json_yaml_toml.server import data
+from mcp_json_yaml_toml.server import data, mcp
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 pytestmark = pytest.mark.integration
@@ -198,6 +199,25 @@ def test_view_when_a_huge_file_holds_no_schema_then_blames_the_file(
 
     assert not reply["success"]
     assert f"cannot be shown: {reason}" in reply["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("levels", "shown"), [(200, True), (1_100, False)])
+async def test_view_when_a_short_schema_is_deep_then_the_server_can_reply(
+    project: Path, levels: int, shown: bool
+) -> None:
+    value = "[" * levels + "]" * levels
+    url = write(project / "deep.json", f'{{"default": {value}}}')
+    request = {"file_path": str(project / "app.json"), "data_type": "schema"}
+
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "data", {**request, "schema_url": url, "key_path": ".default"}
+        )
+    reply = json.loads(result.content[0].text)
+
+    assert (json.dumps(reply["schema"]) == value) is shown
+    assert reply.get("outline", "").startswith(".default  list, 1x") is not shown
 
 
 def test_view_when_the_file_does_not_exist_then_shows_the_schema_of_the_call(
