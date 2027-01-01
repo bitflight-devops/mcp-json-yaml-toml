@@ -6,20 +6,21 @@
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                                                                                   | Kind     |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| 1. `schema_url` in the call                                                                                                                   | Explicit |
-| 2. A user schema association, saved with [`associate`](tools.md#associate)                                                                    | Explicit |
-| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key                               | Explicit |
-| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json` or in a catalog that `.schemas/config.json` names | Explicit |
-| 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                                                | Explicit |
-| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                             | Implied  |
+| Where the schema comes from                                                                                                                                                         | Kind     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1. `schema_url` in the call                                                                                                                                                         | Explicit |
+| 2. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key                                                                     | Explicit |
+| 3. A [project schema association](#project-schema-associations), in `.schemas/catalog.json` or in a catalog that `.schemas/config.json` names                                       | Explicit |
+| 4. This computer: a user schema association, saved with [`associate`](tools.md#associate). Without one, a [catalog that you added](#catalogs-that-you-add), by the name of the file | Explicit |
+| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                                                                   | Implied  |
 
-An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 6 out](#explicit-only-files-that-get-no-implied-schema) for some files.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 5 out](#explicit-only-files-that-get-no-implied-schema) for some files.
+
+Nobody else has what is in row 4. So the command [`check`](commit-hook.md) does not use it, and names what it left out. If the schema of a file is from there, `validate` says so in `only_on_this_computer`, and the check after an edit says so when the file breaks it.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
-A comment in row 3 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
+A comment in row 2 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
 
 ### Where the link to a schema is written
 
@@ -28,7 +29,7 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `source`      | `named_by`                                                                                                                     | To give the file another schema                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `call`        | Nothing                                                                                                                        | Leave `schema_url` out, or name another one                                                           |
-| `user`        | Nothing                                                                                                                        | `associate` it again, or `disassociate` it. The association counts on this computer only              |
+| `user`        | Nothing                                                                                                                        | Add an entry to the project's catalog, which counts first, `associate` it again, or `disassociate` it |
 | `content`     | The path of the data file                                                                                                      | Edit the comment or the `$schema` key                                                                 |
 | `project`     | The path of the project's catalog                                                                                              | Edit the entry                                                                                        |
 | `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit. `extended_by` is the side file that names it | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
@@ -37,7 +38,7 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `ide`         | The ID of the extension                                                                                                        | The same as for `schemastore`                                                                         |
 | `server`      | Nothing                                                                                                                        | The server has the schema of a [side file](#schemas-in-other-repositories), and no other one counts   |
 
-An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
+An entry in the project's catalog has no effect while the file names a schema itself. A user schema association has none while the file or the project names a schema for the file. The reply of `associate` then says what counts first.
 
 ### What a message says about an implied schema
 
@@ -51,20 +52,20 @@ To list, view, search for, or assign a schema: data_schema action="find", file_p
 
 - The number counts the other schemas that [`find`](tools.md#find) lists for the file.
 - The second line has the description from the list, the place where the link is written, and the address of the schema. For an extension, it starts with `From the editor extension` and has no description.
-- If SchemaStore.org or a catalog that you added cannot be loaded, the number is a minimum, such as `at least 0`, and the file can have an explicit schema that was not found. The check after an edit then names the list and the reason in one more line, `validate` in `not_searched`, and `check` once for all files.
+- If SchemaStore.org or a catalog that you added cannot be loaded, the number is a minimum, such as `at least 0`, and the file can have an explicit schema that was not found. The check after an edit then names the list and the reason in one more line, and `validate` in `not_searched`. `check` uses only SchemaStore.org, and names it once for all files.
 
 ### Turn the schema of a YAML file off
 
-With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, the server does not use rows 4 to 6, and the file is `not checked`.
+With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, the server does not use rows 3 to 5, and the file is `not checked`.
 
 ### Several schemas that fit
 
-If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
+If several schemas in one of the rows 3 to 5 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
 
 If several still fit equally, the server uses none. The message lists the name and URL of each one, and [`find`](tools.md#find) shows all schemas that fit the file. To choose one:
 
 - Pass its URL as `schema_url` to `validate`. It counts for that call only.
-- Save it as a user schema association, with `associate`. It counts on this computer only.
+- Save it as a user schema association, with `associate`. It counts on this computer only, and only if the schemas that fit equally are not from the project, because those count first.
 - Give the file an entry in the project's catalog. `find` has the entry for the file and the path of the catalog.
 
 For a schema in [another repository](#schemas-in-other-repositories), the URL has a commit ID, and an address with that ID stays at that commit. To follow a tag or a branch, write its name in place of the ID.
@@ -96,7 +97,7 @@ The file applies to the folder that holds `.schemas` and to the folders below it
 
 In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you or to an administrator. `validate` names each of the others in `catalogs_not_trusted`. To use one of them, name it in `extends` of your own [side file](#schemas-in-other-repositories). If that leads to a catalog in the shared folder itself, schema files that other users added beside it do not count. On Windows, the server cannot tell such folders apart, and uses each one.
 
-If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
+If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves. `schema_message` says so. A user schema association does not take its place.
 
 #### Schema files of a project
 
@@ -214,7 +215,7 @@ The key `explicitOnly` of a side file names the files for which no schema from S
 }
 ```
 
-With it, `data/version.json` no longer gets the schema of another tool because of its name. Rows 1 to 5 of [the order](#the-order) still count, so `data/orders/a.json` keeps the schema that it names itself or that an entry of a catalog gives it.
+With it, `data/version.json` no longer gets the schema of another tool because of its name. Rows 1 to 4 of [the order](#the-order) still count, so `data/orders/a.json` keeps the schema that it names itself or that an entry of a catalog gives it.
 
 - **The [patterns](#patterns)** start where those of `fileMatch` do, in the folder that holds `.schemas` in the project whose file is checked. This holds also for the side file of another repository. So they differ from the paths in `sources`, which stay in the repository of their side file.
 - **The lists are joined.** In the side file of `product`, the list counts for each project that extends `product`, next to the list of the project itself and those of the folders further up. None replaces another. `files` in `extends` limits the list of the other repository together with its catalog.
@@ -244,6 +245,8 @@ An older release of this server does not read the side file. A file that only a 
 ## Catalogs that you add
 
 A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `find` searches the schemas of the catalog, and `associate` takes one by its name.
+
+It is saved on your computer only. So it counts only for a file that has no schema from the file itself, the project, or a user schema association, and the command [`check`](commit-hook.md) does not use it.
 
 If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `validate` for a file without a schema. If a schema that the catalog names cannot be loaded, `validate` does not check the files that match it.
 
@@ -293,6 +296,6 @@ The server reads the directories that you named at every check. A copy that you 
 
 The server skips a copy that is not JSON, for example one that is half saved, and does not report it ([#236](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/236)). It then uses the next copy or the download. The `schema_file` in the result shows which file it used.
 
-To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy.
+To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy. That has no effect while the file or the project names a schema for the file.
 
 A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours.

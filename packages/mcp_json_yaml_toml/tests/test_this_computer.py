@@ -1,0 +1,364 @@
+"""Tests for the schemas that only one computer has: saved for a file, or in an added catalog."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+from pydantic_core import to_jsonable_python
+
+from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.test_git_files import (
+    SIDE_FILE,
+    associate,
+    catalog,
+    entry,
+    extend,
+    hook_report,
+    id_is,
+    start_manager,
+    validate,
+)
+from mcp_json_yaml_toml.tests.test_schema_choice import write
+from mcp_json_yaml_toml.tools.data import data
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pytest_mock import MockerFixture
+
+    from mcp_json_yaml_toml.schemas import SchemaManager
+
+pytestmark = pytest.mark.integration
+
+NAME = "data/orders/a.json"
+BREAKS = "$.id: 7 is not of type"
+
+
+@pytest.fixture(autouse=True)
+def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+    return start_manager(tmp_path, mocker)
+
+
+@pytest.fixture
+def shop(tmp_path: Path) -> Path:
+    """Make a repository with a file that no schema fits, and schemas for an id."""
+    shop = tmp_path / "shop"
+    (shop / ".git").mkdir(parents=True)
+    write(shop / NAME, '{"id": 7}')
+    for value_type in ("string", "boolean", "integer"):
+        write(tmp_path / f"{value_type}.json", id_is(value_type))
+    return shop
+
+
+def address(shop: Path, value_type: str) -> str:
+    return (shop.parent / f"{value_type}.json").as_uri()
+
+
+def save(shop: Path, value_type: str = "boolean", name: str = NAME) -> dict[str, Any]:
+    """Save a schema for a file of the shop on this computer."""
+    url = address(shop, value_type)
+    return data_schema("associate", str(shop / name), schema_url=url)
+
+
+def add(shop: Path, value_type: str = "boolean", name: str = "mine") -> str:
+    """Add a catalog of this computer that fits the file of the shop."""
+    schema = entry("Mine", address(shop, value_type), "a.json")
+    added = write(shop.parent / f"{name}-catalog.json", catalog(schema))
+    data_schema("add_catalog", name=name, uri=added)
+    return added
+
+
+def in_the_catalog(shop: Path) -> None:
+    associate(shop, entry("Order", address(shop, "string"), "data/orders/*"))
+
+
+def in_an_extended_catalog(shop: Path) -> None:
+    associate(
+        shop / "contracts", entry("Order", address(shop, "string"), "data/orders/*")
+    )
+    extend(shop, "../contracts")
+
+
+def in_the_file(shop: Path) -> None:
+    write(shop / NAME, json.dumps({"$schema": address(shop, "string"), "id": 7}))
+
+
+def run_check(
+    capsys: pytest.CaptureFixture[str], shop: Path, *names: str
+) -> tuple[int, str]:
+    exit_code = check_files([str(shop / name) for name in names or (NAME,)])
+    return exit_code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("keep", [save, add])
+@pytest.mark.parametrize(
+    "choose", [in_the_catalog, in_an_extended_catalog, in_the_file]
+)
+def test_file_when_the_project_and_this_computer_name_a_schema_then_the_project_counts(
+    shop: Path,
+    choose: Callable[[Path], None],
+    keep: Callable[[Path, str], Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    choose(shop)
+    for_others = run_check(capsys, shop)
+
+    keep(shop, "integer")
+
+    checked = validate(shop)
+    assert checked["schema_message"] == f"{BREAKS} 'string'"
+    assert "only_on_this_computer" not in checked
+    assert f"{BREAKS} 'string'" in hook_report(shop)
+    assert run_check(capsys, shop) == for_others
+    assert for_others[0] == 1
+    listed = data_schema("find", str(shop / NAME))["schemas"]
+    assert [schema["url"] for schema in listed] == [
+        address(shop, "string"),
+        address(shop, "integer"),
+    ]
+    assert [schema.get("used", False) for schema in listed] == [True, False]
+
+
+def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_named(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = "data/orders/b.json"
+    write(shop / other, '{"id": 7}')
+    save(shop, name=other)
+    added = add(shop)
+
+    exit_code, told = run_check(capsys, shop, other, NAME)
+
+    left_out = "Left out, because only this computer has it:"
+    url = address(shop, "boolean")
+    assert told.splitlines() == [
+        f"{left_out} {shop / other}: {url}",
+        f"{left_out} {shop / NAME}: {url}, named by {added}",
+        "2 files: 2 without a schema.",
+    ]
+    assert exit_code == 0
+
+
+def test_check_when_the_address_of_an_added_catalog_has_a_secret_then_does_not_show_it(
+    shop: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    content = catalog(entry("Mine", address(shop, "boolean"), "a.json"))
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request",
+        return_value=httpx.Response(200, text=content),
+    )
+    uri = "https://user:hunter2@c.example/c.json?token=hunter2"
+    data_schema("add_catalog", name="mine", uri=uri)
+
+    _, told = run_check(capsys, shop)
+
+    assert "named by https://...@c.example/c.json?...\n" in told
+    assert "hunter2" not in told
+
+
+def test_check_when_two_places_of_this_computer_fit_then_names_what_would_have_counted(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = add(shop, "string", "first"), add(shop, "integer", "second")
+
+    _, for_equal = run_check(capsys, shop)
+    save(shop)
+    _, for_saved = run_check(capsys, shop)
+
+    assert for_equal.splitlines()[0].endswith(
+        f"{shop / NAME}: {address(shop, 'string')}, named by {first}; "
+        f"{address(shop, 'integer')}, named by {second}"
+    )
+    assert for_saved.splitlines()[0].endswith(
+        f"{shop / NAME}: {address(shop, 'boolean')}"
+    )
+
+
+def test_check_when_a_public_schema_fits_too_then_that_one_is_used(
+    shop: Path, manager: SchemaManager, capsys: pytest.CaptureFixture[str]
+) -> None:
+    public = entry("Public", address(shop, "string"), "a.json")
+    write(manager.catalog_path, catalog(public))
+    save(shop)
+
+    exit_code, told = run_check(capsys, shop)
+
+    assert exit_code == 0
+    assert f"breaks its implied schema: {BREAKS} 'string'" in told
+    assert f"{shop / NAME}: {address(shop, 'boolean')}\n" in told
+    assert f"{BREAKS} 'boolean'" in validate(shop)["schema_message"]
+
+
+def break_the_settings(shop: Path, manager: SchemaManager) -> None:
+    save(shop)
+    manager.config_path.write_text("{", "utf-8")
+
+
+def lose_the_added_catalog(shop: Path, _manager: SchemaManager) -> None:
+    Path(add(shop)).unlink()
+
+
+@pytest.mark.parametrize(
+    ("damage", "blamed"),
+    [
+        (break_the_settings, "schema_config.json): this file holds the user schema"),
+        (lose_the_added_catalog, "mine-catalog.json: it is missing"),
+    ],
+)
+def test_check_when_this_computer_has_something_broken_then_the_output_is_the_same(
+    shop: Path,
+    manager: SchemaManager,
+    damage: Callable[[Path, SchemaManager], None],
+    blamed: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    associate(shop, entry("Order", address(shop, "string"), "data/bills/*"))
+    bill = "data/bills/b.json"
+    write(shop / bill, '{"id": 7}')
+    for_others = run_check(capsys, shop, NAME, bill)
+
+    damage(shop, manager)
+
+    assert run_check(capsys, shop, NAME, bill) == for_others
+    assert "2 files: 1 without a schema, 1 invalid." in for_others[1]
+    assert validate(shop, bill)["schema_check"] == "invalid"
+    assert blamed in validate(shop)["schema_message"]
+
+
+def test_validate_when_only_this_computer_names_the_schema_then_says_so(
+    shop: Path,
+) -> None:
+    url = address(shop, "boolean")
+    words = (
+        "Only this computer names this schema, so the commit check does not use it: "
+        f"{url}: "
+    )
+    added = add(shop)
+    for place in (f"named by {added}", "saved for this file"):
+        told = hook_report(shop)
+
+        assert validate(shop)["only_on_this_computer"] == {url: place}
+        assert told.startswith(f"{words}{place}.\n{shop / NAME} breaks its schema")
+        for part in ("data", "schema"):
+            shown = to_jsonable_python(data(str(shop / NAME), data_type=part))
+            assert f"{words}{place}." in str(shown)
+        save(shop)
+
+
+def test_hook_when_a_file_fits_what_only_this_computer_has_then_says_nothing(
+    shop: Path,
+) -> None:
+    save(shop, "integer")
+
+    assert validate(shop)["schema_check"] == "valid"
+    assert not hook_report(shop)
+
+
+def test_validate_when_schemas_of_this_computer_fit_equally_then_it_names_none_as_used(
+    shop: Path,
+) -> None:
+    add(shop, "string", "first")
+    add(shop, "integer", "second")
+
+    checked = validate(shop)
+
+    assert checked["schemas_found"] == 2
+    assert "only_on_this_computer" not in checked
+
+
+def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_local(
+    shop: Path, manager: SchemaManager
+) -> None:
+    break_the_settings(shop, manager)
+
+    checked = validate(shop)
+
+    assert checked["schema_info"]["url"] == manager.config_path.as_uri()
+    assert "only_on_this_computer" not in checked
+
+
+def test_file_when_it_turns_its_schema_off_then_a_saved_one_does_not_count(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = "off.yaml"
+    write(shop / name, "# $schema: none\nid: 7\n")
+
+    saved = save(shop, name=name)
+
+    assert saved["message"] == (
+        "User schema association saved, but it has no effect, because this counts "
+        "first: The file turns its schema off with $schema=none"
+    )
+    assert "$schema=none" in validate(shop, name)["schema_message"]
+    assert run_check(capsys, shop, name) == (0, "1 file: 1 without a schema.\n")
+
+
+def test_associate_when_it_has_no_effect_then_says_what_counts_first(
+    shop: Path,
+) -> None:
+    saved = "User schema association saved"
+    first = f"{saved}, but it has no effect, because this counts first: "
+    url = address(shop, "string")
+    own = shop / ".schemas/catalog.json"
+
+    assert save(shop)["message"] == saved
+
+    in_the_catalog(shop)
+    assert save(shop)["message"] == f"{first}Order ({url}, named by {own})"
+
+    associate(shop, *(entry(n, f"{n}.json", "data/orders/*") for n in "ab"))
+    several = validate(shop)["schema_message"]
+    assert several.startswith("2 schemas fit this file equally, so none was used.")
+    assert save(shop)["message"] == f"{first}{several}"
+
+    write(own, "{")
+    told = save(shop)["message"]
+    assert told.startswith(
+        f"{first}The project schema associations ({own.as_uri()}): this file is not"
+    )
+
+    in_the_file(shop)
+    assert save(shop)["message"] == (
+        f"{first}In-file $schema ({url}, named by {shop / NAME})"
+    )
+
+
+def test_associate_when_the_file_is_a_side_file_then_says_that_the_server_has_its_schema(
+    shop: Path,
+) -> None:
+    write(shop / SIDE_FILE, "{}")
+
+    told = save(shop, name=SIDE_FILE)["message"]
+
+    assert "it has no effect, because this counts first: The side file (" in told
+
+
+def test_find_when_a_schema_can_be_saved_then_says_when_that_has_no_effect(
+    shop: Path,
+) -> None:
+    save(shop)
+
+    steps = data_schema("find", str(shop / NAME))["next"]
+
+    assert steps["assign_on_this_computer"].endswith(
+        "the url of a schema as schema_url. It has no effect while the file or the "
+        "project names a schema for the file, and the command check leaves it out"
+    )
+    assert "disassociate" not in json.dumps(steps)
+
+
+def test_find_when_a_schema_is_saved_then_an_entry_that_follows_it_counts(
+    shop: Path,
+) -> None:
+    save(shop)
+    associate(shop)
+
+    step = data_schema("find", str(shop / NAME))["next"]["assign_for_everyone"]
+    associate(shop, step["entry"] | {"url": address(shop, "string")})
+
+    assert validate(shop)["schema_info"]["source"] == "project"

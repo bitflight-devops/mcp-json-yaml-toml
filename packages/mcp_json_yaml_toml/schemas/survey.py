@@ -123,7 +123,7 @@ def take_survey(
         steps += all_steps
     if everywhere or of_folder is catalogs:
         steps += map(catalog_step, of_folder.levels()) if of_folder else ()
-        steps.append(schema_manager.added_step(None))
+        steps += schema_manager.computer_steps(None)
         if everywhere:
             steps.append(schema_manager.public_step(None))
     return make_survey(steps, decided, at_commits, git_lookup, catalogs)

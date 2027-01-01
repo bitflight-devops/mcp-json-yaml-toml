@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
-from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit
+from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit, decide
 from mcp_json_yaml_toml.schemas.manager import (
     name_problems,
     needs_download,
@@ -26,7 +26,10 @@ from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
-from mcp_json_yaml_toml.services.schema_validation import address_of
+from mcp_json_yaml_toml.services.schema_validation import (
+    address_of,
+    several_schemas_message,
+)
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:
@@ -126,14 +129,34 @@ def handle_schema_associate(
         raise InputError("Either schema_url or schema_name must be provided")
 
     schema_manager.add_file_association(file_path_obj, url, schema_name)
+    message = "User schema association saved"
+    if first := what_counts_first(file_path_obj, schema_manager):
+        message += f", but it has no effect, because this counts first: {first}"
     return {
         "success": True,
         "action": "associate",
         "file": str(file_path_obj),
         "schema_name": schema_name or "unknown",
         "schema_url": url,
-        "message": "User schema association saved",
+        "message": message,
     } | ({"not_searched": missed} if missed else {})
+
+
+def what_counts_first(file: Path, schema_manager: SchemaManager) -> str:
+    """Name what counts for a file before the schema that is saved for it, if anything."""
+    git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
+    catalogs = Catalogs(file, git_lookup)
+    step = decide(schema_manager.steps(file, None, catalogs))
+    if step.only_here:
+        return ""
+    if step.stop:
+        return step.stop.why
+    schemas = [catalogs.locate(schema) for schema in step.chosen()]
+    if len(schemas) > 1:
+        return several_schemas_message(file, schemas)
+    [schema] = schemas
+    problem = f": {schema.problem}" if schema.problem else ""
+    return f"{schema.name} ({address_of(schema)}){problem}"
 
 
 def find_by_name(

@@ -79,12 +79,14 @@ class Step:
         unread: The places of schemas that cannot be read, each with its problem.
         stop: Why no later step counts, although this one has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
+        only_here: Whether the step is about what only this computer has.
     """
 
     known: list[KnownSchema] = field(default_factory=list)
     unread: list[SchemaInfo] = field(default_factory=list)
     stop: Stop | None = None
     missed: dict[str, str] = field(default_factory=dict)
+    only_here: bool = False
 
     def candidates(self) -> int:
         """Count the schemas that fit the file, each once."""

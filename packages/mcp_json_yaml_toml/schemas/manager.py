@@ -524,12 +524,12 @@ class SchemaManager:
         git_deadline: float | None = None,
         *,
         looks_for_catalogs: bool = False,
+        for_everyone: bool = False,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
-        An explicit schema comes before any implied one: in this call, in a user schema
-        association, in the file, in a project schema association, or in a catalog that
-        the user added.
+        An explicit schema comes before any implied one: in this call, in the file, in a
+        project schema association, or on this computer.
 
         Args:
             file_path: File to find schemas for.
@@ -538,6 +538,8 @@ class SchemaManager:
                 asked any more. Without it, this search has FETCH_SECONDS.
             looks_for_catalogs: Whether to find out which of the catalogs and folders
                 that the file itself names cannot be used, if it is a side file.
+            for_everyone: Whether to leave out what only this computer has, so that
+                somebody else with the same files gets the same schema.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -547,9 +549,16 @@ class SchemaManager:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
         catalogs = Catalogs(file_path, git_lookup)
-        step = decide(self.steps(file_path, schema_url, catalogs))
+        step = decide(
+            self.steps(file_path, schema_url, catalogs, for_everyone=for_everyone)
+        )
         located = [catalogs.locate(schema) for schema in step.chosen()]
         schemas = each_once(git_lookup.at_commits(located))
+        if step.only_here and step.known and len(schemas) == 1:
+            [used] = schemas
+            git_lookup.told["only_on_this_computer"][used.url] = (
+                f"named by {used.named_by}" if used.named_by else "saved for this file"
+            )
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unusable_places(file_path, git_lookup)
@@ -558,7 +567,12 @@ class SchemaManager:
         )
 
     def steps(
-        self, file_path: Path, schema_url: str | None, catalogs: Catalogs
+        self,
+        file_path: Path,
+        schema_url: str | None,
+        catalogs: Catalogs,
+        *,
+        for_everyone: bool = False,
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
 
@@ -579,8 +593,6 @@ class SchemaManager:
             url = SIDE_FILE_SCHEMA.as_uri()
             yield named_step(SchemaInfo("The side file", url, "server", implied=False))
             return
-        if saved := self.user_association(file_path):
-            yield named_step(saved)
         in_file = extract_schema_url_from_content(file_path)
         if turns_schema_off(in_file):
             why = "The file turns its schema off with $schema=none"
@@ -598,13 +610,31 @@ class SchemaManager:
             )
 
         yield from map(catalog_step, catalogs.levels())
-        yield self.added_step(file_path)
+        here = self.computer_steps(file_path)
+        if not for_everyone:
+            yield from here
+        elif (left_out := decide(here)).known:
+            catalogs.git_lookup.told["left_out"][str(file_path)] = "; ".join(
+                f"{schema.url}, named by {schema.named_by}"
+                if schema.named_by
+                else schema.url
+                for schema in left_out.chosen()
+            )
         if stop := catalogs.find_stop():
             yield Step(stop=stop)
         yield self.public_step(file_path)
 
-    def added_step(self, file_path: Path | None) -> Step:
-        """Search the catalogs that the user added. Without a file, all schemas count."""
+    def computer_steps(self, file_path: Path | None) -> Iterator[Step]:
+        """Search what only this computer has. Without a file, all schemas count.
+
+        No other place says what belongs to it. A local copy of a schema does not: it has
+        the content of an address, and links no file to it.
+
+        Yields:
+            The schema that is saved for the file, and then those of the added catalogs.
+        """
+        if file_path and (saved := self.user_association(file_path)):
+            yield replace(named_step(saved), only_here=True)
         known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()
@@ -612,7 +642,7 @@ class SchemaManager:
         ]
         problems = self.catalog_problems.items()
         missed = {uri: why for uri, why in problems if uri != SCHEMA_STORE_CATALOG_URL}
-        return Step(known, missed=missed)
+        yield Step(known, missed=missed, only_here=True)
 
     def public_step(self, file_path: Path | None) -> Step:
         """Search editor extensions and Schema Store. Without a file, all schemas count."""

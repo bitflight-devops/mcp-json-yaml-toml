@@ -2988,12 +2988,12 @@ def test_associate_when_a_repository_does_not_answer_then_says_that_it_was_not_s
     host: GitHost, shop: Path
 ) -> None:
     extend_two(host, shop)
-    path = str(shop / "data/orders/a.json")
+    name = "data/other.json"
 
-    saved = data_schema("associate", path, schema_name="Order")
+    saved = data_schema("associate", write(shop / name, "{}"), schema_name="Order")
 
     assert f"git+{HOST}/billing.git#HEAD:" in saved["not_searched"]
-    assert validate(shop)["schema_info"]["source"] == "user"
+    assert validate(shop, name)["schema_info"]["source"] == "user"
 
 
 @pytest.mark.parametrize("pin", [in_the_file, by_the_user])
@@ -3010,7 +3010,7 @@ def test_associate_when_the_file_is_pinned_to_a_commit_then_the_name_still_follo
     assert saved["schema_url"] == f"git+{HOST}/orders.git#v1:{path}"
 
 
-def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source(
+def test_find_when_the_user_assigned_a_shared_schema_then_the_project_is_its_source(
     host: GitHost, shop: Path
 ) -> None:
     extend_two(host, shop)
@@ -3021,7 +3021,7 @@ def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source
 
     [order] = found["schemas"]
     assert order["used"]
-    assert order["source"] == validate(shop)["schema_info"]["source"] == "user"
+    assert order["source"] == validate(shop)["schema_info"]["source"] == "shared"
 
 
 def test_find_when_two_side_files_name_a_silent_repository_then_says_why_none_is_used(
