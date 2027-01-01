@@ -284,15 +284,16 @@ class OwnFiles:
         """
         path = re.split(r"[?#]", url)[0]
         name = unquote(re.split(r"[/:]", path)[-1])
+        stems = {name, PurePath(name).stem}
         files = [
             file
             for file in self.unread
-            if name in {file.name, file.stem} and name not in GENERIC_SCHEMA_NAMES
+            if file.stem in stems and name not in GENERIC_SCHEMA_NAMES
         ]
         files += self.by_address.get(normalize_schema_url(url), [])
         return min(
             files,
-            key=lambda file: (file.name != name, file.stem != name, file.name),
+            key=lambda file: (file.name != name, file.stem not in stems, file.name),
             default=None,
         )
 
@@ -313,7 +314,9 @@ def read_own_files(catalog: Path) -> OwnFiles:
             continue
         try:
             state = file.stat()
-            address = read_address(file, state.st_mtime_ns, state.st_size)
+            address = read_address(
+                file, state.st_mtime_ns, state.st_ctime_ns, state.st_size
+            )
         except (OSError, ValueError) as e:
             own.unread[file] = f"{file} cannot be read ({e})"
             continue
@@ -323,11 +326,11 @@ def read_own_files(catalog: Path) -> OwnFiles:
 
 
 @functools.lru_cache(maxsize=4096)
-def read_address(file: Path, changed: int, size: int) -> str:
+def read_address(file: Path, written: int, changed: int, size: int) -> str:
     """Get the address of the schema in a JSON file, which can have comments.
 
-    A check of many files asks for it once for each. The time and the size are only here
-    so that a file that changed is read again.
+    A check of many files asks for it once for each. The times and the size are only
+    here so that a file that changed is read again.
 
     Raises:
         OSError: If it cannot be read.

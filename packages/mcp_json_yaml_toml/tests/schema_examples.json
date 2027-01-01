@@ -624,17 +624,17 @@
           "schemas": [
             {
               "name": "Settings",
-              "url": "https://schemas.example.com/settings.json?v=2",
+              "url": "https://schemas.example.com/settings.json?from=team/main",
               "fileMatch": ["app.json"]
             }
           ]
         },
         ".schemas/a-old.json": {
-          "$id": "https://schemas.example.com/settings.json?v=2",
+          "$id": "https://schemas.example.com/settings.json?from=team/main",
           "type": "object"
         },
         ".schemas/settings.json": {
-          "$id": "https://schemas.example.com/settings.json?v=2",
+          "$id": "https://schemas.example.com/settings.json?from=team/main",
           "type": "array"
         },
         "app.json": {}
@@ -1046,6 +1046,89 @@
       "expected": {
         "check": "invalid",
         "schema": "https://schemas.example.com/v1/schema.json"
+      }
+    },
+    {
+      "name": "a broken file with another ending is named like the address too",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/settings.jsonschema": "{",
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": "https://schemas.example.com/settings.json",
+        "says": "settings.jsonschema cannot be read"
+      }
+    },
+    {
+      "name": "of two files with the same $id, one with another ending is named like the address too",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-old.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "object"
+        },
+        ".schemas/settings.jsonschema": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.jsonschema"
+      }
+    },
+    {
+      "name": "the name of a file fits an address that ends in a version",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "urn:example:settings-1.2",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/a-old.json": {
+          "$id": "urn:example:settings-1.2",
+          "type": "object"
+        },
+        ".schemas/settings-1.2.json": {
+          "$id": "urn:example:settings-1.2",
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings-1.2.json"
       }
     }
   ]

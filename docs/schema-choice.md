@@ -86,7 +86,7 @@ An address leads to a file beside the project's catalog if the schema in that fi
 - Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
 - If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first.
 - If several folders above the data file have a catalog, the closest one with the address counts.
-- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct.
+- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it.
 
 ### Schemas in other repositories
 

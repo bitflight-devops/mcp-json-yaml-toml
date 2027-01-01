@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -193,6 +194,28 @@ def test_validate_when_another_file_gets_the_address_then_uses_that_one(
 
     assert Path(before).name == "settings.json"
     assert checked["schema_info"]["file"] == str(new)
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows does not say when a file changed if its time is old",
+)
+def test_validate_when_a_schema_changes_but_keeps_its_size_and_time_then_reads_it_again(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+    app, schema = repository / "app.json", repository / ".schemas" / "settings.json"
+    data_schema("validate", str(app))
+    time = schema.stat().st_mtime_ns
+    schema.write_text(
+        schema.read_text("utf-8").replace("settings", "sessions"), "utf-8"
+    )
+    os.utime(schema, ns=(time, time))
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "not checked"
 
 
 def test_hook_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
