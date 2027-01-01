@@ -8,6 +8,7 @@ import ssl
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.request import getproxies
 
 import certifi
 import httpx
@@ -18,6 +19,8 @@ if sys.platform == "darwin":
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Mapping
 
+# Where OpenSSL looks if no variable names another folder
+SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
 # Where Linux systems keep the certificates that they trust. A Python that was built for
 # another system does not look there
 SYSTEM_FILES = (
@@ -31,6 +34,10 @@ SYSTEM_FILES = (
 if sys.platform == "win32":
     # There, /etc is a folder that every user of the computer can create
     SYSTEM_FILES = ()
+
+# Not valid yet, expired, or for another host: first in the numbers of OpenSSL, then in
+# those of macOS. No further CA can change that
+FAULTS_OF_A_CERTIFICATE = {9, 10, 62, 64, -67819, -67818, -67602}
 
 
 class UntrustedCertificateError(httpx.ConnectError):
@@ -52,14 +59,13 @@ def open_download(
     """
     with contextlib.ExitStack() as stack:
         for context in trusting_contexts():
-            request = httpx.stream(
-                "GET",
-                url,
-                headers=headers,
+            client = httpx.Client(
                 timeout=timeout,
                 follow_redirects=True,
                 verify=context,
+                mounts=proxies_with_tls(context),
             )
+            request = stack.enter_context(client).stream("GET", url, headers=headers)
             try:
                 answer = stack.enter_context(request)
                 break
@@ -67,18 +73,40 @@ def open_download(
                 refusal = find_refusal(error)
                 if refusal is None:
                     raise
-                refused = UntrustedCertificateError(
+                problem = (
                     f"a certificate on the way to {error.request.url.host} is not "
-                    f"trusted ({refusal.verify_message}). {problem_of_file()}If a proxy "
-                    "signs the connections of this computer, add its CA certificate to "
-                    "the certificates of the operating system, or start the server with "
-                    "SSL_CERT_FILE set to a PEM file that holds it",
-                    request=error.request,
+                    f"trusted ({refusal.verify_message})"
                 )
+                if refusal.verify_code not in FAULTS_OF_A_CERTIFICATE:
+                    problem += (
+                        f". {problem_of_file()}If a proxy signs the connections of this "
+                        "computer, add its CA certificate to the certificates of the "
+                        "operating system, or start the server with SSL_CERT_FILE set to "
+                        "a PEM file that holds it"
+                    )
+                refused = UntrustedCertificateError(problem, request=error.request)
                 refused.__cause__ = error
         else:
             raise refused
         yield answer
+
+
+def proxies_with_tls(context: ssl.SSLContext) -> dict[str, httpx.HTTPTransport]:
+    """Connect to each proxy with an https address in the way that hosts are checked.
+
+    HTTPX checks the certificate of such a proxy with a context of its own.
+    """
+    proxies = getproxies()
+    # HTTPX then asks no proxy at all, but it does ask those that are given here
+    if "*" in [host.strip() for host in proxies.get("no", "").split(",")]:
+        return {}
+    return {
+        f"{scheme}://": httpx.HTTPTransport(
+            verify=context, proxy=httpx.Proxy(url, ssl_context=context)
+        )
+        for scheme, url in proxies.items()
+        if scheme in {"http", "https", "all"} and url.lower().startswith("https://")
+    }
 
 
 def trusting_contexts() -> Iterator[ssl.SSLContext]:
@@ -107,32 +135,35 @@ def add_certificates(context: ssl.SSLContext) -> None:
         # Not load_default_certs, which also trusts every intermediate CA that Windows
         # keeps, and on Python 3.11 stops at a certificate that it cannot read
         stored: list[tuple[bytes, str, set[str] | bool]] = []
+        blocked: set[bytes] = set()
         with contextlib.suppress(PermissionError):
+            blocked = {entry[0] for entry in ssl.enum_certificates("Disallowed")}
             stored = ssl.enum_certificates("ROOT")
         for certificate, encoding, uses in stored:
-            if encoding == "x509_asn" and (
-                uses is True or (uses and ssl.Purpose.SERVER_AUTH.oid in uses)
+            if (
+                encoding == "x509_asn"
+                and certificate not in blocked
+                and (uses is True or (uses and ssl.Purpose.SERVER_AUTH.oid in uses))
             ):
                 with contextlib.suppress(ssl.SSLError):
                     context.load_verify_locations(cadata=certificate)
-    # Where OpenSSL looks if no variable names another folder
-    folder = ssl.get_default_verify_paths().openssl_capath
-    context.load_verify_locations(capath=folder)
     # One by one, because OpenSSL itself looks into a folder only for a name that no
     # other certificate has. A company can renew its CA under the same name
-    for file in [*SYSTEM_FILES, *files_of_folders()]:
+    for file in [*map(Path, SYSTEM_FILES), *files_of_folders()]:
         with contextlib.suppress(OSError):
-            context.load_verify_locations(file)
+            # A pipe would wait for somebody to write to it
+            if file.is_file():
+                context.load_verify_locations(file)
     context.load_verify_locations(certifi.where())
 
 
 def files_of_folders() -> list[Path]:
-    """List the files in the folders that SSL_CERT_DIR names."""
+    """List the files in the folder of the system and in those that SSL_CERT_DIR names."""
     files: list[Path] = []
-    for folder in os.environ.get("SSL_CERT_DIR", "").split(os.pathsep):
-        if folder:
-            with contextlib.suppress(OSError):
-                files.extend(Path(folder).iterdir())
+    named = os.environ.get("SSL_CERT_DIR", "").split(os.pathsep)
+    for folder in filter(None, (SYSTEM_FOLDER, *named)):
+        with contextlib.suppress(OSError):
+            files.extend(Path(folder).iterdir())
     return files
 
 
