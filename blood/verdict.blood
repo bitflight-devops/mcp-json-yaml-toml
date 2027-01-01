@@ -361,7 +361,7 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     if too_many { if old.too_many { notes.push(seen.too_many.clone()) } else { broken.push(seen.too_many.clone()) } }
     if empty && !seen.lines && !seen.yaml && seen.parts == 0 { broken.push("The file is empty.") }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
-    if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} was checked, and the file has ${seen.others + 1}.") }
+    if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
     undecided.append_move(open_of(seen, found))
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }

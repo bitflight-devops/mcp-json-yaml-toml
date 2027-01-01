@@ -75,7 +75,7 @@ test "a document is named by its number, and one that holds nothing is not check
     let a = checked("/a.yaml", text, PERSON)?
     assert a.faults == ["Document 2, line 8: .age is -1, and the schema takes a number of at least 0."]
     assert a.summary == "Of 2 documents, 1 does not fit the schema."
-    for (n, verdict, open) in [(0u64, "", ""), (1, "not checked", "Only document 1 was checked, and the file has 3."), (2, "invalid", "Only document 2 was checked, and the file has 3.")] {
+    for (n, verdict, open) in [(0u64, "", ""), (1, "not checked", "Only document 1 of 3 was checked, and it fits the schema."), (2, "invalid", "Only document 2 of 3 was checked.")] {
         let a = checked("/a.yaml", text, PERSON, Ask { file: "", document: .Some(n) })?
         assert (a.verdict ?? "") == verdict && a.empty == (n == 0) && std.text.join(a.undecided, "|") == open
         assert a.faults == if n == 2 { ["Line 8: .age is -1, and the schema takes a number of at least 0."] } else { [] }
