@@ -119,14 +119,15 @@ The outline covers the whole file and not a sample. A log of 1 GB takes about 7 
 
 Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Six things differ there:
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Seven things differ there:
 
-- In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
+- A step into values of several types carries a `?`, as in `.items[]?.name?`. Without it, `jq` 1.7 ends with an error wherever the step does not fit the type, and yq 4.55.1 where a name or a `select(...)` goes into a list. A step into a null carries none, because both give null there, and a `select(...)` carries it on its field, as in `select(.type? == "user")`, because yq reads none behind `select(...)`.
+- `[]` carries a `?` as well where both tools give a null of their own, which they do for a name that an object has not, and for an item behind the end of a list. `jq` iterates no null.
 - yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
 - yq compares the value in `select(...)` with how a value is written, whatever its type, and reads `*` and `?` in it as wildcards too. So `select(.t == 1)` also finds the text `"1"` there, and `select(.t == true)` does not find `True`.
 - In yq 4.55.1, `select(.t == 17)` does not find a record whose `t` is an alias of 17, such as `*v`. The outline counts it.
 - yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
-- If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
+- If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so, and every step out of that `[]` carries a `?`, because the types of the fields that come with them are not known there.
 
 #### Kinds
 
@@ -163,6 +164,7 @@ The same rules apply to all formats:
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
 - A path that matches nothing gives an error.
 - A key path is not a yq or `jq` expression. Only the forms in this table work.
+- A `?` behind a step, as the outline writes it, is read and says nothing about which values fit, so every path of an outline is a key path.
 
 ### Faults in a file
 
