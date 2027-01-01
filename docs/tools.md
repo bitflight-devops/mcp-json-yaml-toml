@@ -146,7 +146,7 @@ The replies of `data` and `validate` name the schema of the file, and where the 
 | `pattern`     | The pattern that fits the file                                                                                                                              |
 | `description` | What the catalog says about the schema                                                                                                                      |
 | `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                                         |
-| `file`        | The [file of the project](schema-choice.md#schema-files-of-a-project) that has the address in `url` as its `$id`                                            |
+| `file`        | The file that has the address in `url`: a [file of the project](schema-choice.md#schema-files-of-a-project), or one in another repository, with its commit  |
 | `problem`     | Why the schema cannot be used, if the server knows that already                                                                                             |
 
 A field that has no value is left out.
@@ -206,6 +206,7 @@ The reply keeps two results apart:
 | `old_copies_used`      | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one           |
 | `unknown_keys`         | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                                       |
 | `catalogs_not_trusted` | The catalogs of [other users of the computer](schema-choice.md#project-schema-associations) that do not count unless a side file names them, each with the reason. Only if there is one |
+| `catalogs_not_read`    | Shared catalogs that could [say where the schema is](schema-choice.md#sources-where-the-schemas-with-an-address-are), and could not be read, each with the reason. Only if there is one |
 | `schema_file`          | The file with the schema                                                                                                                                                                |
 | `schema_files`         | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                              |
 | `document_results`     | For a YAML file with several documents, the `schema_check` of each one                                                                                                                  |
@@ -213,7 +214,7 @@ The reply keeps two results apart:
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
-- For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs that it names and that could not be read.
+- For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs and folders that it names and that could not be read.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
@@ -271,6 +272,7 @@ With a file alone, `find` reads the [other Git repositories](schema-choice.md#sc
 | `not_listed`, `more_names`                                | How many more there are, and the names of the first 100 of them                                                                                                                                                                                                              |
 | `not_searched`                                            | The places that could not be read, each with the reason. They can have more schemas.                                                                                                                                                                                         |
 | `old_copies_used`, `unknown_keys`, `catalogs_not_trusted` | As in the reply of [`validate`](#validate)                                                                                                                                                                                                                                   |
+| `catalogs_not_read`                                       | As in the reply of [`validate`](#validate)                                                                                                                                                                                                                                   |
 | `next`                                                    | The calls that show a schema, list all schemas of the project, and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect. For a shared schema also where an edit counts for all projects      |
 
 `implied` is missing for a schema that nothing links to the file.

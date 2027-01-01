@@ -146,8 +146,8 @@ class GitHost:
         )
 
 
-@pytest.fixture(autouse=True)
-def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+def start_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    """Let Git find the repositories of HOST in a folder."""
     host = GitHost(tmp_path)
     for folder in (host.repositories, host.work):
         folder.mkdir()
@@ -160,13 +160,22 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
 
 
 @pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    return start_host(tmp_path, monkeypatch)
+
+
+def start_manager(tmp_path: Path, mocker: MockerFixture) -> SchemaManager:
     """Use an empty cache of Git files, and a list of public schemas without any."""
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     write(manager.catalog_path, catalog())
     for user in ("check", "tools.data", "tools.schema", "tools.hook"):
         mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
     return manager
+
+
+@pytest.fixture(autouse=True)
+def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+    return start_manager(tmp_path, mocker)
 
 
 @pytest.fixture
@@ -492,6 +501,7 @@ UNUSABLE = {
     "no-such-repository": ("none.git", "does not appear to be a git repository"),
     "no-catalog": ("bare.git", "there is no such file"),
     "no-catalog-in-a-folder": ("orders.git#v1:contracts", "there is no such file"),
+    "no-second-catalog": ("side.git#HEAD:.schemas/a.json", "there is no such file"),
     "a-folder": ("orders.git#v1:folder.json", "it is a folder"),
     "a-link": ("orders.git#v1:link.json", "it is a symbolic link"),
     "a-broken-catalog": (
@@ -519,6 +529,7 @@ def test_file_when_an_address_does_not_lead_to_its_schema_then_each_check_says_w
     (host.work / "orders/link.json").symlink_to("contracts/order.schema.json")
     host.publish("orders", {**ORDERS, "folder.json/a": ""}, "v1")
     host.publish("bare", {"README": ""})
+    host.publish("side", {SIDE_FILE: extends()})
     host.publish("broken", {".schemas/catalog.json": '{"schemas": ['})
     outside = entry("Order", "../../a.json", "**")
     host.publish("outside", {".schemas/catalog.json": catalog(outside)})
@@ -2217,7 +2228,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     orders = {"catalog": f"git+{HOST}/orders.git", "file": ["data/returns/**"]}
     content = json.dumps({
         "root": True,
-        "sources": [],
+        "source": [],
         "extends": [f"git+{HOST}/orders.git", orders],
     })
     place = write(shop / SIDE_FILE, content)
@@ -2232,7 +2243,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     shown = data(path, data_type="schema")
     exit_code = check_files([fine, fine])
 
-    keys = "$.extends[1].file, $.root, $.sources"
+    keys = "$.extends[1].file, $.root, $.source"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["unknown_keys"] == {place: keys}
     for text in (shown["message"], hook_report(shop), capsys.readouterr().out):
