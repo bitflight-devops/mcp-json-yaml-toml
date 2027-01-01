@@ -107,7 +107,7 @@ def parsed_key_path(key_path: str) -> KeyPath:
 
 UNAPPLIED_MERGE_KEY = (
     'A key "<<" in this outline can be a merge key that was not applied. If it is, the keys '
-    "below it belong to the mapping around it."
+    "below it belong to the mapping around it, except for a key that this mapping has itself."
 )
 
 
