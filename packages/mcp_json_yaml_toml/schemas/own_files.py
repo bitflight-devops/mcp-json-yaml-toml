@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -83,6 +84,8 @@ def read_own_files(catalog: Path) -> OwnFiles:
             continue
         try:
             state = file.stat()
+            if stat.S_ISDIR(state.st_mode):
+                continue
             address = read_address(
                 file, state.st_mtime_ns, state.st_ctime_ns, state.st_size
             )

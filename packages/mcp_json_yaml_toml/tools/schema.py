@@ -427,7 +427,7 @@ def handle_schema_find(
         "action": "find",
         "schemas": [found_schema(known, survey.used) for known in listed],
     }
-    if file and not words and (why := why_none_is_used(survey)):
+    if file and not words and (why := why_none_is_used(survey, found)):
         result["message"] = why
     if others:
         result["not_listed"] = len(others)
@@ -480,7 +480,7 @@ def found_schema(known: KnownSchema, used: SchemaInfo | None) -> dict[str, Any]:
     return row
 
 
-def why_none_is_used(survey: Survey) -> str:
+def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
     """Say why a file has none of the schemas that fit it, or return empty text."""
     if place := survey.blocked_by:
         return (
@@ -488,10 +488,10 @@ def why_none_is_used(survey: Survey) -> str:
             "first"
         )
     if len(survey.chosen) > 1:
-        return (
-            f"The first {len(survey.chosen)} schemas fit the file equally, so it has "
-            "none of them"
-        )
+        # Two entries can lead to the same one, by different tags or branches
+        equal = {schema.url for schema in survey.chosen}
+        count = sum(known.schema.url in equal for known in found)
+        return f"The first {count} schemas fit the file equally, so it has none of them"
     if survey.turned_off and not survey.chosen:
         return "The file turns its schema off with $schema=none"
     return ""

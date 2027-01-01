@@ -1318,6 +1318,63 @@
         "check": "valid",
         "schema": "https://schemas.example.com/settings.json"
       }
+    },
+    {
+      "name": "a folder that is named like the address is no schema file",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["data.json"]
+            }
+          ]
+        },
+        ".schemas/settings.json/notes.txt": "About the settings",
+        ".schemas/settings.schema.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "data.json": {}
+      },
+      "file": "data.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.schema.json"
+      }
+    },
+    {
+      "name": "a catalog whose name is too long for the system keeps no other file from its schema",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["data.json"]
+            }
+          ]
+        },
+        ".schemas/config.json": {
+          "extends": [
+            {
+              "catalog": "longlonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglonglong/list.json",
+              "files": ["other/**"]
+            }
+          ]
+        },
+        ".schemas/settings.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        "data.json": {}
+      },
+      "file": "data.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/settings.json"
+      }
     }
   ]
 }
