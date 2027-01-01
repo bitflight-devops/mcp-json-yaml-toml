@@ -92,7 +92,7 @@ def find_problems(title: str, body: str) -> list[str]:
     landed = classify(message)
     if landed and any(footer["breaking"] for footer in landed["footers"]):
         problems.append(
-            "A line in the description starts with `BREAKING CHANGE:`. The description becomes the commit message, so that line would start a major release, and the release would print everything after it."
+            "A line in the description starts with `BREAKING CHANGE:`. The description becomes the commit message, so that line would mark the change as breaking, and the release would print everything after it."
             " If this change breaks something, put `!` before the colon of the title, and say in `## Why` what stops working. In both cases, reword the line."
         )
     # The hints leave different blank lines behind in the two texts
