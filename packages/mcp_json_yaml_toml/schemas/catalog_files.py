@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CATALOG_PATH",
+    "SIDE_FILE_PATH",
     "SIDE_FILE_SCHEMA",
     "catalogs_by_distance",
     "holds_catalog",

@@ -31,10 +31,10 @@ from mcp_json_yaml_toml.schemas.loading import (
     match_from_top,
     names_folder,
     normalize_schema_url,
-    read_own_files,
     resolve_reference,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo
+from mcp_json_yaml_toml.schemas.own_files import read_own_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator

@@ -140,6 +140,30 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     assert len(blamed) == len(entries)
 
 
+@pytest.mark.parametrize("folder", [".schemas", "shared"])
+def test_validate_when_the_side_file_is_broken_then_it_could_not_be_the_schema(
+    tmp_path: Path, mocker: MockerFixture, folder: str
+) -> None:
+    address = "https://schemas.example.com/config.json"
+    serve({address: {"type": "object"}}, tmp_path, mocker)
+    entries = [{"name": "Config", "url": address, "fileMatch": ["app.json"]}]
+    files = {
+        f"{folder}/catalog.json": {"schemas": entries},
+        f"{folder}/config.json": "{",
+        "app.json": {},
+    }
+    repository = write_repository(tmp_path, files)
+    if folder != ".schemas":
+        try:
+            (repository / ".schemas").symlink_to(repository / folder, True)
+        except OSError:
+            pytest.skip("this system does not let the user make links")
+
+    result = data_schema("validate", str(repository / "app.json"))
+
+    assert result["schema_check"] == "valid"
+
+
 def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
     tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
