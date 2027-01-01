@@ -1,0 +1,15 @@
+{ "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["name", "port"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z-]+$" },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "level": { "enum": ["debug", "info", "warn"] },
+    "store": { "oneOf": [ { "$ref": "#/definitions/file" }, { "$ref": "#/definitions/s3" }, { "$ref": "#/definitions/memory" }, { "type": "string" } ] },
+    "labels": { "type": "array", "items": { "anyOf": [ { "type": "string" }, { "type": "object", "required": ["key"] } ] } }
+  },
+  "definitions": {
+    "file": { "type": "object", "required": ["kind", "path"], "properties": { "kind": { "const": "file" }, "path": { "type": "string" } }, "additionalProperties": false },
+    "s3": { "type": "object", "required": ["kind", "bucket"], "properties": { "kind": { "const": "s3" }, "bucket": { "type": "string" }, "region": { "type": "string" } }, "additionalProperties": false },
+    "memory": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "memory" } }, "additionalProperties": false } } }

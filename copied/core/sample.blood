@@ -1,0 +1,85 @@
+/// A part of a file's values, to plan from. It keeps which names and types there are, and short texts.
+namespace jyt.sample
+
+/// A longer text is kept as its first bytes, one more than this.
+pub const SHORT: u64 = 64
+/// Of a longer list, the first items are kept, and about `ITEMS` from all over it.
+priv const FIRST: u64 = 16
+priv const ITEMS: u64 = 64
+/// A plan is about objects, so up to this many are kept if they are small
+priv const OBJECTS: u64 = 2048
+priv const DEPTH: u64 = 48
+
+/// Values that it holds at most, which is 11 MB
+priv const MOST: u64 = 400_000
+/// What a list aims at with more than `ITEMS`. These objects take only half of the room in all, so a
+/// list that comes late still has its `ITEMS`.
+priv const ROOM: u64 = 50_000
+
+/// The parts of a file that every sample of it holds: `count` parts of `size` bytes, at equal distances.
+@derive(Copy)
+pub struct Parts { pub file: u64, pub count: u64, pub size: u64 }
+
+pub fn Parts.start(p: Parts, i: u64) -> u64 { p.file / p.count * i }
+
+pub fn Parts.hold(p: Parts, at: u64) -> bool {
+    let gap = std.num.max(p.file / p.count, 1)
+    at / gap < p.count && at % gap < p.size
+}
+
+pub struct Sample { pub tape: jyt.tape.Tape, priv open: Vec<u32> }
+
+pub fn Sample.new() -> Sample { Sample { tape: jyt.tape.Tape.new(), open: [] } }
+
+priv fn put(mut text: std.bytes.Bytes, part: [u8]) -> jyt.tape.Span {
+    let start = text.len().to_u32()
+    text.push_bytes(part)
+    jyt.tape.Span { start, end: text.len().to_u32() }
+}
+
+priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, whole: str) {
+    let row = from.rows[at]
+    let key = put(mut s.tape.text, from.slice(row.key))
+    let place = s.tape.rows.len()
+    if !row.kind.holds() {
+        let text = from.slice(row.text)
+        let most = if !whole.is_empty() && std.bytes.eq(from.slice(row.key), whole) { jyt.plan.LONGEST_KIND + 3 } else { SHORT + 1 }
+        let span = put(mut s.tape.text, text[0..std.num.min(text.len, most)])
+        s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: span, next: place.to_u32() + 1 })
+        return
+    }
+    s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: .{ start: 0, end: 0 }, next: place.to_u32() + 1 })
+    let end = from.after(at)
+    let child = at + 1
+    let count: u64 = 0
+    if row.kind is .List { let item = child; while item < end { count += 1; item = from.after(item) } }
+    let objects = ITEMS
+    let i: u64 = 0
+    while depth < DEPTH && child < end && s.tape.rows.len() < MOST {
+        let size = s.tape.rows.len() - place
+        if i == FIRST { objects = std.num.clamp(ROOM * FIRST / size, ITEMS, OBJECTS) }
+        // Two rounds, because after one the choice can fall in step with an order in the list
+        let turn = if count > ITEMS && i >= FIRST { (jyt.tape.mix(jyt.tape.mix(i, count), count) >> 32) % count } else { 0 }
+        let more = turn < objects && from.rows[child].kind is .Object && size < 2 * ROOM && s.tape.rows.len() < MOST / 2
+        if turn < ITEMS || more { s.write(from, child, depth + 1, whole) }
+        child = from.after(child)
+        i += 1
+    }
+    s.tape.rows[place].next = s.tape.rows.len().to_u32()
+}
+
+/// Keep a value that is whole in its piece. A field with the name `whole` keeps long texts, because
+/// the caller wants to know the kinds by them.
+pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64, whole: str) { if s.tape.rows.len() < MOST { s.write(from, at, 0, whole) } }
+
+/// An object or list that goes on behind its piece.
+pub fn Sample.enter(mut s: Sample, from: jyt.tape.Tape, at: u64) {
+    let key = put(mut s.tape.text, from.key(at))
+    s.open.push(s.tape.rows.len().to_u32())
+    s.tape.rows.push(jyt.tape.Row { kind: from.rows[at].kind, key, text: .{ start: 0, end: 0 }, next: jyt.tape.OPEN })
+}
+
+pub fn Sample.leave(mut s: Sample) {
+    let at = s.open.pop() ?? jyt.tape.OPEN
+    if at != jyt.tape.OPEN { s.tape.rows[at.to_u64()].next = s.tape.rows.len().to_u32() }
+}

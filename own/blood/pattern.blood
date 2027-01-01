@@ -1,0 +1,127 @@
+/// The patterns of JSON Schema, which are regular expressions of ECMAScript, on the engines of Blood.
+namespace jyt.pattern
+
+pub enum Engine {
+    /// Reads a text once, however long the pattern is
+    Plain(regex.Matcher),
+    /// Goes back and tries again, which a pattern with a look ahead or behind needs
+    Around(regex.PcreMatcher),
+    /// Neither of them can decide this pattern. The text says why
+    None(str),
+}
+
+/// What ECMAScript takes for a space. Blood's engine takes other characters
+priv const SPACES: str = "\\t\\n\\x0B\\x0C\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}"
+
+priv fn hex(t: [u8], from: u64, count: u64) -> Option<u32> {
+    if from + count > t.len { return .None }
+    let value: u32 = 0
+    for c in t[from..from + count] {
+        let digit: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        value = value * 16 + digit.to_u32()
+    }
+    .Some(value)
+}
+
+priv fn push_character(mut out: std.bytes.Bytes, value: u32) {
+    out.push_str("\\x{")
+    out.push_hex(value.to_u64(), 1, .Upper)
+    out.push_str("}")
+}
+
+/// A pattern in the words of Blood's engine: only ASCII for `\d` and `\w`, a `$` that is only the end,
+/// and characters such as `\u00e9` by their number. `around` says that it looks ahead or behind.
+pub fn translate(text: [u8], mut around: bool) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    let inside = false
+    let i: u64 = 0
+    while i < text.len {
+        let c = text[i]
+        if c == '\\' && i + 1 < text.len {
+            let next = text[i + 1]
+            i += 2
+            match next {
+                'd' => { out.push_str(if inside { "0-9" } else { "[0-9]" }) },
+                'w' => { out.push_str(if inside { "A-Za-z0-9_" } else { "[A-Za-z0-9_]" }) },
+                's' => { out.push_str(if inside { SPACES } else { "[$SPACES]" }) },
+                'D' if !inside => { out.push_str("[^0-9]") },
+                'W' if !inside => { out.push_str("[^A-Za-z0-9_]") },
+                'S' if !inside => { out.push_str("[^$SPACES]") },
+                // A set with what is not a digit needs a set inside a set
+                'D' => { out.push_str("\\x{0}-/:-\\x{10FFFF}") },
+                'W' => { out.push_str("\\x{0}-/:-@\\[-\\^`{-\\x{10FFFF}") },
+                'S' => { out.push_str("\\x{0}-\\x08\\x0E-\\x1F!-\\x{9F}\\x{A1}-\\x{167F}\\x{1681}-\\x{1FFF}\\x{200B}-\\x{2027}\\x{202A}-\\x{202E}\\x{2030}-\\x{205E}\\x{2060}-\\x{2FFF}\\x{3001}-\\x{FEFE}\\x{FF00}-\\x{10FFFF}") },
+                'c' if i < text.len && ((text[i] | 32) >= 'a' && (text[i] | 32) <= 'z') => { push_character(mut out, (text[i] % 32).to_u32()); i += 1 },
+                'u' if i < text.len && text[i] == '{' => { out.push_str("\\x") },
+                'u' => {
+                    let .Some(value) = hex(text, i, 4) else { fail std.Malformed { at: i } }
+                    i += 4
+                    if value >= 0xd800 && value < 0xdc00 && i + 1 < text.len && text[i] == '\\' && text[i + 1] == 'u' && hex(text, i + 2, 4) is .Some(low) {
+                        value = 0x10000 + (value - 0xd800) * 0x400 + (low - 0xdc00)
+                        i += 6
+                    }
+                    push_character(mut out, value)
+                },
+                // These stand for themselves, and some engines know no backslash there
+                '/' | '-' | '\'' | '"' | ':' | ',' | ';' | '@' | '%' | '#' | '&' | '~' | '=' | '!' | '<' | '>' | '_' | ' ' | '`' => {
+                    if next == '-' || next == '&' || next == '~' || next == '#' || next == ' ' { push_character(mut out, next.to_u32()) } else { out.push_byte(next) }
+                },
+                '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'k' => { around = true; out.push_byte('\\'); out.push_byte(next) },
+                _ => { out.push_byte('\\'); out.push_byte(next) },
+            }
+            continue
+        }
+        i += 1
+        if inside {
+            if c == ']' { inside = false }
+            // Sets inside sets, and the signs between them, are not in ECMAScript
+            if c == '[' || c == '&' || c == '~' { push_character(mut out, c.to_u32()) } else { out.push_byte(c) }
+            continue
+        }
+        match c {
+            '[' => {
+                if i < text.len && text[i] == ']' { out.push_str("[^\\x{0}-\\x{10FFFF}]"); i += 1; continue }
+                if i + 1 < text.len && text[i] == '^' && text[i + 1] == ']' { out.push_str("[\\x{0}-\\x{10FFFF}]"); i += 2; continue }
+                inside = true
+                out.push_byte(c)
+                if i < text.len && text[i] == '^' { out.push_byte('^'); i += 1 }
+            },
+            '.' => { out.push_str("[^\\n\\r\\x{2028}\\x{2029}]") },
+            // In ECMAScript, a line break at the end is a part of the text
+            '$' => { out.push_str("\\z") },
+            '(' if i + 1 < text.len && text[i] == '?' && (text[i + 1] == '=' || text[i + 1] == '!' || (text[i + 1] == '<' && i + 2 < text.len && (text[i + 2] == '=' || text[i + 2] == '!'))) => { around = true; out.push_byte(c) },
+            _ => { out.push_byte(c) },
+        }
+    }
+    std.text.from_utf8_slice(out.view_of())?
+}
+
+pub fn prepare(text: [u8]) -> Engine {
+    let around = false
+    let own = translate(text, mut around) catch { std.Malformed { .. } => { return .None("it is no regular expression") } }
+    if !around {
+        // The engine without limits for constants
+        return try { .Plain(regex.Matcher.compile(own, regex.CompileOptions { budget: .Runtime })?) } catch { regex.Refused { why, .. } => .None(why) }
+    }
+    try { .Around(regex.compile_pcre(own)?) } catch { regex.Refused { why, .. } => .None(why) }
+}
+
+/// Whether the pattern is found in a text, or nothing if that cannot be decided.
+pub fn Engine.finds(e: Engine, text: [u8]) -> Option<bool> {
+    match e {
+        .Plain(m) => .Some(m.is_match_bytes_at(text, 0)),
+        // This engine reads bytes. With a character of several bytes, `.` would stand for a part of it
+        .Around(m) => if std.bytes.find_non_ascii(text, 0, text.len) < text.len { .None } else { try { .Some(m.try_is_match(text)?) } catch { regex.MatchLimitExceeded {} => .None } },
+        .None(_) => .None,
+    }
+}
+
+priv fn finds(p: str, t: str) -> bool { prepare(p).finds(t) ?? false }
+
+test "patterns are those of ECMAScript" {
+    assert finds("^\\d+$", "12") && !finds("^\\d+$", "१२") && !finds("^a$", "a\n")
+    assert finds("^\\u00e9\\p{L}$", "éß") && finds("^[\\w.-]+$", "a-b.c") && !finds("^\\w$", "é")
+    assert finds("^(?!x)[a-z]+$", "abc") && !finds("^(?!x)[a-z]+$", "xbc")
+    assert finds("^[^/]+/[^/]+$", "a/b") && finds("^[[]a$", "[a") && finds("^[\\S]+$", "a-b")
+    assert prepare("(").finds("a") == .None && prepare("^(?!x).$").finds("é") == .None
+}

@@ -1,0 +1,492 @@
+namespace jyt.rules
+
+/// Escapes a single JSON Pointer reference token per RFC 6901 (`~` -> `~0`, `/` -> `~1`).
+pub fn escape_pointer_segment(seg: str) -> str {
+    let b: [u8] = seg
+    let needs_escape = for i in 0..b.len {
+        if b[i] == '~' || b[i] == '/' { break true }
+    } else {
+        false
+    }
+    if !needs_escape { return seg.clone() }
+    let out = std.bytes.Bytes.with_capacity(b.len + 4)
+    for i in 0..b.len {
+        if b[i] == '~' {
+            out.push_str("~0")
+        } else if b[i] == '/' {
+            out.push_str("~1")
+        } else {
+            out.push_byte(b[i])
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => seg.clone() }
+}
+
+/// Unescapes a single RFC 6901 JSON Pointer reference token (`~1` -> `/`, `~0` -> `~`).
+/// Returns `.None` if an invalid `~` escape appears.
+pub fn unescape_pointer_segment(seg: str) -> Option<str> {
+    let b: [u8] = seg
+    let n = b.len
+    let has_tilde = for k in 0..n {
+        if b[k] == '~' { break true }
+    } else {
+        false
+    }
+    if !has_tilde {
+        return try { .Some(std.text.from_utf8_slice(b)?) } catch { std.Malformed { .. } => .None }
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if b[i] == '~' {
+            if i + 1 >= n { return .None }
+            let next = b[i + 1]
+            if next == '0' {
+                out.push_byte('~')
+            } else if next == '1' {
+                out.push_byte('/')
+            } else {
+                return .None
+            }
+            i += 2
+        } else {
+            out.push_byte(b[i])
+            i += 1
+        }
+    }
+    try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Appends an escaped key segment onto a JSON Pointer path.
+pub fn join_pointer(base: str, segment: str) -> str {
+    let esc = escape_pointer_segment(segment)
+    "${base}/${esc}"
+}
+
+/// Appends an array index onto a JSON Pointer path.
+pub fn join_pointer_index(base: str, idx: u64) -> str {
+    "${base}/${idx}"
+}
+
+/// Validates RFC 6901 JSON Pointer syntax (empty string or `/`-prefixed tokens with valid `~0`/`~1`).
+pub fn is_valid_json_pointer(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len
+    if n == 0 { return true }
+    if b[0] != '/' { return false }
+    let i: u64 = 1
+    while i < n {
+        if b[i] == '~' {
+            if i + 1 >= n { return false }
+            let nxt = b[i + 1]
+            if nxt != '0' && nxt != '1' { return false }
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    true
+}
+
+/// Validates draft-handrews-relative-json-pointer syntax:
+/// `non-negative-integer ( "#" / json-pointer )` with no leading zeros on multi-digit integers.
+pub fn is_valid_relative_json_pointer(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len
+    if n == 0 { return false }
+    let i: u64 = 0
+    if b[0] == '0' {
+        i = 1
+    } else if b[0] >= '1' && b[0] <= '9' {
+        i = 1
+        while i < n && b[i] >= '0' && b[i] <= '9' { i += 1 }
+    } else {
+        return false
+    }
+    if i == n { return true }
+    if b[i] == '#' {
+        return i + 1 == n
+    }
+    if b[i] == '/' {
+        return is_valid_json_pointer(s[i..n])
+    }
+    false
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(b - 'a' + 10u8)
+    } else if b >= 'A' && b <= 'F' {
+        .Some(b - 'A' + 10u8)
+    } else {
+        .None
+    }
+}
+
+/// Percent-decodes a URI fragment string into UTF-8 text.
+/// Returns `.None` on malformed `%` sequences or invalid UTF-8.
+pub fn percent_decode(s: str) -> Option<str> {
+    let b: [u8] = s
+    let n = b.len
+    let has_pct = for k in 0..n {
+        if b[k] == '%' { break true }
+    } else {
+        false
+    }
+    if !has_pct {
+        return try { .Some(std.text.from_utf8_slice(b)?) } catch { std.Malformed { .. } => .None }
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if b[i] == '%' {
+            if i + 2 >= n { return .None }
+            let hi = match hex_val(b[i + 1]) { .Some(v) => v, .None => return .None }
+            let lo = match hex_val(b[i + 2]) { .Some(v) => v, .None => return .None }
+            out.push_byte((hi << 4u8) | lo)
+            i += 3
+        } else {
+            out.push_byte(b[i])
+            i += 1
+        }
+    }
+    try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Splits an RFC 6901 JSON Pointer into unescaped reference tokens.
+/// Empty string returns an empty `Vec`. Returns `.None` if malformed.
+pub fn split_json_pointer(pointer: str) -> Option<Vec<str>> {
+    let out: Vec<str> = Vec.new<str>()
+    if pointer.is_empty() { return .Some(move out) }
+    let b: [u8] = pointer
+    if b[0] != '/' { return .None }
+    let n = b.len
+    let start: u64 = 1
+    let i: u64 = 1
+    while i <= n {
+        if i == n || b[i] == '/' {
+            let raw_seg = pointer[start..i]
+            let unesc = match unescape_pointer_segment(raw_seg) {
+                .Some(s) => s,
+                .None => return .None,
+            }
+            out.push(move unesc)
+            start = i + 1
+        }
+        i += 1
+    }
+    .Some(move out)
+}
+
+/// Parses a strict RFC 6901 array index token (`"0"` or `[1-9][0-9]*`).
+pub fn parse_pointer_array_index(token: str) -> Option<u64> {
+    let b: [u8] = token
+    let n = b.len
+    if n == 0 { return .None }
+    if n == 1 && b[0] == '0' { return .Some(0) }
+    if b[0] < '1' || b[0] > '9' { return .None }
+    let acc: u64 = 0
+    for i in 0..n {
+        if b[i] < '0' || b[i] > '9' { return .None }
+        let d = (b[i] - '0').to_u64()
+        let next = try { acc.checked_mul(10)?.checked_add(d)? } catch { std.Overflow {} => return .None }
+        acc = next
+    }
+    .Some(acc)
+}
+
+priv fn resolve_ptr_step(cur: std.json.Value, pointer: str, offset: u64) -> Option<view std.json.Value> from { cur } {
+    let b: [u8] = pointer
+    let n = b.len
+    if offset == n { return .Some(cur) }
+    if b[offset] != '/' { return .None }
+    let start = offset + 1u64
+    let end = start
+    let has_tilde = false
+    while end < n && b[end] != '/' {
+        if b[end] == '~' { has_tilde = true }
+        end += 1u64
+    }
+    if !has_tilde {
+        let tok: view str = pointer[start..end]
+        match cur {
+            .Object { .. } => match cur.get_view(tok) {
+                .Some(next) => resolve_ptr_step(next, pointer, end),
+                .None => .None,
+            },
+            .List { .. } => match parse_pointer_array_index(tok) {
+                .Some(idx) => match cur.at_view(idx) {
+                    .Some(next) => resolve_ptr_step(next, pointer, end),
+                    .None => .None,
+                },
+                .None => .None,
+            },
+            _ => .None,
+        }
+    } else {
+        let unesc = match unescape_pointer_segment(pointer[start..end]) {
+            .Some(s) => s,
+            .None => return .None,
+        }
+        match cur {
+            .Object { .. } => match cur.get_view(unesc) {
+                .Some(next) => resolve_ptr_step(next, pointer, end),
+                .None => .None,
+            },
+            .List { .. } => match parse_pointer_array_index(unesc) {
+                .Some(idx) => match cur.at_view(idx) {
+                    .Some(next) => resolve_ptr_step(next, pointer, end),
+                    .None => .None,
+                },
+                .None => .None,
+            },
+            _ => .None,
+        }
+    }
+}
+
+/// Resolves an RFC 6901 JSON Pointer against `root`, borrowing the target `Value` without cloning.
+pub fn resolve_json_pointer_view(root: std.json.Value, pointer: str) -> Option<view std.json.Value> from { root } {
+    if pointer.is_empty() { return .Some(root) }
+    resolve_ptr_step(root, pointer, 0u64)
+}
+
+/// Resolves an RFC 6901 JSON Pointer against `root`, returning a cloned `Value` when found.
+pub fn resolve_json_pointer(root: std.json.Value, pointer: str) -> Option<std.json.Value> {
+    match resolve_json_pointer_view(root, pointer) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+}
+
+/// Splits a URI reference into `(base_without_fragment, optional_fragment_without_hash)`.
+pub fn split_uri_fragment(uri: str) -> (str, Option<str>) {
+    let b: [u8] = uri
+    for i in 0..b.len {
+        if b[i] == '#' {
+            let base = uri[0..i].clone()
+            let frag = uri[(i + 1)..b.len].clone()
+            return (move base, .Some(move frag))
+        }
+    }
+    (uri.clone(), .None)
+}
+
+/// Parsed RFC 3986 URI components for reference resolution (RFC 3986 §5.2).
+priv struct UriParts {
+    priv scheme: Option<str>,
+    priv authority: Option<str>,
+    priv path: str,
+    priv query: Option<str>,
+    priv fragment: Option<str>,
+}
+
+priv fn is_scheme_char(b: u8, first: bool) -> bool {
+    let alpha = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+    if first {
+        alpha
+    } else {
+        alpha || (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.'
+    }
+}
+
+priv fn parse_uri_parts(s: str) -> UriParts {
+    let b: [u8] = s
+    let n = b.len
+    let end = n
+    let fragment: Option<str> = .None
+    for i in 0..n {
+        if b[i] == '#' {
+            fragment = .Some(s[(i + 1)..n].clone())
+            end = i
+            break
+        }
+    }
+    let query: Option<str> = .None
+    for i in 0..end {
+        if b[i] == '?' {
+            query = .Some(s[(i + 1)..end].clone())
+            end = i
+            break
+        }
+    }
+    let pos: u64 = 0
+    let scheme: Option<str> = .None
+    // Scan potential scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"
+    if pos < end && is_scheme_char(b[pos], true) {
+        let j = pos + 1
+        while j < end && is_scheme_char(b[j], false) { j += 1 }
+        if j < end && b[j] == ':' {
+            scheme = .Some(s[pos..j].clone())
+            pos = j + 1
+        }
+    }
+    let authority: Option<str> = .None
+    if pos + 1 < end && b[pos] == '/' && b[pos + 1] == '/' {
+        let astart = pos + 2
+        let j = astart
+        while j < end && b[j] != '/' { j += 1 }
+        authority = .Some(s[astart..j].clone())
+        pos = j
+    }
+    let path = s[pos..end].clone()
+    UriParts { scheme, authority, path, query, fragment }
+}
+
+/// RFC 3986 §5.2.4 `remove_dot_segments`.
+priv fn remove_dot_segments(path: str) -> str {
+    let input = path.clone()
+    let output: Vec<str> = Vec.new<str>()
+    let out_leading_slash = false
+    while !input.is_empty() {
+        let b: [u8] = input
+        let n = b.len
+        // A: "../" or "./"
+        if input.starts_with("../") {
+            input = input[3..n].clone()
+        } else if input.starts_with("./") {
+            input = input[2..n].clone()
+        // B: "/./" or "/."
+        } else if input.starts_with("/./") {
+            input = "/${input[3..n]}"
+        } else if input == "/." {
+            input = "/"
+        // C: "/../" or "/.."
+        } else if input.starts_with("/../") {
+            input = "/${input[4..n]}"
+            if !output.is_empty() {
+                output.truncate(output.len() - 1)
+            }
+        } else if input == "/.." {
+            input = "/"
+            if !output.is_empty() {
+                output.truncate(output.len() - 1)
+            }
+        // D: "." or ".."
+        } else if input == "." || input == ".." {
+            input = ""
+        // E: move first path segment (including initial '/' if any) to output
+        } else {
+            let start: u64 = if b[0] == '/' { 1 } else { 0 }
+            let next_slash = n
+            for k in start..n {
+                if b[k] == '/' {
+                    next_slash = k
+                    break
+                }
+            }
+            let seg = input[0..next_slash].clone()
+            if output.is_empty() && seg.starts_with("/") {
+                out_leading_slash = true
+            }
+            output.push(move seg)
+            input = input[next_slash..n].clone()
+        }
+    }
+    let _ = out_leading_slash
+    let out = std.bytes.Bytes.new()
+    for i in 0..output.len() {
+        out.push_str(output[i])
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => path.clone() }
+}
+
+/// RFC 3986 §5.2.3 `merge`.
+priv fn merge_paths(base_has_auth: bool, base_path: str, rel_path: str) -> str {
+    if base_has_auth && base_path.is_empty() {
+        return "/${rel_path}"
+    }
+    let b: [u8] = base_path
+    let last_slash: Option<u64> = .None
+    for i in 0..b.len {
+        if b[i] == '/' { last_slash = .Some(i) }
+    }
+    match last_slash {
+        .Some(idx) => {
+            let prefix = base_path[0..(idx + 1)].clone()
+            "${prefix}${rel_path}"
+        },
+        .None => rel_path.clone(),
+    }
+}
+
+priv fn recompose_uri(p: UriParts) -> str {
+    let out = std.bytes.Bytes.new()
+    if p.scheme is .Some(sc) {
+        out.push_str(sc)
+        out.push_byte(':')
+    }
+    if p.authority is .Some(auth) {
+        out.push_str("//")
+        out.push_str(auth)
+    }
+    out.push_str(p.path)
+    if p.query is .Some(q) {
+        out.push_byte('?')
+        out.push_str(q)
+    }
+    if p.fragment is .Some(f) {
+        out.push_byte('#')
+        out.push_str(f)
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => p.path.clone() }
+}
+
+/// Resolves URI reference `rel` against `base` per RFC 3986 §5.2.
+/// If `base` is empty, returns `rel` unchanged.
+pub fn resolve_uri(base: str, rel: str) -> str {
+    if base.is_empty() { return rel.clone() }
+    if rel.is_empty() {
+        let (bbase, _) = split_uri_fragment(base)
+        return bbase
+    }
+    let r = parse_uri_parts(rel)
+    if r.scheme is .Some(_) {
+        let cleaned = UriParts {
+            scheme: r.scheme,
+            authority: r.authority,
+            path: remove_dot_segments(r.path),
+            query: r.query,
+            fragment: r.fragment,
+        }
+        return recompose_uri(cleaned)
+    }
+    let b = parse_uri_parts(base)
+    if r.authority is .Some(_) {
+        let cleaned = UriParts {
+            scheme: b.scheme,
+            authority: r.authority,
+            path: remove_dot_segments(r.path),
+            query: r.query,
+            fragment: r.fragment,
+        }
+        return recompose_uri(cleaned)
+    }
+    if r.path.is_empty() {
+        let q = if r.query is .Some(_) { r.query } else { b.query }
+        let cleaned = UriParts {
+            scheme: b.scheme,
+            authority: b.authority,
+            path: b.path,
+            query: q,
+            fragment: r.fragment,
+        }
+        return recompose_uri(cleaned)
+    }
+    let new_path = if r.path.starts_with("/") {
+        remove_dot_segments(r.path)
+    } else {
+        let merged = merge_paths(b.authority.is_some(), b.path, r.path)
+        remove_dot_segments(merged)
+    }
+    let cleaned = UriParts {
+        scheme: b.scheme,
+        authority: b.authority,
+        path: new_path,
+        query: r.query,
+        fragment: r.fragment,
+    }
+    recompose_uri(cleaned)
+}

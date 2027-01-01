@@ -1,0 +1,277 @@
+/// The answer about a file: whether it fits its schema, and each rule that it breaks, in words.
+namespace jyt.report
+
+@derive(std.Json)
+pub struct Told { pub line: u64, pub path: str, pub says: str, pub rule: str, pub times: u64 }
+
+@derive(std.Json)
+pub struct Reply {
+    /// `valid`, `invalid`, or `not checked`
+    pub result: str
+    /// Values, which are lines for JSON Lines, and how many of them break the schema
+    pub checked: u64
+    pub invalid: u64
+    pub faults: Vec<Told>
+    pub more: u64
+    pub undecided: Vec<Told>
+    /// Schemas that the answer depends on, and that the caller has to fetch
+    pub needs: Vec<str>
+    pub notes: Vec<str>
+}
+
+pub struct Ask { pub file: str, pub schema: str, pub address: str = "", pub linked: Vec<(str, str)> = [], pub missing: Vec<(str, str)> = [], pub document: Option<u64> = .None, pub own_check: bool = true }
+
+priv const SHOWN: u64 = 20
+priv const LONG: u64 = 80
+
+/// The key path of a row, by the way down from the value at `root`.
+priv fn path_of(t: jyt.tape.Tape, root: u64, row: u64) -> str {
+    let out = ""
+    let at = root
+    while at != row {
+        let i = at + 1
+        let n: i64 = 0
+        while t.after(i) <= row { i = t.after(i); n += 1 }
+        out = jyt.path.below(out, if t.rows[at].kind is .Object { .Name(std.text.from_utf8_lossy(t.key(i))) } else { .Item(n) })
+        at = i
+    }
+    jyt.path.shown(out)
+}
+
+/// Where a rule stands in a schema, as a link.
+priv fn pointer(s: jyt.rules.Schema, tape: u32, row: u32) -> str {
+    let t = s.tapes[tape.to_u64()]
+    let out = if tape == 0 { "#" } else { "#" }
+    let at: u64 = 0
+    while at != row.to_u64() {
+        let i = at + 1
+        let n: u64 = 0
+        while t.after(i) <= row.to_u64() { i = t.after(i); n += 1 }
+        out.push("/")
+        if t.rows[at].kind is .Object { out.push(std.text.from_utf8_lossy(t.key(i)).replace("~", "~0").replace("/", "~1")) } else { out.push("$n") }
+        at = i
+    }
+    if tape == 0 { out } else { "${s.address(tape)}$out" }
+}
+
+priv fn short(t: jyt.tape.Tape, at: u64) -> str {
+    match t.rows[at].kind {
+        .Object => { let n = jyt.check.size(t, at); if n == 1 { "an object with 1 name" } else { "an object with $n names" } },
+        .List => { let n = jyt.check.size(t, at); if n == 1 { "a list with 1 item" } else { "a list with $n items" } },
+        .String => "\"${cut(t.value(at))}\"",
+        _ => cut(t.value(at)),
+    }
+}
+
+priv fn cut(text: [u8]) -> str {
+    if text.len <= LONG { return std.text.from_utf8_lossy(text) }
+    let end = LONG
+    while text[end] & 0xc0 == 0x80 { end -= 1 }
+    "${std.text.from_utf8_lossy(text[0..end])}..."
+}
+
+/// A few items, and how many more there are.
+priv fn list(items: Vec<str>, most: u64, last: str) -> str {
+    let out = ""
+    for i in 0..std.num.min(items.len(), most) { if i > 0 { out.push(if i + 1 == items.len() { last } else { ", " }) }; out.push(items[i]) }
+    if items.len() > most { out.push(", and ${items.len() - most} more") }
+    out
+}
+
+priv fn type_name(k: jyt.tape.Kind) -> str { match k { .Object => "an object", .List => "a list", .String => "a text", .Number => "a number", .Boolean => "true or false", .Null | .Leave => "null" } }
+
+priv fn types(bits: u32) -> str {
+    let names = [name.clone() for (bit, name) in [(jyt.rules.STRING, "a text"), (jyt.rules.NUMBER, "a number"), (jyt.rules.INTEGER, "a whole number"), (jyt.rules.BOOLEAN, "true or false"), (jyt.rules.OBJECT, "an object"), (jyt.rules.LIST, "a list"), (jyt.rules.NULL, "null")] if bits & bit != 0]
+    list(names, 7, " or ")
+}
+
+/// How a form is called: by its title, or by the end of the link to it.
+priv fn form_name(s: jyt.rules.Schema, n: u32) -> str {
+    let node = s.nodes[n.to_u64()]
+    if s.text(node.tape.to_u64(), s.get(node.tape.to_u64(), node.row.to_u64(), "title")) is .Some(title) { return " (${cut(title)})" }
+    if s.text(node.tape.to_u64(), s.get(node.tape.to_u64(), node.row.to_u64(), "$$ref")) is .Some(link) { let parts = link.split("/"); return " (${parts[parts.len() - 1]})" }
+    ""
+}
+
+/// What is wrong with a value, as the end of a sentence about it.
+priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, f: jyt.check.Fault) -> str {
+    let own = s.tapes[f.tape.to_u64()]
+    let st = f.step
+    let a = st.a.to_u64()
+    let value = short(t, f.at)
+    let limit = std.text.from_utf8_lossy(if st.row == 0 { "" } else { own.value(st.row.to_u64()) })
+    match st.rule {
+        .Never => {
+            if f.what == jyt.rules.NONE || f.what == 0 && st.a == 0 && f.times == 0 { return "is not allowed" }
+            let name = std.text.from_utf8_lossy(t.key(f.at))
+            let names = [jyt.path.below("", .Name(std.text.from_utf8_lossy(s.key_of(m)))) for m in s.named if m.of == f.what && m.node != jyt.rules.NONE]
+            // The ones that are written most alike come first
+            names.sort_by({ (a: str, b: str) -> std.Ordering => alike(b, name).cmp(alike(a, name)) })
+            if names.is_empty() { "is not allowed here" } else { "is not allowed here. The schema names ${list(names, 6, " and ")}" }
+        },
+        .Type => "is $value, and the schema takes ${types(st.a)}",
+        .Const => "is $value, and the schema takes only ${short(own, a)}",
+        .Enum => {
+            let all: Vec<str> = []
+            let i = a + 1
+            while i < own.after(a) { all.push(short(own, i)); i = own.after(i) }
+            "is $value, and the schema takes only ${list(all, 12, " or ")}"
+        },
+        .Minimum => "is $value, and the least is $limit", .Above => "is $value, and has to be more than $limit",
+        .Maximum => "is $value, and the most is $limit", .Below => "is $value, and has to be less than $limit",
+        .Multiple => "is $value, which is not a multiple of $limit",
+        .MinLength | .MaxLength => { let room = ""; "has ${jyt.check.characters(jyt.check.plain(t.value(f.at), mut room))} characters, and the ${if st.rule is .MinLength { "least" } else { "most" }} is $limit" },
+        .Pattern => "is $value, which does not match the pattern ${s.patterns[a]}",
+        .MinItems | .MaxItems => "has ${jyt.check.size(t, f.at)} items, and the ${if st.rule is .MinItems { "least" } else { "most" }} is $limit",
+        .MinMembers | .MaxMembers => "has ${jyt.check.size(t, f.at)} names, and the ${if st.rule is .MinMembers { "least" } else { "most" }} is $limit",
+        .Unique => "is there twice in a list that takes each item once",
+        .Needs => "has no ${jyt.path.below("", .Name(s.text(f.tape.to_u64(), .Some(f.what.to_u64())) ?? ""))}",
+        .Names => "has a name that the schema does not allow",
+        .Contains => "has ${f.what} items that fit the schema for \"contains\", and ${if st.c == jyt.rules.NONE { "the least is ${st.b}" } else { "there have to be ${st.b} to ${st.c}" }}",
+        .Not => "is $value, and fits a schema that it must not fit",
+        .Any | .One => forms(s, t, f),
+        _ => "does not fit",
+    }
+}
+
+/// How many characters two names share at the start and at the end.
+priv fn alike(path: str, name: str) -> u64 {
+    let a: [u8] = path
+    let b: [u8] = name
+    let n: u64 = 0
+    while n + 1 < a.len && n < b.len && a[n + 1] == b[n] { n += 1 }
+    let m: u64 = 0
+    while m + n + 1 < a.len && m + n < b.len && a[a.len - 1 - m] == b[b.len - 1 - m] { m += 1 }
+    n + m
+}
+
+priv fn forms(s: jyt.rules.Schema, t: jyt.tape.Tape, f: jyt.check.Fault) -> str {
+    if f.what > 0 { return "fits form ${f.what / 65536} and form ${f.what % 65536} of ${f.step.b - f.step.a}, and the schema takes only one" }
+    let count = f.step.b - f.step.a
+    let told: Vec<str> = []
+    for form in f.forms {
+        let parts: Vec<str> = []
+        for g in form.faults {
+            let path = path_of(t, f.at, g.at)
+            parts.push(if path == "." { "it ${says(s, t, g)}" } else { "$path ${says(s, t, g)}" })
+        }
+        told.push("form ${form.index}${form_name(s, form.node)}: ${list(parts, 3, ", and ")}")
+    }
+    let close = if told.len().to_u32() < count { "${told.len()} are equally close: " } else { "" }
+    "fits none of the $count forms in the schema. $close${list(told, 6, "; ")}"
+}
+
+priv fn read(file: str) -> jyt.tape.Tape needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let format: jyt.source.Format = match jyt.source.format_of(file) { .Some(.Yaml) => .Yaml, .Some(.Toml) => .Toml, _ => .Document }
+    let s = jyt.source.open(fd, format, .None, .{ piece: std.sys.Fs.size(fd)? + 1 })?
+    let _ = s.next(fd)?
+    std.mem.replace(mut s.tape, jyt.tape.Tape.new())
+}
+
+/// The schema is not usable, and why
+pub struct Unusable { pub text: str }
+
+priv struct Found { run: jyt.check.Run, told: Vec<Told>, undecided: Vec<Told>, checked: u64, invalid: u64, unsure: u64 }
+
+/// Check one value, and put what is new into words while its table is still there.
+priv fn Found.add(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64) {
+    f.checked += 1
+    let answer = f.run.whole(s, t, root)
+    if answer is .Fits { return }
+    if answer is .Breaks { f.invalid += 1 } else { f.unsure += 1 }
+    while f.told.len() < std.num.min(f.run.faults.len(), SHOWN) {
+        let g = f.run.faults[f.told.len()]
+        f.told.push(Told { line: t.line_of(g.at), path: path_of(t, root, g.at), says: if g.of > 0 { "${says(s, t, g)}, by the closest of ${g.of} forms" } else { says(s, t, g) }, rule: pointer(s, g.tape, g.step.row), times: 1 })
+    }
+    while f.undecided.len() < std.num.min(f.run.doubts.len(), SHOWN) {
+        let d = f.run.doubts[f.undecided.len()]
+        f.undecided.push(Told { line: t.line_of(d.at), path: path_of(t, root, d.at), says: d.why.clone(), rule: pointer(s, d.tape, d.row), times: 1 })
+    }
+}
+
+priv fn Found.new(s: jyt.rules.Schema) -> Found { Found { run: jyt.check.Run.new(s), told: [], undecided: [], checked: 0, invalid: 0, unsure: 0 } }
+
+/// Prepare the schema of a file. A schema that breaks the rules for schemas checks nothing.
+pub fn prepare(ask: Ask) -> jyt.rules.Schema needs { std.sys.Fs } fails { Unusable } {
+    let tapes: Vec<jyt.tape.Tape> = []
+    let documents: Vec<jyt.rules.Document> = []
+    for (address, file) in [(ask.address.clone(), ask.schema.clone())].to_vec().view_of() {
+        tapes.push(try { read(file)? } catch { std.sys.IoError { .. } => { fail Unusable { text: "The schema cannot be read." } }, jyt.json.Broken { line, what } => { fail Unusable { text: "The schema cannot be read: line $line: $what." } } })
+        documents.push(jyt.rules.Document { address: address.clone(), tape: 0, row: 0, problem: "" })
+    }
+    for (address, file) in ask.linked {
+        documents.push(jyt.rules.Document { address: address.clone(), tape: tapes.len().to_u32(), row: 0, problem: "" })
+        tapes.push(try { read(file)? } catch { std.sys.IoError { .. } | jyt.json.Broken { .. } => { documents[documents.len() - 1].problem = "that cannot be read"; jyt.tape.Tape.new() } })
+    }
+    for (address, why) in ask.missing { documents.push(jyt.rules.Document { address: address.clone(), tape: 0, row: 0, problem: why.clone() }) }
+    if tapes[0].rows.is_empty() || !(tapes[0].rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
+    jyt.rules.prepare(move tapes, move documents)
+}
+
+/// What is wrong with the schema itself, by the schema of its version.
+priv fn judge(s: jyt.rules.Schema) -> Option<str> {
+    let t = s.tapes[0]
+    let version = if s.text(0, s.get(0, 0, "$$schema")) is .Some(name) { name.split("#")[0].clone() } else { "https://json-schema.org/draft/2020-12/schema" }
+    let .Some(text) = jyt.metaschemas.text(version) else { return .None }
+    let own = jyt.rules.prepare([jyt.json.read(text) ?? jyt.tape.Tape.new()], [jyt.rules.Document { address: version, tape: 0, row: 0, problem: "" }])
+    let found = Found.new(own)
+    found.add(own, t, 0)
+    if found.invalid == 0 { return .None }
+    let first = found.told[0]
+    .Some("The schema is no valid schema: in its line ${first.line}, ${first.path} ${first.says}.")
+}
+
+pub fn check(ask: Ask) -> Reply needs { std.sys.Fs } fails { Unusable, std.sys.IoError, jyt.json.Broken } {
+    let s = prepare(ask)?
+    if ask.own_check && judge(s) is .Some(text) { fail Unusable { text } }
+    let found = Found.new(s)
+    let fd = std.sys.Fs.open(ask.file, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let format = jyt.source.format_of(ask.file) ?? .Document
+    let source = jyt.source.open(fd, format, ask.document, .{ piece: if format is .Lines { 1_048_576 } else { std.sys.Fs.size(fd)? + 1 } })?
+    while source.next(fd)? {
+        let at: u64 = 0
+        while at < source.tape.rows.len() { found.add(s, source.tape, at); at = source.tape.after(at) }
+    }
+    let notes: Vec<str> = []
+    let named = [s.formats[i].clone() for i in 0..s.formats.len() if found.run.formats[i]]
+    if !named.is_empty() { notes.push("The schema names formats for texts in this file: ${list(named, 12, " and ")}. JSON Schema does not require a check of them, and they were not checked.") }
+    if source.broken_count() > 0 { notes.push("${source.broken_count()} lines are not JSON and were not checked. The first is line ${source.broken()[0].line}: ${source.broken()[0].what}.") }
+    if s.text(0, s.get(0, 0, "$$schema")) is .None { notes.push("The schema names no version, and was read as 2020-12.") }
+    let result = if found.invalid > 0 { "invalid" } else if found.unsure > 0 || source.broken_count() > 0 || found.checked == 0 { "not checked" } else { "valid" }
+    for i in 0..found.told.len() { found.told[i].times = found.run.faults[i].times }
+    for i in 0..found.undecided.len() { found.undecided[i].times = found.run.doubts[i].times }
+    Reply { result: result.clone(), checked: found.checked, invalid: found.invalid, more: found.run.more + found.run.faults.len() - found.told.len(), faults: std.mem.take(mut found.told), undecided: std.mem.take(mut found.undecided), needs: std.mem.take(mut found.run.needs), notes }
+}
+
+// ---- For the experiment: the official tests, one case on each line
+
+pub fn suite(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out = ""
+    for line in std.sys.Fs.read_text(file)?.split("\n") {
+        if line.is_empty() { continue }
+        let t = jyt.json.read(line) catch { jyt.json.Broken { .. } => { out.push("[\"COMPILE not read\"]\n"); continue } }
+        let own = jyt.json.read(line) ?? jyt.tape.Tape.new()
+        let documents: Vec<jyt.rules.Document> = [jyt.rules.Document { address: "", tape: 0, row: (own.find(0, ["schema"]) ?? 0).to_u32(), problem: "" }]
+        if own.find(0, ["ext"]) is .Some(ext) {
+            let i = ext + 1
+            while i < own.after(ext) { documents.push(jyt.rules.Document { address: std.text.from_utf8_lossy(own.key(i)), tape: 0, row: i.to_u32(), problem: "" }); i = own.after(i) }
+        }
+        let s = jyt.rules.prepare([own], move documents)
+        let run = jyt.check.Run.new(s)
+        let said: Vec<str> = []
+        let data = t.find(0, ["data"]) ?? 0
+        let i = data + 1
+        while i < t.after(data) {
+            let word = match run.whole(s, t, i) { .Fits => "true", .Breaks => "false", .Unsure => "unsure" }
+            let why = if run.faults.len() > 0 { says(s, t, run.faults[run.faults.len() - 1]) } else if run.doubts.len() > 0 { run.doubts[run.doubts.len() - 1].why.clone() } else { "" }
+            said.push("$word $word\n$why")
+            i = t.after(i)
+        }
+        out.push(std.json.encode(said))
+        out.push("\n")
+    }
+    out
+}

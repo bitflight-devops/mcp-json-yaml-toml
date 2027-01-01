@@ -1,0 +1,1705 @@
+namespace jyt.rules
+
+/// Bitmask constants for JSON Schema `type` keyword.
+pub const TYPE_NULL: u8 = 1u8
+pub const TYPE_BOOLEAN: u8 = 2u8
+pub const TYPE_INTEGER: u8 = 4u8
+pub const TYPE_NUMBER: u8 = 8u8
+pub const TYPE_STRING: u8 = 16u8
+pub const TYPE_ARRAY: u8 = 32u8
+pub const TYPE_OBJECT: u8 = 64u8
+
+// Precomputed keyword presence bitmask on `ObjectNode` for O(1) hot-path skipping.
+priv const KW_REF: u16 = 1u16
+priv const KW_TYPE: u16 = 2u16
+priv const KW_ENUM: u16 = 4u16
+priv const KW_CONST: u16 = 8u16
+priv const KW_NUMBER: u16 = 16u16
+priv const KW_STRING: u16 = 32u16
+priv const KW_ARRAY: u16 = 64u16
+priv const KW_OBJECT: u16 = 128u16
+priv const KW_COMBINATORS: u16 = 256u16
+priv const KW_UNEVALUATED: u16 = 512u16
+
+/// Compiled `$dynamicRef` target metadata (Draft 2020-12).
+pub struct DynamicRefInfo {
+    pub raw_ref: str,
+    pub static_target: u64,
+    pub dynamic_anchor_name: Option<str>,
+}
+
+/// One compiled `patternProperties` entry.
+pub struct PatternPropEntry {
+    pub pattern_text: str,
+    pub regex: CompiledRegex,
+    pub schema_node: u64,
+}
+
+/// One compiled `dependentRequired` (or array `dependencies`) entry.
+pub struct DepRequiredEntry {
+    pub key: str,
+    pub required: Vec<str>,
+    pub keyword_name: str,
+}
+
+/// One compiled `dependentSchemas` (or schema `dependencies`) entry.
+pub struct DepSchemaEntry {
+    pub key: str,
+    pub schema_node: u64,
+    pub keyword_name: str,
+}
+
+/// Compiled schema resource entry retained by `Validator` for dynamic/recursive scope lookup.
+pub struct ResourceInfo {
+    pub doc_id: u64,
+    pub root_ptr: str,
+    pub base_uri: str,
+    pub draft: Draft,
+    pub vocab: VocabularyFlags,
+    pub recursive_anchor: bool,
+    pub anchors: std.SecureMap<str, str>,
+    pub dynamic_anchors: std.SecureMap<str, str>,
+    pub root_node: Option<u64>,
+    pub dynamic_anchor_nodes: std.SecureMap<str, u64>,
+}
+
+/// Compiled schema object with all draft-specific keywords resolved ahead of validation.
+pub struct ObjectNode {
+    pub owner_resource: u64,
+    pub draft: Draft,
+    pub vocab: VocabularyFlags,
+    pub schema_ptr: str,
+    pub type_mask: u8,
+    pub enum_values: Option<Vec<std.json.Value>>,
+    pub const_value: Option<std.json.Value>,
+    pub multiple_of: Option<JsonDecimal>,
+    pub maximum: Option<JsonDecimal>,
+    pub exclusive_maximum_bool: bool,
+    pub exclusive_maximum: Option<JsonDecimal>,
+    pub minimum: Option<JsonDecimal>,
+    pub exclusive_minimum_bool: bool,
+    pub exclusive_minimum: Option<JsonDecimal>,
+    pub max_length: Option<u64>,
+    pub min_length: Option<u64>,
+    pub pattern_text: Option<str>,
+    pub pattern_regex: Option<CompiledRegex>,
+    pub prefix_items: Vec<u64>,
+    pub has_prefix_items: bool,
+    pub items_schema: Option<u64>,
+    pub additional_items: Option<u64>,
+    pub contains: Option<u64>,
+    pub min_contains: Option<u64>,
+    pub max_contains: Option<u64>,
+    pub max_items: Option<u64>,
+    pub min_items: Option<u64>,
+    pub unique_items: bool,
+    pub max_properties: Option<u64>,
+    pub min_properties: Option<u64>,
+    pub required: Vec<str>,
+    pub dependent_required: Vec<DepRequiredEntry>,
+    pub dependent_schemas: Vec<DepSchemaEntry>,
+    pub properties: std.SecureMap<str, u64>,
+    pub pattern_properties: Vec<PatternPropEntry>,
+    pub additional_properties: Option<u64>,
+    pub property_names: Option<u64>,
+    pub all_of: Vec<u64>,
+    pub any_of: Vec<u64>,
+    pub one_of: Vec<u64>,
+    pub not_schema: Option<u64>,
+    pub if_schema: Option<u64>,
+    pub then_schema: Option<u64>,
+    pub else_schema: Option<u64>,
+    pub ref_raw: Option<str>,
+    pub ref_target: Option<u64>,
+    pub recursive_ref_target: Option<u64>,
+    pub dynamic_ref: Option<DynamicRefInfo>,
+    pub unevaluated_properties: Option<u64>,
+    pub unevaluated_items: Option<u64>,
+    pub format_name: Option<str>,
+    pub has_unevaluated: bool,
+    /// `true` iff this node or any schema node reachable from it uses `unevaluatedProperties` or `unevaluatedItems`.
+    pub needs_annotations: bool = false,
+    priv kw_flags: u16 = 0u16,
+    priv format_kind: FormatKind = .None,
+    priv minimum_i64: Option<i64> = .None,
+    priv maximum_i64: Option<i64> = .None,
+    priv exclusive_minimum_i64: Option<i64> = .None,
+    priv exclusive_maximum_i64: Option<i64> = .None,
+    priv all_bounds_i64: bool = false,
+    priv additional_properties_is_false: bool = false,
+    priv additional_properties_is_true: bool = false,
+    priv is_pure_ref: bool = false,
+    priv required_distinct_count: u64 = 0u64,
+    priv required_prop_mask: u64 = 0u64,
+    priv extra_required: Vec<str> = Vec.new<str>(),
+    priv fast_props_mask_ok: bool = false,
+    /// Where each name of `properties` is, by its hash. Empty if there are few
+    priv slots: Vec<u32> = [],
+}
+
+/// Arena-allocated schema node.
+pub enum SchemaNode {
+    Bool { value: bool, owner_resource: u64, schema_ptr: str },
+    Obj { body: ObjectNode },
+    Placeholder,
+    /// A schema that cannot be used here, and why
+    Unknown { why: str },
+}
+
+/// Compiled, immutable, reusable JSON Schema validator.
+pub struct Validator {
+    pub root: u64,
+    pub draft: Draft,
+    pub max_depth: u64,
+    pub nodes: Vec<SchemaNode>,
+    pub resources: Vec<ResourceInfo>,
+    pub sip_key: [u8; 16],
+    /// `true` iff any schema node reachable from `root` uses `unevaluatedProperties` or `unevaluatedItems`.
+    pub needs_annotations: bool = false,
+    priv uses_dynamic_scope: bool = false,
+    /// Addresses that links name and that nobody gave
+    pub missing: Vec<str> = [],
+}
+
+/// Internal compiler state holding documents, indexed resources, and memoized nodes.
+priv struct Compiler {
+    priv default_draft: Draft,
+    priv explicit_draft: Option<Draft>,
+    priv validate_formats_override: Option<bool>,
+    priv sip_key: [u8; 16],
+    priv max_depth: u64,
+    priv docs: Vec<std.json.Value>,
+    priv resources: Vec<ResourceInfo>,
+    /// Canonical URI (without '#') -> resource index
+    priv uri_to_resource: std.SecureMap<str, u64>,
+    /// "${doc_id}:${ptr}" -> resource index where that subschema declares a resource root
+    priv doc_ptr_to_resource: std.SecureMap<str, u64>,
+    /// Pre-registered external schemas supplied via `Options.with_resource`
+    priv extra_schemas: std.SecureMap<str, std.json.Value>,
+    /// Compilation cache: "${doc_id}|${ptr}|${owner_resource}" -> node_id
+    priv compiled_cache: std.SecureMap<str, u64>,
+    /// Arena of compiled nodes
+    priv nodes: Vec<SchemaNode>,
+    /// Guard against cyclic metaschema lookup
+    priv resolving_metaschemas: std.SecureMap<str, bool>,
+    /// Addresses that a link names and that nobody gave, and why the caller has none
+    priv missing: Vec<str>,
+    priv refused: std.SecureMap<str, str>,
+}
+
+priv fn make_empty_object_node(owner_resource: u64, draft: Draft, vocab: VocabularyFlags, move schema_ptr: str, sip_key: [u8; 16]) -> ObjectNode {
+    ObjectNode {
+        owner_resource,
+        draft,
+        vocab,
+        schema_ptr,
+        type_mask: 0u8,
+        enum_values: .None,
+        const_value: .None,
+        multiple_of: .None,
+        maximum: .None,
+        exclusive_maximum_bool: false,
+        exclusive_maximum: .None,
+        minimum: .None,
+        exclusive_minimum_bool: false,
+        exclusive_minimum: .None,
+        max_length: .None,
+        min_length: .None,
+        pattern_text: .None,
+        pattern_regex: .None,
+        prefix_items: Vec.new<u64>(),
+        has_prefix_items: false,
+        items_schema: .None,
+        additional_items: .None,
+        contains: .None,
+        min_contains: .None,
+        max_contains: .None,
+        max_items: .None,
+        min_items: .None,
+        unique_items: false,
+        max_properties: .None,
+        min_properties: .None,
+        required: Vec.new<str>(),
+        dependent_required: Vec.new<DepRequiredEntry>(),
+        dependent_schemas: Vec.new<DepSchemaEntry>(),
+        properties: secure_map_with_key<u64>(sip_key),
+        pattern_properties: Vec.new<PatternPropEntry>(),
+        additional_properties: .None,
+        property_names: .None,
+        all_of: Vec.new<u64>(),
+        any_of: Vec.new<u64>(),
+        one_of: Vec.new<u64>(),
+        not_schema: .None,
+        if_schema: .None,
+        then_schema: .None,
+        else_schema: .None,
+        ref_raw: .None,
+        ref_target: .None,
+        recursive_ref_target: .None,
+        dynamic_ref: .None,
+        unevaluated_properties: .None,
+        unevaluated_items: .None,
+        format_name: .None,
+        has_unevaluated: false,
+    }
+}
+
+/// Checks if a string is a valid plain-name anchor fragment (`[A-Za-z][A-Za-z0-9._:-]*` or Draft 2020-12 `[A-Za-z_][A-Za-z0-9._-]*`).
+priv fn is_plain_name_fragment(frag: str) -> bool {
+    if frag.is_empty() { return false }
+    if frag.byte(0) == '/' { return false }
+    true
+}
+
+/// Extracts a custom `$vocabulary` configuration from a metaschema object.
+priv fn parse_vocabularies_from_meta(meta: std.json.Value, base_draft: Draft) -> (Draft, VocabularyFlags) {
+    let d = Draft.detect(meta, base_draft)
+    let vobj_opt = meta.get_view("$$vocabulary")
+    match vobj_opt {
+        .Some(vobj) => match vobj {
+            .Object { keys, values } => {
+                let ks: [str] = keys.view_of()
+                let vs: [std.json.Value] = values.view_of()
+                let n = std.num.min<u64>(ks.len, vs.len)
+                let flags = VocabularyFlags {
+                    core: true,
+                    applicator: false,
+                    validation: false,
+                    unevaluated: false,
+                    format_assertion: false,
+                    format_annotation: false,
+                    content: false,
+                }
+                for i in 0..n {
+                    let k = ks[i]
+                    let _ = vs[i]
+                    if k == "https://json-schema.org/draft/2020-12/vocab/core"
+                        || k == "https://json-schema.org/draft/2019-09/vocab/core" {
+                        flags.core = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/applicator" {
+                        flags.applicator = true
+                    } else if k == "https://json-schema.org/draft/2019-09/vocab/applicator" {
+                        flags.applicator = true
+                        // In Draft 2019-09, unevaluatedProperties / unevaluatedItems belong to applicator.
+                        flags.unevaluated = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/validation"
+                        || k == "https://json-schema.org/draft/2019-09/vocab/validation" {
+                        flags.validation = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/unevaluated" {
+                        flags.unevaluated = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/format-assertion" {
+                        flags.format_assertion = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/format-annotation"
+                        || k == "https://json-schema.org/draft/2019-09/vocab/format" {
+                        flags.format_annotation = true
+                    } else if k == "https://json-schema.org/draft/2020-12/vocab/content"
+                        || k == "https://json-schema.org/draft/2019-09/vocab/content" {
+                        flags.content = true
+                    } else if !k.ends_with("/vocab/meta-data") && (vs[i].as_bool() ?? true) {
+                        flags.known = false
+                    }
+                }
+                (d, flags)
+            },
+            _ => (d, VocabularyFlags.for_draft(d)),
+        },
+        .None => (d, VocabularyFlags { known: covered(meta), ..VocabularyFlags.for_draft(d) }),
+    }
+}
+
+/// Whether a schema names a version that passes all required official tests here.
+priv fn covered(schema: std.json.Value) -> bool {
+    let .Some(v) = schema.get_view("$$schema") else { return true }
+    let .Some(uri) = v.as_str_view() else { return false }
+    Draft.from_schema_uri(uri.to_owned()) is .Some(.Draft7 | .Draft202012)
+}
+
+/// Resolves draft and vocabularies for a schema object, inspecting custom `$schema` metaschemas if present.
+priv fn resolve_schema_dialect(
+    mut c: Compiler,
+    schema: std.json.Value,
+    fallback_draft: Draft,
+    fallback_vocab: VocabularyFlags,
+) -> (Draft, VocabularyFlags) needs { SchemaResolver } {
+    let uri_opt: Option<str> = match schema.get_view("$$schema") {
+        .Some(v) => match v.as_str_view() {
+            .Some(s) => .Some(s.to_owned()),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let uri = match uri_opt {
+        .Some(u) => u,
+        .None => return (fallback_draft, fallback_vocab),
+    }
+    if Draft.from_schema_uri(uri) is .Some(known) {
+        return (known, VocabularyFlags { known: covered(schema), ..VocabularyFlags.for_draft(known) })
+    }
+    let norm = strip_empty_fragment(uri)
+    if c.resolving_metaschemas.contains_str(norm) {
+        return (fallback_draft, fallback_vocab)
+    }
+    c.resolving_metaschemas.insert(norm.clone(), true)
+    let meta_opt: Option<std.json.Value> = match c.extra_schemas.get_cloned_str(norm) {
+        .Some(m) => .Some(move m),
+        .None => SchemaResolver.resolve(norm),
+    }
+    match meta_opt {
+        .Some(meta) => parse_vocabularies_from_meta(meta, fallback_draft),
+        .None => (fallback_draft, VocabularyFlags { known: false, ..fallback_vocab }),
+    }
+}
+
+/// Registers a document and indexes all embedded resources, `$id`/`id`, `$anchor`, `$dynamicAnchor`,
+/// and `$recursiveAnchor` across valid subschema locations for the document's draft.
+priv fn index_document(
+    mut c: Compiler,
+    retrieval_uri: str,
+    move doc: std.json.Value,
+    inherited_draft: Draft,
+    inherited_vocab: VocabularyFlags,
+) -> u64 needs { SchemaResolver } {
+    let doc_id = c.docs.len()
+    let (root_draft, root_vocab) = resolve_schema_dialect(mut c, doc, inherited_draft, inherited_vocab)
+    let norm_ret = strip_empty_fragment(retrieval_uri)
+
+    // Determine initial base URI (may be overridden by root `$id` / `id`).
+    let root_base = norm_ret.clone()
+    let has_ref_sibling = root_draft.ref_ignores_siblings() && doc.get_view("$$ref").is_some()
+    let root_id_str: Option<str> = if has_ref_sibling {
+        .None
+    } else {
+        match doc.get_view(root_draft.id_keyword()) {
+            .Some(v) => match v.as_str_view() {
+                .Some(s) => .Some(s.to_owned()),
+                .None => .None,
+            },
+            .None => .None,
+        }
+    }
+    let root_anchor_from_id: Option<str> = .None
+    if root_id_str is .Some(raw_id) {
+        let resolved = if norm_ret.is_empty() { raw_id.clone() } else { resolve_uri(norm_ret, raw_id) }
+        let (rbase, rfrag) = split_uri_fragment(resolved)
+        if !rbase.is_empty() {
+            root_base = move rbase
+        }
+        if root_draft.id_allows_anchor_fragment() {
+            if rfrag is .Some(f) && is_plain_name_fragment(f) {
+                root_anchor_from_id = .Some(move f)
+            }
+        }
+    }
+
+    let root_rid = c.resources.len()
+    let rec_anchor = match root_draft {
+        .Draft201909 => match doc.get_view("$$recursiveAnchor") {
+            .Some(v) => match v.as_bool() { .Some(b) => b, .None => false },
+            .None => false,
+        },
+        _ => false,
+    }
+    let res = ResourceInfo {
+        doc_id,
+        root_ptr: "",
+        base_uri: root_base.clone(),
+        draft: root_draft,
+        vocab: root_vocab,
+        recursive_anchor: rec_anchor,
+        anchors: secure_map_with_key<str>(c.sip_key),
+        dynamic_anchors: secure_map_with_key<str>(c.sip_key),
+        root_node: .None,
+        dynamic_anchor_nodes: secure_map_with_key<u64>(c.sip_key),
+    }
+    if root_anchor_from_id is .Some(aname) {
+        res.anchors.insert(move aname, "")
+    }
+    c.resources.push(move res)
+    if !norm_ret.is_empty() {
+        c.uri_to_resource.insert(norm_ret, root_rid)
+    }
+    if !root_base.is_empty() {
+        c.uri_to_resource.insert(root_base, root_rid)
+    }
+    c.doc_ptr_to_resource.insert("${doc_id}:", root_rid)
+
+    // Walk `doc` by borrow first (zero clones!), then move into `c.docs`.
+    index_subschema_body(mut c, doc_id, "", doc, root_rid, root_draft, root_vocab, true)
+    c.docs.push(move doc)
+    root_rid
+}
+
+/// Indexes a subschema located at `(doc_id, ptr)` under enclosing resource `cur_rid`.
+/// When `is_already_resource_root` is true, `$id`/`id` at this node was already handled by caller.
+priv fn index_subschema_body(
+    mut c: Compiler,
+    doc_id: u64,
+    ptr: str,
+    schema: std.json.Value,
+    cur_rid: u64,
+    cur_draft: Draft,
+    cur_vocab: VocabularyFlags,
+    is_already_resource_root: bool,
+) needs { SchemaResolver } {
+    if !schema.is_object() { return }
+
+    let active_rid = cur_rid
+    let active_draft = cur_draft
+    let active_vocab = cur_vocab
+
+    if !is_already_resource_root {
+        let (sub_draft, sub_vocab) = resolve_schema_dialect(mut c, schema, cur_draft, cur_vocab)
+        active_draft = sub_draft
+        active_vocab = sub_vocab
+        let ref_ignores = active_draft.ref_ignores_siblings() && schema.get_view("$$ref").is_some()
+        if !ref_ignores {
+            let id_opt: Option<str> = match schema.get_view(active_draft.id_keyword()) {
+                .Some(v) => match v.as_str_view() {
+                    .Some(s) => .Some(s.to_owned()),
+                    .None => .None,
+                },
+                .None => .None,
+            }
+            if id_opt is .Some(raw_id) {
+                let parent_base = c.resources[cur_rid].base_uri.clone()
+                let (raw_base, raw_frag) = split_uri_fragment(raw_id)
+                if raw_base.is_empty() {
+                    // Pure fragment `$id: "#foo"` in Draft 4/6/7: plain-name anchor on current resource!
+                    if active_draft.id_allows_anchor_fragment() {
+                        if raw_frag is .Some(f) && is_plain_name_fragment(f) {
+                            c.resources[cur_rid].anchors.insert(move f, ptr.clone())
+                        }
+                    }
+                } else {
+                    // Base URI change -> create a new embedded schema resource!
+                    let resolved = if parent_base.is_empty() { raw_id.clone() } else { resolve_uri(parent_base, raw_id) }
+                    let (new_base, new_frag) = split_uri_fragment(resolved)
+                    let rec_a = match active_draft {
+                        .Draft201909 => match schema.get_view("$$recursiveAnchor") {
+                            .Some(v) => match v.as_bool() { .Some(b) => b, .None => false },
+                            .None => false,
+                        },
+                        _ => false,
+                    }
+                    let new_rid = c.resources.len()
+                    let new_res = ResourceInfo {
+                        doc_id,
+                        root_ptr: ptr.clone(),
+                        base_uri: new_base.clone(),
+                        draft: active_draft,
+                        vocab: active_vocab,
+                        recursive_anchor: rec_a,
+                        anchors: secure_map_with_key<str>(c.sip_key),
+                        dynamic_anchors: secure_map_with_key<str>(c.sip_key),
+                        root_node: .None,
+                        dynamic_anchor_nodes: secure_map_with_key<u64>(c.sip_key),
+                    }
+                    if active_draft.id_allows_anchor_fragment() {
+                        if new_frag is .Some(f) && is_plain_name_fragment(f) {
+                            new_res.anchors.insert(move f, ptr.clone())
+                        }
+                    }
+                    c.resources.push(move new_res)
+                    if !new_base.is_empty() {
+                        c.uri_to_resource.insert(move new_base, new_rid)
+                    }
+                    c.doc_ptr_to_resource.insert("${doc_id}:${ptr}", new_rid)
+                    active_rid = new_rid
+                }
+            }
+        }
+    }
+
+    // Register `$anchor` (Draft 2019-09 / 2020-12) and `$dynamicAnchor` (Draft 2020-12).
+    if active_draft is .Draft201909 | .Draft202012 {
+        if schema.get_view("$$anchor") is .Some(v) {
+            if v.as_str_view() is .Some(aname) {
+                let name = aname.to_owned()
+                if is_plain_name_fragment(name) {
+                    c.resources[active_rid].anchors.insert(move name, ptr.clone())
+                }
+            }
+        }
+    }
+    if active_draft is .Draft202012 {
+        if schema.get_view("$$dynamicAnchor") is .Some(v) {
+            if v.as_str_view() is .Some(dname) {
+                let name = dname.to_owned()
+                if is_plain_name_fragment(name) {
+                    c.resources[active_rid].dynamic_anchors.insert(name.clone(), ptr.clone())
+                    // In Draft 2020-12, `$dynamicAnchor` also creates a plain-name anchor target for `$ref`.
+                    if !c.resources[active_rid].anchors.contains_str(name) {
+                        c.resources[active_rid].anchors.insert(move name, ptr.clone())
+                    }
+                }
+            }
+        }
+    }
+
+    // Walk valid subschema keywords for `active_draft` by borrow (zero `Value` clones!).
+    match schema {
+        .Object { keys, values } => {
+            let ks: [str] = keys.view_of()
+            let vs: [std.json.Value] = values.view_of()
+            let n = std.num.min<u64>(ks.len, vs.len)
+            for i in 0..n {
+                let k = ks[i]
+                if is_single_subschema_keyword(active_draft, k) {
+                    if vs[i].is_object() {
+                        let child_ptr = join_pointer(ptr, k)
+                        index_subschema_body(mut c, doc_id, child_ptr, vs[i], active_rid, active_draft, active_vocab, false)
+                    }
+                } else if is_array_subschema_keyword(active_draft, k) {
+                    if vs[i] is .List { items } {
+                        let child_ptr = join_pointer(ptr, k)
+                        let elems: [std.json.Value] = items.view_of()
+                        for idx in 0..elems.len {
+                            if elems[idx].is_object() {
+                                let eptr = join_pointer_index(child_ptr, idx)
+                                index_subschema_body(mut c, doc_id, eptr, elems[idx], active_rid, active_draft, active_vocab, false)
+                            }
+                        }
+                    }
+                } else if k == "items" {
+                    if vs[i].is_object() {
+                        let child_ptr = join_pointer(ptr, k)
+                        index_subschema_body(mut c, doc_id, child_ptr, vs[i], active_rid, active_draft, active_vocab, false)
+                    } else if !(active_draft is .Draft202012) {
+                        if vs[i] is .List { items } {
+                            let child_ptr = join_pointer(ptr, k)
+                            let elems: [std.json.Value] = items.view_of()
+                            for idx in 0..elems.len {
+                                if elems[idx].is_object() {
+                                    let eptr = join_pointer_index(child_ptr, idx)
+                                    index_subschema_body(mut c, doc_id, eptr, elems[idx], active_rid, active_draft, active_vocab, false)
+                                }
+                            }
+                        }
+                    }
+                } else if is_map_subschema_keyword(active_draft, k) {
+                    if vs[i] is .Object { keys: mks, values: mvs } {
+                        let child_ptr = join_pointer(ptr, k)
+                        let mk: [str] = mks.view_of()
+                        let mv: [std.json.Value] = mvs.view_of()
+                        let mn = std.num.min<u64>(mk.len, mv.len)
+                        for j in 0..mn {
+                            if mv[j].is_object() {
+                                let sub_ptr = join_pointer(child_ptr, mk[j])
+                                index_subschema_body(mut c, doc_id, sub_ptr, mv[j], active_rid, active_draft, active_vocab, false)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn is_single_subschema_keyword(d: Draft, k: str) -> bool {
+    if k == "additionalProperties" || k == "not" { return true }
+    if k == "additionalItems" { return !(d is .Draft202012) }
+    if k == "contains" || k == "propertyNames" { return !(d is .Draft4) }
+    if k == "if" || k == "then" || k == "else" { return d is .Draft7 | .Draft201909 | .Draft202012 }
+    if k == "unevaluatedItems" || k == "unevaluatedProperties" || k == "contentSchema" {
+        return d is .Draft201909 | .Draft202012
+    }
+    false
+}
+
+priv fn is_array_subschema_keyword(d: Draft, k: str) -> bool {
+    if k == "allOf" || k == "anyOf" || k == "oneOf" { return true }
+    if k == "prefixItems" { return d is .Draft202012 }
+    false
+}
+
+priv fn is_map_subschema_keyword(d: Draft, k: str) -> bool {
+    if k == "properties" || k == "patternProperties" || k == "definitions" { return true }
+    if k == "$$defs" || k == "dependentSchemas" { return d is .Draft201909 | .Draft202012 }
+    if k == "dependencies" { return !(d is .Draft202012) }
+    false
+}
+
+/// Loads an external resource by canonical URI (from `Options.resources` or `SchemaResolver`).
+priv fn ensure_resource_loaded(mut c: Compiler, target_base: str, fallback_draft: Draft) -> Option<u64> needs { SchemaResolver } {
+    let norm = strip_empty_fragment(target_base)
+    if c.uri_to_resource.get_view_str(norm) is .Some(rid) {
+        return .Some(rid)
+    }
+    let found_doc: Option<std.json.Value> = match c.extra_schemas.get_cloned_str(norm) {
+        .Some(v) => .Some(move v),
+        .None => SchemaResolver.resolve(norm),
+    }
+    match found_doc {
+        .Some(doc) => {
+            let rid = index_document(mut c, norm, move doc, fallback_draft, VocabularyFlags.for_draft(fallback_draft))
+            .Some(rid)
+        },
+        .None => .None,
+    }
+}
+
+/// Walks a JSON pointer from `(doc_id, base_ptr)` segment by segment, updating `effective_rid`
+/// whenever an intermediate subschema declares an embedded `$id`/`id` resource.
+priv fn walk_pointer_with_scope(
+    c: Compiler,
+    start_rid: u64,
+    rel_ptr: str,
+) -> Option<(u64, str, u64, std.json.Value)> {
+    let doc_id = c.resources[start_rid].doc_id
+    let root_ptr = c.resources[start_rid].root_ptr.clone()
+    let abs_ptr = if rel_ptr.is_empty() { root_ptr.clone() } else { "${root_ptr}${rel_ptr}" }
+
+    // Resolve the JSON value at `abs_ptr` inside `docs[doc_id]` via zero-clone view traversal
+    // (clones ONLY the final target node, never the enclosing document).
+    let target_val = match resolve_json_pointer(c.docs[doc_id], abs_ptr) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+
+    // Track the deepest embedded resource along the path from `root_ptr` to `abs_ptr`.
+    let eff_rid = start_rid
+    if !rel_ptr.is_empty() && c.resources.len() > 1u64 {
+        if split_json_pointer(rel_ptr) is .Some(tokens) {
+            let cur_ptr = root_ptr.clone()
+            for i in 0..tokens.len() {
+                cur_ptr = join_pointer(cur_ptr, tokens[i])
+                let lookup_key = "${doc_id}:${cur_ptr}"
+                if c.doc_ptr_to_resource.get_view_str(lookup_key) is .Some(sub_rid) {
+                    eff_rid = sub_rid
+                }
+            }
+        }
+    }
+    .Some((doc_id, move abs_ptr, eff_rid, move target_val))
+}
+
+/// Resolves a `$ref` or `$dynamicRef` URI reference relative to `cur_rid`.
+/// Returns `(target_doc_id, target_abs_ptr, target_owner_rid, target_value, matched_dynamic_anchor)`.
+priv fn resolve_reference(
+    mut c: Compiler,
+    cur_rid: u64,
+    raw_ref: str,
+    is_dynamic: bool,
+) -> (u64, str, u64, std.json.Value, Option<str>) needs { SchemaResolver } fails { CompileError } {
+    let base_uri = c.resources[cur_rid].base_uri.clone()
+    let cur_draft = c.resources[cur_rid].draft
+    let (raw_base, raw_frag_opt) = split_uri_fragment(raw_ref)
+
+    let target_rid: u64 = if raw_base.is_empty() {
+        cur_rid
+    } else {
+        let resolved_uri = if base_uri.is_empty() { raw_ref.clone() } else { resolve_uri(base_uri, raw_ref) }
+        let (res_base, _) = split_uri_fragment(resolved_uri)
+        match ensure_resource_loaded(mut c, res_base, cur_draft) {
+            .Some(rid) => rid,
+            .None => {
+                if c.refused.get_view_str(res_base) is .Some(why) { fail .UnresolvableRef { reference: raw_ref.clone(), message: "it links to $res_base, which could not be read: $why" } }
+                if !c.missing.contains(res_base) { c.missing.push(res_base.clone()) }
+                fail .UnresolvableRef { reference: raw_ref.clone(), message: "it links to $res_base, which was not given" }
+            },
+        }
+    }
+
+    let frag_raw: str = match raw_frag_opt {
+        .Some(f) => f,
+        .None => "",
+    }
+
+    if frag_raw.is_empty() {
+        // Points to root of `target_rid`
+        let doc_id = c.resources[target_rid].doc_id
+        let rptr = c.resources[target_rid].root_ptr.clone()
+        let val = match resolve_json_pointer(c.docs[doc_id], rptr) {
+            .Some(v) => v,
+            .None => fail .UnresolvableRef { reference: raw_ref.clone(), message: "target resource root missing" },
+        }
+        return (doc_id, move rptr, target_rid, move val, .None)
+    }
+
+    // Fragment starts with '/' -> percent-decoded JSON Pointer (RFC 6901)
+    if frag_raw.byte(0) == '/' {
+        let decoded = match percent_decode(frag_raw) {
+            .Some(s) => s,
+            .None => fail .UnresolvableRef { reference: raw_ref.clone(), message: "invalid percent-encoding in JSON Pointer fragment" },
+        }
+        match walk_pointer_with_scope(c, target_rid, decoded) {
+            .Some((did, aptr, erid, val)) => return (did, move aptr, erid, move val, .None),
+            .None => fail .UnresolvableRef { reference: raw_ref.clone(), message: "JSON Pointer target not found: ${decoded}" },
+        }
+    }
+
+    // Plain-name fragment (#anchor or #dynamicAnchor)
+    let anchor_name = match percent_decode(frag_raw) {
+        .Some(s) => s,
+        .None => frag_raw.clone(),
+    }
+    if is_dynamic {
+        if c.resources[target_rid].dynamic_anchors.get_cloned_str(anchor_name) is .Some(aptr) {
+            let doc_id = c.resources[target_rid].doc_id
+            let val = match resolve_json_pointer(c.docs[doc_id], aptr) {
+                .Some(v) => v,
+                .None => fail .UnresolvableRef { reference: raw_ref.clone(), message: "dynamic anchor target missing" },
+            }
+            return (doc_id, move aptr, target_rid, move val, .Some(move anchor_name))
+        }
+    }
+    if c.resources[target_rid].anchors.get_cloned_str(anchor_name) is .Some(aptr) {
+        let doc_id = c.resources[target_rid].doc_id
+        let val = match resolve_json_pointer(c.docs[doc_id], aptr) {
+            .Some(v) => v,
+            .None => fail .UnresolvableRef { reference: raw_ref.clone(), message: "anchor target missing" },
+        }
+        return (doc_id, move aptr, target_rid, move val, .None)
+    }
+    fail .UnresolvableRef { reference: raw_ref.clone(), message: "anchor #${anchor_name} not found in target resource" }
+}
+
+/// The node that a link leads to. A link that leads nowhere matters only for data that gets there.
+priv fn linked(mut c: Compiler, rid: u64, ref: str, dynamic: bool) -> (u64, Option<str>) needs { SchemaResolver } fails { CompileError } {
+    let (doc, ptr, owner, schema, anchor) = try { resolve_reference(mut c, rid, ref, dynamic)? } catch {
+        CompileError.UnresolvableRef { reference, message } => {
+            c.nodes.push(.Unknown { why: if message.starts_with("it links") { message } else { "it links to $reference: $message" } })
+            return (c.nodes.len() - 1, .None)
+        },
+        _ => ?
+    }
+    (compile_node(mut c, doc, ptr, schema, owner)?, anchor)
+}
+
+priv fn unknown_version(c: Compiler, rid: u64) -> str {
+    let root = c.docs[c.resources[rid].doc_id]
+    let own = resolve_json_pointer_view(root, c.resources[rid].root_ptr)
+    let named: Option<str> = match own { .Some(s) => match s.get_view("$$schema") { .Some(v) => v.as_str(), .None => .None }, .None => .None }
+    if named is .None { named = match root.get_view("$$schema") { .Some(v) => v.as_str(), .None => .None } }
+    "its $$schema is ${named ?? "not a text"}, and this check knows draft 7 and 2020-12"
+}
+
+/// Parses a JSON type keyword string into its bitmask.
+priv fn type_name_to_mask(name: str) -> Option<u8> {
+    if name == "null" { .Some(TYPE_NULL) }
+    else if name == "boolean" { .Some(TYPE_BOOLEAN) }
+    else if name == "integer" { .Some(TYPE_INTEGER) }
+    else if name == "number" { .Some(TYPE_NUMBER) }
+    else if name == "string" { .Some(TYPE_STRING) }
+    else if name == "array" { .Some(TYPE_ARRAY) }
+    else if name == "object" { .Some(TYPE_OBJECT) }
+    else { .None }
+}
+
+/// Parses a non-negative integer keyword value (`minLength`, `maxItems`, etc.).
+priv fn parse_nonneg_int_keyword(v: std.json.Value, path: str, kw: str) -> u64 fails { CompileError } {
+    match v {
+        .Number { value } => {
+            match JsonDecimal.parse(value.text) {
+                .Some(dec) => match dec.to_u64_exact() {
+                    .Some(n) => n,
+                    .None => fail .InvalidSchema { path: path.clone(), message: "${kw} must be a non-negative integer" },
+                },
+                .None => fail .InvalidSchema { path: path.clone(), message: "${kw} is not a valid number" },
+            }
+        },
+        _ => fail .InvalidSchema { path: path.clone(), message: "${kw} must be a non-negative integer" },
+    }
+}
+
+/// Parses a numeric keyword value (`minimum`, `maximum`, `multipleOf`, etc.).
+priv fn parse_decimal_keyword(v: std.json.Value, path: str, kw: str) -> JsonDecimal fails { CompileError } {
+    match v {
+        .Number { value } => match JsonDecimal.parse(value.text) {
+            .Some(d) => d,
+            .None => fail .InvalidSchema { path: path.clone(), message: "${kw} is not a valid number" },
+        },
+        _ => fail .InvalidSchema { path: path.clone(), message: "${kw} must be a number" },
+    }
+}
+
+/// Pre-compiles `$recursiveAnchor` root node and `$dynamicAnchor` nodes for resource `rid` if needed.
+priv fn ensure_resource_dynamic_targets_compiled(mut c: Compiler, rid: u64) needs { SchemaResolver } fails { CompileError } {
+    if c.resources[rid].recursive_anchor && c.resources[rid].root_node.is_none() {
+        let doc_id = c.resources[rid].doc_id
+        let rptr = c.resources[rid].root_ptr.clone()
+        if resolve_json_pointer(c.docs[doc_id], rptr) is .Some(val) {
+            let nid = compile_node(mut c, doc_id, rptr, val, rid)?
+            c.resources[rid].root_node = .Some(nid)
+        }
+    }
+    if c.resources[rid].dynamic_anchors.is_empty() { return }
+    let anchor_names: Vec<str> = Vec.new<str>()
+    let anchor_ptrs: Vec<str> = Vec.new<str>()
+    {
+        let ks = c.resources[rid].dynamic_anchors.keys_view()
+        let vs = c.resources[rid].dynamic_anchors.values_view()
+        for i in 0..ks.len {
+            if !c.resources[rid].dynamic_anchor_nodes.contains_str(ks[i]) {
+                anchor_names.push(ks[i].clone())
+                anchor_ptrs.push(vs[i].clone())
+            }
+        }
+    }
+    let doc_id = c.resources[rid].doc_id
+    for i in 0..anchor_names.len() {
+        let aname = anchor_names[i].clone()
+        let aptr = anchor_ptrs[i].clone()
+        if resolve_json_pointer(c.docs[doc_id], aptr) is .Some(val) {
+            let nid = compile_node(mut c, doc_id, aptr, val, rid)?
+            c.resources[rid].dynamic_anchor_nodes.insert(move aname, nid)
+        }
+    }
+}
+
+priv fn finalize_object_node_flags(mut node: ObjectNode) {
+    let flags: u16 = 0u16
+    if node.ref_target.is_some() || node.recursive_ref_target.is_some() || node.dynamic_ref.is_some() {
+        flags = flags | KW_REF
+    }
+    if node.type_mask != 0u8 {
+        flags = flags | KW_TYPE
+    }
+    if node.enum_values.is_some() {
+        flags = flags | KW_ENUM
+    }
+    if node.const_value.is_some() {
+        flags = flags | KW_CONST
+    }
+    if node.multiple_of.is_some()
+        || node.maximum.is_some()
+        || node.exclusive_maximum.is_some()
+        || node.minimum.is_some()
+        || node.exclusive_minimum.is_some() {
+        flags = flags | KW_NUMBER
+    }
+    if node.max_length.is_some()
+        || node.min_length.is_some()
+        || node.pattern_regex.is_some()
+        || !(node.format_kind is .None) {
+        flags = flags | KW_STRING
+    }
+    if node.max_items.is_some()
+        || node.min_items.is_some()
+        || node.unique_items
+        || node.has_prefix_items
+        || node.items_schema.is_some()
+        || node.contains.is_some() {
+        flags = flags | KW_ARRAY
+    }
+    if node.max_properties.is_some()
+        || node.min_properties.is_some()
+        || !node.required.is_empty()
+        || !node.dependent_required.is_empty()
+        || node.property_names.is_some()
+        || !node.properties.is_empty()
+        || !node.pattern_properties.is_empty()
+        || node.additional_properties.is_some()
+        || !node.dependent_schemas.is_empty() {
+        flags = flags | KW_OBJECT
+    }
+    if !node.all_of.is_empty()
+        || !node.any_of.is_empty()
+        || !node.one_of.is_empty()
+        || node.not_schema.is_some()
+        || node.if_schema.is_some() {
+        flags = flags | KW_COMBINATORS
+    }
+    if node.has_unevaluated {
+        flags = flags | KW_UNEVALUATED
+    }
+    node.kw_flags = flags
+    node.is_pure_ref = flags == KW_REF
+        && node.ref_target.is_some()
+        && node.recursive_ref_target.is_none()
+        && node.dynamic_ref.is_none()
+    node.all_bounds_i64 = node.multiple_of.is_none()
+        && (node.minimum.is_none() || node.minimum_i64.is_some())
+        && (node.maximum.is_none() || node.maximum_i64.is_some())
+        && (node.exclusive_minimum.is_none() || node.exclusive_minimum_i64.is_some())
+        && (node.exclusive_maximum.is_none() || node.exclusive_maximum_i64.is_some())
+
+    // Precompute distinct required count and 64-bit property bitmask for single-pass small-object validation.
+    let req_len = node.required.len()
+    if req_len > 0u64 {
+        let rks: [str] = node.required.view_of()
+        let distinct: u64 = 0u64
+        for i in 0..req_len {
+            if is_last_key_at(rks, i, req_len) {
+                distinct += 1u64
+            }
+        }
+        node.required_distinct_count = distinct
+    }
+    let plen = node.properties.len()
+    if plen > 8 { node.slots = slots_of(node.properties.keys_view()) }
+    if plen > 0u64 && plen <= 64u64 {
+        node.fast_props_mask_ok = true
+        if req_len > 0u64 {
+            let pks = node.properties.keys_view()
+            let mask: u64 = 0u64
+            for i in 0..req_len {
+                let rk = node.required[i]
+                let found_idx: Option<u64> = if plen <= 16u64 {
+                    for p in 0..plen {
+                        if pks[p] == rk { break .Some(p) }
+                    } else {
+                        .None
+                    }
+                } else {
+                    node.properties.index_of_str_opt(rk)
+                }
+                match found_idx {
+                    .Some(p) => { mask = mask | (1u64 << p) },
+                    .None => { node.extra_required.push(rk.clone()) },
+                }
+            }
+            node.required_prop_mask = mask
+        }
+    }
+}
+
+/// Compiles a schema located at `(doc_id, ptr)` with value `schema` under resource `cur_rid`.
+/// Memoizes in `compiled_cache` BEFORE compiling children so recursive `$ref` cycles terminate cleanly.
+priv fn compile_node(
+    mut c: Compiler,
+    doc_id: u64,
+    ptr: str,
+    schema: std.json.Value,
+    cur_rid: u64,
+) -> u64 needs { SchemaResolver } fails { CompileError } {
+    // Check if `(doc_id, ptr)` starts an embedded resource (e.g. via `$id` / `id`).
+    let owner_rid: u64 = if c.resources.len() > 1u64 {
+        match c.doc_ptr_to_resource.get_view_str("${doc_id}:${ptr}") {
+            .Some(sub_rid) => sub_rid,
+            .None => cur_rid,
+        }
+    } else {
+        cur_rid
+    }
+
+    let cache_key = "${doc_id}|${ptr}|${owner_rid}"
+    if c.compiled_cache.get_view_str(cache_key) is .Some(existing) {
+        return existing
+    }
+
+    // Reserve arena slot immediately to break cycles.
+    let node_id = c.nodes.len()
+    c.nodes.push(.Placeholder)
+    c.compiled_cache.insert(move cache_key, node_id)
+
+    // Ensure dynamic/recursive anchor targets in `owner_rid` are compiled too.
+    if c.resources[owner_rid].recursive_anchor || !c.resources[owner_rid].dynamic_anchors.is_empty() {
+        ensure_resource_dynamic_targets_compiled(mut c, owner_rid)?
+    }
+
+    let (ks, vs): ([str], [std.json.Value]) = match schema {
+        .Bool { value } => {
+            c.nodes[node_id] = .Bool { value, owner_resource: owner_rid, schema_ptr: ptr.clone() }
+            return node_id
+        },
+        .Object { keys, values } => (keys.view_of(), values.view_of()),
+        _ => fail .InvalidSchema { path: ptr.clone(), message: "schema must be an object or boolean" },
+    }
+    let n = std.num.min<u64>(ks.len, vs.len)
+    if !c.resources[owner_rid].vocab.known {
+        c.nodes[node_id] = .Unknown { why: unknown_version(c, owner_rid) }
+        return node_id
+    }
+
+    let draft = c.resources[owner_rid].draft
+    let vocab = c.resources[owner_rid].vocab
+    let node = make_empty_object_node(owner_rid, draft, vocab, move ptr.clone(), c.sip_key)
+
+    // 1. In Draft 4/6/7, `$ref` ignores ALL sibling keywords — check it first!
+    if draft.ref_ignores_siblings() {
+        if schema.get_view("$$ref") is .Some(rv) {
+            if rv.as_str_view() is .Some(ref_view) {
+                let ref_str = ref_view.to_owned()
+                let (target_nid, _) = linked(mut c, owner_rid, ref_str, false)?
+                node.ref_raw = .Some(move ref_str)
+                node.ref_target = .Some(target_nid)
+                finalize_object_node_flags(mut node)
+                c.nodes[node_id] = .Obj { body: move node }
+                return node_id
+            }
+        }
+    }
+
+    let format_assert_enabled = match c.validate_formats_override {
+        .Some(b) => b,
+        .None => vocab.format_assertion,
+    }
+
+    // Deferred indices for order-dependent pairs (`if`/`then`/`else` and legacy `items`/`additionalItems`).
+    let if_idx: Option<u64> = .None
+    let then_idx: Option<u64> = .None
+    let else_idx: Option<u64> = .None
+    let add_items_idx: Option<u64> = .None
+
+    // Single pass over the schema object's own keys (zero `Value` clones, honoring last-key-wins).
+    for ki in 0..n {
+        if !is_last_key_at(ks, ki, n) { continue }
+        let k = ks[ki]
+
+        // Core references
+        if k == "$$ref" {
+            if vs[ki].as_str_view() is .Some(ref_view) {
+                let ref_str = ref_view.to_owned()
+                let (target_nid, _) = linked(mut c, owner_rid, ref_str, false)?
+                node.ref_raw = .Some(move ref_str)
+                node.ref_target = .Some(target_nid)
+            }
+        } else if k == "$$recursiveRef" {
+            if draft is .Draft201909 {
+                if vs[ki].as_str_view() is .Some(rr_view) {
+                    let rr_str = rr_view.to_owned()
+                    let (target_nid, _) = linked(mut c, owner_rid, rr_str, false)?
+                    node.recursive_ref_target = .Some(target_nid)
+                }
+            }
+        } else if k == "$$dynamicRef" {
+            if draft is .Draft202012 {
+                if vs[ki].as_str_view() is .Some(dr_view) {
+                    let dr_str = dr_view.to_owned()
+                    let (target_nid, dyn_anchor) = linked(mut c, owner_rid, dr_str, true)?
+                    node.dynamic_ref = .Some(DynamicRefInfo {
+                        raw_ref: move dr_str,
+                        static_target: target_nid,
+                        dynamic_anchor_name: move dyn_anchor,
+                    })
+                }
+            }
+        } else if k == "type" {
+            if vocab.validation {
+                match vs[ki] {
+                    .Str { value } => {
+                        match type_name_to_mask(value) {
+                            .Some(m) => { node.type_mask = m },
+                            .None => fail .InvalidSchema { path: join_pointer(ptr, "type"), message: "unknown type name: ${value}" },
+                        }
+                    },
+                    .List { items } => {
+                        let mask: u8 = 0u8
+                        let elems: [std.json.Value] = items.view_of()
+                        for i in 0..elems.len {
+                            match elems[i] {
+                                .Str { value } => match type_name_to_mask(value) {
+                                    .Some(m) => { mask = mask | m },
+                                    .None => fail .InvalidSchema { path: join_pointer(ptr, "type"), message: "unknown type name: ${value}" },
+                                },
+                                _ => fail .InvalidSchema { path: join_pointer(ptr, "type"), message: "type array entries must be strings" },
+                            }
+                        }
+                        node.type_mask = mask
+                    },
+                    _ => fail .InvalidSchema { path: join_pointer(ptr, "type"), message: "type must be string or array" },
+                }
+            }
+        } else if k == "enum" {
+            if vocab.validation {
+                match vs[ki] {
+                    .List { items } => {
+                        let elems: [std.json.Value] = items.view_of()
+                        let list: Vec<std.json.Value> = Vec.with_capacity<std.json.Value>(elems.len)
+                        for i in 0..elems.len { list.push(elems[i].clone()) }
+                        node.enum_values = .Some(move list)
+                    },
+                    _ => fail .InvalidSchema { path: join_pointer(ptr, "enum"), message: "enum must be an array" },
+                }
+            }
+        } else if k == "const" {
+            if vocab.validation && !(draft is .Draft4) {
+                node.const_value = .Some(vs[ki].clone())
+            }
+        } else if k == "multipleOf" {
+            if vocab.validation {
+                let dec = parse_decimal_keyword(vs[ki], join_pointer(ptr, "multipleOf"), "multipleOf")?
+                if !dec.is_positive() {
+                    fail .InvalidSchema { path: join_pointer(ptr, "multipleOf"), message: "multipleOf must be strictly greater than 0" }
+                }
+                node.multiple_of = .Some(move dec)
+            }
+        } else if k == "maximum" {
+            if vocab.validation {
+                let dec = parse_decimal_keyword(vs[ki], join_pointer(ptr, "maximum"), "maximum")?
+                node.maximum_i64 = decimal_to_i64_exact(dec)
+                node.maximum = .Some(move dec)
+            }
+        } else if k == "exclusiveMaximum" {
+            if vocab.validation {
+                if draft is .Draft4 {
+                    if vs[ki].as_bool() is .Some(b) {
+                        node.exclusive_maximum_bool = b
+                    }
+                } else {
+                    let dec = parse_decimal_keyword(vs[ki], join_pointer(ptr, "exclusiveMaximum"), "exclusiveMaximum")?
+                    node.exclusive_maximum_i64 = decimal_to_i64_exact(dec)
+                    node.exclusive_maximum = .Some(move dec)
+                }
+            }
+        } else if k == "minimum" {
+            if vocab.validation {
+                let dec = parse_decimal_keyword(vs[ki], join_pointer(ptr, "minimum"), "minimum")?
+                node.minimum_i64 = decimal_to_i64_exact(dec)
+                node.minimum = .Some(move dec)
+            }
+        } else if k == "exclusiveMinimum" {
+            if vocab.validation {
+                if draft is .Draft4 {
+                    if vs[ki].as_bool() is .Some(b) {
+                        node.exclusive_minimum_bool = b
+                    }
+                } else {
+                    let dec = parse_decimal_keyword(vs[ki], join_pointer(ptr, "exclusiveMinimum"), "exclusiveMinimum")?
+                    node.exclusive_minimum_i64 = decimal_to_i64_exact(dec)
+                    node.exclusive_minimum = .Some(move dec)
+                }
+            }
+        } else if k == "maxLength" {
+            if vocab.validation {
+                node.max_length = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "maxLength"), "maxLength")?)
+            }
+        } else if k == "minLength" {
+            if vocab.validation {
+                node.min_length = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "minLength"), "minLength")?)
+            }
+        } else if k == "pattern" {
+            if vocab.validation {
+                if vs[ki].as_str_view() is .Some(ps) {
+                    let ptext = ps.to_owned()
+                    let compiled_re = compile_ecma_regex(ptext)
+                    node.pattern_text = .Some(move ptext)
+                    node.pattern_regex = .Some(move compiled_re)
+                }
+            }
+        } else if k == "format" {
+            if format_assert_enabled {
+                if vs[ki].as_str_view() is .Some(fname) {
+                    let fk = parse_format_kind(draft, fname)
+                    node.format_kind = fk
+                    node.format_name = .Some(fname.to_owned())
+                }
+            }
+        } else if k == "maxItems" {
+            if vocab.validation {
+                node.max_items = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "maxItems"), "maxItems")?)
+            }
+        } else if k == "minItems" {
+            if vocab.validation {
+                node.min_items = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "minItems"), "minItems")?)
+            }
+        } else if k == "uniqueItems" {
+            if vocab.validation {
+                if vs[ki].as_bool() is .Some(b) { node.unique_items = b }
+            }
+        } else if k == "maxProperties" {
+            if vocab.validation {
+                node.max_properties = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "maxProperties"), "maxProperties")?)
+            }
+        } else if k == "minProperties" {
+            if vocab.validation {
+                node.min_properties = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "minProperties"), "minProperties")?)
+            }
+        } else if k == "required" {
+            if vocab.validation {
+                if vs[ki] is .List { items } {
+                    let elems: [std.json.Value] = items.view_of()
+                    node.required.reserve(elems.len)
+                    for i in 0..elems.len {
+                        if elems[i] is .Str { value } {
+                            node.required.push(value.clone())
+                        }
+                    }
+                }
+            }
+        } else if k == "minContains" {
+            if vocab.validation && (draft is .Draft201909 | .Draft202012) {
+                node.min_contains = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "minContains"), "minContains")?)
+            }
+        } else if k == "maxContains" {
+            if vocab.validation && (draft is .Draft201909 | .Draft202012) {
+                node.max_contains = .Some(parse_nonneg_int_keyword(vs[ki], join_pointer(ptr, "maxContains"), "maxContains")?)
+            }
+        } else if k == "dependentRequired" {
+            if vocab.validation && (draft is .Draft201909 | .Draft202012) {
+                if vs[ki] is .Object { keys: dks, values: dvs } {
+                    let dk: [str] = dks.view_of()
+                    let dv: [std.json.Value] = dvs.view_of()
+                    let dn = std.num.min<u64>(dk.len, dv.len)
+                    for i in 0..dn {
+                        if dv[i] is .List { items } {
+                            let elems: [std.json.Value] = items.view_of()
+                            let reqs: Vec<str> = Vec.with_capacity<str>(elems.len)
+                            for j in 0..elems.len {
+                                if elems[j] is .Str { value } { reqs.push(value.clone()) }
+                            }
+                            node.dependent_required.push(DepRequiredEntry {
+                                key: dk[i].clone(),
+                                required: move reqs,
+                                keyword_name: "dependentRequired",
+                            })
+                        }
+                    }
+                }
+            }
+        } else if k == "dependencies" {
+            if !(draft is .Draft202012) {
+                if vs[ki] is .Object { keys: dks, values: dvs } {
+                    let dk: [str] = dks.view_of()
+                    let dv: [std.json.Value] = dvs.view_of()
+                    let dn = std.num.min<u64>(dk.len, dv.len)
+                    let dbase = join_pointer(ptr, "dependencies")
+                    for i in 0..dn {
+                        if vocab.validation && (dv[i] is .List { items }) {
+                            let elems: [std.json.Value] = items.view_of()
+                            let reqs: Vec<str> = Vec.with_capacity<str>(elems.len)
+                            for j in 0..elems.len {
+                                if elems[j] is .Str { value } { reqs.push(value.clone()) }
+                            }
+                            node.dependent_required.push(DepRequiredEntry {
+                                key: dk[i].clone(),
+                                required: move reqs,
+                                keyword_name: "dependencies",
+                            })
+                        } else if vocab.applicator && (dv[i].is_object() || dv[i].is_bool()) {
+                            let dep_k = dk[i].clone()
+                            let sub_nid = compile_node(mut c, doc_id, join_pointer(dbase, dep_k), dv[i], owner_rid)?
+                            node.dependent_schemas.push(DepSchemaEntry {
+                                key: move dep_k,
+                                schema_node: sub_nid,
+                                keyword_name: "dependencies",
+                            })
+                        }
+                    }
+                }
+            }
+        } else if k == "prefixItems" {
+            if vocab.applicator && (draft is .Draft202012) {
+                if vs[ki] is .List { items } {
+                    node.has_prefix_items = true
+                    let pbase = join_pointer(ptr, "prefixItems")
+                    let elems: [std.json.Value] = items.view_of()
+                    node.prefix_items.reserve(elems.len)
+                    for i in 0..elems.len {
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer_index(pbase, i), elems[i], owner_rid)?
+                        node.prefix_items.push(sub_nid)
+                    }
+                }
+            }
+        } else if k == "items" {
+            if vocab.applicator {
+                if draft is .Draft202012 {
+                    if vs[ki].is_object() || vs[ki].is_bool() {
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "items"), vs[ki], owner_rid)?
+                        node.items_schema = .Some(sub_nid)
+                    }
+                } else {
+                    let ibase = join_pointer(ptr, "items")
+                    match vs[ki] {
+                        .List { items } => {
+                            node.has_prefix_items = true
+                            let elems: [std.json.Value] = items.view_of()
+                            node.prefix_items.reserve(elems.len)
+                            for i in 0..elems.len {
+                                let sub_nid = compile_node(mut c, doc_id, join_pointer_index(ibase, i), elems[i], owner_rid)?
+                                node.prefix_items.push(sub_nid)
+                            }
+                        },
+                        .Object { .. } | .Bool { .. } => {
+                            let sub_nid = compile_node(mut c, doc_id, ibase, vs[ki], owner_rid)?
+                            node.items_schema = .Some(sub_nid)
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        } else if k == "additionalItems" {
+            if vocab.applicator && !(draft is .Draft202012) {
+                add_items_idx = .Some(ki)
+            }
+        } else if k == "contains" {
+            if vocab.applicator && !(draft is .Draft4) {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "contains"), vs[ki], owner_rid)?
+                    node.contains = .Some(sub_nid)
+                }
+            }
+        } else if k == "properties" {
+            if vocab.applicator {
+                if vs[ki] is .Object { keys: pks, values: pvs } {
+                    let pbase = join_pointer(ptr, "properties")
+                    let pk: [str] = pks.view_of()
+                    let pv: [std.json.Value] = pvs.view_of()
+                    let pn = std.num.min<u64>(pk.len, pv.len)
+                    node.properties = std.SecureMap.with_key_and_capacity<str, u64>(
+                        std.crypto.SipKey.from_bytes(c.sip_key),
+                        pn,
+                    )
+                    for i in 0..pn {
+                        let prop_k = pk[i].clone()
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer(pbase, prop_k), pv[i], owner_rid)?
+                        node.properties.insert(move prop_k, sub_nid)
+                    }
+                }
+            }
+        } else if k == "patternProperties" {
+            if vocab.applicator {
+                if vs[ki] is .Object { keys: ppks, values: ppvs } {
+                    let ppbase = join_pointer(ptr, "patternProperties")
+                    let ppk: [str] = ppks.view_of()
+                    let ppv: [std.json.Value] = ppvs.view_of()
+                    let ppn = std.num.min<u64>(ppk.len, ppv.len)
+                    node.pattern_properties.reserve(ppn)
+                    for i in 0..ppn {
+                        let pat = ppk[i].clone()
+                        let compiled_re = compile_ecma_regex(pat)
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer(ppbase, pat), ppv[i], owner_rid)?
+                        node.pattern_properties.push(PatternPropEntry {
+                            pattern_text: move pat,
+                            regex: move compiled_re,
+                            schema_node: sub_nid,
+                        })
+                    }
+                }
+            }
+        } else if k == "additionalProperties" {
+            if vocab.applicator {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "additionalProperties"), vs[ki], owner_rid)?
+                    node.additional_properties = .Some(sub_nid)
+                    if c.nodes[sub_nid] is .Bool { value: bval, .. } {
+                        if bval {
+                            node.additional_properties_is_true = true
+                        } else {
+                            node.additional_properties_is_false = true
+                        }
+                    }
+                }
+            }
+        } else if k == "propertyNames" {
+            if vocab.applicator && !(draft is .Draft4) {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "propertyNames"), vs[ki], owner_rid)?
+                    node.property_names = .Some(sub_nid)
+                }
+            }
+        } else if k == "dependentSchemas" {
+            if vocab.applicator && (draft is .Draft201909 | .Draft202012) {
+                if vs[ki] is .Object { keys: dsks, values: dsvs } {
+                    let dsbase = join_pointer(ptr, "dependentSchemas")
+                    let dsk: [str] = dsks.view_of()
+                    let dsv: [std.json.Value] = dsvs.view_of()
+                    let dsn = std.num.min<u64>(dsk.len, dsv.len)
+                    node.dependent_schemas.reserve(dsn)
+                    for i in 0..dsn {
+                        let ds_k = dsk[i].clone()
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer(dsbase, ds_k), dsv[i], owner_rid)?
+                        node.dependent_schemas.push(DepSchemaEntry {
+                            key: move ds_k,
+                            schema_node: sub_nid,
+                            keyword_name: "dependentSchemas",
+                        })
+                    }
+                }
+            }
+        } else if k == "allOf" {
+            if vocab.applicator {
+                if vs[ki] is .List { items } {
+                    let abase = join_pointer(ptr, "allOf")
+                    let elems: [std.json.Value] = items.view_of()
+                    node.all_of.reserve(elems.len)
+                    for i in 0..elems.len {
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer_index(abase, i), elems[i], owner_rid)?
+                        node.all_of.push(sub_nid)
+                    }
+                }
+            }
+        } else if k == "anyOf" {
+            if vocab.applicator {
+                if vs[ki] is .List { items } {
+                    let abase = join_pointer(ptr, "anyOf")
+                    let elems: [std.json.Value] = items.view_of()
+                    node.any_of.reserve(elems.len)
+                    for i in 0..elems.len {
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer_index(abase, i), elems[i], owner_rid)?
+                        node.any_of.push(sub_nid)
+                    }
+                }
+            }
+        } else if k == "oneOf" {
+            if vocab.applicator {
+                if vs[ki] is .List { items } {
+                    let abase = join_pointer(ptr, "oneOf")
+                    let elems: [std.json.Value] = items.view_of()
+                    node.one_of.reserve(elems.len)
+                    for i in 0..elems.len {
+                        let sub_nid = compile_node(mut c, doc_id, join_pointer_index(abase, i), elems[i], owner_rid)?
+                        node.one_of.push(sub_nid)
+                    }
+                }
+            }
+        } else if k == "not" {
+            if vocab.applicator {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "not"), vs[ki], owner_rid)?
+                    node.not_schema = .Some(sub_nid)
+                }
+            }
+        } else if k == "if" {
+            if vocab.applicator && (draft is .Draft7 | .Draft201909 | .Draft202012) {
+                if_idx = .Some(ki)
+            }
+        } else if k == "then" {
+            if vocab.applicator && (draft is .Draft7 | .Draft201909 | .Draft202012) {
+                then_idx = .Some(ki)
+            }
+        } else if k == "else" {
+            if vocab.applicator && (draft is .Draft7 | .Draft201909 | .Draft202012) {
+                else_idx = .Some(ki)
+            }
+        } else if k == "unevaluatedProperties" {
+            if vocab.unevaluated && (draft is .Draft201909 | .Draft202012) {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "unevaluatedProperties"), vs[ki], owner_rid)?
+                    node.unevaluated_properties = .Some(sub_nid)
+                    node.has_unevaluated = true
+                }
+            }
+        } else if k == "unevaluatedItems" {
+            if vocab.unevaluated && (draft is .Draft201909 | .Draft202012) {
+                if vs[ki].is_object() || vs[ki].is_bool() {
+                    let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "unevaluatedItems"), vs[ki], owner_rid)?
+                    node.unevaluated_items = .Some(sub_nid)
+                    node.has_unevaluated = true
+                }
+            }
+        }
+    }
+
+    // Resolve deferred order-dependent pairs (`additionalItems`, `if`/`then`/`else`).
+    if node.has_prefix_items {
+        if add_items_idx is .Some(ai_i) {
+            if vs[ai_i].is_object() || vs[ai_i].is_bool() {
+                let sub_nid = compile_node(mut c, doc_id, join_pointer(ptr, "additionalItems"), vs[ai_i], owner_rid)?
+                node.additional_items = .Some(sub_nid)
+            }
+        }
+    }
+    if if_idx is .Some(ii) {
+        if vs[ii].is_object() || vs[ii].is_bool() {
+            let if_nid = compile_node(mut c, doc_id, join_pointer(ptr, "if"), vs[ii], owner_rid)?
+            node.if_schema = .Some(if_nid)
+            if then_idx is .Some(ti) {
+                if vs[ti].is_object() || vs[ti].is_bool() {
+                    let t_nid = compile_node(mut c, doc_id, join_pointer(ptr, "then"), vs[ti], owner_rid)?
+                    node.then_schema = .Some(t_nid)
+                }
+            }
+            if else_idx is .Some(ei) {
+                if vs[ei].is_object() || vs[ei].is_bool() {
+                    let e_nid = compile_node(mut c, doc_id, join_pointer(ptr, "else"), vs[ei], owner_rid)?
+                    node.else_schema = .Some(e_nid)
+                }
+            }
+        }
+    }
+
+    finalize_object_node_flags(mut node)
+    c.nodes[node_id] = .Obj { body: move node }
+    node_id
+}
+
+/// Checks whether any child referenced by `body` currently has `needs[child] == true`.
+priv fn object_node_child_needs_annotations(
+    body: ObjectNode,
+    needs: [bool],
+    resources: [ResourceInfo],
+) -> bool {
+    if body.ref_target is .Some(t) && needs[t] { return true }
+    if body.recursive_ref_target is .Some(t) {
+        if needs[t] { return true }
+        for r in 0..resources.len {
+            if resources[r].recursive_anchor {
+                if resources[r].root_node is .Some(rn) && needs[rn] { return true }
+            }
+        }
+    }
+    if body.dynamic_ref is .Some(dref) {
+        if needs[dref.static_target] { return true }
+        if dref.dynamic_anchor_name is .Some(aname) {
+            for r in 0..resources.len {
+                if resources[r].dynamic_anchor_nodes.get_view_str(aname) is .Some(dn) && needs[dn] {
+                    return true
+                }
+            }
+        }
+    }
+    for i in 0..body.prefix_items.len() {
+        if needs[body.prefix_items[i]] { return true }
+    }
+    if body.items_schema is .Some(t) && needs[t] { return true }
+    if body.additional_items is .Some(t) && needs[t] { return true }
+    if body.contains is .Some(t) && needs[t] { return true }
+    let pvals = body.properties.values_view()
+    for i in 0..pvals.len {
+        if needs[pvals[i]] { return true }
+    }
+    for i in 0..body.pattern_properties.len() {
+        if needs[body.pattern_properties[i].schema_node] { return true }
+    }
+    if body.additional_properties is .Some(t) && needs[t] { return true }
+    if body.property_names is .Some(t) && needs[t] { return true }
+    for i in 0..body.dependent_schemas.len() {
+        if needs[body.dependent_schemas[i].schema_node] { return true }
+    }
+    for i in 0..body.all_of.len() {
+        if needs[body.all_of[i]] { return true }
+    }
+    for i in 0..body.any_of.len() {
+        if needs[body.any_of[i]] { return true }
+    }
+    for i in 0..body.one_of.len() {
+        if needs[body.one_of[i]] { return true }
+    }
+    if body.not_schema is .Some(t) && needs[t] { return true }
+    if body.if_schema is .Some(t) && needs[t] { return true }
+    if body.then_schema is .Some(t) && needs[t] { return true }
+    if body.else_schema is .Some(t) && needs[t] { return true }
+    if body.unevaluated_properties is .Some(t) && needs[t] { return true }
+    if body.unevaluated_items is .Some(t) && needs[t] { return true }
+    false
+}
+
+/// Computes static `needs_annotations` per node (fixed-point over subgraph reachability)
+/// and `uses_dynamic_scope` for the compiled `Validator`.
+priv fn compute_validator_static_flags(
+    mut nodes: Vec<SchemaNode>,
+    resources: [ResourceInfo],
+    root: u64,
+) -> (bool, bool) {
+    let n = nodes.len()
+    let any_uneval = false
+    let any_dynamic = false
+    for i in 0..n {
+        if nodes[i] is .Obj { body } {
+            if body.has_unevaluated { any_uneval = true }
+            if body.recursive_ref_target.is_some() || body.dynamic_ref.is_some() {
+                any_dynamic = true
+            }
+        }
+    }
+    if !any_uneval {
+        return (false, any_dynamic)
+    }
+
+    let needs: Vec<bool> = Vec.filled<bool>(n, false)
+    for i in 0..n {
+        if nodes[i] is .Obj { body } {
+            if body.has_unevaluated {
+                needs[i] = true
+            }
+        }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..n {
+            if !needs[i] {
+                if nodes[i] is .Obj { body } {
+                    if object_node_child_needs_annotations(body, needs.view_of(), resources) {
+                        needs[i] = true
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        if needs[i] {
+            let slot = try { std.Vec.replace<SchemaNode>(mut nodes, i, .Placeholder)? } catch { NotFound {} => .Placeholder }
+            match move slot {
+                .Obj { body } => {
+                    let b = move body
+                    b.needs_annotations = true
+                    let _ = try { std.Vec.replace<SchemaNode>(mut nodes, i, .Obj { body: move b })? } catch { NotFound {} => .Placeholder }
+                },
+                other => {
+                    let _ = try { std.Vec.replace<SchemaNode>(mut nodes, i, move other)? } catch { NotFound {} => .Placeholder }
+                },
+            }
+        }
+    }
+    (needs[root], any_dynamic)
+}
+
+/// Compiles `schema` into a reusable `Validator`, resolving external references via `Options.resources`
+/// and the `SchemaResolver` service.
+pub fn Options.build_with_resolver(
+    opts: Options,
+    schema: std.json.Value,
+) -> Validator needs { SchemaResolver } fails { CompileError } {
+    let default_d: Draft = match opts.draft {
+        .Some(d) => d,
+        .None => Draft.Draft202012,
+    }
+    let c = Compiler {
+        default_draft: default_d,
+        explicit_draft: opts.draft,
+        validate_formats_override: opts.validate_formats,
+        sip_key: opts.sip_key,
+        max_depth: opts.max_depth,
+        docs: Vec.new<std.json.Value>(),
+        resources: Vec.new<ResourceInfo>(),
+        uri_to_resource: secure_map_with_key<u64>(opts.sip_key),
+        doc_ptr_to_resource: secure_map_with_key<u64>(opts.sip_key),
+        extra_schemas: opts.resources.clone(),
+        compiled_cache: secure_map_with_key<u64>(opts.sip_key),
+        nodes: Vec.new<SchemaNode>(),
+        resolving_metaschemas: secure_map_with_key<bool>(opts.sip_key),
+        missing: [],
+        refused: opts.refused.clone(),
+    }
+
+    // Index root document first.
+    let root_rid = index_document(mut c, "", schema.clone(), default_d, VocabularyFlags.for_draft(default_d))
+    let resolved_draft = c.resources[root_rid].draft
+
+    // Also pre-index all resources provided in `Options.resources` so self-declared `$id` aliases work immediately.
+    if !opts.resources.is_empty() {
+        let pre_uris: Vec<str> = Vec.new<str>()
+        let pre_vals: Vec<std.json.Value> = Vec.new<std.json.Value>()
+        {
+            let ks = opts.resources.keys_view()
+            let vs = opts.resources.values_view()
+            for i in 0..ks.len {
+                pre_uris.push(ks[i].clone())
+                pre_vals.push(vs[i].clone())
+            }
+        }
+        for i in 0..pre_uris.len() {
+            let u = pre_uris[i].clone()
+            if !c.uri_to_resource.contains_str(u) {
+                let _ = index_document(mut c, u, pre_vals[i].clone(), resolved_draft, VocabularyFlags.for_draft(resolved_draft))
+            }
+        }
+    }
+
+    let root_node_id = compile_node(mut c, 0, "", schema, root_rid)?
+    let (needs_ann, uses_dyn) = compute_validator_static_flags(mut c.nodes, c.resources.view_of(), root_node_id)
+
+    Validator {
+        root: root_node_id,
+        draft: resolved_draft,
+        max_depth: c.max_depth,
+        nodes: move c.nodes,
+        resources: move c.resources,
+        sip_key: c.sip_key,
+        needs_annotations: needs_ann,
+        uses_dynamic_scope: uses_dyn,
+        missing: move c.missing,
+    }
+}
+
+/// Compiles `schema` into a reusable `Validator` using only in-memory `Options.resources` (no resolver service required).
+pub fn Options.build(opts: Options, schema: std.json.Value) -> Validator fails { CompileError } {
+    provide { SchemaResolver.Empty } {
+        opts.build_with_resolver(schema)?
+    }
+}

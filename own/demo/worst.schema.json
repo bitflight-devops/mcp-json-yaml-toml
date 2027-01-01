@@ -1,0 +1,1 @@
+{"$schema": "https://json-schema.org/draft/2020-12/schema", "oneOf": [{"type": "string", "maxLength": 0}, {"if": {"type": "object"}, "then": {"allOf": [{"properties": {"a": {"$ref": "#"}}, "patternProperties": {"^b": false}}]}}], "unevaluatedProperties": false}

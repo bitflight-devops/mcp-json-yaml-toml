@@ -1,0 +1,810 @@
+namespace jyt.rules
+
+/// Exact arbitrary-precision normalized decimal parsed from RFC 8259 JSON number text.
+///
+/// Value is `(-1)^neg * int(digits) * 10^exp`.
+/// Canonical invariants:
+/// - Zero is always `neg == false`, `digits == ""`, `exp == 0`, `order == 0`.
+/// - Non-zero values have `digits` consisting only of ASCII `'0'..'9'`, with neither leading
+///   nor trailing `'0'`, and `order == (digits.len() - 1) + exp`.
+@derive(Eq, Show)
+pub struct JsonDecimal {
+    pub neg: bool,
+    pub digits: str,
+    pub exp: i64,
+    pub order: i64,
+}
+
+/// Zero-allocation parsed view over RFC 8259 JSON number bytes `b`.
+/// Normalized significant digits equal `b[int_s..int_e] ++ b[frac_s..frac_e]` with no
+/// leading or trailing `'0'`.
+@derive(Copy)
+priv struct ParsedNumView {
+    priv neg: bool,
+    priv is_zero: bool,
+    priv is_int: bool,
+    priv int_s: u64,
+    priv int_e: u64,
+    priv frac_s: u64,
+    priv frac_e: u64,
+    priv exp: i64,
+    priv order: i64,
+}
+
+/// Zero-allocation fast parser for plain RFC 8259 JSON integers with at most 18 digits
+/// (guaranteed to fit in `i64` without overflow). Returns `.None` if fractional, scientific,
+/// malformed, or wider than 18 digits (caller falls back to `parse_num_view`).
+@inline
+@overflow(wrap)
+priv fn parse_fast_i64(text: [u8]) -> Option<i64> {
+    let b: [u8] = text
+    let n: u64 = b.len
+    if n == 0u64 { return .None }
+    let i: u64 = 0u64
+    let neg = false
+    if b[0] == '-' {
+        neg = true
+        i = 1u64
+        if i >= n { return .None }
+    }
+    let digits = n - i
+    if digits > 18u64 { return .None }
+    let first = b[i]
+    if first == '0' {
+        if digits == 1u64 { return .Some(0i64) }
+        return .None
+    }
+    if first < '1' || first > '9' { return .None }
+    let acc: i64 = (first - '0').to_i64()
+    i += 1u64
+    while i < n {
+        let c = b[i]
+        if c < '0' || c > '9' { return .None }
+        acc = acc * 10i64 + (c - '0').to_i64()
+        i += 1u64
+    }
+    .Some(if neg { 0i64 - acc } else { acc })
+}
+
+/// Zero-allocation check for whether RFC 8259 JSON number text represents an exact integer.
+@overflow(wrap)
+priv fn is_json_number_integer(text: [u8]) -> bool {
+    let b: [u8] = text
+    let n: u64 = b.len
+    if n == 0u64 { return false }
+    let i: u64 = 0u64
+    if b[0] == '-' {
+        i = 1u64
+        if i >= n { return false }
+    }
+    let has_int_nz = false
+    let trailing_int_zeros: i64 = 0i64
+    if b[i] == '0' {
+        i += 1u64
+    } else if b[i] >= '1' && b[i] <= '9' {
+        has_int_nz = true
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            if b[i] == '0' {
+                trailing_int_zeros += 1i64
+            } else {
+                trailing_int_zeros = 0i64
+            }
+            i += 1u64
+        }
+    } else {
+        return false
+    }
+    if i == n { return true }
+    let last_frac_nz_pos: i64 = 0i64
+    if b[i] == '.' {
+        i += 1u64
+        let fstart = i
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            if b[i] != '0' {
+                last_frac_nz_pos = (i - fstart + 1u64).to_i64()
+            }
+            i += 1u64
+        }
+        if i == fstart { return false }
+    }
+    let exp_val: i64 = 0i64
+    if i < n && (b[i] == 'e' || b[i] == 'E') {
+        i += 1u64
+        if i >= n { return false }
+        let exp_neg = false
+        if b[i] == '-' {
+            exp_neg = true
+            i += 1u64
+        } else if b[i] == '+' {
+            i += 1u64
+        }
+        let estart = i
+        let acc: i64 = 0i64
+        let saturated = false
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            let d: i64 = (b[i] - '0').to_i64()
+            if !saturated {
+                if acc > 100_000_000_000_000i64 {
+                    saturated = true
+                } else {
+                    acc = acc * 10i64 + d
+                }
+            }
+            i += 1u64
+        }
+        if i == estart { return false }
+        exp_val = if exp_neg { 0i64 - acc } else { acc }
+    }
+    if i != n { return false }
+    if !has_int_nz && last_frac_nz_pos == 0i64 {
+        true
+    } else if last_frac_nz_pos > 0i64 {
+        exp_val >= last_frac_nz_pos
+    } else {
+        exp_val + trailing_int_zeros >= 0i64
+    }
+}
+
+/// Zero-allocation parser for any RFC 8259 JSON number into a normalized `ParsedNumView`.
+@overflow(wrap)
+priv fn parse_num_view(b: [u8]) -> Option<ParsedNumView> {
+    let n: u64 = b.len
+    if n == 0u64 { return .None }
+    let i: u64 = 0u64
+    let neg = false
+    if b[0] == '-' {
+        neg = true
+        i = 1u64
+        if i >= n { return .None }
+    }
+    let int_raw_s = i
+    let int_first_nz: u64 = n
+    let int_last_nz: u64 = 0u64
+    if b[i] == '0' {
+        i += 1u64
+    } else if b[i] >= '1' && b[i] <= '9' {
+        int_first_nz = i
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            if b[i] != '0' {
+                int_last_nz = i + 1u64
+            }
+            i += 1u64
+        }
+    } else {
+        return .None
+    }
+    let int_raw_e = i
+
+    let frac_raw_s: u64 = n
+    let frac_first_nz: u64 = n
+    let frac_last_nz: u64 = 0u64
+    if i < n && b[i] == '.' {
+        i += 1u64
+        frac_raw_s = i
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            if b[i] != '0' {
+                if frac_first_nz == n { frac_first_nz = i }
+                frac_last_nz = i + 1u64
+            }
+            i += 1u64
+        }
+        if i == frac_raw_s { return .None }
+    }
+
+    let exp_val: i64 = 0i64
+    if i < n && (b[i] == 'e' || b[i] == 'E') {
+        i += 1u64
+        if i >= n { return .None }
+        let exp_neg = false
+        if b[i] == '-' {
+            exp_neg = true
+            i += 1u64
+        } else if b[i] == '+' {
+            i += 1u64
+        }
+        let estart = i
+        let acc: i64 = 0i64
+        let saturated = false
+        while i < n && b[i] >= '0' && b[i] <= '9' {
+            let d: i64 = (b[i] - '0').to_i64()
+            if !saturated {
+                if acc > 100_000_000_000_000i64 {
+                    saturated = true
+                } else {
+                    acc = acc * 10i64 + d
+                }
+            }
+            i += 1u64
+        }
+        if i == estart { return .None }
+        exp_val = if exp_neg { 0i64 - acc } else { acc }
+    }
+    if i != n { return .None }
+
+    let _ = int_raw_s
+    let has_int = int_first_nz < n
+    let has_frac = frac_first_nz < n
+    if !has_int && !has_frac {
+        return .Some(ParsedNumView {
+            neg: false,
+            is_zero: true,
+            is_int: true,
+            int_s: 0u64,
+            int_e: 0u64,
+            frac_s: 0u64,
+            frac_e: 0u64,
+            exp: 0i64,
+            order: 0i64,
+        })
+    }
+
+    if has_int && has_frac {
+        let sig_len = (int_raw_e - int_first_nz) + (frac_last_nz - frac_raw_s)
+        let final_exp = exp_val - (frac_last_nz - frac_raw_s).to_i64()
+        let order = (sig_len - 1u64).to_i64() + final_exp
+        .Some(ParsedNumView {
+            neg,
+            is_zero: false,
+            is_int: final_exp >= 0i64,
+            int_s: int_first_nz,
+            int_e: int_raw_e,
+            frac_s: frac_raw_s,
+            frac_e: frac_last_nz,
+            exp: final_exp,
+            order,
+        })
+    } else if has_int {
+        let trailing_zeros = (int_raw_e - int_last_nz).to_i64()
+        let sig_len = int_last_nz - int_first_nz
+        let final_exp = exp_val + trailing_zeros
+        let order = (sig_len - 1u64).to_i64() + final_exp
+        .Some(ParsedNumView {
+            neg,
+            is_zero: false,
+            is_int: final_exp >= 0i64,
+            int_s: int_first_nz,
+            int_e: int_last_nz,
+            frac_s: 0u64,
+            frac_e: 0u64,
+            exp: final_exp,
+            order,
+        })
+    } else {
+        let sig_len = frac_last_nz - frac_first_nz
+        let final_exp = exp_val - (frac_last_nz - frac_raw_s).to_i64()
+        let order = (sig_len - 1u64).to_i64() + final_exp
+        .Some(ParsedNumView {
+            neg,
+            is_zero: false,
+            is_int: final_exp >= 0i64,
+            int_s: 0u64,
+            int_e: 0u64,
+            frac_s: frac_first_nz,
+            frac_e: frac_last_nz,
+            exp: final_exp,
+            order,
+        })
+    }
+}
+
+/// Zero-allocation exact ordering between a `ParsedNumView` over bytes `b` and a compiled `JsonDecimal`.
+@overflow(wrap)
+priv fn cmp_num_view_decimal(v: ParsedNumView, b: [u8], target: JsonDecimal) -> Ordering {
+    let tz = target.digits.is_empty()
+    if v.is_zero && tz { return .Equal }
+    if v.is_zero { return if target.neg { .Greater } else { .Less } }
+    if tz { return if v.neg { .Less } else { .Greater } }
+    if v.neg != target.neg {
+        return if v.neg { .Less } else { .Greater }
+    }
+    let mag_ord: Ordering = if v.order != target.order {
+        if v.order < target.order { .Less } else { .Greater }
+    } else {
+        let tb: [u8] = target.digits
+        let len_a1 = v.int_e - v.int_s
+        let len_a2 = v.frac_e - v.frac_s
+        let len_a = len_a1 + len_a2
+        let len_b = tb.len
+        let min_len = std.num.min<u64>(len_a, len_b)
+        let diff_ord: Ordering = .Equal
+        for k in 0..min_len {
+            let ca = if k < len_a1 { b[v.int_s + k] } else { b[v.frac_s + (k - len_a1)] }
+            let cb = tb[k]
+            if ca != cb {
+                diff_ord = if ca < cb { .Less } else { .Greater }
+                break
+            }
+        }
+        if !(diff_ord is .Equal) {
+            diff_ord
+        } else if len_a == len_b {
+            .Equal
+        } else if len_a < len_b {
+            .Less
+        } else {
+            .Greater
+        }
+    }
+    if v.neg {
+        match mag_ord {
+            .Less => .Greater,
+            .Equal => .Equal,
+            .Greater => .Less,
+        }
+    } else {
+        mag_ord
+    }
+}
+
+/// Zero-allocation exact equality between two `ParsedNumView`s over their respective byte slices.
+@overflow(wrap)
+priv fn num_views_equal(va: ParsedNumView, ba: [u8], vb: ParsedNumView, bb: [u8]) -> bool {
+    if va.is_zero || vb.is_zero { return va.is_zero && vb.is_zero }
+    if va.neg != vb.neg || va.exp != vb.exp || va.order != vb.order { return false }
+    let len_a1 = va.int_e - va.int_s
+    let len_a2 = va.frac_e - va.frac_s
+    let len_a = len_a1 + len_a2
+    let len_b1 = vb.int_e - vb.int_s
+    let len_b2 = vb.frac_e - vb.frac_s
+    let len_b = len_b1 + len_b2
+    if len_a != len_b { return false }
+    for k in 0..len_a {
+        let ca = if k < len_a1 { ba[va.int_s + k] } else { ba[va.frac_s + (k - len_a1)] }
+        let cb = if k < len_b1 { bb[vb.int_s + k] } else { bb[vb.frac_s + (k - len_b1)] }
+        if ca != cb { return false }
+    }
+    true
+}
+
+/// Parses an RFC 8259 JSON number string into a canonical `JsonDecimal`.
+pub fn JsonDecimal.parse(text: str) -> Option<JsonDecimal> {
+    let b: [u8] = text
+    let v = match parse_num_view(b) {
+        .Some(pv) => pv,
+        .None => return .None,
+    }
+    if v.is_zero {
+        return .Some(JsonDecimal { neg: false, digits: "", exp: 0, order: 0 })
+    }
+    let len1 = v.int_e - v.int_s
+    let len2 = v.frac_e - v.frac_s
+    let sig_str: str = if len2 == 0u64 {
+        text[v.int_s..v.int_e].clone()
+    } else if len1 == 0u64 {
+        text[v.frac_s..v.frac_e].clone()
+    } else {
+        let raw = std.bytes.Bytes.with_capacity(len1 + len2)
+        raw.push_bytes(b[v.int_s..v.int_e])
+        raw.push_bytes(b[v.frac_s..v.frac_e])
+        try { raw.to_str()? } catch { std.Malformed { .. } => return .None }
+    }
+    .Some(JsonDecimal { neg: v.neg, digits: move sig_str, exp: v.exp, order: v.order })
+}
+
+/// True when `d` is numerically zero.
+pub fn JsonDecimal.is_zero(d: JsonDecimal) -> bool {
+    d.digits.is_empty()
+}
+
+/// True when `d` is strictly positive (`> 0`).
+pub fn JsonDecimal.is_positive(d: JsonDecimal) -> bool {
+    !d.digits.is_empty() && !d.neg
+}
+
+/// True when `d` represents an exact mathematical integer (e.g. `1`, `1.0`, `1e5`, `-0.0`).
+pub fn JsonDecimal.is_integer(d: JsonDecimal) -> bool {
+    d.digits.is_empty() || d.exp >= 0
+}
+
+/// Exact mathematical ordering between two JSON numbers without floating-point rounding.
+pub fn JsonDecimal.cmp(a: JsonDecimal, b: JsonDecimal) -> Ordering {
+    let az = a.digits.is_empty()
+    let bz = b.digits.is_empty()
+    if az && bz { return .Equal }
+    if az { return if b.neg { .Greater } else { .Less } }
+    if bz { return if a.neg { .Less } else { .Greater } }
+    if a.neg != b.neg {
+        return if a.neg { .Less } else { .Greater }
+    }
+    let mag_ord: Ordering = if a.order != b.order {
+        if a.order < b.order { .Less } else { .Greater }
+    } else {
+        cmp_digit_strings(a.digits, b.digits)
+    }
+    if a.neg {
+        match mag_ord {
+            .Less => .Greater,
+            .Equal => .Equal,
+            .Greater => .Less,
+        }
+    } else {
+        mag_ord
+    }
+}
+
+/// Lexicographic comparison of two normalized digit strings (e.g. "12" < "125", "2" > "19").
+priv fn cmp_digit_strings(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let min_len = std.num.min<u64>(ab.len, bb.len)
+    for i in 0..min_len {
+        if ab[i] != bb[i] {
+            return if ab[i] < bb[i] { .Less } else { .Greater }
+        }
+    }
+    if ab.len == bb.len {
+        .Equal
+    } else if ab.len < bb.len {
+        .Less
+    } else {
+        .Greater
+    }
+}
+
+/// Converts a non-negative integer `JsonDecimal` to `u64` if it fits in `0..=u64.MAX`.
+pub fn JsonDecimal.to_u64_exact(d: JsonDecimal) -> Option<u64> {
+    if d.digits.is_empty() { return .Some(0) }
+    if d.neg || d.exp < 0 { return .None }
+    if d.order > 19 { return .None }
+    let acc: u64 = 0
+    let db: [u8] = d.digits
+    for i in 0..db.len {
+        let dig = (db[i] - '0').to_u64()
+        let next = try { acc.checked_mul(10)?.checked_add(dig)? } catch { std.Overflow {} => return .None }
+        acc = next
+    }
+    let zeros = d.exp.to_u64()
+    for _ in 0..zeros {
+        let next = try { acc.checked_mul(10)? } catch { std.Overflow {} => return .None }
+        acc = next
+    }
+    .Some(acc)
+}
+
+/// Converts an integer `JsonDecimal` to `i64` if it fits in `-999_999_999_999_999_999..=999_999_999_999_999_999`
+/// (matching the safe `parse_fast_i64` range).
+priv fn decimal_to_i64_exact(d: JsonDecimal) -> Option<i64> {
+    if d.digits.is_empty() { return .Some(0i64) }
+    if d.exp < 0i64 || d.order > 17i64 { return .None }
+    let acc: i64 = 0i64
+    let db: [u8] = d.digits
+    for i in 0..db.len {
+        acc = acc * 10i64 + (db[i] - '0').to_i64()
+    }
+    let zeros = d.exp.to_u64()
+    for _ in 0..zeros {
+        acc = acc * 10i64
+    }
+    .Some(if d.neg { 0i64 - acc } else { acc })
+}
+
+/// Computes `(base^exp) % modulus` for positive `modulus <= 999_999_999` in pure `u64` (zero allocations).
+priv fn u64_pow_mod(base_u64: u64, exp: u64, modulus: u64) -> u64 {
+    if modulus <= 1u64 { return 0u64 }
+    let result: u64 = 1u64
+    let b: u64 = base_u64 % modulus
+    let e = exp
+    while e > 0u64 {
+        if (e & 1u64) == 1u64 {
+            result = (result * b) % modulus
+        }
+        e = e >> 1u64
+        if e > 0u64 {
+            b = (b * b) % modulus
+        }
+    }
+    result
+}
+
+/// Computes `(base^exp) % modulus` for positive `modulus` via binary exponentiation.
+priv fn bigint_pow_mod(base_u64: u64, exp: u64, modulus: std.bigint.BigInt) -> std.bigint.BigInt {
+    let one = std.bigint.BigInt.one()
+    if modulus == one { return std.bigint.BigInt.zero() }
+    let result = one
+    let b = try { std.bigint.BigInt.from_u64(base_u64).rem(modulus)? } catch { std.DivByZero {} => std.bigint.BigInt.zero() }
+    let e = exp
+    while e > 0 {
+        if (e & 1u64) == 1u64 {
+            let prod = result.mul(b)
+            result = try { prod.rem(modulus)? } catch { std.DivByZero {} => std.bigint.BigInt.zero() }
+        }
+        e = e >> 1u64
+        if e > 0 {
+            let sq = b.mul(b)
+            b = try { sq.rem(modulus)? } catch { std.DivByZero {} => std.bigint.BigInt.zero() }
+        }
+    }
+    move result
+}
+
+priv fn parse_small_u64_bytes(b: [u8]) -> u64 {
+    let acc: u64 = 0u64
+    for i in 0..b.len {
+        acc = acc * 10u64 + (b[i] - '0').to_u64()
+    }
+    acc
+}
+
+/// Zero-allocation exact `multipleOf` test from a `ParsedNumView` for normal numbers,
+/// falling back to `BigInt` for arbitrary-precision mantissas.
+priv fn num_view_is_multiple_of(v: ParsedNumView, b: [u8], divisor: JsonDecimal) -> bool {
+    if !divisor.is_positive() { return false }
+    if v.is_zero { return true }
+    if v.exp < divisor.exp { return false }
+    let len1 = v.int_e - v.int_s
+    let len2 = v.frac_e - v.frac_s
+    let sig_len = len1 + len2
+    let db: [u8] = divisor.digits
+    if sig_len <= 18u64 && db.len <= 9u64 {
+        let m_d = parse_small_u64_bytes(db)
+        if m_d == 1u64 { return true }
+        let m_x: u64 = 0u64
+        for i in v.int_s..v.int_e {
+            m_x = m_x * 10u64 + (b[i] - '0').to_u64()
+        }
+        for i in v.frac_s..v.frac_e {
+            m_x = m_x * 10u64 + (b[i] - '0').to_u64()
+        }
+        let rx = m_x % m_d
+        if rx == 0u64 { return true }
+        let diff = (v.exp - divisor.exp).to_u64()
+        if diff == 0u64 { return false }
+        let p10 = u64_pow_mod(10u64, diff, m_d)
+        return (rx * p10) % m_d == 0u64
+    }
+    // Arbitrary-precision fallback
+    let raw = std.bytes.Bytes.with_capacity(sig_len)
+    if len1 > 0u64 { raw.push_bytes(b[v.int_s..v.int_e]) }
+    if len2 > 0u64 { raw.push_bytes(b[v.frac_s..v.frac_e]) }
+    let sig_str = try { raw.to_str()? } catch { std.Malformed { .. } => return false }
+    let x_dec = JsonDecimal { neg: v.neg, digits: move sig_str, exp: v.exp, order: v.order }
+    x_dec.is_multiple_of(divisor)
+}
+
+/// Exact test for `x` being an integer multiple of positive `divisor`:
+/// - `0` is a multiple of every positive number.
+/// - With normalized `x = ±m_x * 10^e_x` and `d = m_d * 10^e_d` (neither mantissa divisible by 10):
+///   - If `e_x < e_d`, `x / d = m_x / (m_d * 10^(e_d - e_x))` cannot be an integer because `10`
+///     divides the denominator while `10` does not divide `m_x`.
+///   - If `e_x >= e_d`, `x / d` is an integer iff `(m_x * 10^(e_x - e_d)) mod m_d == 0`,
+///     computed in `O(log(e_x - e_d))` via modular exponentiation — handling `1e308 / 0.5` exactly.
+pub fn JsonDecimal.is_multiple_of(x: JsonDecimal, divisor: JsonDecimal) -> bool {
+    if !divisor.is_positive() { return false }
+    if x.digits.is_empty() { return true }
+    if x.exp < divisor.exp { return false }
+    let xb: [u8] = x.digits
+    let db: [u8] = divisor.digits
+    if xb.len <= 18u64 && db.len <= 9u64 {
+        let m_d = parse_small_u64_bytes(db)
+        if m_d == 1u64 { return true }
+        let m_x = parse_small_u64_bytes(xb)
+        let rx = m_x % m_d
+        if rx == 0u64 { return true }
+        let diff = (x.exp - divisor.exp).to_u64()
+        if diff == 0u64 { return false }
+        let p10 = u64_pow_mod(10u64, diff, m_d)
+        return (rx * p10) % m_d == 0u64
+    }
+    let m_d = try { std.bigint.BigInt.parse(divisor.digits)? } catch { std.Malformed { .. } => return false }
+    if m_d == std.bigint.BigInt.one() { return true }
+    let m_x = try { std.bigint.BigInt.parse(x.digits)? } catch { std.Malformed { .. } => return false }
+    let diff = (x.exp - divisor.exp).to_u64()
+    let rx = try { m_x.rem(m_d)? } catch { std.DivByZero {} => return false }
+    if rx.is_zero() { return true }
+    if diff == 0 { return false }
+    let p10 = bigint_pow_mod(10, diff, m_d)
+    let prod = rx.mul(p10)
+    let rem = try { prod.rem(m_d)? } catch { std.DivByZero {} => return false }
+    rem.is_zero()
+}
+
+/// Counts Unicode scalar values (codepoints) in a valid UTF-8 string.
+/// Used by `minLength` and `maxLength` per JSON Schema specification (never UTF-8 byte length).
+@overflow(wrap)
+pub fn unicode_codepoint_len(s: str) -> u64 {
+    let b: [u8] = s
+    let n = b.len
+    let count: u64 = 0
+    for i in 0..n {
+        // Count every byte that is NOT a UTF-8 continuation byte (10xxxxxx).
+        if (b[i] & 0xc0u8) != 0x80u8 {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Checks whether a JSON value is equal to another under JSON Schema data-model semantics:
+/// - Numbers compare by exact mathematical value (`1 == 1.0 == 1e0`, `-0 == 0`).
+/// - Booleans are distinct from numbers (`true != 1`, `false != 0`).
+/// - Arrays compare element-by-element in order.
+/// - Objects compare by effective key-value pairs independent of member order (last key wins on duplicates).
+pub fn json_values_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool { value: av } => if b is .Bool { value: bv } { av == bv } else { false },
+        .Str { value: av } => if b is .Str { value: bv } { av == bv } else { false },
+        .Number { value: av } => {
+            if b is .Number { value: bv } {
+                if av.text == bv.text {
+                    true
+                } else {
+                    let ab: [u8] = av.text
+                    let bb: [u8] = bv.text
+                    if parse_num_view(ab) is .Some(va) {
+                        if parse_num_view(bb) is .Some(vb) {
+                            return num_views_equal(va, ab, vb, bb)
+                        }
+                    }
+                    false
+                }
+            } else {
+                false
+            }
+        },
+        .List { items: ai } => {
+            if b is .List { items: bi } {
+                let n = ai.len()
+                if n != bi.len() { return false }
+                let as_: [std.json.Value] = ai.view_of()
+                let bs_: [std.json.Value] = bi.view_of()
+                for i in 0..n {
+                    if !json_values_equal(as_[i], bs_[i]) { return false }
+                }
+                true
+            } else {
+                false
+            }
+        },
+        .Object { keys: ak, values: av } => {
+            if b is .Object { keys: bk, values: bv } {
+                json_objects_equal(ak.view_of(), av.view_of(), bk.view_of(), bv.view_of())
+            } else {
+                false
+            }
+        },
+    }
+}
+
+/// Checks if `ks[idx]` is the last occurrence of that key in `ks[0..n]`.
+@inline
+priv fn is_last_key_at(ks: [str], idx: u64, n: u64) -> bool {
+    let k = ks[idx]
+    for j in (idx + 1u64)..n {
+        if ks[j] == k { return false }
+    }
+    true
+}
+
+/// Compares two JSON objects independent of key order, honoring last-key-wins if duplicates exist.
+priv fn json_objects_equal(ak: [str], av: [std.json.Value], bk: [str], bv: [std.json.Value]) -> bool {
+    let an = std.num.min<u64>(ak.len, av.len)
+    let bn = std.num.min<u64>(bk.len, bv.len)
+    if an <= 16u64 && bn <= 16u64 {
+        let a_distinct: u64 = 0u64
+        for i in 0..an {
+            if !is_last_key_at(ak, i, an) { continue }
+            a_distinct += 1u64
+            let k = ak[i]
+            let b_idx: Option<u64> = loop (j: u64 = bn) {
+                if j == 0u64 { break .None }
+                let idx = j - 1u64
+                if bk[idx] == k { break .Some(idx) }
+                continue(idx)
+            }
+            match b_idx {
+                .Some(bi) => {
+                    if !json_values_equal(av[i], bv[bi]) { return false }
+                },
+                .None => return false,
+            }
+        }
+        let b_distinct: u64 = 0u64
+        for i in 0..bn {
+            if is_last_key_at(bk, i, bn) {
+                b_distinct += 1u64
+            }
+        }
+        return a_distinct == b_distinct
+    }
+    let amap = std.SecureMap.with_key_and_capacity<str, u64>(std.crypto.SipKey.from_bytes(DEFAULT_SIP_KEY), an)
+    for i in 0..an {
+        amap.insert(ak[i].clone(), i)
+    }
+    let bmap = std.SecureMap.with_key_and_capacity<str, u64>(std.crypto.SipKey.from_bytes(DEFAULT_SIP_KEY), bn)
+    for i in 0..bn {
+        bmap.insert(bk[i].clone(), i)
+    }
+    if amap.len() != bmap.len() { return false }
+    let akeys = amap.keys_view()
+    let aidxs = amap.values_view()
+    for i in 0..akeys.len {
+        let k = akeys[i]
+        let a_idx = aidxs[i]
+        match bmap.get_view_str(k) {
+            .Some(b_idx) => {
+                if !json_values_equal(av[a_idx], bv[b_idx]) { return false }
+            },
+            .None => return false,
+        }
+    }
+    true
+}
+
+/// Structural hash compatible with `json_values_equal` (used to accelerate `uniqueItems`).
+@overflow(wrap)
+pub fn json_value_hash(v: std.json.Value) -> u64 {
+    match v {
+        .Null => 0x9e37_79b9_7f4a_7c15u64,
+        .Bool { value } => if value { 0x517c_c1b7_2722_0a95u64 } else { 0x517c_c1b7_2722_0a94u64 },
+        .Str { value } => {
+            let h: u64 = 0xcbf2_9ce4_8422_2325u64 ^ 3u64
+            let b: [u8] = value
+            for i in 0..b.len {
+                h = (h ^ b[i].to_u64()).wrapping_mul(0x0000_0100_0000_01b3u64)
+            }
+            h
+        },
+        .Number { value } => {
+            let nb: [u8] = value.text
+            match parse_num_view(nb) {
+                .Some(d) => {
+                    let h: u64 = 0xcbf2_9ce4_8422_2325u64 ^ 4u64
+                    if !d.is_zero {
+                        h = (h ^ (if d.neg { 1u64 } else { 0u64 })).wrapping_mul(0x0000_0100_0000_01b3u64)
+                        h = (h ^ d.exp.to_u64()).wrapping_mul(0x0000_0100_0000_01b3u64)
+                        for i in d.int_s..d.int_e {
+                            h = (h ^ nb[i].to_u64()).wrapping_mul(0x0000_0100_0000_01b3u64)
+                        }
+                        for i in d.frac_s..d.frac_e {
+                            h = (h ^ nb[i].to_u64()).wrapping_mul(0x0000_0100_0000_01b3u64)
+                        }
+                    } else {
+                        h = (h ^ 0u64).wrapping_mul(0x0000_0100_0000_01b3u64)
+                        h = (h ^ 0u64).wrapping_mul(0x0000_0100_0000_01b3u64)
+                    }
+                    h
+                },
+                .None => 4u64,
+            }
+        },
+        .List { items } => {
+            let h: u64 = 0xcbf2_9ce4_8422_2325u64 ^ 5u64
+            let s: [std.json.Value] = items.view_of()
+            h = (h ^ s.len).wrapping_mul(0x0000_0100_0000_01b3u64)
+            for i in 0..s.len {
+                let eh = json_value_hash(s[i])
+                h = (h ^ eh).wrapping_mul(0x0000_0100_0000_01b3u64)
+            }
+            h
+        },
+        .Object { keys, values } => {
+            let ks: [str] = keys.view_of()
+            let vs: [std.json.Value] = values.view_of()
+            let n = std.num.min<u64>(ks.len, vs.len)
+            // Deduplicate keys (last wins), then add entry hashes so order does not affect hash.
+            let m = std.SecureMap.with_key_and_capacity<str, u64>(std.crypto.SipKey.from_bytes(DEFAULT_SIP_KEY), n)
+            for i in 0..n { m.insert(ks[i].clone(), i) }
+            let mks = m.keys_view()
+            let mvs = m.values_view()
+            let acc: u64 = 0x6a09_e667_f3bc_c908u64 ^ mks.len
+            for i in 0..mks.len {
+                let kh = str_hash_fnv(mks[i])
+                let vh = json_value_hash(vs[mvs[i]])
+                let pair = (kh.wrapping_mul(0x9e37_79b9_7f4a_7c15u64)) ^ (vh.wrapping_mul(0xbf58_476d_1ce4_e5b9u64))
+                acc = acc.wrapping_add(pair)
+            }
+            acc
+        },
+    }
+}
+
+@overflow(wrap)
+priv fn str_hash_fnv(s: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64 ^ 3u64
+    let b: [u8] = s
+    for i in 0..b.len {
+        h = (h ^ b[i].to_u64()).wrapping_mul(0x0000_0100_0000_01b3u64)
+    }
+    h
+}

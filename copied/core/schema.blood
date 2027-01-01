@@ -1,0 +1,156 @@
+/// A schema, or a part of it: as it is if it is short, or else its outline.
+namespace jyt.schema
+
+pub struct Shown {
+    /// The part as JSON. It is nothing if the part has more characters than a page of an outline, or
+    /// more levels than a reply can have, or if JSON would hide something: a key that is there twice, or a number that JSON cannot write,
+    /// or that is too large for most programs
+    pub value: str = ""
+    /// What the part says about itself if it has an outline. The middle of a long text is cut out
+    pub title: str = ""
+    pub description: str = ""
+    pub outline: Option<jyt.outline.Answer> = .None
+}
+
+/// Why a file holds no schema, as a sentence. A wrong key path or page is `jyt.outline.Refused`.
+pub struct Unusable { pub text: str }
+
+/// The texts about a part stand next to an outline that can fill its page
+priv const MOST_ABOUT: u64 = 1_000
+priv const CUT: str = " [...] "
+
+/// A larger schema only has outlines, because its values would take too much memory at once
+priv const MOST_SHOWN: u64 = 33_554_432
+
+/// FastMCP fails to write a reply of about 250 levels
+priv const MOST_LEVELS: u64 = 200
+
+pub fn show(move ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
+    // A schema can have any extension, and is JSON if that says nothing. It is never JSON Lines
+    let format: jyt.source.Format = match jyt.source.format_of(ask.file) { .Some(.Yaml) => .Yaml, .Some(.Toml) => .Toml, _ => .Document }
+    ask.format = .Some(format)
+    ask.about = "The schema"
+    let shown = Shown {}
+    if whole(ask.file, format)? is .Some(tape) && one(tape, ask.key_path) is .Some(at) {
+        if ask.page <= 1 && json(tape, at) is .Some(text) { shown.value = move text; return shown }
+        shown.title = about(tape, at, "title")
+        shown.description = about(tape, at, "description")
+    }
+    shown.outline = .Some(try { jyt.outline.outline(ask)? } catch {
+        jyt.outline.Refused { text, file } => { if file { fail Unusable { text } }; fail jyt.outline.Refused { text, file } }
+    })
+    shown
+}
+
+/// The schema in one piece, or nothing if it is larger than `MOST_SHOWN` or cannot be read. The
+/// outline then says why.
+priv fn whole(file: str, format: jyt.source.Format) -> Option<jyt.tape.Tape> needs { std.sys.Fs } fails { Unusable } {
+    try {
+        let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let piece = std.num.min(std.sys.Fs.size(fd)? + 1, MOST_SHOWN)
+        let s = jyt.source.open(fd, format, .None, .{ piece })?
+        if !s.next(fd)? { fail Unusable { text: "The schema is empty." } }
+        if s.tape.rows.is_empty() { return .None }
+        let tape = std.mem.replace(mut s.tape, jyt.tape.Tape.new())
+        if !(tape.rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
+        if tape.rows[0].next == jyt.tape.OPEN { return .None }
+        if s.next(fd)? && !s.tape.rows.is_empty() { fail Unusable { text: "It is not a schema: it has several documents." } }
+        .Some(move tape)
+    } catch {
+        std.sys.IoError { .. } | jyt.json.Broken { .. } => .None,
+        _ => ?
+    }
+}
+
+/// The row of the value at a key path, or nothing if that is not exactly one. The outline then says why.
+priv fn one(t: jyt.tape.Tape, key_path: str) -> Option<u64> {
+    let steps = jyt.path.read(key_path) catch { jyt.path.Unclear { .. } => { return .None } }
+    let at: u64 = 0
+    for step in steps {
+        let object = t.rows[at].kind is .Object
+        if !t.rows[at].kind.holds() { return .None }
+        let entries: Vec<u64> = []
+        let child = at + 1
+        while child < t.after(at) {
+            if match step { .Name(name) | .Number(name) if object => std.bytes.eq(t.key(child), name), .Number(_) | .Item(_) => !object, _ => false } { entries.push(child) }
+            child = t.after(child)
+        }
+        let index: i64 = match step { .Item(n) => n, .Number(text) if !object => std.num.parse_i64(text) ?? -1, _ => 0 }
+        if index < 0 { index += entries.len().to_i64() }
+        if index < 0 || index >= entries.len().to_i64() || (object && entries.len() > 1) { return .None }
+        at = entries[index.to_u64()]
+    }
+    .Some(at)
+}
+
+/// The value as JSON, or nothing: see `Shown.value`.
+priv fn json(t: jyt.tape.Tape, at: u64) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    // The objects and lists around the next row
+    let open: Vec<u64> = []
+    let names: Set<str> = Set.new()
+    let i = at
+    let end = t.after(at)
+    loop {
+        while !open.is_empty() && t.after(open[open.len() - 1]) == i {
+            out.push_str(if t.rows[open[open.len() - 1]].kind is .Object { "}" } else { "]" })
+            open.truncate(open.len() - 1)
+        }
+        if i >= end { break }
+        let row = t.rows[i]
+        if !open.is_empty() {
+            let holder = open[open.len() - 1]
+            if i > holder + 1 { out.push_str(",") }
+            if t.rows[holder].kind is .Object {
+                if !names.insert("$holder ${std.text.from_utf8_lossy(t.key(i))}") { return .None }
+                std.json.push_str_bytes(mut out, t.key(i))
+                out.push_str(":")
+            }
+        }
+        if row.kind.holds() && open.len() == MOST_LEVELS { return .None }
+        match row.kind {
+            .Object => { out.push_str("{"); open.push(i) },
+            .List => { out.push_str("["); open.push(i) },
+            // JSON can write half of a surrogate pair, and a reply cannot
+            .String => { std.json.push_str_bytes(mut out, std.json.key_str(t.value(i)) ?? "") },
+            .Number => {
+                let text = t.value(i)
+                let n: u64 = 0
+                if !(std.json.lex(text, mut n) is .Number) || too_large(text) { return .None }
+                out.push_bytes(text)
+            },
+            _ => { out.push_bytes(t.value(i)) },
+        }
+        // A character has at most four bytes
+        if out.len() > 4 * jyt.lines.PAGE { return .None }
+        i += 1
+    }
+    let text = std.text.from_utf8_lossy(out.view_of())
+    if std.text.char_count(text) > jyt.lines.PAGE { .None } else { .Some(move text) }
+}
+
+/// Whether a number is beyond a 64-bit float.
+priv fn too_large(number: [u8]) -> bool {
+    let n = std.num.parse_f64(std.text.from_utf8_lossy(number)) ?? std.f64.INFINITY
+    n == std.f64.INFINITY || n == -std.f64.INFINITY
+}
+
+priv fn about(t: jyt.tape.Tape, at: u64, name: str) -> str {
+    let .Some(row) = t.find(at, [name.clone()]) else { return "" }
+    if !(t.rows[row].kind is .String) { return "" }
+    let text = std.json.key_str(t.value(row)) ?? ""
+    let count = std.text.char_count(text)
+    if count <= MOST_ABOUT { return text }
+    let bytes: [u8] = text
+    "${std.text.from_utf8_lossy(bytes[0..place(bytes, MOST_ABOUT / 2)])}$CUT${std.text.from_utf8_lossy(bytes[place(bytes, count - MOST_ABOUT / 2)..])}"
+}
+
+/// Where a character of a text starts
+priv fn place(t: [u8], character: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..t.len {
+        if t[i] & 0xc0 != 0x80 { if seen == character { return i }; seen += 1 }
+    }
+    t.len
+}

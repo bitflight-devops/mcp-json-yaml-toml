@@ -1,0 +1,1 @@
+{"$schema": "http://json-schema.org/draft-07/schema#", "not": {"$ref": "#/definitions/n"}, "definitions": {"n": {"type": "array", "items": {"$ref": "#/definitions/n"}}}}

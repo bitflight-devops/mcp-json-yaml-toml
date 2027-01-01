@@ -1,0 +1,10 @@
+/// The parts of the server that read large data. Python starts this program: see `backends/core.py`.
+Package {
+    name: "jyt"
+    entry: "jyt.main"
+    toolchain: "0.0.29"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "yaml", source: .Blood }, Dep { name: "toml", source: .Blood }]
+    // Not every computer with Windows has the C runtime, so the program holds its own copy
+    ffi: Ffi { windows: Link { libs: ["libcmt", "libvcruntime", "libucrt"] } }
+}

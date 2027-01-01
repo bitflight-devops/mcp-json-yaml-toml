@@ -1,0 +1,571 @@
+/// A schema, prepared once. Every place that holds a schema becomes a node, and every rule in it a step.
+///
+/// A step points at rows of the schema's own table, so names, lists, and values are never copied.
+namespace jyt.rules
+
+pub const NONE: u32 = 0xffff_ffff
+
+/// In the order in which a value is checked. What looks at the results of the others comes last.
+@derive(Copy, std.Eq)
+pub enum Rule {
+    Never, Undecided, Type, Const, Enum, Minimum, Above, Maximum, Below, Multiple, MinLength, MaxLength, Pattern, Format,
+    MinItems, MaxItems, MinMembers, MaxMembers, Members, Needs, Names, Items, Contains, Unique,
+    Link, Dynamic, All, Any, One, Not, If, When, NoMoreItems, NoMoreMembers,
+}
+
+/// `row` is where the rule stands in the schema. What `a`, `b`, and `c` are depends on the rule.
+@derive(Copy)
+pub struct Step { pub rule: Rule, pub a: u32 = 0, pub b: u32 = 0, pub c: u32 = 0, pub row: u32 }
+
+@derive(Copy)
+pub struct Node {
+    pub from: u32, pub until: u32
+    /// The table and the row of the schema
+    pub tape: u32, pub row: u32
+    /// The address that its links start from
+    pub base: u32
+    pub dialect: u32
+    /// Whether a rule needs to know what the others looked at
+    pub tracks: bool
+}
+
+/// What a version of JSON Schema, or a schema that changes one, says about the rules.
+pub struct Dialect { old: bool, limits: bool, applies: bool, rest: bool, pub problem: str }
+
+/// The names of an object. `bits` has one for each name that has to be there.
+pub struct Members { pub patterns: u32, pub until: u32, pub others: u32, pub others_row: u32, pub required: u32, pub bits: u64, pub many: bool }
+
+@derive(Copy)
+pub struct Member { hash: u64, of: u32, name: u32, tape: u32, pub node: u32, pub bit: u64 }
+
+pub struct Link { pub address: str, pub node: u32, pub problem: str, from: u32 }
+pub struct Base { pub address: str, pub node: u32 }
+
+/// A schema file that is there, or why it is not.
+pub struct Document { pub address: str, pub tape: u32, pub row: u32, pub problem: str }
+
+pub struct Schema {
+    pub tapes: Vec<jyt.tape.Tape>
+    pub nodes: Vec<Node>
+    pub steps: Vec<Step>
+    /// The nodes of `allOf` and its like, and of `prefixItems`
+    pub lists: Vec<u32>
+    pub members: Vec<Members>
+    pub named: Vec<Member>
+    /// Patterns for names, each with its node
+    pub by_pattern: Vec<(u32, u32)>
+    pub patterns: Vec<str>
+    pub formats: Vec<str>
+    pub reasons: Vec<str>
+    pub numbers: Vec<jyt.number.Number>
+    pub links: Vec<Link>
+    pub bases: Vec<Base>
+    pub dialects: Vec<Dialect>
+    /// A hash table of `named`
+    table: Vec<u32>
+    /// The node of each row of each table
+    at: Vec<Vec<u32>>
+    documents: Vec<Document>
+    words: Map<str, Word>
+    places: Map<str, u32>
+    dynamic: Map<str, u32>
+    known: Map<str, u32>
+    built: u64
+    linked: u64
+}
+
+@derive(Copy, std.Eq)
+priv enum Word {
+    Type, Const, Enum, Minimum, Above, Maximum, Below, Multiple, MinLength, MaxLength, Pattern, Format, MinItems, MaxItems, MinMembers, MaxMembers,
+    Members, Required, Names, Items, MoreItems, Prefix, Contains, Unique, Link, Dynamic, All, Any, One, Not, If, Needs, When, Either, NoMoreItems, NoMoreMembers, Definitions, Defs, Branch,
+}
+
+priv fn words() -> Map<str, Word> {
+    let m: Map<str, Word> = Map.new()
+    for (name, word) in [
+        ("type", Word.Type), ("const", .Const), ("enum", .Enum), ("minimum", .Minimum), ("exclusiveMinimum", .Above), ("maximum", .Maximum), ("exclusiveMaximum", .Below), ("multipleOf", .Multiple),
+        ("minLength", .MinLength), ("maxLength", .MaxLength), ("pattern", .Pattern), ("format", .Format), ("minItems", .MinItems), ("maxItems", .MaxItems), ("minProperties", .MinMembers), ("maxProperties", .MaxMembers),
+        ("properties", .Members), ("patternProperties", .Members), ("additionalProperties", .Members), ("required", .Required), ("propertyNames", .Names),
+        ("items", .Items), ("additionalItems", .MoreItems), ("prefixItems", .Prefix), ("contains", .Contains), ("uniqueItems", .Unique), ("$$ref", .Link), ("$$dynamicRef", .Dynamic),
+        ("allOf", .All), ("anyOf", .Any), ("oneOf", .One), ("not", .Not), ("if", .If), ("then", .Branch), ("else", .Branch), ("dependentRequired", .Needs), ("dependentSchemas", .When), ("dependencies", .Either),
+        ("unevaluatedItems", .NoMoreItems), ("unevaluatedProperties", .NoMoreMembers), ("definitions", .Definitions), ("$$defs", .Defs),
+    ] { m.insert(name.clone(), word) }
+    m
+}
+
+priv const OLD: str = "http://json-schema.org/draft-07/schema"
+priv const NEW: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// An address that a link can be compared with. A link that is no address stays as it is.
+priv fn resolve(base: str, link: str) -> str {
+    try { std.url.resolve(base, link)?.href() } catch { std.Malformed { .. } => if link.is_empty() { base.clone() } else { link.clone() } }
+}
+
+/// The address without the part behind `#`, and that part.
+priv fn split(address: str) -> (str, str) {
+    let at = address.find("#") catch { NotFound { .. } => { return (address.clone(), "") } }
+    (address[0..at].clone(), address[at + 1..].clone())
+}
+
+/// Prepare the schema of a file. `documents` are the schemas that it can link to, and the first one is the schema itself.
+pub fn prepare(move tapes: Vec<jyt.tape.Tape>, move documents: Vec<Document>) -> Schema {
+    let s = Schema {
+        tapes: move tapes, nodes: [], steps: [], lists: [], members: [], named: [], by_pattern: [], patterns: [], formats: [], reasons: [], numbers: [], links: [], bases: [], dialects: [],
+        table: Vec.filled(64, NONE), at: [], documents: [], words: words(), places: Map.new(), dynamic: Map.new(), known: Map.new(), built: 0, linked: 0,
+    }
+    for t in s.tapes { s.at.push(Vec.filled(t.rows.len(), NONE)) }
+    for d in move documents { let d = move d; d.address = split(resolve(d.address, "")).0; s.documents.push(move d) }
+    let _ = s.load(0)
+    loop {
+        while s.built < s.nodes.len() { s.build(s.built); s.built += 1 }
+        if s.linked == s.links.len() { break }
+        let address = s.links[s.linked].address.clone()
+        let problem = ""
+        let node = s.target(address, mut problem)
+        s.links[s.linked].node = node
+        s.links[s.linked].problem = move problem
+        s.linked += 1
+    }
+    s
+}
+
+/// The value of a name in an object of a schema, or nothing.
+pub fn Schema.get(s: Schema, tape: u64, at: u64, name: str) -> Option<u64> {
+    let t = s.tapes[tape]
+    if !(t.rows[at].kind is .Object) { return .None }
+    let i = at + 1
+    while i < t.after(at) { if std.bytes.eq(t.key(i), name) { return .Some(i) }; i = t.after(i) }
+    .None
+}
+
+/// A text of a schema, or nothing if something else stands there.
+pub fn Schema.text(s: Schema, tape: u64, at: Option<u64>) -> Option<str> {
+    let .Some(row) = at else { return .None }
+    if !(s.tapes[tape].rows[row].kind is .String) { return .None }
+    try { .Some(std.json.key_str(s.tapes[tape].value(row))?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// The dialect that `$schema` names.
+priv fn Schema.dialect(mut s: Schema, name: str) -> u32 {
+    let (address, _) = split(name)
+    if s.known.lookup_str(address) is .Some(at) { return at }
+    let d = Dialect { old: address == OLD, limits: true, applies: true, rest: true, problem: "" }
+    if !d.old && address != NEW {
+        let full = split(resolve(address, "")).0
+        d.problem = "the schema is in the version $address, and only draft 7 and 2020-12 are known here"
+        for i in 0..s.documents.len() {
+            if s.documents[i].address != full || !s.documents[i].problem.is_empty() { continue }
+            let tape = s.documents[i].tape.to_u64()
+            let .Some(list) = s.get(tape, s.documents[i].row.to_u64(), "$$vocabulary") else { break }
+            d = Dialect { old: false, limits: false, applies: false, rest: false, problem: "" }
+            let t = s.tapes[tape]
+            let row = list + 1
+            while row < t.after(list) {
+                let name = std.text.from_utf8_lossy(t.key(row))
+                let parts = name.split("/")
+                match parts[parts.len() - 1] {
+                    "validation" => { d.limits = true }, "applicator" => { d.applies = true }, "unevaluated" => { d.rest = true },
+                    "core" | "meta-data" | "format-annotation" | "content" => {},
+                    _ => { if t.value(row)[0] == 't' { d.problem = "the schema needs the rules $name, which are not known here" } },
+                }
+                row = t.after(row)
+            }
+            break
+        }
+    }
+    s.dialects.push(move d)
+    s.known.insert(address, s.dialects.len().to_u32() - 1)
+    s.dialects.len().to_u32() - 1
+}
+
+/// Make the root of a document a node.
+priv fn Schema.load(mut s: Schema, document: u64) -> u32 {
+    let tape = s.documents[document].tape
+    let row = s.documents[document].row
+    // A schema that names no version has the one of the schema that links to it, or else the newest
+    let dialect = if s.text(tape.to_u64(), s.get(tape.to_u64(), row.to_u64(), "$$schema")) is .Some(name) { s.dialect(name) } else if s.dialects.is_empty() { s.dialect(NEW) } else { 0 }
+    let address = s.documents[document].address.clone()
+    s.bases.push(Base { address: address.clone(), node: s.nodes.len().to_u32() })
+    let node = s.child(tape, row.to_u64(), s.bases.len().to_u32() - 1, dialect)
+    s.places.insert(move address, node)
+    node
+}
+
+/// The node of a row, new if it has none.
+priv fn Schema.child(mut s: Schema, tape: u32, row: u64, base: u32, dialect: u32) -> u32 {
+    let known = s.at[tape.to_u64()][row]
+    if known != NONE { return known }
+    let node = s.nodes.len().to_u32()
+    s.nodes.push(Node { from: 0, until: 0, tape, row: row.to_u32(), base, dialect, tracks: false })
+    s.at[tape.to_u64()][row] = node
+    node
+}
+
+/// The nodes of all values of a list or an object, as a part of `lists`.
+priv fn Schema.children(mut s: Schema, n: Node, row: u64) -> (u32, u32) {
+    let from = s.lists.len().to_u32()
+    let i = row + 1
+    let until = s.tapes[n.tape.to_u64()].after(row)
+    while i < until { let c = s.child(n.tape, i, n.base, n.dialect); s.lists.push(c); i = s.tapes[n.tape.to_u64()].after(i) }
+    (from, s.lists.len().to_u32())
+}
+
+priv fn Schema.undecided(mut s: Schema, row: u64, move why: str) {
+    s.reasons.push(move why)
+    s.steps.push(Step { rule: .Undecided, a: s.reasons.len().to_u32() - 1, row: row.to_u32() })
+}
+
+priv fn Schema.count(s: Schema, n: Node, row: u64) -> Option<u32> {
+    let t = s.tapes[n.tape.to_u64()]
+    if !(t.rows[row].kind is .Number) { return .None }
+    let .Some(number) = jyt.number.read(t.value(row)) else { return .None }
+    let .Some(count) = number.as_count(NONE.to_u64()) else { return .None }
+    .Some(count.to_u32())
+}
+
+pub const NULL: u32 = 1
+pub const BOOLEAN: u32 = 2
+pub const OBJECT: u32 = 4
+pub const LIST: u32 = 8
+pub const NUMBER: u32 = 16
+pub const STRING: u32 = 32
+pub const INTEGER: u32 = 64
+
+priv fn type_bit(name: [u8]) -> u32 {
+    for (text, bit) in [("string", STRING), ("object", OBJECT), ("array", LIST), ("boolean", BOOLEAN), ("integer", INTEGER), ("number", NUMBER), ("null", NULL)] { if std.bytes.eq(name, text) { return bit } }
+    0
+}
+
+priv fn Schema.types(s: Schema, n: Node, row: u64) -> u32 {
+    let t = s.tapes[n.tape.to_u64()]
+    if t.rows[row].kind is .String { return type_bit(t.value(row)) }
+    if !(t.rows[row].kind is .List) { return 0 }
+    let bits: u32 = 0
+    for i in row + 1..t.after(row) { let bit = type_bit(t.value(i)); if bit == 0 { return 0 }; bits |= bit }
+    bits
+}
+
+priv fn index(mut list: Vec<str>, move text: str) -> u32 {
+    for i in 0..list.len() { if list[i] == text { return i.to_u32() } }
+    list.push(move text)
+    list.len().to_u32() - 1
+}
+
+/// Give a node its steps. A rule with a value of a wrong kind becomes one that cannot be decided.
+priv fn Schema.build(mut s: Schema, at: u64) {
+    let n = s.nodes[at]
+    let tape = n.tape.to_u64()
+    let row = n.row.to_u64()
+    let from = s.steps.len()
+    let kind = s.tapes[tape].rows[row].kind
+    if kind is .Boolean { if s.tapes[tape].value(row)[0] == 'f' { s.steps.push(Step { rule: .Never, row: n.row }) } }
+    else if !(kind is .Object) { s.undecided(row, "a schema is an object, true, or false, and something else stands there") }
+    else { s.read(at, mut n) }
+    // Few rules stand in one schema
+    for i in from + 1..std.num.max(s.steps.len(), from + 1) {
+        let j = i
+        while j > from && s.steps[j].rule.order() < s.steps[j - 1].rule.order() { let step = s.steps[j]; s.steps[j] = s.steps[j - 1]; s.steps[j - 1] = step; j -= 1 }
+    }
+    n.from = from.to_u32()
+    n.until = s.steps.len().to_u32()
+    s.nodes[at] = n
+}
+
+priv fn Schema.read(mut s: Schema, at: u64, mut n: Node) {
+    let tape = n.tape.to_u64()
+    let row = n.row.to_u64()
+    let id = s.text(tape, s.get(tape, row, "$$id"))
+    if id.is_some() || s.bases[n.base.to_u64()].node == at.to_u32() {
+        if s.text(tape, s.get(tape, row, "$$schema")) is .Some(name) { n.dialect = s.dialect(name) }
+    }
+    let old = s.dialects[n.dialect.to_u64()].old
+    let link = s.text(tape, s.get(tape, row, "$$ref"))
+    if !s.dialects[n.dialect.to_u64()].problem.is_empty() { s.undecided(row, s.dialects[n.dialect.to_u64()].problem.clone()); return }
+    // In draft 7, a link hides everything beside it
+    let hidden = old && link.is_some()
+    if id is .Some(text) && (!hidden || s.bases[n.base.to_u64()].node == at.to_u32()) {
+        let (address, name) = split(resolve(s.bases[n.base.to_u64()].address, text))
+        if !text.starts_with("#") {
+            s.places.insert(address.clone(), at.to_u32())
+            if !hidden { s.bases.push(Base { address: address.clone(), node: at.to_u32() }); n.base = s.bases.len().to_u32() - 1 }
+        }
+        if old && !name.is_empty() { s.places.insert("$address#$name", at.to_u32()) }
+    }
+    if !old {
+        if s.text(tape, s.get(tape, row, "$$anchor")) is .Some(name) { s.places.insert("${s.bases[n.base.to_u64()].address}#$name", at.to_u32()) }
+        if s.text(tape, s.get(tape, row, "$$dynamicAnchor")) is .Some(name) {
+            s.places.insert("${s.bases[n.base.to_u64()].address}#$name", at.to_u32())
+            s.dynamic.insert("${n.base}#$name", at.to_u32())
+        }
+    }
+    let members = false
+    let items = false
+    let i = row + 1
+    let until = s.tapes[tape].after(row)
+    while i < until {
+        if s.words.lookup_bytes(s.tapes[tape].key(i)) is .Some(word) {
+            if word is .Members | .Required { if !members && !hidden { members = true; s.read_members(n, row) } }
+            else if word is .Items | .MoreItems | .Prefix { if !items && !hidden { items = true; s.read_items(n, row, old) } }
+            else if !hidden || word is .Link | .Definitions | .Defs { s.read_rule(n, word, i, old); if word is .NoMoreItems | .NoMoreMembers && !old { n.tracks = true } }
+        }
+        i = s.tapes[tape].after(i)
+    }
+}
+
+priv fn Schema.push_count(mut s: Schema, n: Node, rule: Rule, row: u64) {
+    if s.count(n, row) is .Some(a) { s.steps.push(Step { rule, a, row: row.to_u32() }) } else { s.undecided(row, "the schema needs a whole number there") }
+}
+
+priv fn Schema.push_link(mut s: Schema, n: Node, rule: Rule, row: u64) {
+    let .Some(text) = s.text(n.tape.to_u64(), .Some(row)) else { s.undecided(row, "the schema needs a link there, as a text"); return }
+    s.links.push(Link { address: resolve(s.bases[n.base.to_u64()].address, text), node: NONE, problem: "", from: n.base })
+    s.steps.push(Step { rule, a: s.links.len().to_u32() - 1, row: row.to_u32() })
+}
+
+priv fn Schema.read_rule(mut s: Schema, n: Node, word: Word, row: u64, old: bool) {
+    let tape = n.tape.to_u64()
+    let r = row.to_u32()
+    let kind = s.tapes[tape].rows[row].kind
+    let d = s.dialects[n.dialect.to_u64()]
+    let skips = match word {
+        .Link | .Dynamic | .Defs | .Definitions | .Format | .Branch => false,
+        .All | .Any | .One | .Not | .If | .When | .Names | .Contains => !d.applies,
+        .NoMoreItems | .NoMoreMembers => !d.rest,
+        _ => !d.limits,
+    }
+    if skips || (old && word is .Needs | .When | .NoMoreItems | .NoMoreMembers | .Dynamic) || (!old && word is .Either) { return }
+    match word {
+        .Type => { let a = s.types(n, row); if a > 0 { s.steps.push(Step { rule: .Type, a, row: r }) } else { s.undecided(row, "the schema names a type there that JSON Schema does not have") } },
+        .Const => { s.steps.push(Step { rule: .Const, a: r, row: r }) },
+        .Enum => { if kind is .List { s.steps.push(Step { rule: .Enum, a: r, row: r }) } else { s.undecided(row, "the schema needs a list of values there") } },
+        .Minimum | .Above | .Maximum | .Below | .Multiple => {
+            let rule: Rule = match word { .Minimum => .Minimum, .Above => .Above, .Maximum => .Maximum, .Below => .Below, _ => .Multiple }
+            let number: Option<jyt.number.Number> = if kind is .Number { jyt.number.read(s.tapes[tape].value(row)) } else { .None }
+            if move number is .Some(value) { s.numbers.push(move value); s.steps.push(Step { rule, a: s.numbers.len().to_u32() - 1, row: r }) } else { s.undecided(row, "the schema needs a number there") }
+        },
+        .MinLength => { s.push_count(n, .MinLength, row) }, .MaxLength => { s.push_count(n, .MaxLength, row) },
+        .MinItems => { s.push_count(n, .MinItems, row) }, .MaxItems => { s.push_count(n, .MaxItems, row) },
+        .MinMembers => { s.push_count(n, .MinMembers, row) }, .MaxMembers => { s.push_count(n, .MaxMembers, row) },
+        .Pattern => { if s.text(tape, .Some(row)) is .Some(text) { let a = s.pattern(text); s.steps.push(Step { rule: .Pattern, a, row: r }) } else { s.undecided(row, "the schema needs a pattern there, as a text") } },
+        .Format => { if s.text(tape, .Some(row)) is .Some(text) { let a = index(mut s.formats, text); s.steps.push(Step { rule: .Format, a, row: r }) } },
+        .Names => { let a = s.child(n.tape, row, n.base, n.dialect); s.steps.push(Step { rule: .Names, a, row: r }) },
+        .Contains => {
+            let holder = n.row.to_u64()
+            let least: u32 = 1
+            let most = NONE
+            if !old && s.dialects[n.dialect.to_u64()].limits {
+                if s.get(tape, holder, "minContains") is .Some(i) { least = s.count(n, i) ?? 1 }
+                if s.get(tape, holder, "maxContains") is .Some(i) { most = s.count(n, i) ?? NONE }
+            }
+            let a = s.child(n.tape, row, n.base, n.dialect)
+            s.steps.push(Step { rule: .Contains, a, b: least, c: most, row: r })
+        },
+        .Unique => { if s.tapes[tape].value(row)[0] == 't' { s.steps.push(Step { rule: .Unique, row: r }) } },
+        .Link => { s.push_link(n, .Link, row) },
+        .Dynamic => { s.push_link(n, .Dynamic, row) },
+        .All | .Any | .One => {
+            if !(kind is .List) { s.undecided(row, "the schema needs a list of schemas there"); return }
+            let (a, b) = s.children(n, row)
+            s.steps.push(Step { rule: match word { .All => Rule.All, .Any => .Any, _ => .One }, a, b, row: r })
+        },
+        .Not => { let a = s.child(n.tape, row, n.base, n.dialect); s.steps.push(Step { rule: .Not, a, row: r }) },
+        .If => {
+            let holder = n.row.to_u64()
+            let b = if s.get(tape, holder, "then") is .Some(i) { s.child(n.tape, i, n.base, n.dialect) } else { NONE }
+            let c = if s.get(tape, holder, "else") is .Some(i) { s.child(n.tape, i, n.base, n.dialect) } else { NONE }
+            let a = s.child(n.tape, row, n.base, n.dialect)
+            s.steps.push(Step { rule: .If, a, b, c, row: r })
+        },
+        .Needs | .When | .Either => {
+            let i = row + 1
+            while i < s.tapes[tape].after(row) {
+                // `a` is the row with the name
+                if s.tapes[tape].rows[i].kind is .List && !(word is .When) { s.steps.push(Step { rule: .Needs, a: i.to_u32(), row: i.to_u32() }) }
+                else { let b = s.child(n.tape, i, n.base, n.dialect); s.steps.push(Step { rule: .When, a: i.to_u32(), b, row: i.to_u32() }) }
+                i = s.tapes[tape].after(i)
+            }
+        },
+        .NoMoreItems => { let a = s.child(n.tape, row, n.base, n.dialect); s.steps.push(Step { rule: .NoMoreItems, a, row: r }) },
+        .NoMoreMembers => { let a = s.child(n.tape, row, n.base, n.dialect); s.steps.push(Step { rule: .NoMoreMembers, a, row: r }) },
+        .Definitions | .Defs => { if kind is .Object { let from = s.lists.len(); let _ = s.children(n, row); s.lists.truncate(from) } },
+        .Members | .Required | .Items | .MoreItems | .Prefix | .Branch => {},
+    }
+}
+
+priv fn Schema.pattern(mut s: Schema, move text: str) -> u32 { index(mut s.patterns, move text) }
+
+priv fn Schema.read_items(mut s: Schema, n: Node, holder: u64, old: bool) {
+    if !s.dialects[n.dialect.to_u64()].applies { return }
+    let tape = n.tape.to_u64()
+    let items = s.get(tape, holder, "items")
+    let listed: Option<u64> = if old { if items is .Some(i) && s.tapes[tape].rows[i].kind is .List { items } else { .None } } else { s.get(tape, holder, "prefixItems") }
+    let others = if !old { items } else if listed.is_some() { s.get(tape, holder, "additionalItems") } else { items }
+    let step = Step { rule: .Items, c: NONE, row: n.row }
+    if listed is .Some(i) { let (a, b) = s.children(n, i); step.a = a; step.b = b; step.row = i.to_u32() }
+    if others is .Some(i) { step.c = s.child(n.tape, i, n.base, n.dialect); step.row = i.to_u32() }
+    if step.a < step.b || step.c != NONE { s.steps.push(step) }
+}
+
+priv fn hash(of: u32, name: [u8]) -> u64 { std.hash.xxh64(name, of.to_u64()) }
+
+/// The entry of a name, or nothing if the schema does not name it.
+@inline
+pub fn Schema.member(s: Schema, of: u32, name: [u8]) -> Option<Member> {
+    let h = hash(of, name)
+    let mask = s.table.len() - 1
+    let i = h & mask
+    loop {
+        let e = s.table[i]
+        if e == NONE { return .None }
+        let m = s.named[e.to_u64()]
+        if m.hash == h && m.of == of && std.bytes.eq(s.name(m), name) { return .Some(m) }
+        i = (i + 1) & mask
+    }
+}
+
+/// The name as it stands in the schema: as a key, or as a text in `required`.
+priv fn Schema.name(s: Schema, m: Member) -> [u8] from { s } {
+    let row = m.name.to_u64()
+    if m.node == NONE { s.tapes[m.tape.to_u64()].value(row) } else { s.tapes[m.tape.to_u64()].key(row) }
+}
+
+priv fn Schema.add_member(mut s: Schema, move m: Member) {
+    if (s.named.len() + 1) * 2 > s.table.len() {
+        let size = s.table.len() * 2
+        s.table = Vec.filled(size, NONE)
+        for e in 0..s.named.len() { let i = s.named[e].hash & (size - 1); while s.table[i] != NONE { i = (i + 1) & (size - 1) }; s.table[i] = e.to_u32() }
+    }
+    let mask = s.table.len() - 1
+    let i = m.hash & mask
+    while s.table[i] != NONE { i = (i + 1) & mask }
+    s.table[i] = s.named.len().to_u32()
+    s.named.push(m)
+}
+
+/// `properties`, `patternProperties`, `additionalProperties`, and `required` look at the same names, so they are one step.
+priv fn Schema.read_members(mut s: Schema, n: Node, holder: u64) {
+    let tape = n.tape.to_u64()
+    let of = s.members.len().to_u32()
+    let m = Members { patterns: 0, until: 0, others: NONE, others_row: NONE, required: NONE, bits: 0, many: false }
+    let row = n.row
+    if s.dialects[n.dialect.to_u64()].applies {
+        if s.get(tape, holder, "properties") is .Some(list) {
+            row = list.to_u32()
+            let i = list + 1
+            while i < s.tapes[tape].after(list) {
+                let node = s.child(n.tape, i, n.base, n.dialect)
+                let h = hash(of, s.tapes[tape].key(i))
+                s.add_member(Member { hash: h, of, name: i.to_u32(), tape: n.tape, node, bit: 0 })
+                i = s.tapes[tape].after(i)
+            }
+        }
+        if s.get(tape, holder, "patternProperties") is .Some(list) {
+            m.patterns = s.by_pattern.len().to_u32()
+            let i = list + 1
+            while i < s.tapes[tape].after(list) {
+                let pattern = s.pattern(std.text.from_utf8_lossy(s.tapes[tape].key(i)))
+                let node = s.child(n.tape, i, n.base, n.dialect)
+                s.by_pattern.push((pattern, node))
+                i = s.tapes[tape].after(i)
+            }
+            m.until = s.by_pattern.len().to_u32()
+        }
+        if s.get(tape, holder, "additionalProperties") is .Some(i) { m.others = s.child(n.tape, i, n.base, n.dialect); m.others_row = i.to_u32() }
+    }
+    if s.dialects[n.dialect.to_u64()].limits && s.get(tape, holder, "required") is .Some(list) && s.tapes[tape].rows[list].kind is .List {
+        m.required = list.to_u32()
+        let bit: u64 = 1
+        for i in list + 1..s.tapes[tape].after(list) {
+            if !(s.tapes[tape].rows[i].kind is .String) { s.undecided(i, "the schema needs a name there, as a text"); continue }
+            // A name with a backslash stands differently in a list, and few objects need more than 64 names
+            if bit == 0 || std.bytes.find_byte_opt(s.tapes[tape].value(i), '\\').is_some() { m.many = true; continue }
+            let h = hash(of, s.tapes[tape].value(i))
+            let found = false
+            let j = h & (s.table.len() - 1)
+            while s.table[j] != NONE {
+                let e = s.table[j].to_u64()
+                if s.named[e].hash == h && s.named[e].of == of { if s.named[e].bit == 0 { s.named[e].bit = bit; m.bits |= bit }; found = true; break }
+                j = (j + 1) & (s.table.len() - 1)
+            }
+            if !found { s.add_member(Member { hash: h, of, name: i.to_u32(), tape: n.tape, node: NONE, bit }); m.bits |= bit }
+            bit = if bit == 0x8000_0000_0000_0000 { 0 } else { bit * 2 }
+        }
+    }
+    s.members.push(move m)
+    s.steps.push(Step { rule: .Members, a: of, row })
+}
+
+/// The node that an address leads to. If there is none, `problem` says why, or is empty if the schema has not been given.
+priv fn Schema.target(mut s: Schema, link: str, mut problem: str) -> u32 {
+    let (address, part) = split(link)
+    let root = s.places.lookup_str(address)
+    if root is .None {
+        for i in 0..s.documents.len() {
+            if s.documents[i].address != address { continue }
+            if !s.documents[i].problem.is_empty() { problem = s.documents[i].problem.clone(); return NONE }
+            root = .Some(s.load(i))
+            break
+        }
+    }
+    if root is .None && jyt.metaschemas.text(address) is .Some(text) {
+        let tape = jyt.json.read(text) ?? jyt.tape.Tape.new()
+        s.at.push(Vec.filled(tape.rows.len(), NONE))
+        s.tapes.push(move tape)
+        s.documents.push(Document { address: address.clone(), tape: s.tapes.len().to_u32() - 1, row: 0, problem: "" })
+        root = .Some(s.load(s.documents.len() - 1))
+    }
+    let .Some(node) = root else { return NONE }
+    // Its own rules give its parts their names and addresses
+    while s.built < s.nodes.len() { s.build(s.built); s.built += 1 }
+    if part.is_empty() { return node }
+    if !part.starts_with("/") {
+        let found = s.places.lookup_str("$address#$part")
+        if found is .None { problem = "$part does not exist in the schema that the link leads to" }
+        return found ?? NONE
+    }
+    let n = s.nodes[node.to_u64()]
+    let at = n.row.to_u64()
+    let steps = part.split("/")
+    for i in 1..steps.len() {
+        let text = ""
+        std.url.decode_segment(steps[i], mut text) catch { std.Malformed { .. } => { text = steps[i].clone() } }
+        let name = text.replace("~1", "/").replace("~0", "~")
+        let t = s.tapes[n.tape.to_u64()]
+        let next: Option<u64> = .None
+        if t.rows[at].kind is .List {
+            let index = std.num.parse_u64(name) ?? std.u64.MAX
+            let row = at + 1
+            while row < t.after(at) { if index == 0 { next = .Some(row); break }; index -= 1; row = t.after(row) }
+        } else { next = s.get(n.tape.to_u64(), at, name) }
+        let .Some(row) = next else { problem = "$part does not exist in the schema that the link leads to"; return NONE }
+        at = row
+        let known = s.at[n.tape.to_u64()][at]
+        if known != NONE { n = s.nodes[known.to_u64()] }
+    }
+    s.child(n.tape, at, n.base, n.dialect)
+}
+
+/// The node that a link by scope leads to: the one of the first schema around it that has the name.
+pub fn Schema.in_scope(s: Schema, link: u32, scope: Vec<u32>) -> u32 {
+    let l = s.links[link.to_u64()]
+    let (_, name) = split(l.address)
+    if l.node == NONE || name.is_empty() || name.starts_with("/") { return l.node }
+    let here = s.nodes[l.node.to_u64()].base
+    if s.dynamic.lookup_str("$here#$name") is .None { return l.node }
+    for base in scope { if s.dynamic.lookup_str("$base#$name") is .Some(node) { return node } }
+    l.node
+}
+
+priv fn Rule.order(r: Rule) -> u8 {
+    match r {
+        .Never => 0, .Undecided => 1, .Type => 2, .Const | .Enum => 3, .Link | .Dynamic | .All | .Any | .One | .Not | .If | .When => 6, .NoMoreItems | .NoMoreMembers => 7,
+        .Members | .Items | .Contains | .Unique | .Names => 5, _ => 4,
+    }
+}
+
+pub fn Schema.key_of(s: Schema, m: Member) -> [u8] from { s } { s.name(m) }
+
+pub fn Schema.address(s: Schema, tape: u32) -> str {
+    for d in s.documents { if d.tape == tape && d.problem.is_empty() { return d.address.clone() } }
+    ""
+}

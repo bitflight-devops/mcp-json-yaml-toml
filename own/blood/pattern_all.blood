@@ -1,0 +1,15 @@
+namespace jyt.pattern
+
+/// For the experiment: which patterns of a list, one on each line as JSON, no engine takes.
+pub fn survey(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let plain: u64 = 0
+    let around: u64 = 0
+    let out = ""
+    let began = std.perf.now_ns()
+    for line in std.sys.Fs.read_text(file)?.split("\n") {
+        if line.len() < 2 { continue }
+        let text = std.json.key_str(line[1..line.len() - 1]) ?? ""
+        match prepare(text) { .Plain(_) => { plain += 1 }, .Around(_) => { around += 1 }, .None(why) => { out.push("$why | $line\n") } }
+    }
+    "plain $plain around $around ms ${(std.perf.now_ns() - began) / 1000000}\n$out"
+}

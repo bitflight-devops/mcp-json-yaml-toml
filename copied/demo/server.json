@@ -1,0 +1,13 @@
+{
+  "port": "8080",
+  "levle": "info",
+  "level": "loud",
+  "store": {
+    "kind": "s3",
+    "bukket": "logs"
+  },
+  "labels": [
+    "a",
+    7
+  ]
+}

@@ -1,0 +1,54 @@
+# wrong values
+server.json: invalid
+server.json:2 port: "8080" is a text, and the schema allows a whole number  [#/properties/port/type]
+server.json:3 levle: the schema has no name "levle" here. It has name, port, level, store, labels  [#/additionalProperties]
+server.json:4 level: "loud" is not one of "debug", "info", "warn"  [#/properties/level/enum]
+server.json:5 store: the object fits none of the 4 forms that the schema allows  [#/properties/store/oneOf]
+      form 2 (s3): bukket: the schema has no name "bukket" here. It has kind, bucket, region; "bucket" is missing
+      form 3 (memory): kind: "s3" is not "memory", the only value that the schema allows; bukket: the schema has no name "bukket" here. It has kind
+      form 1 (file): kind: "s3" is not "file", the only value that the schema allows; bukket: the schema has no name "bukket" here. It has kind, path; "path" is missing
+      form 4: this is an object, and the schema allows a text
+server.json:11 labels[1]: 7 fits none of the 2 forms that the schema allows  [#/properties/labels/items/anyOf]
+      form 1: 7 is a number, and the schema allows a text
+      form 2: 7 is a number, and the schema allows an object
+server.json:1 the whole file: "name" is missing  [#/required]
+# a link, first call
+o1.json: not checked, needs ['https://schemas.example/team.json']
+# a link that Python could not fetch
+o1.json: not checked
+o1.json:1 linked: it links to https://schemas.example/team.json, which could not be read: HTTP 404
+# the same link, but the result does not depend on it
+o2.json: valid
+# patterns and a version
+o3.json: not checked
+o3.json:2 slow: this check cannot decide the pattern ^(?=(a+)+$)(a|aa)+b
+o3.json:3 bad: this check cannot decide the pattern ([
+# draft 3
+three.json: not checked
+three.json:1 the whole file: its $schema is http://json-schema.org/draft-03/schema#, and this check knows draft 7 and 2020-12
+the package as it is:
+check 0.0 ms: true
+# a wrong keyword
+o1.json: not checked
+o1.json:1 required: the schema breaks the rules for schemas: "name" is a text, and the schema allows a list  [#/definitions/stringArray/type]
+# a wrong type name
+o1.json: not checked
+o1.json:1 type: the schema breaks the rules for schemas: "strnig" fits none of the 2 forms that the schema allows  [#/properties/type/anyOf]
+      form 1 (simpleTypes): "strnig" is not one of "array", "boolean", "integer", "null", "number", "object", "string"
+      form 2: "strnig" is a text, and the schema allows a list
+# a schema that links to itself
+o1.json: not checked
+o1.json:1 the whole file: the schema and the data go more than 1000 levels deep here
+# 200 levels behind not
+deep.json: invalid
+deep.json:1 the whole file: the list is what the schema forbids with "not"  [#/not]
+the package as it is:
+check 0.0 ms: true
+# a slow pattern behind not
+as.json: not checked
+as.json:1 the whole file: this check cannot decide the pattern ^(?=(a+)+$)(a|aa)+b
+the package as it is:
+check 102.8 ms: true
+# an empty YAML file
+empty.yaml: invalid
+empty.yaml the whole file: this is null, and the schema allows an object  [#/type]

@@ -1,0 +1,7 @@
+{ "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "linked": { "$ref": "https://schemas.example/team.json#/$defs/x" },
+    "either": { "anyOf": [ { "type": "string" }, { "$ref": "https://schemas.example/team.json" } ] },
+    "slow": { "pattern": "^(?=(a+)+$)(a|aa)+b" },
+    "bad": { "pattern": "([" },
+    "other": { "$id": "https://schemas.example/old", "$schema": "http://json-schema.org/draft-04/schema#", "type": "string" } } }

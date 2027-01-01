@@ -1,0 +1,104 @@
+/// Reads TOML into one object. Its tables can stand in any order, so the whole file is in memory.
+namespace jyt.toml
+
+/// A table, a list, or a value with its place in the file
+priv struct Node { kind: jyt.tape.Kind, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64 }
+
+priv struct Tree { nodes: Vec<Node> }
+
+pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
+    let doc = toml.parse_cst_bytes_with(text, .V1_1) catch { toml.Error { line, msg, .. } => { fail jyt.json.Broken { line, what: msg } } }
+    let t = Tree { nodes: [] }
+    let root = t.new(.Object)
+    for section in doc.sections {
+        let at = root
+        for part in section.addr {
+            at = t.child(at, part.key, if part.aot_index is .Some(_) { .List } else { .Object })
+            if part.aot_index is .Some(i) {
+                while t.nodes[at].items.len() <= i { let item = t.new(.Object); t.nodes[at].items.push(item) }
+                at = t.nodes[at].items[i]
+            }
+        }
+        for item in section.items { if item is .Entry { entry } { t.entry(text, at, entry.keys, entry.value) } }
+    }
+    let tape = jyt.tape.Tape.new()
+    // The tree does not say in which line a value stands
+    tape.line = 0
+    t.write(text, root, "", mut tape)
+    tape
+}
+
+priv fn Tree.new(mut t: Tree, kind: jyt.tape.Kind) -> u64 {
+    t.nodes.push(Node { kind, names: Map.new(), items: [], from: 0, until: 0 })
+    t.nodes.len() - 1
+}
+
+/// What stands at a name of a table, new if nothing does
+priv fn Tree.child(mut t: Tree, table: u64, name: str, kind: jyt.tape.Kind) -> u64 {
+    if t.nodes[table].names.lookup_str(name) is .Some(at) { return at }
+    let at = t.new(kind)
+    t.nodes[table].names.insert(name.clone(), at)
+    at
+}
+
+priv fn Tree.entry(mut t: Tree, text: [u8], table: u64, keys: Vec<toml.KeySegment>, value: toml.CstValue) {
+    let at = table
+    for i in 0..keys.len() - 1 { at = t.child(at, keys[i].name, .Object) }
+    let new = t.value(text, value)
+    t.nodes[at].names.insert(keys[keys.len() - 1].name.clone(), new)
+}
+
+priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
+    match value {
+        .Scalar { span } => {
+            let at = t.new(kind_of(text[span.start..span.end]))
+            t.nodes[at].from = span.start
+            t.nodes[at].until = span.end
+            at
+        },
+        .Array { arr } => {
+            let at = t.new(.List)
+            for item in arr.items { let new = t.value(text, item.value); t.nodes[at].items.push(new) }
+            at
+        },
+        .InlineTable { table } => {
+            let at = t.new(.Object)
+            for entry in table.entries { t.entry(text, at, entry.keys, entry.value) }
+            at
+        },
+    }
+}
+
+/// The outline has no kind for dates and times, so they are texts.
+priv fn kind_of(text: [u8]) -> jyt.tape.Kind {
+    if text[0] == '"' || text[0] == '\'' { return .String }
+    if std.bytes.eq(text, "true") || std.bytes.eq(text, "false") { return .Boolean }
+    if text.len >= 5 && std.text.is_ascii_digit(text[0]) && (text[2] == ':' || (text[4] == '-' && std.text.is_ascii_digit(text[1]) && std.text.is_ascii_digit(text[3]))) { return .String }
+    .Number
+}
+
+/// A text without its quotes. Only Blood's reader knows all rules for backslashes and line breaks.
+priv fn plain(text: [u8]) -> str {
+    if text[0] != '"' && text[0] != '\'' { return std.text.from_utf8_lossy(text) }
+    let three = text.len >= 6 && text[1] == text[0] && text[2] == text[0]
+    if !three && std.bytes.find_byte(text, 0, text.len, '\\') == text.len { return std.text.from_utf8_lossy(text[1..text.len - 1]) }
+    let line = std.bytes.of_str("v = ")
+    line.push_bytes(text)
+    let .Some(table) = try { .Some(toml.parse_bytes(line)?) } catch { toml.Error { .. } => .None } else { return std.text.from_utf8_lossy(text) }
+    table.get_str("v") ?? ""
+}
+
+priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.Tape) {
+    let n = t.nodes[at]
+    if !n.kind.holds() {
+        let text = file[n.from..n.until]
+        if n.kind is .String && text[0] != '"' && text[0] != '\'' { tape.odd.insert(tape.rows.len(), "is a date or a time without quotes, and JSON Schema has no type for it") }
+        if n.kind is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.kind, key, text) }
+        return
+    }
+    let row = tape.begin(n.kind, key)
+    for item in n.items { t.write(file, item, "", mut tape) }
+    let names = n.names.keys_view()
+    for i in 0..names.len { t.write(file, n.names.values_view()[i], names[i], mut tape) }
+    tape.end(row)
+}

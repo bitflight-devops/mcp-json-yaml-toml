@@ -1,0 +1,706 @@
+/// Says whether a value of a tape fits a schema, and what breaks it. It reads the rows and copies nothing.
+///
+/// There are three answers. `Open` stands for what this program cannot decide, and it goes through `not`,
+/// `anyOf`, and the other rules as the unknown value of Kleene's logic: it counts only where the result
+/// depends on it.
+namespace jyt.rules
+
+@derive(Copy, Eq)
+pub enum Answer { Fits, Breaks, Open }
+
+priv fn yes(b: bool) -> Answer { if b { .Fits } else { .Breaks } }
+
+priv fn both(a: Answer, b: Answer) -> Answer {
+    if a is .Breaks || b is .Breaks { .Breaks } else if a is .Open || b is .Open { .Open } else { .Fits }
+}
+
+/// What breaks the schema. `forms` says it for each form of an `anyOf` or `oneOf`.
+pub struct Fault { pub row: u64, pub rule: str, pub said: str, pub forms: Vec<Form> = [] }
+
+pub struct Form { pub name: str, pub faults: Vec<Fault> }
+
+/// Why the answer for a value is open
+pub struct Gap { pub row: u64, pub why: str }
+
+/// A child that a rule has looked at, for `unevaluatedProperties` and `unevaluatedItems`
+@derive(Copy)
+priv struct Seen { row: u64, sure: bool }
+
+/// Each level takes some of the stack. Python stops at 1,000 levels too
+priv const MOST_DEPTH: u64 = 1_000
+/// Forms inside forms can take time without end
+priv const MOST_STEPS: u64 = 300_000_000
+/// Deeper forms are counted and not told, because nobody can read them
+priv const MOST_WITHIN: u64 = 3
+
+pub struct Run {
+    scope: Vec<u64> = []
+    seen: Vec<Seen> = []
+    pub faults: Vec<Fault> = []
+    pub gaps: Vec<Gap> = []
+    /// Find everything, with its text. Without it, the first fault ends the check
+    tell: bool = false
+    depth: u64 = 0
+    /// How many parts of the schema were put to a value
+    pub steps: u64 = 0
+    /// How many lists of forms the text is inside of
+    within: u64 = 0
+    /// How many choices the check is inside of
+    choices: u64 = 0
+    /// Answers inside of a choice, by node and row, because its forms can ask the same again
+    known: std.Map<u64, Answer> = std.Map.new<u64, Answer>()
+}
+
+/// Whether the value at a row fits. If it does not, `Run` says why.
+pub fn Validator.check(v: Validator, t: jyt.tape.Tape, at: u64, mut r: Run) -> Answer {
+    r.tell = false
+    let answer = judge(v, t, v.root, at, false, mut r)
+    if answer is .Fits { return answer }
+    r.tell = true
+    r.steps = 0
+    let _ = judge(v, t, v.root, at, false, mut r)
+    if answer is .Breaks && r.faults.is_empty() { r.faults.push(Fault { row: at, rule: "#", said: "the value breaks the schema, and the place was not found within $MOST_STEPS steps" }) }
+    answer
+}
+
+priv fn Run.say(mut r: Run, row: u64, n: ObjectNode, keyword: str, move said: str) {
+    r.faults.push(Fault { row, rule: "#${n.schema_ptr}/$keyword", said })
+}
+
+priv fn Run.leave(mut r: Run, row: u64, why: str) {
+    if !r.tell { return }
+    for g in r.gaps { if g.row == row && g.why == why { return } }
+    r.gaps.push(Gap { row, why: why.clone() })
+}
+
+/// The answer alone. What it finds open is kept, because the result can depend on it.
+priv fn quietly(v: Validator, t: jyt.tape.Tape, id: u64, at: u64, want: bool, mut r: Run) -> Answer {
+    let was = r.tell
+    r.tell = false
+    r.choices += 1
+    let a = judge(v, t, id, at, want, mut r)
+    r.choices -= 1
+    if r.choices == 0 && r.known.len() > 0 { r.known.clear() }
+    r.tell = was
+    if a is .Open && was {
+        // Again, for the reason
+        let faults = r.faults.len()
+        let seen = r.seen.len()
+        let _ = judge(v, t, id, at, false, mut r)
+        r.faults.truncate(faults)
+        r.seen.truncate(seen)
+    }
+    a
+}
+
+priv fn judge(v: Validator, t: jyt.tape.Tape, id: u64, at: u64, want: bool, mut r: Run) -> Answer {
+    match v.nodes[id] {
+        .Placeholder => .Fits,
+        .Unknown { why } => { r.leave(at, why); .Open },
+        .Bool { value, schema_ptr, .. } => {
+            if !value && r.tell { r.faults.push(Fault { row: at, rule: "#$schema_ptr", said: "no value is allowed here" }) }
+            yes(value)
+        },
+        .Obj { body } => {
+            if r.depth == MOST_DEPTH { r.leave(at, "the schema and the data go more than $MOST_DEPTH levels deep here"); return .Open }
+            let keeps = r.choices > 1 && !r.tell && !want && !body.has_unevaluated && !v.uses_dynamic_scope && t.rows[at].kind is .Object | .List
+            let mark = id << 40 | at
+            if keeps { let before = r.known.get(mark) ?? Answer.Open; if !(before is .Open) { return before } }
+            if r.steps == MOST_STEPS { r.leave(at, "the schema and the data need more than $MOST_STEPS steps"); return .Open }
+            r.steps += 1
+            r.depth += 1
+            let enters = v.uses_dynamic_scope && (r.scope.is_empty() || r.scope[r.scope.len() - 1] != body.owner_resource)
+            if enters { r.scope.push(body.owner_resource) }
+            let from = r.seen.len()
+            let a = rules(v, t, body, at, want || body.has_unevaluated, mut r)
+            if enters { r.scope.truncate(r.scope.len() - 1) }
+            r.depth -= 1
+            if keeps && !(a is .Open) { r.known.insert(mark, a) }
+            if a is .Breaks || !want { r.seen.truncate(from) } else if a is .Open { for i in from..r.seen.len() { r.seen[i].sure = false } }
+            a
+        },
+    }
+}
+
+/// Put an answer to the others. The result says whether the check of this value ends.
+@inline
+priv fn add(mut all: Answer, a: Answer, tell: bool) -> bool { all = both(all, a); all is .Breaks && !tell }
+
+priv fn rules(v: Validator, t: jyt.tape.Tape, n: ObjectNode, at: u64, want: bool, mut r: Run) -> Answer {
+    let flags = n.kw_flags
+    if flags == 0 { return .Fits }
+    let all: Answer = .Fits
+    let kind = t.rows[at].kind
+    let from = r.seen.len()
+
+    if (flags & KW_TYPE) != 0 && !has_type(t, at, n.type_mask) {
+        if r.tell { r.say(at, n, "type", "${if t.rows[at].kind is .List | .Object | .Null | .Boolean { "this" } else { shown(t, at) }} is ${a_kind(t, at)}, and the schema allows ${types_of(n.type_mask)}") }
+        // The other rules are about values of another type
+        return .Breaks
+    }
+    if (flags & KW_CONST) != 0 && n.const_value is .Some(one) && !same_as(t, at, one) {
+        if r.tell { r.say(at, n, "const", "${shown(t, at)} is not $one, the only value that the schema allows") }
+        if add(mut all, .Breaks, r.tell) { return all }
+    }
+    if (flags & KW_ENUM) != 0 && n.enum_values is .Some(list) {
+        let found = for i in 0..list.len() { if same_as(t, at, list[i]) { break true } } else { false }
+        if !found {
+            if r.tell { r.say(at, n, "enum", "${shown(t, at)} is not one of ${listed(list)}") }
+            if add(mut all, .Breaks, r.tell) { return all }
+        }
+    }
+    if (flags & KW_REF) != 0 {
+        if n.ref_target is .Some(to) && add(mut all, judge(v, t, to, at, want, mut r), r.tell) { return all }
+        if n.dynamic_ref is .Some(link) {
+            let to = dynamic_target(v, link, r.scope)
+            if add(mut all, judge(v, t, to, at, want, mut r), r.tell) { return all }
+        }
+    }
+    match kind {
+        .Number => { if (flags & KW_NUMBER) != 0 && add(mut all, number(t, n, at, mut r), r.tell) { return all } },
+        .String => { if (flags & KW_STRING) != 0 && add(mut all, text(t, n, at, mut r), r.tell) { return all } },
+        .List => { if (flags & KW_ARRAY) != 0 && add(mut all, list(v, t, n, at, want, mut r), r.tell) { return all } },
+        .Object => { if (flags & KW_OBJECT) != 0 && add(mut all, object(v, t, n, at, want, mut r), r.tell) { return all } },
+        _ => {},
+    }
+    if (flags & KW_COMBINATORS) != 0 && add(mut all, combined(v, t, n, at, want, mut r), r.tell) { return all }
+    if (flags & KW_UNEVALUATED) != 0 { let _ = add(mut all, rest(v, t, n, at, from, mut r), r.tell) }
+    all
+}
+
+priv fn combined(v: Validator, t: jyt.tape.Tape, n: ObjectNode, at: u64, want: bool, mut r: Run) -> Answer {
+    let all: Answer = .Fits
+    for id in n.all_of { if add(mut all, judge(v, t, id, at, want, mut r), r.tell) { return all } }
+    if !n.any_of.is_empty() {
+        let any: Answer = .Breaks
+        for id in n.any_of {
+            let a = quietly(v, t, id, at, want, mut r)
+            if a is .Fits { any = .Fits; if !want { break } } else if a is .Open && any is .Breaks { any = .Open }
+        }
+        if any is .Breaks && r.tell { no_form(v, t, n, n.any_of, "anyOf", at, mut r) }
+        if add(mut all, any, r.tell) { return all }
+    }
+    if !n.one_of.is_empty() {
+        let fit: Vec<u64> = []
+        let open = false
+        for i in 0..n.one_of.len() {
+            match quietly(v, t, n.one_of[i], at, want, mut r) { .Fits => { fit.push(i); if fit.len() > 1 { break } }, .Open => { open = true }, .Breaks => {} }
+        }
+        let one: Answer = if fit.len() > 1 { .Breaks } else if open { .Open } else { yes(fit.len() == 1) }
+        if fit.len() > 1 && r.tell { r.say(at, n, "oneOf", "${shown(t, at)} fits ${form_name(v, n.one_of[fit[0]], fit[0])} and ${form_name(v, n.one_of[fit[1]], fit[1])}, and the schema allows only one of its ${n.one_of.len()} forms at a time") }
+        else if one is .Breaks && r.tell { no_form(v, t, n, n.one_of, "oneOf", at, mut r) }
+        if add(mut all, one, r.tell) { return all }
+    }
+    if n.not_schema is .Some(id) {
+        let a = match quietly(v, t, id, at, false, mut r) { .Fits => Answer.Breaks, .Breaks => Answer.Fits, .Open => Answer.Open }
+        if a is .Breaks && r.tell { r.say(at, n, "not", "${shown(t, at)} is what the schema forbids with \"not\"") }
+        if add(mut all, a, r.tell) { return all }
+    }
+    if n.if_schema is .Some(id) {
+        let met = quietly(v, t, id, at, want, mut r)
+        let then: Answer = if met is .Breaks { .Fits } else if n.then_schema is .Some(to) { if met is .Open { quietly(v, t, to, at, want, mut r) } else { judge(v, t, to, at, want, mut r) } } else { .Fits }
+        let other: Answer = if met is .Fits { .Fits } else if n.else_schema is .Some(to) { if met is .Open { quietly(v, t, to, at, want, mut r) } else { judge(v, t, to, at, want, mut r) } } else { .Fits }
+        let a: Answer = if !(met is .Open) { both(then, other) } else if then is .Breaks && other is .Breaks { .Breaks } else if then is .Fits && other is .Fits { .Fits } else { .Open }
+        if a is .Breaks && met is .Open && r.tell { r.say(at, n, "if", "${shown(t, at)} fits neither \"then\" nor \"else\"") }
+        let _ = add(mut all, a, r.tell)
+    }
+    all
+}
+
+priv fn dynamic_target(v: Validator, link: DynamicRefInfo, scope: Vec<u64>) -> u64 {
+    if link.dynamic_anchor_name is .Some(name) {
+        for rid in scope { if v.resources[rid].dynamic_anchor_nodes.get_view_str(name) is .Some(to) { return to } }
+    }
+    link.static_target
+}
+
+// ---- Values
+
+/// A number as JSON writes it, or nothing if JSON has none for it. YAML and TOML have more spellings.
+priv fn as_json(raw: [u8], mut kept: std.bytes.Bytes) -> Option<[u8]> from { raw, kept } {
+    if parse_num_view(raw).is_some() { return .Some(raw) }
+    let digits = std.bytes.Bytes.new()
+    for c in raw { if c != '_' && c != '+' { digits.push_byte(c) } }
+    let all = digits.view_of()
+    let minus = all.len > 0 && all[0] == '-'
+    let d = if minus { all[1..] } else { all }
+    kept.clear()
+    if minus { kept.push_byte('-') }
+    if d.len > 2 && d[0] == '0' && (d[1] == 'x' || d[1] == 'X' || d[1] == 'o' || d[1] == 'O' || d[1] == 'b' || d[1] == 'B') {
+        let base: u8 = if d[1] == 'x' || d[1] == 'X' { 16 } else if d[1] == 'o' || d[1] == 'O' { 8 } else { 2 }
+        kept.push_u64(std.num.parse_u64_radix(std.text.from_utf8_lossy(d[2..]), base) catch { _ => { return .None } })
+    } else {
+        let at: u64 = 0
+        while at + 1 < d.len && d[at] == '0' && std.text.is_ascii_digit(d[at + 1]) { at += 1 }
+        if at < d.len && d[at] == '.' { kept.push_byte('0') }
+        for i in at..d.len { kept.push_byte(d[i]); if d[i] == '.' && (i + 1 == d.len || !std.text.is_ascii_digit(d[i + 1])) { kept.push_byte('0') } }
+    }
+    if parse_num_view(kept.view_of()).is_some() { .Some(kept.view_of()) } else { .None }
+}
+
+/// A text without its escapes
+@inline
+priv fn plain(t: jyt.tape.Tape, at: u64, mut kept: std.bytes.Bytes) -> [u8] from { t, kept } {
+    let raw = t.value(at)
+    if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return raw }
+    kept.clear()
+    kept.push_str(std.json.key_str(raw) ?? "")
+    kept.view_of()
+}
+
+priv fn has_type(t: jyt.tape.Tape, at: u64, mask: u8) -> bool {
+    match t.rows[at].kind {
+        .Null => (mask & TYPE_NULL) != 0,
+        .Boolean => (mask & TYPE_BOOLEAN) != 0,
+        .String => (mask & TYPE_STRING) != 0,
+        .List => (mask & TYPE_ARRAY) != 0,
+        .Object => (mask & TYPE_OBJECT) != 0,
+        .Number => (mask & TYPE_NUMBER) != 0 || ((mask & TYPE_INTEGER) != 0 && {
+            let raw = t.value(at)
+            let kept = std.bytes.Bytes.new()
+            parse_fast_i64(raw).is_some() || (if as_json(raw, mut kept) is .Some(text) { is_json_number_integer(text) } else { false })
+        }),
+        .Leave => false,
+    }
+}
+
+/// Whether a value of the file is the one of the schema. Numbers count by what they are, and names in any order.
+priv fn same_as(t: jyt.tape.Tape, at: u64, one: std.json.Value) -> bool {
+    let row = t.rows[at]
+    match one {
+        .Null => row.kind is .Null,
+        .Bool { value } => row.kind is .Boolean && (t.value(at)[0] == 't') == value,
+        .Str { value } => {
+            if !(row.kind is .String) { return false }
+            let kept = std.bytes.Bytes.new()
+            std.bytes.eq(plain(t, at, mut kept), value)
+        },
+        .Number { value } => {
+            if !(row.kind is .Number) { return false }
+            let kept = std.bytes.Bytes.new()
+            let .Some(text) = as_json(t.value(at), mut kept) else { return false }
+            let other: [u8] = value.text
+            if std.bytes.eq(text, other) { return true }
+            if parse_num_view(text) is .Some(a) && parse_num_view(other) is .Some(b) { num_views_equal(a, text, b, other) } else { false }
+        },
+        .List { items } => {
+            if !(row.kind is .List) { return false }
+            let child = at + 1
+            for i in 0..items.len() {
+                if child >= t.after(at) || !same_as(t, child, items[i]) { return false }
+                child = t.after(child)
+            }
+            child == t.after(at)
+        },
+        .Object { keys, .. } => {
+            if !(row.kind is .Object) { return false }
+            let child = at + 1
+            let count: u64 = 0
+            while child < t.after(at) {
+                if !again(t, at, child) {
+                    let .Some(other) = one.get_view(std.text.from_utf8_lossy(t.key(child))) else { return false }
+                    if !same_as(t, child, other) { return false }
+                    count += 1
+                }
+                child = t.after(child)
+            }
+            let names: Set<str> = Set.new()
+            for i in 0..keys.len() { let _ = names.insert(keys[i].clone()) }
+            count == names.len()
+        },
+    }
+}
+
+/// A text that two values share only if they are equal
+priv fn spell(t: jyt.tape.Tape, at: u64, mut out: std.bytes.Bytes) {
+    let kept = std.bytes.Bytes.new()
+    match t.rows[at].kind {
+        .Null => { out.push_byte('n') },
+        .Boolean => { out.push_byte(t.value(at)[0]) },
+        .String => { out.push_byte('"'); let s = plain(t, at, mut kept); out.push_u64(s.len); out.push_byte(':'); out.push_bytes(s) },
+        .Number => {
+            out.push_byte('#')
+            let raw = t.value(at)
+            if as_json(raw, mut kept) is .Some(text) && JsonDecimal.parse(std.text.from_utf8_lossy(text)) is .Some(d) { d.spell(mut out) } else { out.push_bytes(raw) }
+            out.push_byte(';')
+        },
+        .List => {
+            out.push_byte('[')
+            let child = at + 1
+            while child < t.after(at) { spell(t, child, mut out); out.push_byte(','); child = t.after(child) }
+            out.push_byte(']')
+        },
+        .Object => {
+            let parts: Vec<Vec<u8>> = []
+            let child = at + 1
+            while child < t.after(at) {
+                if !again(t, at, child) {
+                    let part = std.bytes.Bytes.new()
+                    part.push_u64(t.key(child).len)
+                    part.push_byte(':')
+                    part.push_bytes(t.key(child))
+                    spell(t, child, mut part)
+                    parts.push(std.bytes.Bytes.into_vec(move part))
+                }
+                child = t.after(child)
+            }
+            parts.sort_by(|a: Vec<u8>, b: Vec<u8>| -> std.Ordering { std.bytes.cmp(a, b) })
+            out.push_byte('{')
+            for p in parts { out.push_bytes(p); out.push_byte(',') }
+            out.push_byte('}')
+        },
+        .Leave => {},
+    }
+}
+
+/// Whether a name stands once more behind this one. Programs then take the last one.
+priv fn again(t: jyt.tape.Tape, at: u64, child: u64) -> bool {
+    if !(t.rows[at].kind is .Object) { return false }
+    let name = t.key(child)
+    let next = t.after(child)
+    while next < t.after(at) {
+        if std.bytes.eq(t.key(next), name) { return true }
+        next = t.after(next)
+    }
+    false
+}
+
+priv fn find_name(t: jyt.tape.Tape, at: u64, name: str) -> bool {
+    let child = at + 1
+    while child < t.after(at) {
+        if std.bytes.eq(t.key(child), name) { return true }
+        child = t.after(child)
+    }
+    false
+}
+
+// ---- Rules for one type
+
+priv fn number(t: jyt.tape.Tape, n: ObjectNode, at: u64, mut r: Run) -> Answer {
+    let raw = t.value(at)
+    if n.all_bounds_i64 && parse_fast_i64(raw) is .Some(x) {
+        let inside = !(n.minimum_i64 is .Some(m) && x < m) && !(n.maximum_i64 is .Some(m) && x > m) && !(n.exclusive_minimum_i64 is .Some(m) && x <= m) && !(n.exclusive_maximum_i64 is .Some(m) && x >= m)
+        if inside { return .Fits }
+    }
+    let kept = std.bytes.Bytes.new()
+    let .Some(text) = as_json(raw, mut kept) else { r.leave(at, "JSON has no number for ${shown(t, at)}, so a limit does not say whether it fits"); return .Open }
+    let .Some(x) = parse_num_view(text) else { return .Open }
+    let all: Answer = .Fits
+    if n.multiple_of is .Some(d) && !num_view_is_multiple_of(x, text, d) { if r.tell { r.say(at, n, "multipleOf", "${shown(t, at)} is not a multiple of ${d.to_text()}") }; all = .Breaks }
+    if n.maximum is .Some(m) && cmp_num_view_decimal(x, text, m) is .Greater { if r.tell { r.say(at, n, "maximum", "${shown(t, at)} is more than ${m.to_text()}") }; all = .Breaks }
+    if n.minimum is .Some(m) && cmp_num_view_decimal(x, text, m) is .Less { if r.tell { r.say(at, n, "minimum", "${shown(t, at)} is less than ${m.to_text()}") }; all = .Breaks }
+    if n.exclusive_maximum is .Some(m) && !(cmp_num_view_decimal(x, text, m) is .Less) { if r.tell { r.say(at, n, "exclusiveMaximum", "${shown(t, at)} is not less than ${m.to_text()}") }; all = .Breaks }
+    if n.exclusive_minimum is .Some(m) && !(cmp_num_view_decimal(x, text, m) is .Greater) { if r.tell { r.say(at, n, "exclusiveMinimum", "${shown(t, at)} is not more than ${m.to_text()}") }; all = .Breaks }
+    all
+}
+
+priv fn text(t: jyt.tape.Tape, n: ObjectNode, at: u64, mut r: Run) -> Answer {
+    let kept = std.bytes.Bytes.new()
+    let s = plain(t, at, mut kept)
+    let all: Answer = .Fits
+    if n.max_length.is_some() || n.min_length.is_some() {
+        let long: u64 = 0
+        for c in s { if (c & 0xc0) != 0x80 { long += 1 } }
+        if n.max_length is .Some(m) && long > m { if r.tell { r.say(at, n, "maxLength", "${shown(t, at)} has $long characters, and the schema allows at most $m") }; all = .Breaks }
+        if n.min_length is .Some(m) && long < m { if r.tell { r.say(at, n, "minLength", "${shown(t, at)} has $long characters, and the schema wants at least $m") }; all = .Breaks }
+    }
+    if n.pattern_regex is .Some(re) {
+        let a = re.is_match(s)
+        let pattern = n.pattern_text ?? ""
+        if a is .Breaks && r.tell { r.say(at, n, "pattern", "${shown(t, at)} does not match the pattern $pattern") }
+        if a is .Open { r.leave(at, "this check cannot decide the pattern $pattern") }
+        all = both(all, a)
+    }
+    if !(n.format_kind is .None) {
+        let a: Answer = if n.format_kind is .Unknown { .Open } else { yes(check_format_kind(n.format_kind, std.text.from_utf8_lossy(s))) }
+        let format = n.format_name ?? ""
+        if a is .Breaks && r.tell { r.say(at, n, "format", "${shown(t, at)} is not in the format $format") }
+        if a is .Open { r.leave(at, "this check does not know the format $format, which the schema requires") }
+        all = both(all, a)
+    }
+    all
+}
+
+priv fn list(v: Validator, t: jyt.tape.Tape, n: ObjectNode, at: u64, want: bool, mut r: Run) -> Answer {
+    let all: Answer = .Fits
+    let end = t.after(at)
+    let count: u64 = 0
+    let hits: u64 = 0
+    let maybe: u64 = 0
+    let child = at + 1
+    while child < end {
+        let id: Option<u64> = if n.has_prefix_items { if count < n.prefix_items.len() { .Some(n.prefix_items[count]) } else if n.draft is .Draft202012 { n.items_schema } else { n.additional_items } } else { n.items_schema }
+        if id is .Some(to) {
+            if want { r.seen.push(Seen { row: child, sure: true }) }
+            if add(mut all, judge(v, t, to, child, false, mut r), r.tell) { return all }
+        }
+        if n.contains is .Some(to) {
+            let a = quietly(v, t, to, child, false, mut r)
+            if a is .Fits { hits += 1 } else if a is .Open { maybe += 1 }
+            // Draft 7 has no `unevaluatedItems`, so this is only for 2020-12
+            if want && !(a is .Breaks) { r.seen.push(Seen { row: child, sure: a is .Fits }) }
+        }
+        count += 1
+        child = t.after(child)
+    }
+    if n.max_items is .Some(m) && count > m { if r.tell { r.say(at, n, "maxItems", "the list has $count items, and the schema allows at most $m") }; if add(mut all, .Breaks, r.tell) { return all } }
+    if n.min_items is .Some(m) && count < m { if r.tell { r.say(at, n, "minItems", "the list has $count items, and the schema wants at least $m") }; if add(mut all, .Breaks, r.tell) { return all } }
+    if n.contains.is_some() {
+        let least = n.min_contains ?? 1
+        let most = n.max_contains ?? std.u64.MAX
+        if hits + maybe < least { if r.tell { r.say(at, n, if n.min_contains.is_some() { "minContains" } else { "contains" }, "$hits items are as \"contains\" wants, and it wants at least $least") }; all = .Breaks }
+        else if hits > most { if r.tell { r.say(at, n, "maxContains", "$hits items are as \"contains\" says, and the schema allows at most $most") }; all = .Breaks }
+        else if hits < least || hits + maybe > most { all = both(all, .Open) }
+        if all is .Breaks && !r.tell { return all }
+    }
+    if n.unique_items && count > 1 {
+        let known: Map<Vec<u8>, u64> = Map.new()
+        let i: u64 = 0
+        child = at + 1
+        while child < end {
+            let s = std.bytes.Bytes.new()
+            spell(t, child, mut s)
+            let key = std.bytes.Bytes.into_vec(move s)
+            if known.get_view(key) is .Some(first) {
+                if r.tell { r.say(child, n, "uniqueItems", "item $i is the same as item $first, and the schema allows each only once") }
+                return .Breaks
+            }
+            known.insert(move key, i)
+            i += 1
+            child = t.after(child)
+        }
+    }
+    all
+}
+
+priv fn slots_of(names: [str]) -> Vec<u32> {
+    let size: u64 = 16
+    while size < names.len * 2 { size *= 2 }
+    let slots = Vec.filled<u32>(size, 0)
+    for i in 0..names.len {
+        let at = std.hash.xxh64(names[i], 0) & (size - 1)
+        while slots[at] != 0 { at = (at + 1) & (size - 1) }
+        slots[at] = i.to_u32() + 1
+    }
+    slots
+}
+
+/// Where a name is among the properties of a schema
+@inline
+priv fn place_of(n: ObjectNode, name: [u8]) -> Option<u64> {
+    let names = n.properties.keys_view()
+    if n.slots.is_empty() {
+        for i in 0..names.len { if std.bytes.eq(names[i], name) { return .Some(i) } }
+        return .None
+    }
+    let mask = n.slots.len() - 1
+    let at = std.hash.xxh64(name, 0) & mask
+    while n.slots[at] != 0 {
+        let i = n.slots[at].to_u64() - 1
+        if std.bytes.eq(names[i], name) { return .Some(i) }
+        at = (at + 1) & mask
+    }
+    .None
+}
+
+priv fn object(v: Validator, t: jyt.tape.Tape, n: ObjectNode, at: u64, want: bool, mut r: Run) -> Answer {
+    let all: Answer = .Fits
+    let end = t.after(at)
+    let met: u64 = 0
+    let ids = n.properties.values_view()
+    let child = at + 1
+    let count: u64 = 0
+    while child < end {
+        let name = t.key(child)
+        let faults = r.faults.len()
+        let here: Answer = .Fits
+        let known = false
+        if place_of(n, name) is .Some(i) {
+            known = true
+            if i < 64 { met = met | (1u64 << i) }
+            here = judge(v, t, ids[i], child, false, mut r)
+        }
+        for entry in n.pattern_properties {
+            let hit = entry.regex.is_match(name)
+            if hit is .Breaks { continue }
+            known = true
+            if hit is .Open { r.leave(child, "this check cannot decide the pattern ${entry.pattern_text}"); here = both(here, .Open); continue }
+            here = both(here, judge(v, t, entry.schema_node, child, false, mut r))
+        }
+        if !known && n.additional_properties is .Some(to) {
+            known = true
+            if n.additional_properties_is_false {
+                here = .Breaks
+                if r.tell { r.say(child, n, "additionalProperties", "the schema has no name ${quoted(name)} here${names_of(n)}") }
+            } else { here = judge(v, t, to, child, false, mut r) }
+        }
+        if n.property_names is .Some(to) {
+            let own = jyt.tape.Tape.new()
+            own.simple(.String, "", name)
+            let inner = Run {}
+            inner.tell = r.tell
+            let a = judge(v, own, to, 0, false, mut inner)
+            if a is .Breaks && r.tell { r.say(child, n, "propertyNames", "the name ${quoted(name)} is not allowed${if inner.faults.is_empty() { "" } else { ": ${inner.faults[0].said}" }}") }
+            for g in inner.gaps { r.leave(child, g.why) }
+            here = both(here, a)
+        }
+        if want && known { r.seen.push(Seen { row: child, sure: true }) }
+        if !(here is .Fits) && again(t, at, child) { r.faults.truncate(faults); here = .Fits }
+        if add(mut all, here, r.tell) { return all }
+        count += 1
+        child = t.after(child)
+    }
+    if !n.required.is_empty() && (!n.fast_props_mask_ok || (met & n.required_prop_mask) != n.required_prop_mask || !n.extra_required.is_empty()) {
+        for name in n.required {
+            if find_name(t, at, name) { continue }
+            if r.tell { r.say(at, n, "required", "${quoted(name)} is missing") }
+            if add(mut all, .Breaks, r.tell) { return all }
+        }
+    }
+    if n.max_properties.is_some() || n.min_properties.is_some() {
+        let once = count
+        child = at + 1
+        while child < end { if again(t, at, child) { once -= 1 }; child = t.after(child) }
+        if n.max_properties is .Some(m) && once > m { if r.tell { r.say(at, n, "maxProperties", "the object has $once names, and the schema allows at most $m") }; if add(mut all, .Breaks, r.tell) { return all } }
+        if n.min_properties is .Some(m) && once < m { if r.tell { r.say(at, n, "minProperties", "the object has $once names, and the schema wants at least $m") }; if add(mut all, .Breaks, r.tell) { return all } }
+    }
+    for d in n.dependent_required {
+        if !find_name(t, at, d.key) { continue }
+        for name in d.required {
+            if find_name(t, at, name) { continue }
+            if r.tell { r.say(at, n, d.keyword_name, "${quoted(name)} is missing, which the schema wants beside ${quoted(d.key)}") }
+            if add(mut all, .Breaks, r.tell) { return all }
+        }
+    }
+    for d in n.dependent_schemas { if find_name(t, at, d.key) && add(mut all, judge(v, t, d.schema_node, at, want, mut r), r.tell) { return all } }
+    all
+}
+
+/// `unevaluatedProperties` and `unevaluatedItems`: the children that no other rule here has looked at.
+priv fn rest(v: Validator, t: jyt.tape.Tape, n: ObjectNode, at: u64, from: u64, mut r: Run) -> Answer {
+    let rule: Option<u64> = match t.rows[at].kind { .Object => n.unevaluated_properties, .List => n.unevaluated_items, _ => .None }
+    let .Some(to) = rule else { return .Fits }
+    let known: Map<u64, bool> = Map.new()
+    for i in from..r.seen.len() { let s = r.seen[i]; known.insert(s.row, s.sure || (known.lookup(s.row) ?? false)) }
+    let all: Answer = .Fits
+    let child = at + 1
+    while child < t.after(at) {
+        let was = known.lookup(child)
+        if !(was is .Some(true)) {
+            let faults = r.faults.len()
+            let a = judge(v, t, to, child, false, mut r)
+            if a is .Breaks {
+                r.faults.truncate(faults)
+                if was is .Some(false) { a = .Open } else if r.tell {
+                    if t.rows[at].kind is .Object { r.say(child, n, "unevaluatedProperties", "no part of the schema that the object fits has the name ${quoted(t.key(child))}") } else { r.say(child, n, "unevaluatedItems", "no part of the schema that the list fits has this item") }
+                }
+            }
+            if add(mut all, a, r.tell) { return all }
+        }
+        r.seen.push(Seen { row: child, sure: true })
+        child = t.after(child)
+    }
+    all
+}
+
+// ---- Forms of an anyOf or oneOf
+
+priv fn form_name(v: Validator, id: u64, i: u64) -> str {
+    let link: str = match v.nodes[id] { .Obj { body } => if body.ref_raw is .Some(to) { to.clone() } else { "" }, _ => "" }
+    if link.is_empty() { return "form ${i + 1}" }
+    let cut = std.bytes.rfind_byte(link, '/') ?? 0
+    "form ${i + 1} (${link[if cut > 0 { cut + 1 } else { 0 }..link.len()]})"
+}
+
+/// Say for each form why the value does not fit it. The forms with the fewest faults come first, and
+/// those that do not take the value at all last.
+priv fn no_form(v: Validator, t: jyt.tape.Tape, n: ObjectNode, ids: Vec<u64>, keyword: str, at: u64, mut r: Run) {
+    let forms: Vec<Form> = []
+    r.within += 1
+    for i in 0..(if r.within > MOST_WITHIN { 0u64 } else { ids.len() }) {
+        let kept = std.mem.take(mut r.faults)
+        let _ = judge(v, t, ids[i], at, false, mut r)
+        let own = std.mem.replace(mut r.faults, move kept)
+        forms.push(Form { name: form_name(v, ids[i], i), faults: move own })
+    }
+    r.within -= 1
+    let order: Vec<(u64, u64)> = []
+    for i in 0..forms.len() { order.push((far(forms[i], at), i)) }
+    order.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering { if a.0 == b.0 { std.Ord.cmp(a.1, b.1) } else { std.Ord.cmp(a.0, b.0) } })
+    let sorted: Vec<Form> = []
+    for o in order { sorted.push(std.mem.replace(mut forms[o.1], Form { name: "", faults: [] })) }
+    r.faults.push(Fault { row: at, rule: "#${n.schema_ptr}/$keyword", said: "${shown(t, at)} fits none of the ${ids.len()} forms that the schema allows", forms: move sorted })
+}
+
+/// How far a value is from a form: the number of things that are wrong. The type of the whole value, or a
+/// fixed value in it that is another one, says that the value was meant for another form.
+priv fn far(f: Form, at: u64) -> u64 {
+    let n: u64 = f.faults.len()
+    for x in f.faults {
+        if x.row == at && x.rule.ends_with("/type") { n += 1_000 }
+        if x.rule.ends_with("/const") || x.rule.ends_with("/enum") { n += 100 }
+    }
+    n
+}
+
+// ---- Words
+
+priv fn a_kind(t: jyt.tape.Tape, at: u64) -> str {
+    match t.rows[at].kind { .Object => "an object", .List => "a list", .String => "a text", .Number => "a number", .Boolean => "true or false", .Null => "null", .Leave => "" }
+}
+
+priv fn types_of(mask: u8) -> str {
+    let out: Vec<str> = []
+    for (bit, name) in [(TYPE_STRING, "a text"), (TYPE_NUMBER, "a number"), (TYPE_INTEGER, "a whole number"), (TYPE_BOOLEAN, "true or false"), (TYPE_OBJECT, "an object"), (TYPE_ARRAY, "a list"), (TYPE_NULL, "null")] { if (mask & bit) != 0 { out.push(name.clone()) } }
+    std.text.join(out, " or ")
+}
+
+priv fn quoted(name: [u8]) -> str { std.json.encode(short(std.text.from_utf8_lossy(name))) }
+
+priv fn short(s: str) -> str { if s.len() <= 80 { s.clone() } else { "${s[0..s.floor_char_boundary(60)]}..." } }
+
+priv fn shown(t: jyt.tape.Tape, at: u64) -> str {
+    match t.rows[at].kind {
+        .Object => "the object",
+        .List => "the list",
+        .String => "\"${short(std.text.from_utf8_lossy(t.value(at)))}\"",
+        _ => short(std.text.from_utf8_lossy(t.value(at))),
+    }
+}
+
+priv fn listed(all: Vec<std.json.Value>) -> str {
+    let out: Vec<str> = []
+    for i in 0..std.num.min<u64>(all.len(), 10) { out.push(short("${all[i]}")) }
+    if all.len() > 10 { out.push("${all.len() - 10} more") }
+    std.text.join(out, ", ")
+}
+
+priv fn names_of(n: ObjectNode) -> str {
+    let names = n.properties.keys_view()
+    if names.len == 0 { return "" }
+    let out: Vec<str> = []
+    for i in 0..std.num.min<u64>(names.len, 10) { out.push(names[i].clone()) }
+    if names.len > 10 { out.push("${names.len - 10} more") }
+    ". It has ${std.text.join(out, ", ")}"
+}
+
+priv fn JsonDecimal.spell(d: JsonDecimal, mut out: std.bytes.Bytes) {
+    if d.neg { out.push_byte('-') }
+    out.push_str(d.digits)
+    out.push_byte('e')
+    out.push_i64(d.exp)
+}
+
+priv fn JsonDecimal.to_text(d: JsonDecimal) -> str {
+    if d.digits.is_empty() { return "0" }
+    let out = if d.neg { "-" } else { "" }
+    if d.exp > 20 || d.exp < -20 { return "$out${d.digits}e${d.exp}" }
+    let digits = d.digits.clone()
+    for _ in 0i64..d.exp { digits.push("0") }
+    let behind: u64 = if d.exp < 0 { (-d.exp).to_u64() } else { 0 }
+    if behind == 0 { return "$out$digits" }
+    while digits.len() <= behind { digits = "0$digits" }
+    "$out${digits[0..digits.len() - behind]}.${digits[digits.len() - behind..digits.len()]}"
+}
+
+pub fn options() -> Options { Options.new() }

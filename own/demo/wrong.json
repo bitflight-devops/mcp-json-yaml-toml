@@ -1,0 +1,17 @@
+{
+  "name": "ci",
+  "on": {"push": {"branches": "main"}, "pull_reqest": {}},
+  "jobs": {
+    "build": {
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": true,
+      "steps": [
+        {"uses": "actions/checkout@v4", "with": ["depth"]},
+        {"run": "make", "shel": "bash"},
+        {"run": "make", "shel": "bash"},
+        {"name": "nothing to do"}
+      ]
+    },
+    "deploy": {"needs": "build", "steps": []}
+  }
+}

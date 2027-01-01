@@ -1,0 +1,341 @@
+/// Reads JSON, piece by piece: one document of any size, or one value on each line.
+///
+/// A document needs memory for one piece, and not for all its values.
+namespace jyt.json
+
+/// Why a file, or a line of it, is not JSON.
+pub struct Broken { pub line: u64, pub what: str }
+
+/// The size of a piece, and of the longest value that is read whole.
+@derive(Copy)
+pub struct Sizes { pub piece: u64 = 1_048_576, pub longest: u64 = 67_108_864 }
+
+priv const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
+/// What is wrong if a document is followed by something
+pub const MORE: str = "the end of the file after its first value"
+priv const NO_ROW: u32 = 0xffff_ffff
+priv const MOST_ROWS: u64 = 4_194_304
+
+/// An object or list that has not ended. `row` is `NO_ROW` once its row was in an earlier piece.
+@derive(Copy)
+priv struct Open { row: u32, object: bool, from: u64, comma: bool }
+
+/// Each level that is open takes memory, and no data is nested this deep
+pub const MOST_LEVELS: u64 = 10_000
+
+/// Names are kept until the end, and no outline can show a longer one
+priv const MOST_KEY: u64 = 65_536
+
+/// What should have been at a byte of the piece.
+priv struct Expected { what: str, at: u64 }
+
+pub struct Reader {
+    /// One value on each line, and no comments
+    lines: bool
+    sizes: Sizes
+    /// The first lines that cannot be read, and how many there are in all
+    pub broken: Vec<Broken>
+    pub broken_count: u64
+    priv open: Vec<Open>
+    priv ended: bool
+    priv comma: bool
+    priv at: u64
+    priv until: u64
+    priv end_of_file: bool
+    priv skip_line: bool
+}
+
+pub fn Reader.new(lines: bool, move sizes: Sizes) -> Reader {
+    Reader { lines, sizes, broken: [], broken_count: 0, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+}
+
+/// Go to a part of a file with one value on each line. The line that holds `from` is left out,
+/// unless it starts there.
+pub fn Reader.go(mut r: Reader, from: u64, until: u64, mut tape: jyt.tape.Tape) {
+    r.at = 0
+    r.until = until
+    r.end_of_file = false
+    r.skip_line = from > 0
+    tape.text.clear()
+    tape.base = if from > 0 { from - 1 } else { 0 }
+    tape.line = 1
+}
+
+/// Move past spaces and comments. A comment that does not end stays.
+priv fn skip(bytes: [u8], mut at: u64, comments: bool, whole: bool) {
+    loop {
+        while at < bytes.len && (bytes[at] == ' ' || bytes[at] == '\n' || bytes[at] == '\r' || bytes[at] == '\t') { at += 1 }
+        if !comments || at + 1 >= bytes.len || bytes[at] != '/' { return }
+        if bytes[at + 1] == '/' {
+            let end = std.bytes.find_byte2(bytes, at, bytes.len, '\n', '\r')
+            if end == bytes.len && !whole { return }
+            at = end
+        } else if bytes[at + 1] == '*' {
+            let end = std.bytes.find(bytes, at + 2, bytes.len, "*/")
+            if end == bytes.len { return }
+            at = end + 2
+        } else { return }
+    }
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
+
+/// Whether what starts at `at` runs to the end of the bytes, so that more bytes could complete it.
+priv fn cut_off(bytes: [u8], at: u64) -> bool {
+    if at >= bytes.len { return true }
+    if bytes[at] == '/' { return at + 1 == bytes.len || (bytes[at + 1] == '/') || (bytes[at + 1] == '*' && std.bytes.find(bytes, at + 2, bytes.len, "*/") == bytes.len) }
+    let i = at + 1
+    if bytes[at] == '"' {
+        while i < bytes.len {
+            i = std.bytes.find_byte2(bytes, i, bytes.len, '"', '\\')
+            if i < bytes.len && bytes[i] == '"' { return false }
+            i += 2
+        }
+        return true
+    }
+    while i < bytes.len && (is_word(bytes[i]) || bytes[i] == '.' || bytes[i] == '-' || bytes[i] == '+') { i += 1 }
+    i == bytes.len
+}
+
+priv fn token_at(bytes: [u8], mut at: u64, comments: bool) -> std.json.Token {
+    let start = at
+    let token = std.json.lex(bytes, mut at)
+    if comments && token is .Other {
+        // The scanner wants a space or a comma behind a number, and no comment
+        let slash = std.bytes.find_byte(bytes, start, bytes.len, '/')
+        at = start
+        if slash > start && slash < bytes.len { token = std.json.lex(bytes[0..slash], mut at) }
+    }
+    token
+}
+
+/// What is wrong at a place where the scanner finds no token. A text in quotes has faults of its own.
+priv fn fault(bytes: [u8], start: u64, wanted: str) -> Expected {
+    if start >= bytes.len || bytes[start] != '"' { return Expected { what: wanted.clone(), at: start } }
+    let at = start + 1
+    while at < bytes.len && bytes[at] != '"' {
+        if bytes[at] < ' ' {
+            // On Windows, a line ends with two characters
+            let line_ends = bytes[at] == '\n' || (bytes[at] == '\r' && (at + 1 == bytes.len || bytes[at + 1] == '\n'))
+            return Expected { what: if line_ends { "a second \" in the same line" } else { "an escape such as \\t instead of a control character" }, at }
+        }
+        if bytes[at] == '\\' {
+            if at + 1 < bytes.len && std.bytes.find_byte("\"\\/bfnrtu", 0, 9, bytes[at + 1]) == 9 { return Expected { what: "one of \" \\ / b f n r t u after \\", at: at + 1 } }
+            at += 1
+        }
+        at += 1
+    }
+    if at >= bytes.len { return Expected { what: "a second \"", at: bytes.len } }
+    try { let _ = std.text.from_utf8_slice(bytes[start + 1..at])? } catch { std.Malformed { at: bad } => { return Expected { what: "UTF-8 text", at: start + 1 + bad } } }
+    Expected { what: wanted.clone(), at: start }
+}
+
+priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
+    let raw = bytes[start..end]
+    if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return jyt.tape.Span { start: start.to_u32(), end: end.to_u32() } }
+    let from = side.len().to_u32()
+    side.push_str(std.json.key_str(raw) ?? "")
+    jyt.tape.Span { start: from + jyt.tape.SIDE, end: side.len().to_u32() + jyt.tape.SIDE }
+}
+
+/// A longer text is neither shown whole nor the name of a kind, so its escapes stay as they are.
+/// Looking into each costs a sixth of the time for a log.
+pub const SPELLED: u64 = 256
+
+/// A text without its quotes. Most escapes have one spelling, but `\u00e9` and `\/` are `é` and `/`.
+priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
+    let as_it_is = jyt.tape.Span { start: start.to_u32(), end: end.to_u32() }
+    if end - start > SPELLED { return as_it_is }
+    let at = std.bytes.find_byte(bytes, start, end, '\\')
+    while at < end && std.bytes.find_byte("\"\\nrt", 0, 5, bytes[at + 1]) < 5 { at = std.bytes.find_byte(bytes, at + 2, end, '\\') }
+    if at >= end { return as_it_is }
+    let text = std.json.key_str(bytes[start..end]) ?? ""
+    // Half of a pair such as \ud800 is no character, so it stays as it is
+    if text.contains("\u{fffd}") { return as_it_is }
+    let from = side.len().to_u32()
+    std.json.push_str_bytes(mut side, text)
+    jyt.tape.Span { start: from + 1 + jyt.tape.SIDE, end: side.len().to_u32() - 1 + jyt.tape.SIDE }
+}
+
+/// Write rows until the bytes end. `whole` says that nothing comes behind them.
+/// Otherwise an entry that could go on behind them is left, and `at` is where it starts.
+priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, mut rows: Vec<jyt.tape.Row>) fails { Expected } {
+    let relaxed = !r.lines
+    let at = r.at
+    loop {
+        r.at = at
+        let depth = r.open.len()
+        let object = depth > 0 && r.open[depth - 1].object
+        skip(bytes, mut at, relaxed, whole)
+        if at >= bytes.len {
+            if whole && depth > 0 { fail Expected { what: "more, because it ends inside ${if object { "an object" } else { "a list" }}", at } }
+            r.at = at
+            return
+        }
+        if rows.len() > MOST_ROWS && !whole { return }
+        let from = at
+        if depth > 0 && bytes[at] == (if object { '}' } else { ']' }) {
+            if r.comma && !relaxed { fail Expected { what: "a value after the comma", at } }
+            at += 1
+            let holder = r.open[depth - 1]
+            r.open.truncate(depth - 1)
+            if holder.row == NO_ROW {
+                rows.push(jyt.tape.Row { kind: .Leave, key: .{ start: 0, end: 0 }, text: .{ start: 0, end: 0 }, next: rows.len().to_u32() + 1 })
+            } else {
+                rows[holder.row.to_u64()].next = rows.len().to_u32()
+                rows[holder.row.to_u64()].text.end = at.to_u32()
+            }
+            r.ended = true
+            r.comma = false
+            continue
+        }
+        if r.ended {
+            if depth > 0 && bytes[at] == ',' { at += 1; r.ended = false; r.comma = true; continue }
+            if !whole && cut_off(bytes, at) { r.at = from; return }
+            fail Expected { what: if depth > 0 { "a comma" } else if r.lines { "the end of the line" } else { MORE }, at }
+        }
+        let key = jyt.tape.Span { start: 0, end: 0 }
+        if object {
+            if !(token_at(bytes, mut at, relaxed) is .Str) {
+                if !whole && cut_off(bytes, from) { r.at = from; return }
+                fail fault(bytes, from, "a key in quotes")
+            }
+            if at - from > MOST_KEY { fail Expected { what: "a key of at most $MOST_KEY bytes", at: from } }
+            key = key_span(bytes, from + 1, at - 1, mut side)
+            skip(bytes, mut at, relaxed, whole)
+            if at >= bytes.len || bytes[at] != ':' {
+                if !whole && cut_off(bytes, at) { r.at = from; return }
+                fail Expected { what: "a colon", at }
+            }
+            at += 1
+            skip(bytes, mut at, relaxed, whole)
+        }
+        let start = at
+        let token = token_at(bytes, mut at, relaxed)
+        if !whole && (token is .Other | .End || at == bytes.len) && cut_off(bytes, start) { r.at = from; return }
+        let text = jyt.tape.Span { start: start.to_u32(), end: at.to_u32() }
+        let next = rows.len().to_u32() + 1
+        match token {
+            .Open | .OpenList => {
+                let inner = token is .Open
+                if depth == MOST_LEVELS { fail Expected { what: "at most $MOST_LEVELS objects and lists inside each other", at: start } }
+                r.open.push(Open { row: next - 1, object: inner, from, comma: r.comma })
+                rows.push(jyt.tape.Row { kind: if inner { .Object } else { .List }, key, text, next })
+                r.comma = false
+                continue
+            }
+            .Str => { rows.push(jyt.tape.Row { kind: .String, key, text: text_span(bytes, start + 1, at - 1, mut side), next }) }
+            .Number => { rows.push(jyt.tape.Row { kind: .Number, key, text, next }) }
+            .True | .False => { rows.push(jyt.tape.Row { kind: .Boolean, key, text, next }) }
+            .Null => { rows.push(jyt.tape.Row { kind: .Null, key, text, next }) }
+            _ => { fail fault(bytes, start, "a value") }
+        }
+        r.ended = true
+        r.comma = false
+    }
+}
+
+/// End a piece of a document. An object or list that starts in its second half goes to the next
+/// piece as a whole, so a small value is never in two pieces. The others stay open.
+priv fn Reader.cut(mut r: Reader, size: u64, mut rows: Vec<jyt.tape.Row>) {
+    for i in 0..r.open.len() {
+        let o = r.open[i]
+        if o.row == NO_ROW { continue }
+        if o.from > size / 2 {
+            r.at = o.from
+            r.ended = false
+            r.comma = o.comma
+            rows.truncate(o.row.to_u64())
+            r.open.truncate(i)
+            return
+        }
+        rows[o.row.to_u64()].next = jyt.tape.OPEN
+        r.open[i].row = NO_ROW
+    }
+}
+
+/// Lines without JSON can be as many as the file has, so only the first ones are kept.
+priv const MOST_BROKEN: u64 = 5
+
+priv fn Reader.leave_out(mut r: Reader, line: u64, move what: str) {
+    r.broken_count += 1
+    if r.broken.len() < MOST_BROKEN { r.broken.push(Broken { line, what }) }
+}
+
+priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
+    let size = tape.text.len()
+    let line = tape.line
+    let read: u64 = 0
+    while r.at < size && tape.base + r.at < r.until && tape.rows.len() < MOST_ROWS / 4 {
+        let start = r.at
+        let end = std.bytes.find_byte(tape.text.view_of(), start, size, '\n')
+        if end == size && !r.end_of_file { break }
+        if r.skip_line { r.skip_line = false } else {
+            let mark = tape.rows.len()
+            try { run(tape.text.view_of()[0..end], mut r, true, mut tape.side, mut tape.rows)? } catch {
+                Expected { what, at } => {
+                    tape.rows.truncate(mark)
+                    r.open.clear()
+                    r.leave_out(line, "expected $what, at column ${at - start + 1}")
+                }
+            }
+            r.ended = false
+            r.comma = false
+        }
+        r.at = end + 1
+        line += 1
+        read += 1
+    }
+    read
+}
+
+/// Write the next piece. The answer is false when there is none.
+pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let done = std.num.min(r.at, tape.text.len())
+    tape.line += std.bytes.count_byte(tape.text.view_of()[0..done], '\n')
+    tape.text.consume(done)
+    tape.base += done
+    tape.rows.clear()
+    tape.side.clear()
+    r.at = 0
+    let want = r.sizes.piece
+    loop {
+        while tape.text.len() < want && !r.end_of_file {
+            let have = tape.text.len()
+            if std.sys.Fs.read_at(fd, tape.base + have, want - have, mut tape.text)? == 0 { r.end_of_file = true }
+        }
+        let size = tape.text.len()
+        if tape.base == 0 && size >= 3 && std.bytes.eq(tape.text.view_of()[0..3], BOM) { r.at = 3 }
+        if r.lines {
+            if r.read_lines(mut tape) > 0 { return true }
+            if r.end_of_file || tape.base + r.at >= r.until { return false }
+            if want >= r.sizes.longest {
+                r.leave_out(tape.line, "is longer than ${r.sizes.longest} bytes")
+                r.skip_line = true
+                r.at = size
+                return true
+            }
+        } else {
+            let was = r.at
+            try { run(tape.text.view_of(), mut r, r.end_of_file, mut tape.side, mut tape.rows)? } catch {
+                Expected { what, at } => { fail Broken { line: tape.line + std.bytes.count_byte(tape.text.view_of()[0..std.num.min(at, size)], '\n'), what: "expected $what" } }
+            }
+            if r.end_of_file { return tape.rows.len() > 0 }
+            r.cut(size, mut tape.rows)
+            if r.at > was || tape.rows.len() > 0 { return true }
+            if want >= r.sizes.longest { fail Broken { line: tape.line, what: "a value is longer than ${r.sizes.longest} bytes" } }
+        }
+        want *= 2
+    }
+}
+
+/// One document that is in memory.
+pub fn read(text: [u8]) -> jyt.tape.Tape fails { Broken } {
+    let tape = jyt.tape.Tape.new()
+    tape.text.push_bytes(text)
+    let r = Reader.new(false, .{})
+    try { run(tape.text.view_of(), mut r, true, mut tape.side, mut tape.rows)? } catch {
+        Expected { what, at } => { fail Broken { line: 1 + std.bytes.count_byte(text[0..std.num.min(at, text.len)], '\n'), what: "expected $what" } }
+    }
+    tape
+}

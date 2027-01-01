@@ -1,0 +1,229 @@
+namespace jyt.rules
+
+/// Supported JSON Schema specification drafts.
+@derive(Copy, Eq, Hash, Show)
+pub enum Draft {
+    Draft4,
+    Draft6,
+    Draft7,
+    Draft201909,
+    Draft202012,
+}
+
+/// Vocabulary switches controlled by `$vocabulary` in Draft 2019-09 / Draft 2020-12 metaschemas.
+@derive(Copy, Eq, Show)
+pub struct VocabularyFlags {
+    pub core: bool = true,
+    pub applicator: bool = true,
+    pub validation: bool = true,
+    pub unevaluated: bool = true,
+    pub format_assertion: bool = false,
+    pub format_annotation: bool = true,
+    pub content: bool = true,
+    /// False if the version, or a vocabulary that the schema requires, is not one of ours
+    pub known: bool = true,
+}
+
+/// Error returned while parsing or compiling a schema into a `Validator`.
+@derive(Eq, Show)
+pub enum CompileError {
+    InvalidSchema { path: str, message: str },
+    InvalidRegex { pattern: str, message: str },
+    UnresolvableRef { reference: str, message: str },
+    UnknownDraft { uri: str },
+    InvalidJson { message: str },
+}
+
+/// Structured validation failure carrying RFC 6901 instance and schema JSON Pointers.
+@derive(Eq, Show)
+pub struct ValidationError {
+    pub instance_path: str,
+    pub schema_path: str,
+    pub keyword: str,
+    pub message: str,
+}
+
+/// Pure, in-memory external schema resolver service.
+///
+/// Provide `SchemaResolver.Empty`, `SchemaResolver.Memory(schemas)`, or a custom layer
+/// when compiling schemas with external `$ref` URIs via `Options.build_with_resolver`.
+pub service SchemaResolver default SchemaResolver.Empty {
+    fn resolve(uri: str) -> Option<std.json.Value>;
+}
+
+/// Resolver layer that returns `.None` for every external URI.
+pub layer SchemaResolver.Empty: SchemaResolver {
+    fn resolve(_uri: str) -> Option<std.json.Value> {
+        .None
+    }
+}
+
+/// Resolver layer backed by an in-memory `std.SecureMap` keyed by canonical retrieval URI.
+pub layer SchemaResolver.Memory(schemas: std.SecureMap<str, std.json.Value>): SchemaResolver {
+    fn resolve(uri: str) -> Option<std.json.Value> {
+        schemas.get_cloned_str(uri)
+    }
+}
+
+/// Default deterministic SipHash key for HashDoS-resistant maps in pure (`caps: []`) code.
+/// Callers processing hostile inputs may override `Options.sip_key` with OS entropy at host boundary.
+pub const DEFAULT_SIP_KEY: [u8; 16] = [
+    0x6a, 0x09, 0xe6, 0x67, 0xbb, 0x67, 0xae, 0x85,
+    0x3c, 0x6e, 0xf3, 0x72, 0xa5, 0x4f, 0xf5, 0x3a,
+]
+
+/// Creates a `std.SecureMap` keyed by `key_bytes` without requiring host randomness capabilities.
+pub fn secure_map_with_key<V>(key_bytes: [u8; 16]) -> std.SecureMap<str, V> {
+    std.SecureMap.with_key<str, V>(std.crypto.SipKey.from_bytes(key_bytes))
+}
+
+/// Creates a `std.SecureMap` with `DEFAULT_SIP_KEY`.
+pub fn new_secure_map<V>() -> std.SecureMap<str, V> {
+    secure_map_with_key<V>(DEFAULT_SIP_KEY)
+}
+
+/// Configuration for building a `Validator`.
+pub struct Options {
+    pub draft: Option<Draft> = .None,
+    pub validate_formats: Option<bool> = .None,
+    pub resources: std.SecureMap<str, std.json.Value> = new_secure_map<std.json.Value>(),
+    pub sip_key: [u8; 16] = DEFAULT_SIP_KEY,
+    pub max_depth: u64 = 128,
+    /// Why the caller could not get the schema at an address
+    pub refused: std.SecureMap<str, str> = new_secure_map<str>(),
+}
+
+/// Creates default validator compilation options.
+pub fn Options.new() -> Options {
+    Options {}
+}
+
+/// Pins the JSON Schema draft instead of auto-detecting from `$schema`.
+pub fn Options.with_draft(move opts: Options, draft: Draft) -> Options {
+    Options { draft: .Some(draft), ..opts }
+}
+
+/// Forces `format` assertion behavior on (`true`) or off (`false`).
+/// When unset (`.None`), follows draft defaults (annotation-only unless enabled by vocabulary).
+pub fn Options.should_validate_formats(move opts: Options, enabled: bool) -> Options {
+    Options { validate_formats: .Some(enabled), ..opts }
+}
+
+/// Registers an in-memory external schema document at `uri`.
+pub fn Options.with_resource(move opts: Options, uri: str, move schema: std.json.Value) -> Options {
+    let o: Options = opts
+    let canonical = strip_empty_fragment(uri)
+    o.resources.insert(move canonical, move schema)
+    move o
+}
+
+/// Sets a custom 128-bit SipHash key for internal maps.
+pub fn Options.with_sip_key(move opts: Options, sip_key: [u8; 16]) -> Options {
+    Options { sip_key, ..opts }
+}
+
+/// Sets maximum recursion depth during evaluation (default 128).
+pub fn Options.with_max_depth(move opts: Options, max_depth: u64) -> Options {
+    Options { max_depth, ..opts }
+}
+
+/// Strips a trailing `#` (empty fragment) from a URI string.
+pub fn strip_empty_fragment(uri: str) -> str {
+    let n = uri.len()
+    if n > 0 && uri.byte(n - 1) == '#' {
+        uri[0..(n - 1)].clone()
+    } else {
+        uri.clone()
+    }
+}
+
+/// Detects a known draft from a `$schema` URI (accepting `http://` or `https://` and optional trailing `#`).
+pub fn Draft.from_schema_uri(uri: str) -> Option<Draft> {
+    let norm = strip_empty_fragment(uri)
+    if norm == "https://json-schema.org/draft/2020-12/schema"
+        || norm == "http://json-schema.org/draft/2020-12/schema"
+        || norm == "https://json-schema.org/schema"
+        || norm == "http://json-schema.org/schema" {
+        .Some(.Draft202012)
+    } else if norm == "https://json-schema.org/draft/2019-09/schema"
+        || norm == "http://json-schema.org/draft/2019-09/schema" {
+        .Some(.Draft201909)
+    } else if norm == "https://json-schema.org/draft-07/schema"
+        || norm == "http://json-schema.org/draft-07/schema" {
+        .Some(.Draft7)
+    } else if norm == "https://json-schema.org/draft-06/schema"
+        || norm == "http://json-schema.org/draft-06/schema" {
+        .Some(.Draft6)
+    } else if norm == "https://json-schema.org/draft-04/schema"
+        || norm == "http://json-schema.org/draft-04/schema" {
+        .Some(.Draft4)
+    } else {
+        .None
+    }
+}
+
+/// Detects the draft of `schema` from its `$schema` string member, falling back to `default_draft`.
+pub fn Draft.detect(schema: std.json.Value, default_draft: Draft) -> Draft {
+    if schema.get_view("$$schema") is .Some(v) {
+        if v.as_str_view() is .Some(uri) {
+            if Draft.from_schema_uri(uri.to_owned()) is .Some(d) {
+                return d
+            }
+        }
+    }
+    default_draft
+}
+
+/// Identifier keyword name for `d` (`"id"` in Draft 4, `"$id"` in Draft 6+).
+pub fn Draft.id_keyword(d: Draft) -> str {
+    match d {
+        .Draft4 => "id",
+        .Draft6 | .Draft7 | .Draft201909 | .Draft202012 => "$$id",
+    }
+}
+
+/// Whether `$ref` ignores all sibling keywords (Draft 4, Draft 6, Draft 7).
+pub fn Draft.ref_ignores_siblings(d: Draft) -> bool {
+    match d {
+        .Draft4 | .Draft6 | .Draft7 => true,
+        .Draft201909 | .Draft202012 => false,
+    }
+}
+
+/// Whether `$id`/`id` can carry a plain-name anchor fragment `#foo` (Draft 4, Draft 6, Draft 7).
+pub fn Draft.id_allows_anchor_fragment(d: Draft) -> bool {
+    match d {
+        .Draft4 | .Draft6 | .Draft7 => true,
+        .Draft201909 | .Draft202012 => false,
+    }
+}
+
+/// Default `VocabularyFlags` for `d`.
+pub fn VocabularyFlags.for_draft(d: Draft) -> VocabularyFlags {
+    match d {
+        .Draft4 | .Draft6 | .Draft7 => VocabularyFlags {
+            core: true,
+            applicator: true,
+            validation: true,
+            unevaluated: false,
+            format_assertion: false,
+            format_annotation: true,
+            content: false,
+        },
+        .Draft201909 | .Draft202012 => VocabularyFlags {
+            core: true,
+            applicator: true,
+            validation: true,
+            unevaluated: true,
+            format_assertion: false,
+            format_annotation: true,
+            content: true,
+        },
+    }
+}
+
+/// Formats a `ValidationError` cleanly.
+pub fn ValidationError.format_text(err: ValidationError) -> str {
+    let loc = if err.instance_path.is_empty() { "/" } else { err.instance_path }
+    "${err.message} (at ${loc}, keyword ${err.keyword}, schema ${err.schema_path})"
+}

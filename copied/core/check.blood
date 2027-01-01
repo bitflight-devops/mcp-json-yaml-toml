@@ -1,0 +1,182 @@
+/// Checks a file against a schema that is already chosen.
+namespace jyt.check
+
+pub struct Ask {
+    pub file: str
+    pub schema: str
+    /// Files with the schemas that others link to, by their address
+    pub linked: Vec<(str, str)> = []
+    /// Why there is no file for an address
+    pub refused: Vec<(str, str)> = []
+}
+
+@derive(std.Json)
+pub struct Problem {
+    pub path: str
+    /// 0 if the reader does not know it
+    pub line: u64
+    pub said: str
+    /// Where the schema says so
+    pub rule: str
+    /// What is wrong for each form of an `anyOf` or `oneOf`, the closest one first
+    pub forms: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Answer {
+    /// `valid`, `invalid`, or `not checked`
+    pub result: str
+    pub problems: Vec<Problem> = []
+    pub more: u64 = 0
+    /// Why a part was not checked
+    pub open: Vec<Problem> = []
+    /// Addresses of schemas that the check needs. The caller fetches them and asks again
+    pub needs: Vec<str> = []
+    pub lines: u64 = 0
+}
+
+priv const MOST_PROBLEMS: u64 = 20
+priv const MOST_FORMS: u64 = 4
+
+/// A schema file as a tree. The compiler looks into it at many places, and it is small.
+pub fn tree(t: jyt.tape.Tape, at: u64) -> std.json.Value {
+    let text = t.value(at)
+    match t.rows[at].kind {
+        .Null | .Leave => std.json.Value.Null,
+        .Boolean => .Bool { value: text[0] == 't' },
+        .String => .Str { value: std.json.key_str(text) ?? "" },
+        .Number => std.json.Value.parse(std.text.from_utf8_lossy(text)) ?? std.json.Value.Null,
+        .List => {
+            let items: Vec<std.json.Value> = []
+            let child = at + 1
+            while child < t.after(at) { items.push(tree(t, child)); child = t.after(child) }
+            .List { items: items.items }
+        },
+        .Object => {
+            let keys: Vec<str> = []
+            let values: Vec<std.json.Value> = []
+            let child = at + 1
+            while child < t.after(at) { keys.push(std.text.from_utf8_lossy(t.key(child))); values.push(tree(t, child)); child = t.after(child) }
+            .Object { keys: keys.items, values: values.items }
+        },
+    }
+}
+
+priv fn read_schema(file: str) -> jyt.tape.Tape needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    let format: jyt.source.Format = match jyt.source.format_of(file) { .Some(.Yaml) => .Yaml, .Some(.Toml) => .Toml, _ => .Document }
+    let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let s = jyt.source.open(fd, format, .None, .{ piece: std.sys.Fs.size(fd)? + 1 })?
+    if !s.next(fd)? || s.tape.rows.is_empty() { fail jyt.json.Broken { line: 0, what: "it is empty" } }
+    std.mem.replace(mut s.tape, jyt.tape.Tape.new())
+}
+
+/// What is wrong with the schema itself, for the versions that this check knows
+priv fn faults_of(t: jyt.tape.Tape) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    let named = if t.find(0, ["$$schema"]) is .Some(at) { std.text.from_utf8_lossy(t.value(at)) } else { "2020-12" }
+    let seven = named.contains("draft-07")
+    if !seven && !named.contains("2020-12") { return out }
+    let options = jyt.rules.options()
+    if !seven {
+        let parts = std.json.Value.parse(jyt.rules.DRAFT_2020_PARTS) ?? std.json.Value.Null
+        if parts is .List { items } {
+            for i in 0..items.len() {
+                let one = items.get(i)
+                let id = match one.get("$$id") ?? std.json.Value.Null { .Str { value } => value.clone(), _ => "" }
+                options = options.with_resource(id, one.clone())
+            }
+        }
+    }
+    let text = if seven { jyt.rules.DRAFT_7 } else { jyt.rules.DRAFT_2020 }
+    let v = try { options.build(std.json.Value.parse(text) ?? std.json.Value.Null)? } catch { _ => { return out } }
+    let r = jyt.rules.Run {}
+    if !(v.check(t, 0, mut r) is .Breaks) { return out }
+    for f in r.faults { if out.len() < MOST_PROBLEMS { let p = problem(t, 0, f); p.said = "the schema breaks the rules for schemas: ${p.said}"; out.push(move p) } }
+    out
+}
+
+/// The way to a row, as a key path
+pub fn path_of(t: jyt.tape.Tape, root: u64, row: u64) -> str {
+    let out = ""
+    let at = root
+    while at != row {
+        let child = at + 1
+        let i: u64 = 0
+        while !(child <= row && row < t.after(child)) { child = t.after(child); i += 1 }
+        if t.rows[at].kind is .List { out.push("[$i]") } else {
+            let name = std.text.from_utf8_lossy(t.key(child))
+            let simple = !name.is_empty()
+            for c in std.bytes.of_str(name) { if !(std.text.is_ascii_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-') { simple = false } }
+            if simple { if !out.is_empty() { out.push(".") }; out.push(name) } else { out.push("[${std.json.encode(name)}]") }
+        }
+        at = child
+    }
+    out
+}
+
+priv fn told(t: jyt.tape.Tape, root: u64, from: str, faults: Vec<jyt.rules.Fault>) -> str {
+    let out: Vec<str> = []
+    for f in faults {
+        let path = path_of(t, root, f.row)
+        let inside = if path == from { "" } else if path.starts_with(from) { path[from.len()..path.len()].clone() } else { path.clone() }
+        if inside.starts_with(".") { inside = inside[1..inside.len()].clone() }
+        let text = if inside.is_empty() { f.said.clone() } else { "$inside: ${f.said}" }
+        if !f.forms.is_empty() { text.push(" (the closest, ${f.forms[0].name}: ${told(t, root, path, f.forms[0].faults)})") }
+        out.push(move text)
+    }
+    std.text.join(out, "; ")
+}
+
+pub fn problem(t: jyt.tape.Tape, root: u64, f: jyt.rules.Fault) -> Problem {
+    let path = path_of(t, root, f.row)
+    let forms: Vec<str> = []
+    for i in 0..std.num.min<u64>(f.forms.len(), MOST_FORMS) { forms.push("${f.forms[i].name}: ${told(t, root, path, f.forms[i].faults)}") }
+    if f.forms.len() > MOST_FORMS { forms.push("${f.forms.len() - MOST_FORMS} more forms, which are further from it") }
+    Problem { line: t.line_of(f.row), said: f.said.clone(), rule: f.rule.clone(), forms, path }
+}
+
+pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    let options = jyt.rules.options()
+    for (address, file) in ask.linked { options = options.with_resource(address, tree(read_schema(file)?, 0)) }
+    for (address, why) in ask.refused { options.refused.insert(address.clone(), why.clone()) }
+    let st = read_schema(ask.schema)?
+    let wrong = faults_of(st)
+    if !wrong.is_empty() { return Answer { result: "not checked", open: move wrong } }
+    let schema = tree(st, 0)
+    let v = try { options.build(schema)? } catch {
+        jyt.rules.CompileError.InvalidSchema { path, message } => { return Answer { result: "not checked", open: [Problem { path: "", line: 0, said: "the schema breaks the rules for schemas: $message", rule: "#$path", forms: [] }] } },
+        jyt.rules.CompileError.InvalidRegex { .. } | jyt.rules.CompileError.UnresolvableRef { .. } | jyt.rules.CompileError.UnknownDraft { .. } | jyt.rules.CompileError.InvalidJson { .. } => { return Answer { result: "not checked", open: [Problem { path: "", line: 0, said: "the schema could not be read", rule: "#", forms: [] }] } },
+    }
+    if !v.missing.is_empty() { return Answer { result: "not checked", needs: v.missing.clone() } }
+    let fd = std.sys.Fs.open(ask.file, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let format = jyt.source.format_of(ask.file) ?? jyt.source.Format.Document
+    let whole = std.sys.Fs.size(fd)? + 1
+    let s = jyt.source.open(fd, format, .None, if format is .Lines { .{} } else { .{ piece: whole } })?
+    let answer = Answer { result: "valid" }
+    let more = s.next(fd)?
+    let empty = false
+    if !more || s.tape.rows.is_empty() {
+        // A YAML file without a value holds null. TOML always has a table, and JSON has to have a value
+        if !(format is .Yaml) { return Answer { result: "not checked", open: [Problem { path: "", line: 0, said: "the file holds no value", rule: "", forms: [] }] } }
+        s.tape.simple(.Null, "", "null")
+        s.tape.line = 0
+        more = true
+        empty = true
+    }
+    while more {
+        let at: u64 = 0
+        while at < s.tape.rows.len() {
+            let r = jyt.rules.Run {}
+            let a = v.check(s.tape, at, mut r)
+            answer.lines += 1
+            if a is .Breaks { answer.result = "invalid" } else if a is .Open && answer.result == "valid" { answer.result = "not checked" }
+            for f in r.faults { if answer.problems.len() < MOST_PROBLEMS { answer.problems.push(problem(s.tape, at, f)) } else { answer.more += 1 } }
+            for g in r.gaps { if answer.open.len() < MOST_PROBLEMS { answer.open.push(Problem { path: path_of(s.tape, at, g.row), line: s.tape.line_of(g.row), said: g.why.clone(), rule: "", forms: [] }) } }
+            at = s.tape.after(at)
+        }
+        more = !empty && s.next(fd)?
+    }
+    answer
+}
