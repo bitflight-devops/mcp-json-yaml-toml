@@ -116,10 +116,7 @@ def handle_schema_validate(
         checked = check_with_found_schemas(
             path, data, found, document_index, schema_manager, deadline
         )
-        if found.old_copies:
-            checked["old_copies_used"] = found.old_copies
-        if found.unknown_keys:
-            checked["unknown_keys"] = found.unknown_keys
+        checked.update(**found.notes)
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
@@ -428,11 +425,9 @@ def handle_schema_find(
         result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
     if missed := not_searched(place, survey, schema_manager):
         result["not_searched"] = missed
-    if survey.old_copies:
-        result["old_copies_used"] = survey.old_copies
     schemas = [known.schema for known in listed]
-    result["next"] = next_steps(file, survey, schemas, searched=bool(words))
-    return result
+    steps = next_steps(file, survey, schemas, searched=bool(words))
+    return {**result, **survey.notes, "next": steps}
 
 
 def not_searched(

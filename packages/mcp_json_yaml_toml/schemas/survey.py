@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema, Step
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo, Source
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes, Source
 
 
 @dataclass(frozen=True)
@@ -46,8 +46,7 @@ class Survey:
         sources: What names a schema for the file.
         unread: The places of schemas that cannot be read, each with its problem.
         turned_off: Whether the file says that it has no schema.
-        old_copies: Why an old commit was used, for each Git repository that could not be
-            refreshed.
+        notes: What a reader has to know about the search.
     """
 
     chosen: list[SchemaInfo]
@@ -55,7 +54,7 @@ class Survey:
     sources: set[Source]
     unread: list[SchemaInfo]
     turned_off: bool
-    old_copies: dict[str, str]
+    notes: SearchNotes
 
     @property
     def blocked_by(self) -> SchemaInfo | None:
@@ -109,7 +108,7 @@ def take_survey(
         for catalog in project_catalogs(folder) if folder else ():
             steps += catalog_steps(None, catalog, git_lookup)
         steps += islice(schema_manager.list_steps(None), None if everywhere else 1)
-    survey = make_survey(steps, chosen, at_commits, git_lookup.old_copies)
+    survey = make_survey(steps, chosen, at_commits, git_lookup.notes)
     if not folder:
         return survey
     own = with_own_files([known.schema for known in survey.known], folder)
@@ -126,7 +125,7 @@ def make_survey(
     steps: list[Step],
     chosen: list[SchemaInfo],
     at_commits: list[SchemaInfo],
-    old_copies: dict[str, str],
+    notes: SearchNotes,
 ) -> Survey:
     """Collect what all steps found.
 
@@ -134,7 +133,7 @@ def make_survey(
         steps: The steps of the search.
         chosen: What ``decide`` got from them.
         at_commits: The same, with the full commit in each address of a Git repository.
-        old_copies: As in the survey.
+        notes: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
     linked = {
@@ -162,7 +161,7 @@ def make_survey(
         {one.schema.source for step in steps for one in step.known},
         list(unread.values()),
         any(step.turns_off for step in steps),
-        dict(sorted(old_copies.items())),
+        notes,
     )
 
 

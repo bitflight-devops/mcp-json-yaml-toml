@@ -42,7 +42,7 @@ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes
 
 S = TypeVar("S")
 T = TypeVar("T")
@@ -518,10 +518,7 @@ class GitLookup:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
         refresh_seconds: How long the repositories with an old copy here can still take.
             Only one that could not be refreshed uses up some of it.
-        old_copies: Why an old commit was used, for each repository that could not be
-            refreshed.
-        unknown_keys: The keys that this server does not know, for each side file that
-            has some.
+        told: What the search came across, for ``notes``.
     """
 
     def __init__(self, files: GitFiles, deadline: float) -> None:
@@ -529,8 +526,17 @@ class GitLookup:
         self.files = files
         self.deadline = deadline
         self.refresh_seconds = QUICK_FETCH_SECONDS
-        self.old_copies: dict[str, str] = {}
-        self.unknown_keys: dict[str, str] = {}
+        self.told: SearchNotes = {"old_copies_used": {}, "unknown_keys": {}}
+
+    @property
+    def notes(self) -> SearchNotes:
+        """What a reader has to know about the search, without what never came up."""
+        # Repositories that were asked together answer in any order
+        return {
+            about: dict(sorted(places.items()))
+            for about, places in self.told.items()
+            if places
+        }
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
         """Do what ``at_commit`` does for several schemas at the same time."""
@@ -552,7 +558,7 @@ class GitLookup:
         copy = self.files.read(address, self.deadline, refresh_deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
-            self.old_copies[address.source] = why
+            self.told["old_copies_used"][address.source] = why
             left = refresh_deadline - time.monotonic()
             self.refresh_seconds = min(self.refresh_seconds, left)
         # The ID of a commit follows nothing, but the catalog can have followed a name

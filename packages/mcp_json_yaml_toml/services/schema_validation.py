@@ -70,17 +70,17 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
-    from mcp_json_yaml_toml.schemas.models import FoundSchemas
+    from mcp_json_yaml_toml.schemas.models import SearchNotes
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters, and these come
-# before the errors
+# The check after an edit cuts its report on a file at 3,000 characters, and two lists of
+# places can come before the errors
 MAX_PLACES = 3
-MAX_PLACE_CHARS = 500
+MAX_PLACE_CHARS = 300
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
@@ -199,20 +199,18 @@ def implied_note(schema: SchemaInfo) -> str:
     )
 
 
-def search_note(found: FoundSchemas) -> str:
-    """Say which old copies a search used, and which keys it did not know.
+SEARCH_NOTES = {
+    "old_copies_used": "An old copy was used, because a refresh failed",
+    "unknown_keys": "Keys that this server does not know have no effect",
+}
 
-    Returns:
-        Empty text if there is none of either.
-    """
-    notes = []
-    if found.old_copies:
-        listed = list_places(found.old_copies)
-        notes.append(f"An old copy was used, because a refresh failed: {listed}.")
-    if found.unknown_keys:
-        listed = list_places(found.unknown_keys)
-        notes.append(f"Keys that this server does not know have no effect: {listed}.")
-    return " ".join(notes)
+
+def search_note(notes: SearchNotes) -> str:
+    """Say what a reader has to know about a search. Empty if there is nothing."""
+    return " ".join(
+        f"{SEARCH_NOTES[about]}: {list_places(places)}."
+        for about, places in notes.items()
+    )
 
 
 def unread_state(catalogs: list[SchemaInfo]) -> str:
@@ -691,6 +689,7 @@ def find_errors_with(
 
 
 __all__ = [
+    "SEARCH_NOTES",
     "SchemaCheck",
     "address_of",
     "check_document",

@@ -542,13 +542,7 @@ class SchemaManager:
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
-        # Repositories that were asked together answer in any order
-        return FoundSchemas(
-            schemas,
-            dict(sorted(git_lookup.old_copies.items())),
-            dict(sorted(git_lookup.unknown_keys.items())),
-            unread,
-        )
+        return FoundSchemas(schemas, git_lookup.notes, unread)
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup

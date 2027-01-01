@@ -66,6 +66,12 @@ class SchemaInfo:
     file: OptionalText = ""
 
 
+# What a reader has to know about a search, by its key in a reply, and then by the place
+# that it is about: why an old commit of a Git repository was used, and which keys of a
+# side file have no effect, because this server does not know them
+SearchNotes = dict[Literal["old_copies_used", "unknown_keys"], dict[str, str]]
+
+
 @dataclass
 class FoundSchemas:
     """What the search for the schema of a file found.
@@ -74,18 +80,14 @@ class FoundSchemas:
         schemas: One schema if it is clear which one to use. Several if they fit equally,
             and then none of them may be used. None if nothing fits, or if the file
             turns its schema off.
-        old_copies: Why an old commit was used, for each Git repository that the search
-            read and could not refresh. A newer one can name other schemas.
-        unknown_keys: The keys that this server does not know, for each side file that
-            the search read and that has some. They have no effect.
+        notes: What a reader has to know about the search.
         unread: The catalogs that the file itself names and that cannot be read, each
             with its problem. Only if the search was asked for them, and only a side file
             names some.
     """
 
     schemas: list[SchemaInfo]
-    old_copies: dict[str, str]
-    unknown_keys: dict[str, str]
+    notes: SearchNotes = field(default_factory=dict)
     unread: list[SchemaInfo] = field(default_factory=list)
 
 

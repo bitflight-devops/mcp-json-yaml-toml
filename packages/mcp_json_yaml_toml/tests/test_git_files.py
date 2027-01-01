@@ -1627,6 +1627,27 @@ def test_refresh_when_many_repositories_fail_then_the_error_is_not_cut(
     assert "$.id: 7 is not of type 'string'" in told
 
 
+def test_hook_when_old_copies_and_unknown_keys_are_long_then_the_error_is_not_cut(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    names = [f"{n}-{'component' * 20}" for n in range(3)]
+    content = {"extends": [f"git+{HOST}/orders.git"], "key" * 200: 1}
+    for name in names:
+        host.publish(name, {SIDE_FILE: json.dumps(content)})
+    host.publish("orders", ORDERS)
+    extend(shop, *(f"git+{HOST}/{name}.git" for name in names))
+    validate(shop)
+    for name in names:
+        host.rename(name, f"gone-{name}")
+    wait(HOUR)
+
+    told = hook_report(shop)
+
+    for start in ("An old copy was used", NO_EFFECT):
+        assert start in told
+    assert told.endswith("$.id: 7 is not of type 'string'.")
+
+
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
     host: GitHost, shop: Path, manager: SchemaManager
 ) -> None:
@@ -2321,6 +2342,21 @@ def test_side_file_when_a_catalog_in_it_cannot_be_read_then_each_check_of_it_say
         assert "#v4:.schemas" not in text
 
 
+def test_side_file_when_an_old_copy_has_a_broken_catalog_then_the_hook_says_it_is_old(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", {".schemas/catalog.json": "{"})
+    extend(shop, f"git+{HOST}/orders.git")
+    validate(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    told = hook_report(shop, SIDE_FILE)
+
+    assert "not a catalog in the format of SchemaStore.org" in told
+    assert told.count("An old copy was used") == 1
+
+
 def test_side_file_when_it_is_only_read_then_no_repository_is_asked(
     host: GitHost, shop: Path
 ) -> None:
@@ -2660,6 +2696,14 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
     assert bill["url"] == f"{at_commit}/bill.json"
     assert bill["named_by"] == f"{at_commit}/catalog.json"
     assert bill["follows"] == "HEAD"
+
+
+def test_find_when_a_side_file_has_an_unknown_key_then_the_reply_names_it(
+    shop: Path,
+) -> None:
+    place = write(shop / SIDE_FILE, '{"root": true}')
+
+    assert find(shop)["unknown_keys"] == {place: "$.root"}
 
 
 def test_find_when_an_entry_names_a_schema_by_its_tag_then_a_folder_lists_the_tag(

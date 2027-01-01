@@ -200,7 +200,7 @@ def read_extends(
         return [(replace(side_file, problem=str(e)), EVERY_FILE)]
     if said.unknown_keys:
         keys = ", ".join(said.unknown_keys)
-        git_lookup.unknown_keys[written_in(side_file.url)] = keys
+        git_lookup.told["unknown_keys"][written_in(side_file.url)] = keys
     return [(extended_place(text, side_file), files) for text, files in said.extends]
 
 

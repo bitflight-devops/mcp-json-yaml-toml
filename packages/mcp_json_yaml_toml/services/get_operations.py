@@ -93,7 +93,7 @@ def get_schema(
     key = parsed_key_path(key_path or ".")
     found = schema_manager.find_schemas(path, schema_url)
     response = read_found_schema(path, found.schemas, key, schema_manager)
-    if note := search_note(found):
+    if note := search_note(found.notes):
         response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 
@@ -282,7 +282,7 @@ def get_structure(
     deadline = time.monotonic() + QUICK_FETCH_SECONDS
     found = schema_manager.find_schemas(path, git_deadline=deadline)
     schema = found.schemas[0] if len(found.schemas) == 1 else None
-    about = (yaml_key_faults(path, document_index), left_out, search_note(found))
+    about = (yaml_key_faults(path, document_index), left_out, search_note(found.notes))
     notes = [note for note in about if note]
     if all(document is None for document in documents):
         return DataResponse(
