@@ -208,8 +208,8 @@ pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, coun
     for b in s.reader.broken { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
     if s.reader.broken_count > s.reader.broken.len() { out.push("${s.reader.broken_count - s.reader.broken.len()} further lines are left out for such reasons.") }
     for i in 0..std.num.min(repeated.len(), 5) {
-        // Of several, a YAML file does not say which one its line belongs to
-        let line = if repeated[i].line == 0 && count == 1 { twice } else { repeated[i].line }
+        // Of several in a YAML file, a note below names the line of the first one
+        let line = if s.format is .Yaml { if count == 1 { twice } else { 0 } } else { repeated[i].line }
         out.push("${repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
     }
     if !s.outside.is_empty() {

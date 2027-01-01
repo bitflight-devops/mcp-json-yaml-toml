@@ -124,14 +124,15 @@ pub fn Tape.line_of(t: Tape, at: u64) -> u64 {
     t.line + std.bytes.count_byte(t.text.view_of()[0..place.to_u64()], '\n')
 }
 
-/// Counts the lines of a file up to one place after the other. No place may stand before the last one.
+/// Counts the lines of a file up to one place after the other. No place may stand before the last one. In
+/// YAML, a line can also end with `\r` alone.
 @derive(Copy)
 pub struct Lines { priv place: u64, priv line: u64 }
 
 pub fn Lines.new() -> Lines { Lines { place: 0, line: 1 } }
 
 pub fn Lines.at(mut l: Lines, file: [u8], place: u64) -> u32 {
-    l.line += std.bytes.count_byte(file[l.place..place], '\n')
+    for i in l.place..place { if file[i] == '\n' || (file[i] == '\r' && file[i + 1] != '\n') { l.line += 1 } }
     l.place = place
     l.line.to_u32()
 }
