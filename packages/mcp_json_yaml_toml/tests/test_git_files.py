@@ -3060,6 +3060,21 @@ def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still
     assert validate(shop)["schema_check"] == "invalid"
 
 
+def test_check_when_a_catalog_is_missing_then_the_schemas_in_its_folder_still_count(
+    shop: Path,
+) -> None:
+    extend(shop, "../shared/catalog.json")
+    url = "https://example.com/own.json"
+    own = json.dumps({"$id": url, **json.loads(id_is("string"))})
+    file = write(shop / "shared/own.json", own)
+    associate(shop, entry("Own", url, "data/**"))
+
+    result = validate(shop)
+
+    assert result["schema_check"] == "invalid"
+    assert result["schema_info"]["file"] == file
+
+
 @pytest.mark.parametrize("refs", [("v1", "main"), ("main", "v1")])
 def test_file_when_two_refs_lead_to_one_commit_then_it_follows_the_first(
     host: GitHost, shop: Path, refs: tuple[str, str]
@@ -3074,12 +3089,26 @@ def test_file_when_two_refs_lead_to_one_commit_then_it_follows_the_first(
 
     assert [by_catalog["follows"], by_entry["follows"]] == [refs[0], refs[0]]
     assert by_entry["name"] == refs[0]
+    [searched] = find(shop, "order")["schemas"]
+    assert (searched["used"], searched["follows"]) == (True, refs[0])
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        ORDERS,
+        {
+            SIDE_FILE: extends("../more/catalog.json"),
+            "more/catalog.json": ORDERS[".schemas/catalog.json"],
+            "contracts/order.schema.json": id_is("string"),
+        },
+    ],
+    ids=["own-catalog", "catalog-that-it-extends"],
+)
 def test_associate_when_two_refs_lead_to_one_commit_then_the_refusal_names_both(
-    host: GitHost, shop: Path
+    host: GitHost, shop: Path, files: dict[str, str]
 ) -> None:
-    host.publish("orders", ORDERS, "v1")
+    host.publish("orders", files, "v1")
     orders = f"git+{HOST}/orders.git"
     places = {"v1": "data/**", "main": "other/**"}
     extend(
