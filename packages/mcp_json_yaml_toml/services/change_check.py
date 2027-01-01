@@ -21,6 +21,7 @@ from mcp_json_yaml_toml.json_text import (
     holds_trailing_comma,
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in
+from mcp_json_yaml_toml.schemas.messages import cut_middle
 from mcp_json_yaml_toml.schemas.models import FoundSchemas, UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import (
     Version,
@@ -34,7 +35,6 @@ from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
     address_of,
-    cut_middle,
     describe_error,
     find_problems_and_gap,
     implied_note,

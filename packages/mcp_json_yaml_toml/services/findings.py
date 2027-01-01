@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.json_text import OutsideJson
-from mcp_json_yaml_toml.services.schema_validation import MAX_ERRORS, cut_middle
+from mcp_json_yaml_toml.schemas.messages import cut_middle
+from mcp_json_yaml_toml.services.schema_validation import MAX_ERRORS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

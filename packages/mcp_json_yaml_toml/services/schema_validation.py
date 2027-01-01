@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
     side_file_validator,
 )
 from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.schemas.messages import cut_middle
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -54,12 +55,7 @@ from mcp_json_yaml_toml.services.uncertain_check import (
     UndecidedError,
     describe_undecided,
 )
-from mcp_json_yaml_toml.services.union_errors import (
-    Cause,
-    UnionErrors,
-    cut_middle,
-    short_message,
-)
+from mcp_json_yaml_toml.services.union_errors import Cause, UnionErrors, short_message
 from mcp_json_yaml_toml.uncertain_values import UncertainValue, as_text, uncertain_in
 
 if TYPE_CHECKING:
