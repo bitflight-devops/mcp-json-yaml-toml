@@ -50,7 +50,7 @@ priv fn doubt_text(s: jyt.rules.Schema, t: jyt.tape.Tape, d: Doubt) -> str {
     let why = match d.why {
         .Version(name) => "version $name", .Vocabulary(name) => "vocabulary $name",
         .Wants(w) => "wants ${match w { .Schema => "a schema", .Schemas => "schemas", .Object => "an object", .Type => "a type", .List => "a list", .Number => "a number", .Count => "a count", .Text => "a text", .Boolean => "true or false", .Itself => "itself" }}",
-        .NotGiven(address) => "not given: $address", .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
+        .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
         .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .NotAscii => "not ASCII", .TooLong => "too long" }}",
         .Date => "date", .Tag(name) => "tag $name", .Number => "number", .Divisor => "divisor", .Deep => "deep", .Long => "long", .Unseen => "unseen",
     }
@@ -67,9 +67,9 @@ priv fn file(text: str) -> jyt.tape.Tape {
     t
 }
 
-/// The findings of a schema and its files for one value after the other
+/// The findings of a schema and its files for one value after the other, or the schemas that it needs for that
 priv fn says_all(move documents: Vec<jyt.rules.Document>, data: str) -> str {
-    let s = jyt.rules.prepare(move documents)
+    let s = jyt.rules.prepare(move documents) catch { jyt.rules.Needed { addresses } => { return "needs ${std.text.join(addresses, " ")}" } }
     let run = Run.new(s)
     let t = file("[$data]")
     let lines: Vec<str> = []
@@ -86,14 +86,23 @@ priv fn says_all(move documents: Vec<jyt.rules.Document>, data: str) -> str {
     std.text.join(lines, "\n")
 }
 
-priv fn says(schema: str, data: str) -> str { says_all([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(schema)) }], data) }
+/// The same for a schema alone. Nobody has `b.json` and `c.json`
+priv fn says(schema: str, data: str) -> str { says_all(alone(schema), data) }
+
+priv fn alone(schema: str) -> Vec<jyt.rules.Document> {
+    [
+        jyt.rules.Document { address: "file:///a.json", given: .Tape(file(schema)) },
+        jyt.rules.Document { address: "file:///b.json", given: .Missing("no such file") },
+        jyt.rules.Document { address: "file:///c.json", given: .Missing("no such file") },
+    ]
+}
 
 /// The same with the version that is named in most schemas
 priv fn says_old(schema: str, data: str) -> str { says("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", ${schema[1..]}", data) }
 
 /// The findings for the lines of a file, where each line has a table of its own
-priv fn says_lines(schema: str, lines: Vec<str>) -> str {
-    let s = jyt.rules.prepare([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(schema)) }])
+priv fn says_lines(schema: str, lines: Vec<str>) -> str fails { jyt.rules.Needed } {
+    let s = jyt.rules.prepare(alone(schema))?
     let run = Run.new(s)
     let out: Vec<str> = []
     for line in lines {
@@ -217,7 +226,7 @@ test "a rule that many values break is said for the first ones, and the others a
 }
 
 test "what is found in a file with many lines has a limit" {
-    let s = jyt.rules.prepare([jyt.rules.Document { address: "file:///a.json", given: .Tape(file(r#"{"additionalProperties": false, "type": "object"}"#)) }])
+    let s = jyt.rules.prepare(alone(r#"{"additionalProperties": false, "type": "object"}"#))?
     let run = Run.new(s)
     for i in 0..50 {
         let t = file("{${std.text.join(["\"n${i * 5 + k}\": 1" for k in 0..5], ", ")}}")
@@ -236,7 +245,7 @@ test "what is found in a file with many lines has a limit" {
 
 test "a fault that several rules lead to is said once" {
     assert says(r##"{"allOf": [{"$ref": "#/$defs/a"}, {"$ref": "#/$defs/a"}], "$defs": {"a": {"properties": {"x": {"type": "string"}}}}}"##, r#"{"x": 1}"#) == "breaks\n/0/x not string (#/$$defs/a/properties/x/type)"
-    assert says(r#"{"allOf": [{"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "1") == "unsure\n? /0 not given: file:///b.json (#/allOf/0/$$ref)"
+    assert says(r#"{"allOf": [{"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/allOf/0/$$ref)"
 }
 
 test "two rules of the same kind are two faults" {
@@ -249,5 +258,5 @@ test "two rules of the same kind are two faults" {
 
 test "what was found in one line says nothing about the next one" {
     let schema = r#"{"properties": {"a": {"type": "string"}, "b": {"$ref": "b.json"}}}"#
-    assert says_lines(schema, [r#"{"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, r#"{"b": 1}"#, r#"{"a": ""}"#]) == "breaks\n/a not string (#/properties/a/type)\nbreaks\n/a not string (#/properties/a/type)\nunsure\n? /b not given: file:///b.json (#/properties/b/$$ref)\nunsure\n? /b not given: file:///b.json (#/properties/b/$$ref)\nfits"
+    assert says_lines(schema, [r#"{"a": 1}"#, r#"{"a": 1}"#, r#"{"b": 1}"#, r#"{"b": 1}"#, r#"{"a": ""}"#])? == "breaks\n/a not string (#/properties/a/type)\nbreaks\n/a not string (#/properties/a/type)\nunsure\n? /b missing: file:///b.json, no such file (#/properties/b/$$ref)\nunsure\n? /b missing: file:///b.json, no such file (#/properties/b/$$ref)\nfits"
 }

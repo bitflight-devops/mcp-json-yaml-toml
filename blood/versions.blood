@@ -109,12 +109,7 @@ priv fn dialect(mut b: Builder, name: str) -> u32 {
     let d = if version_at(address) is .Some(version) { Dialect { words: words(version, .None), problem: .None } } else { Dialect { words: words(DRAFT_2020, .None), problem: .Some(.Version(address.clone())) } }
     if d.problem is .Some(_) {
         let full = split(resolve(address, "")).0
-        for i in 0..b.sources.len() {
-            if b.sources[i].address != full || b.sources[i].file == NONE { continue }
-            let file = b.sources[i].file
-            if entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) { d = vocabularies(b.schema.files[file.to_u64()].tape, list) }
-            break
-        }
+        if b.sources.get_cloned_str(full) is .Some(.File(file)) && entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) { d = vocabularies(b.schema.files[file.to_u64()].tape, list) }
     }
     b.dialects.push(move d)
     b.dialect_of.insert(address, b.dialects.len().to_u32() - 1)

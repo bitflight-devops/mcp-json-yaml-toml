@@ -33,18 +33,18 @@ test "a link by scope to a name that is not meant for that is a plain link" {
 }
 
 test "a link that leads nowhere is open, and the findings say why" {
-    assert says(r#"{"$ref": "b.json"}"#, "1") == "unsure\n? /0 not given: file:///b.json (#/$$ref)"
+    assert says(r#"{"$ref": "b.json"}"#, "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/$$ref)"
     assert says_all([given("file:///a.json", r##"{"$ref": "b.json#/x"}"##), jyt.rules.Document { address: "file:///b.json", given: .Missing("no such file") }], "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/$$ref)"
     assert says(r##"{"$ref": "#/$defs/a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#/$$defs/a (#/$$ref)"
     assert says(r##"{"$ref": "#a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#a (#/$$ref)"
     // The same file is the same reason, wherever the schema asks for it, and so is the same tag
     let twice = says(r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "[1, 2, 3, 4]")
-    assert twice.ends_with("/0/2 not given: file:///b.json (#/prefixItems/2/$$ref) x2")
+    assert twice.ends_with("/0/2 missing: file:///b.json, no such file (#/prefixItems/2/$$ref) x2")
     let gone = says_all([given("file:///a.json", r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#), jyt.rules.Document { address: "file:///b.json", given: .Missing("no such file") }], "[1, 2, 3, 4]")
     assert gone.ends_with("/0/2 missing: file:///b.json, no such file (#/prefixItems/2/$$ref) x2")
     assert says(r#"{"prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}, {"type": "string"}]}"#, r#"["!tag !x", "!tag !x", "!tag !x", "!tag !x"]"#).ends_with("/0/2 tag !x (#/prefixItems/2/type) x2")
     // Only a value that needs the link is open
-    assert says(r#"{"type": "object", "properties": {"a": {"$ref": "b.json"}}}"#, r#"{"b": 1}, {"a": 1}, 1"#) == "fits\nunsure\nbreaks\n/2 not object (#/type)\n? /1/a not given: file:///b.json (#/properties/a/$$ref)"
+    assert says(r#"{"type": "object", "properties": {"a": {"$ref": "b.json"}}}"#, r#"{"b": 1}, {"a": 1}, 1"#) == "fits\nunsure\nbreaks\n/2 not object (#/type)\n? /1/a missing: file:///b.json, no such file (#/properties/a/$$ref)"
 }
 
 test "a schema that leads to itself on the same value is open" {
@@ -62,7 +62,7 @@ test "draft 7 has no rules that are newer" {
     for rule in [r##""$dynamicRef": "#a""##, r#""unevaluatedProperties": false"#, r#""dependentSchemas": {"a": false}"#, r#""dependentRequired": {"a": ["b"]}"#, r#""prefixItems": [false]"#] { assert says_old("{$rule}", r#"{"a": 1}, [1]"#) == "fits\nfits" }
     // A name that `$id` gives is no address, and an address beside a link is none
     assert says_old(r##"{"type": "object", "properties": {"x": {"$ref": "#foo"}, "y": {"$ref": "#"}}, "definitions": {"a": {"$id": "#foo", "type": "string"}}}"##, r#"{"x": "", "y": {}}"#) == "fits"
-    assert says_old(r##"{"$ref": "http://x.org/b", "definitions": {"a": {"$id": "http://x.org/b", "$ref": "#/definitions/c"}, "c": true}}"##, "1") == "unsure\n? /0 not given: http://x.org/b (#/$$ref)"
+    assert says_old(r##"{"$ref": "http://x.org/b", "definitions": {"a": {"$id": "http://x.org/b", "$ref": "#/definitions/c"}, "c": true}}"##, "1") == "needs http://x.org/b"
 }
 
 test "a version that is not known leaves everything open" {

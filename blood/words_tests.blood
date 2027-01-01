@@ -8,6 +8,7 @@ priv fn said(schema: str, data: str, name: str = "/a.json", linked: str = "") ->
         std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?
         let ask = jyt.verdict.Ask { file: name.clone(), schema: .Some("/s.json"), address: "http://x.y/s.json" }
         if !linked.is_empty() { std.sys.Fs.write("/l.json", std.bytes.of_str(linked))?; ask.linked.push(("http://x.y/l.json", "/l.json")) }
+        ask.missing.push(("http://x.y/z.json", "no answer"))
         let a = jyt.verdict.check(ask)?
         assert (a.verdict ?? "") == if !a.faults.is_empty() { "invalid" } else if a.undecided.is_empty() { "valid" } else { "not checked" }
         a.faults.append_move(a.undecided.clone())
@@ -187,7 +188,7 @@ test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
         ("{\"$$schema\": \"http://json-schema.org/draft-03/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-03/schema, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
         ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
-        (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which is not here."),
+        (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
         (old_rule("{\"$$ref\": \"#/properties/a\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema leads back to itself without an end."),
         (old_rule("{\"$$ref\": \"l.json\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: .minimum in the schema at http://x.y/l.json is \"1\", and JSON Schema takes a number there."),

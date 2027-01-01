@@ -33,8 +33,6 @@ pub enum Why {
     Vocabulary(str),
     /// Something else stands at the rule than it takes
     Wants(Wanted),
-    /// The rule links to this address, and no document with it was given
-    NotGiven(str),
     /// The rule links to this address, and the one who gives the documents says why it is not there
     Missing { address: str, why: str },
     /// The rule links to this place in a schema that is there, and the place is not
@@ -121,6 +119,8 @@ pub struct Node {
 @derive(Copy)
 pub struct Members {
     pub of: u32
+    /// Where its names start in `named`
+    first: u32
     /// A part of `by_pattern`
     pub patterns: u32, pub until: u32
     /// The node for all other names

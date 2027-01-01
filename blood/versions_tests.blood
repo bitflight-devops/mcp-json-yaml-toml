@@ -59,7 +59,7 @@ test "an address stands at id in draft 4, and at $$id after it" {
     for (i, name) in [(0u64, "id"), (1u64, "$$id")] {
         for (j, other) in [(0u64, "id"), (1u64, "$$id")] {
             let schema = in(NAMES[j], "\"properties\": {\"a\": {\"$$ref\": \"http://x.org/b\"}, \"c\": {\"$$ref\": \"#c\"}}, \"definitions\": {\"b\": {\"$name\": \"http://x.org/b\", \"type\": \"null\"}, \"c\": {\"$name\": \"#c\", \"type\": \"null\"}}")
-            assert "$other: ${says(schema, r#"{"a": 1}, {"c": 1}"#).split("\n")[0]}" == "$other: ${if i == j { "breaks" } else { "unsure" }}"
+            assert "$other: ${says(schema, r#"{"a": 1}, {"c": 1}"#).split("\n")[0]}" == "$other: ${if i == j { "breaks" } else { "needs http://x.org/b" }}"
         }
     }
     // From 2019-09 on, a name has a rule of its own

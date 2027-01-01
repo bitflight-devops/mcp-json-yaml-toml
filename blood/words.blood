@@ -616,7 +616,6 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Version(name) => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
         .Vocabulary(name) => "the schema needs the vocabulary $name, which is not known here",
         .Wants(w) => "${path_of(own, 0, d.place.row.to_u64())} in $schema is ${literal(own, d.place.row.to_u64())}, and JSON Schema takes ${match w { .Schema => "a schema", .Schemas => "a list of schemas", .Object => "an object", .Type => "the name of a type", .List => "a list", .Number => "a number", .Count => "a whole number that is not negative", .Text => "a string", .Boolean => "true or false", .Itself => "\"#\"" }} there",
-        .NotGiven(address) => "the schema links to $address, which is not here",
         .Missing { address, why } => "the schema links to $address, which could not be used: $why",
         .Nowhere(address) => "the schema links to $address, and nothing is there",
         .Endless => "the schema leads back to itself without an end",
@@ -632,5 +631,5 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Unseen => "another rule that could be about it was not decided",
     }
     let text = cut("${subject(t, root, d.at, part)} was not fully checked: $why.")
-    match d.why { .NotGiven(link) => Said { text, why: "", link: link.clone() }, .Missing { address, why } => Said { text, why: why.clone(), link: address.clone() }, _ => Said { text, why, link: "" } }
+    if d.why is .Missing { address, why } { Said { text, why: why.clone(), link: address.clone() } } else { Said { text, why, link: "" } }
 }

@@ -2,7 +2,7 @@
 namespace jyt.check
 
 /// What the lines of a file say wrongly, and how many tests it has
-priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound, jyt.rules.Needed } {
     let wrong: Vec<str> = []
     let documents: Vec<jyt.rules.Document> = []
     let prepared: Option<jyt.rules.Schema> = .None
@@ -16,7 +16,7 @@ priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sy
             "schema" => { documents = [given("file:///schema.json", rest)]; prepared = .None },
             "other" => { let other = rest.split_once(" ")?; documents.push(given(other.before, other.after)) },
             "fits" | "breaks" => {
-                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))) }
+                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))?) }
                 let .Some(s) = prepared else { continue }
                 count += 1
                 let run = Run.new(s)

@@ -6,7 +6,7 @@ priv struct Base { address: str, node: u32 }
 
 /// A link that waits until all that it can lead to has a name. `by_scope` is the name that the schemas around it
 /// can have too
-priv struct Link { step: u64, address: str, part: str, by_scope: Option<str> }
+priv struct Link { address: str, by_scope: Option<str> }
 
 priv struct Builder {
     schema: Schema
@@ -17,9 +17,12 @@ priv struct Builder {
     bases: Vec<Base>
     dialects: Vec<Dialect>
     dialect_of: Map<str, u32>
+    /// The links that wait, in the order of their steps, and for each node where its own ones start
     links: Vec<Link>
+    links_from: Vec<u32>
     pattern_of: Map<str, u32>
-    sources: Vec<Source>
+    /// By address
+    sources: Map<str, Source>
     /// The nodes of addresses, and of names behind them
     places: Map<str, u32>
     /// For a name that links can find by scope: the schemas that have it, with its node
@@ -85,6 +88,7 @@ priv fn build(mut b: Builder) {
         let n = b.schema.nodes[at]
         let row = n.place.row.to_u64()
         n.from = b.schema.steps.len().to_u32()
+        b.links_from.push(b.links.len().to_u32())
         match type_of(b, n, row) {
             .Boolean => { if b.schema.files[n.place.file.to_u64()].tape.value(row)[0] == 'f' { push(mut b, .Never, row) } },
             .Object => { read_object(mut b, at.to_u32(), mut n) },
@@ -254,7 +258,7 @@ priv fn pattern(mut b: Builder, move text: str) -> u32 {
 priv fn read_members(mut b: Builder, n: Node) {
     let of = b.schema.members.len().to_u32()
     let file = n.place.file
-    let m = Members { of, patterns: 0, until: 0, others: NONE, others_row: NONE, required: NONE, bits: 0, many: false, names_row: NONE, patterns_row: NONE }
+    let m = Members { of, first: b.schema.named.len().to_u32(), patterns: 0, until: 0, others: NONE, others_row: NONE, required: NONE, bits: 0, many: false, names_row: NONE, patterns_row: NONE }
     let asks = false
     // Without one of the two, nobody knows which names are the others
     let complete = true
@@ -358,16 +362,21 @@ priv fn read_forms(mut b: Builder, n: Node) {
 pub struct Document { pub address: str, pub given: Given }
 pub enum Given { Tape(jyt.tape.Tape), Missing(str) }
 
-/// Prepare a schema. `documents` are all files that it can link to, and the first one is the schema itself.
-pub fn prepare(move documents: Vec<Document>) -> Schema {
+/// Addresses of schemas that were not given. Rules and links lead to them from the top of the schema, in this order
+pub struct Needed { pub addresses: Vec<str> }
+
+/// Prepare a schema. `documents` are the files that it can link to, by the addresses that `Needed` has, and the first
+/// one is the schema itself.
+pub fn prepare(move documents: Vec<Document>) -> Schema fails { Needed } {
     let b = Builder {
         schema: Schema { files: [], nodes: [], steps: [], lists: [], members: [], by_pattern: [], patterns: [], numbers: [], whys: [], by_scope: false, named: [], table: Vec.filled(64, NONE), scopes: Map.new() },
-        found: Vec.filled(WORDS, 0), at: [], bases: [], dialects: [], dialect_of: Map.new(), links: [], pattern_of: Map.new(), sources: [], places: Map.new(), by_scope: Map.new(), entries: Map.new(), entered: Set.new(), built: 0,
+        found: Vec.filled(WORDS, 0), at: [], bases: [], dialects: [], dialect_of: Map.new(), links: [], links_from: [], pattern_of: Map.new(), sources: Map.new(), places: Map.new(), by_scope: Map.new(), entries: Map.new(), entered: Set.new(), built: 0,
     }
+    documents[0].address = split(resolve(documents[0].address, "")).0
     for d in move documents { add_source(mut b, move d) }
-    let _ = load(mut b, 0)
+    let root = load(mut b, 0)
     build(mut b)
-    follow_links(mut b)
+    follow(mut b, root)?
     let Builder { schema, .. } = move b
     schema
 }

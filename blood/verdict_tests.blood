@@ -129,32 +129,96 @@ test "a schema that cannot be used is said before anything is checked" {
 
 priv fn at(name: str) -> str { "http://x.y/$name.json" }
 
-test "linked schemas are asked for until they are there, or a reason is" {
+/// What a schema leads to that is not given, whatever is in the file. Each line of `schemas` is a name and the schema
+/// with it. The first one is for the file, and it can link to the others
+priv fn needs(schemas: str) -> str fails { Refused, std.sys.IoError, std.NotFound } {
+    let all: Vec<str> = []
+    for text in ["{\"a\": 1, \"b\": [2, \"x\"]}", "[1, \"a\", {\"c\": {}}]", "\"a\"", "", "{", "no file"] {
+        let a = provide { std.sys.MemFs } {
+            let ask = Ask { file: "/data.json", schema: .Some("/schema.json"), address: at("schema") }
+            if text != "no file" { std.sys.Fs.write(ask.file, std.bytes.of_str(text))? }
+            for line in schemas.lines() {
+                let named = line.split_once(" ")?
+                let path = "/${named.before}.json"
+                std.sys.Fs.write(path, std.bytes.of_str(named.after))?
+                if named.before != "schema" { ask.linked.push((at(named.before), move path)) }
+            }
+            check(ask)?
+        }
+        // Nothing else is known then
+        assert a.verdict == .None && a.broken.is_empty() && a.undecided.is_empty()
+        all.push(std.text.join(a.needs, " ").replace("http://x.y/", "").replace(".json", ""))
+    }
+    for asked in all { assert asked == all[0] }
+    all[0].clone()
+}
+
+test "every schema that the schema leads to is asked for, whatever is in the file" {
+    for rule in [
+        "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
+        "\"properties\": {\"z\": LINK}", "\"patternProperties\": {\"^z\": LINK}", "\"additionalProperties\": LINK", "\"properties\": {\"z\": true}, \"additionalProperties\": LINK", "\"propertyNames\": LINK", "\"dependentSchemas\": {\"z\": LINK}",
+        "\"items\": LINK", "\"prefixItems\": [true, true, true, true, LINK]", "\"contains\": LINK", "\"unevaluatedItems\": LINK", "\"unevaluatedProperties\": LINK",
+        "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": LINK}", "\"$$ref\": \"#a\", \"$$defs\": {\"b\": {\"$$anchor\": \"a\", \"not\": LINK}}", "\"$$ref\": \"#/x-parts/1\", \"x-parts\": [true, LINK]",
+    ] { assert "$rule: ${needs("schema {${rule.replace("LINK", "{\"$$ref\": \"x.json\"}")}}")?}" == "$rule: x" }
+    // The order is the one of the schema, and each comes once
+    assert needs("schema {\"allOf\": [{\"$$ref\": \"c.json\"}, {\"$$ref\": \"b.json#/a\"}, {\"items\": {\"$$ref\": \"a.json\"}}, {\"$$ref\": \"c.json#/b\"}]}")? == "c b a"
+}
+
+test "a schema is asked for if a link in a linked file leads to it" {
+    let (links, parts) = ("schema {\"$$ref\": \"parts.json#/$$defs/b\"}", "parts {\"$$ref\": \"one.json\", \"$$defs\": {\"a\": {\"$$ref\": \"two.json\"}, \"b\": {\"items\": {\"$$ref\": \"#/$$defs/c\"}}, \"c\": {\"$$ref\": \"three.json\"}}}")
+    assert needs(links)? == "parts"
+    assert needs("$links\n$parts")? == "three"
+    assert needs("$links\n$parts\nthree {\"$$ref\": \"parts.json\"}")? == "one"
+    // A link by scope leads to each schema with the name that a value can come through
+    let tree = "tree {\"items\": {\"$$dynamicRef\": \"#n\"}, \"$$defs\": {\"n\": {\"$$dynamicAnchor\": \"n\"}}}"
+    assert needs("schema {\"$$ref\": \"tree.json\", \"$$defs\": {\"n\": {\"$$dynamicAnchor\": \"n\", \"$$ref\": \"own.json\"}}}\n$tree")? == "own"
+    let tree = "tree {\"$$recursiveAnchor\": true, \"items\": {\"$$recursiveRef\": \"#\"}}"
+    assert needs("schema {\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$ref\": \"inner.json#/$$defs/a\", \"$$defs\": {\"i\": {\"$$id\": \"inner.json\", \"$$recursiveAnchor\": true, \"contains\": {\"$$ref\": \"own.json\"}, \"$$defs\": {\"a\": {\"$$ref\": \"tree.json\"}}}}}\n$tree")? == "own"
+}
+
+test "a schema is asked for by the address that it is given back with" {
+    for (address, link, want) in [("", "http://x.org", "http://x.org/"), ("", "b.json", "b.json"), ("", "HTTP://x.org/a b", "http://x.org/a%20b"), (at("s"), "//x.org", "http://x.org/"), (at("s"), "http://x y/", "http://x y/"), (at("s"), "http://~ ", "http://~ ")] {
+        let schema = "{\"$$ref\": \"$link#/a\"}"
+        let needs = checked("/a.json", "1", schema, Ask { file: "", address: address.clone() })?.needs
+        assert needs == [want.clone()]
+        assert checked("/a.json", "1", schema, Ask { file: "", address: address.clone(), missing: [(want.clone(), "no answer")] })?.verdict == .Some("not checked")
+    }
+    // The schema itself is there, also if its address is written in another way
+    assert checked("/a.json", "1", "{\"items\": {\"$$ref\": \"http://x.org/\"}}", Ask { file: "", address: "HTTP://x.org" })?.verdict == .Some("valid")
+}
+
+test "what only looks like a link, and a link that no rule leads to, is not asked for" {
+    let link = "{\"$$ref\": \"x.json\"}"
+    for rule in ["\"enum\": [LINK, 1]", "\"const\": LINK", "\"default\": LINK", "\"examples\": [LINK]", "\"$$defs\": {\"a\": LINK}", "\"x-parts\": LINK", "\"then\": LINK", "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": true, \"b\": LINK}", "\"type\": \"text\", \"allOf\": [LINK]"] {
+        let a = checked("/a.json", "1", "{${rule.replace("LINK", link)}}", Ask { file: "", address: at("s") })?
+        assert a.needs.is_empty() && a.verdict.is_some()
+    }
+}
+
+test "a file is checked when each linked schema is there, or the reason why it is not" {
     let schema = "{\"properties\": {\"a\": {\"$$ref\": \"b.json\"}, \"c\": {\"$$ref\": \"c.json\"}}}"
-    let text = "{\"a\": 1, \"d\": 2}"
-    let a = checked("/a.json", text, schema, Ask { file: "", address: at("s") })?
-    assert a.needs == [at("b")] && a.verdict == .Some("not checked")
-    let a = checked("/a.json", text, schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/b.json")] })?
-    assert a.needs == [at("d")]
-    let a = checked("/a.json", text, schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/b.json"), (at("d"), "/d.json")] })?
-    assert a.needs.is_empty() && a.faults == ["Line 1: .a is 1, and the schema takes a string."]
-    let a = checked("/a.json", text, schema, Ask { file: "", address: at("s"), missing: [(at("b"), "no answer")] })?
-    assert a.needs.is_empty() && a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: no answer."]
-    let a = checked("/a.json", text, schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json")] })?
+    for (data, linked, missing, want) in [
+        ("{\"a\": 1, \"d\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "invalid: Line 1: .a is 1, and the schema takes a string."),
+        ("{\"a\": \"x\", \"d\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "valid: "),
+        ("{\"a\": \"x\", \"c\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "not checked: Line 1: .c was not fully checked: the schema links to http://x.y/c.json, which could not be used: no answer."),
+        ("{\"a\": 1, \"d\": 2}", ["c", "e"].to_vec(), ["b"].to_vec(), "not checked: Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: no answer."),
+    ] {
+        let a = checked("/a.json", data, schema, Ask { file: "", address: at("s"), linked: [(at(name), "/$name.json") for name in linked], missing: [(at(name), "no answer") for name in missing] })?
+        assert a.needs.is_empty()
+        assert "${a.verdict ?? ""}: ${std.text.join(a.faults, "|")}${std.text.join(a.undecided, "|")}" == want
+    }
+    let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
     assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object."]
 }
 
 test "thousands of links are all asked for, and take one sentence" {
     let schema = "{\"oneOf\": [${std.text.join(["{\"$$ref\": \"$i.json\"}" for i in 0..3000], ", ")}]}"
     let links = [at("$i") for i in 0..3000]
-    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s") })?
-    assert a.needs == links
-    assert a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which is not here. This is so for other links too."]
+    assert checked("/a.json", "1", schema, Ask { file: "", address: at("s") })?.needs == links
     let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(link.clone(), "no answer") for link in links] })?
     assert a.needs.is_empty() && a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which could not be used: no answer. This is so for other links too."]
-    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}, {\"items\": {\"$$ref\": \"b.json\"}}]}"
-    assert checked("/a.json", "[1, 2]", schema, Ask { file: "", address: at("s") })?.needs == [at("b"), at("c")]
     // Another reason is another sentence
+    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}]}"
     let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(at("b"), "no answer"), (at("c"), "no JSON")] })?
     assert a.undecided.len() == 2 && a.undecided[0].ends_with("no answer.") && a.undecided[1].ends_with("no JSON.")
 }

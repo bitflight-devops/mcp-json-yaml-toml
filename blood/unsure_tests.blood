@@ -7,7 +7,7 @@ priv fn open_cases() -> Vec<(str, str, str)> {
         (r#"{"minLength": 3}"#, r#""!date""#, "date"),
         (r#"{"type": "integer"}"#, r#""!tag !env""#, "tag !env"),
         (r#"{"pattern": "a\\Z"}"#, r#""a""#, "pattern a\\Z: escape Z"),
-        (r#"{"$ref": "b.json"}"#, "1", "not given: file:///b.json"),
+        (r#"{"$ref": "b.json"}"#, "1", "missing: file:///b.json"),
         (r#"{"multipleOf": 0}"#, "1", "divisor"),
         (r##"{"$ref": "#/$defs/list"}"##, "${"[".repeat(400)}${"]".repeat(400)}", "deep"),
         (r##"{"$ref": "#/$defs/circle"}"##, "1", "endless"),
@@ -36,7 +36,7 @@ test "a value that is open stays open behind every rule that asks for its answer
 test "every rule that is open for the same value is said" {
     for rule in [r#""if": {"$ref": "b.json"}, "then": {"$ref": "c.json"}"#, r#""if": {"$ref": "b.json"}, "else": {"$ref": "c.json"}"#, r#""anyOf": [{"$ref": "b.json"}, {"$ref": "c.json"}]"#] {
         let said = says("{$rule}", "1")
-        assert said.contains("\n? /0 not given: file:///b.json (") && said.contains("\n? /0 not given: file:///c.json (")
+        assert said.contains("\n? /0 missing: file:///b.json, no such file (") && said.contains("\n? /0 missing: file:///c.json, no such file (")
     }
     assert says(r#"{"if": {"$ref": "b.json"}, "then": false, "else": false}"#, "1") == "breaks\n/0 never (#/then, the closest of 2)"
 }
@@ -86,12 +86,12 @@ test "what an open rule looked at is open for the rest" {
     assert says(schema, r#"{"a": 1}"#) == "fits"
     assert says(schema, r#"{"a": 1, "c": 1}"#) == "breaks\n/0/c unknown (#/unevaluatedProperties)"
     assert says(schema, r#"{"a": 1, "k": 1}"#).contains("? /0/a unseen (#/unevaluatedProperties)")
-    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k not given: file:///b.json (#/anyOf/0/properties/k/$$ref)"
+    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k missing: file:///b.json, no such file (#/anyOf/0/properties/k/$$ref)"
     assert says(r#"{"patternProperties": {"a\\Z": true}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
     assert says(r#"{"if": {"$ref": "b.json"}, "then": {"properties": {"a": true}}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
 }
 
 test "the same reason for many values is counted" {
     let items = ["$i" for i in 0..10]
-    assert says(r#"{"items": {"$ref": "b.json"}}"#, "[${std.text.join(items, ", ")}]") == "unsure\n? /0/0 not given: file:///b.json (#/items/$$ref)\n? /0/1 not given: file:///b.json (#/items/$$ref)\n? /0/2 not given: file:///b.json (#/items/$$ref) x8"
+    assert says(r#"{"items": {"$ref": "b.json"}}"#, "[${std.text.join(items, ", ")}]") == "unsure\n? /0/0 missing: file:///b.json, no such file (#/items/$$ref)\n? /0/1 missing: file:///b.json, no such file (#/items/$$ref)\n? /0/2 missing: file:///b.json, no such file (#/items/$$ref) x8"
 }
