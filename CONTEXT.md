@@ -19,7 +19,7 @@ the project shares.
 _Avoid_: the project's map, schema map
 
 **Shared catalog**:
-A schema catalog in another Git repository that an entry of the project's catalog leads to. It can lead to further ones.
+A schema catalog that the project's side file extends, usually one in another Git repository. It can extend further ones.
 _Avoid_: schema repository, central catalog
 
 **User schema association**:
@@ -96,8 +96,7 @@ _Avoid_: origin
 
 ### Words for ideas that are not built
 
-Side file, extends, root, and home catalog are agreed and not built yet. These two are only
-ideas:
+Root and home catalog are agreed and not built yet. Nor can a side file say yet where its schemas are, or for which data files the public fallback does not count. These two are only ideas:
 
 **Explicit source**:
 A source that counts only for the files that name it, and never through a guess.
