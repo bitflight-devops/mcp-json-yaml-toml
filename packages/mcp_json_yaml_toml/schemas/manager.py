@@ -478,8 +478,9 @@ class SchemaManager:
                 asked any more. Without it, this search has FETCH_SECONDS.
             looks_for_catalogs: Whether to find out which of the catalogs and folders
                 that the file itself names cannot be used, if it is a side file.
-            for_everyone: Whether to leave out what is outside the project, so that
-                somebody else with the same files gets the same schema.
+            for_everyone: Whether to leave out what is outside the project, and the copies
+                that only this computer has, so that somebody else with the same files gets
+                the same schema.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full

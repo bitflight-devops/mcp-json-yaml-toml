@@ -306,7 +306,7 @@ The key `root` in `.schemas/config.json` ends the search at the folder that hold
 Then no `.schemas` folder further up counts, and not the one in the home folder. Their `explicitOnly` has no effect, and no address is looked up there. The default is `false`.
 
 - What the side file names in `extends` still counts. The `root` of a side file there has no effect.
-- In the side file of the home folder, `root` has no effect, because that folder comes last. A `/home/.schemas` still counts before it.
+- In the side file of the home folder, `root` has an effect only if that folder is in the repository of the file. Otherwise the home folder comes last, and a `/home/.schemas` still counts before it.
 - A user schema association, a catalog that you added, and an implied schema still count, because `root` is only about folders.
 - A side file that cannot be read ends the search too, because it could have the key. A file without a schema up to there is `not checked`.
 
