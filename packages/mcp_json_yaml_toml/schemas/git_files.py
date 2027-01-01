@@ -529,7 +529,7 @@ class GitLookup:
         self.told: SearchNotes = {
             "old_copies_used": {},
             "unknown_keys": {},
-            "catalogs_not_used": {},
+            "catalogs_not_trusted": {},
         }
 
     @property

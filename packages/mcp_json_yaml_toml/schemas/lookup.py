@@ -155,7 +155,7 @@ def project_catalogs(folder: Path, told: SearchNotes) -> Iterator[Path]:
     """
     for catalog, problem in catalogs_above(folder):
         if problem:
-            told["catalogs_not_used"][str(catalog)] = problem
+            told["catalogs_not_trusted"][str(catalog)] = problem
         else:
             yield catalog
 

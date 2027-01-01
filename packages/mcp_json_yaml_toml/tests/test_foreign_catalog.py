@@ -86,7 +86,7 @@ def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts
     checked = data_schema("validate", str(app))
 
     assert checked["schema_check"] == "invalid"
-    assert "catalogs_not_used" not in checked
+    assert "catalogs_not_trusted" not in checked
 
 
 @pytest.mark.parametrize(
@@ -98,7 +98,7 @@ def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts
     ],
     ids=["alone", "with-a-repository", "in-a-repository-of-mine"],
 )
-def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_used(
+def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_trusted(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int]
 ) -> None:
     app = write_with_owners(tmp_path, mocker, owners)
@@ -111,8 +111,8 @@ def test_validate_when_another_user_put_the_catalog_there_then_says_it_is_not_us
     shared = app.parents[1]
     why = f"it belongs to user {ANOTHER}, and everyone can add files to {shared}"
     left_out = {str(shared / ".schemas" / "catalog.json"): why}
-    assert by_pattern["catalogs_not_used"] == left_out
-    assert by_name["catalogs_not_used"] == left_out
+    assert by_pattern["catalogs_not_trusted"] == left_out
+    assert by_name["catalogs_not_trusted"] == left_out
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ def test_find_when_another_user_put_the_catalog_there_then_does_not_offer_it(
 
     found = data_schema("find", str(app))
 
-    assert len(found["catalogs_not_used"]) == 1
+    assert len(found["catalogs_not_trusted"]) == 1
     assert "that can be used" in found["next"]["assign_for_everyone"]
 
 
@@ -156,7 +156,7 @@ def test_validate_when_the_catalog_can_be_trusted_then_it_counts(
     checked = data_schema("validate", str(app))
 
     assert checked["schema_check"] == "invalid"
-    assert "catalogs_not_used" not in checked
+    assert "catalogs_not_trusted" not in checked
 
 
 def test_validate_when_another_user_made_a_repository_there_then_mine_above_counts(
@@ -198,10 +198,10 @@ def test_validate_when_another_user_put_only_a_side_file_there_then_it_is_not_re
     checked = data_schema("validate", str(app))
 
     assert checked["schemas_found"] == 0
-    assert list(checked["catalogs_not_used"]) == [str(catalog)]
+    assert list(checked["catalogs_not_trusted"]) == [str(catalog)]
 
 
-def test_validate_when_my_side_file_extends_the_one_of_another_user_then_says_why_not(
+def test_validate_when_my_side_file_names_the_one_of_another_user_then_it_counts(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER})
@@ -211,8 +211,7 @@ def test_validate_when_my_side_file_extends_the_one_of_another_user_then_says_wh
 
     checked = data_schema("validate", str(app))
 
-    assert checked["schema_check"] == "not checked"
-    assert f"it belongs to user {ANOTHER}" in checked["schema_message"]
+    assert checked["schema_check"] == "invalid"
 
 
 def test_validate_when_the_catalog_goes_away_during_the_search_then_it_is_not_used(
@@ -227,7 +226,7 @@ def test_validate_when_the_catalog_goes_away_during_the_search_then_it_is_not_us
     checked = data_schema("validate", str(app))
 
     assert checked["schema_check"] == "not checked"
-    [why] = checked["catalogs_not_used"].values()
+    [why] = checked["catalogs_not_trusted"].values()
     assert why.startswith("its owner is not known")
 
 

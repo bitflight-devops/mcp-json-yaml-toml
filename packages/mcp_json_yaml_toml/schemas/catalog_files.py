@@ -32,7 +32,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     try_load_local_schema,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
-from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
+from mcp_json_yaml_toml.schemas.shared_folders import is_repository
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -340,8 +340,6 @@ def extended_url(text: str, side_file: str) -> str:
             "repository has an address in the form "
             "git+https://host/team/repository.git#version"
         )
-    if problem := distrust(path.parent):
-        raise UnusableSchemaError(problem)
     return path.as_uri()
 
 
