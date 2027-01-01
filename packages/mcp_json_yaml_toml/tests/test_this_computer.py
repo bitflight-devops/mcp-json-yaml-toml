@@ -567,6 +567,18 @@ def test_check_when_an_added_folder_has_another_copy_then_the_cache_dir_counts(
     assert validate(people)["schema_info"]["file"] == added
 
 
+def test_validate_when_the_downloaded_schema_is_only_false_then_no_copy_replaces_it(
+    people: Path, manager: SchemaManager
+) -> None:
+    write(download_path(manager.cache_dir, PERSON), "false")
+    copy_of_an_extension(people, age_is("string"))
+
+    checked = validate(people)
+
+    assert checked["schema_check"] == "invalid"
+    assert "copies_only_on_this_computer" not in checked
+
+
 def test_copy_when_its_folder_is_added_and_a_cache_dir_then_the_check_has_it_too(
     people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
