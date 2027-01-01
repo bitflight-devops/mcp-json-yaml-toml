@@ -232,6 +232,18 @@ def test_source_when_it_is_missing_and_shared_catalogs_have_it_then_they_are_nam
     ) in message
 
 
+def test_source_when_its_start_has_a_port_and_an_at_sign_then_it_fits(
+    shop: Path, web: dict[str, str]
+) -> None:
+    start = "http://localhost:4873/@acme/schemas/"
+    web[f"{start}order.json"] = id_is("integer")
+    write(shop / "contracts/order.json", id_is("string"))
+    add_source(shop, start=start)
+    name_in_file(shop, f"{start}order.json")
+
+    assert validate(shop)["schema_message"] == BROKEN
+
+
 def test_source_when_another_part_starts_alike_then_it_does_not_fit(
     shop: Path, web: dict[str, str]
 ) -> None:
