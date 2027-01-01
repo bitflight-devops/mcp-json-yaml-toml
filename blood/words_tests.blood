@@ -69,9 +69,11 @@ test "a name that the schema does not take comes with the ones that it takes" {
         ("{\"properties\": {\"b\": {}}, \"unevaluatedProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, in which no rule is about this name."),
         ("{\"propertyNames\": {\"pattern\": \"^[a-z]+$$\"}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only a name that matches ^[a-z]+$$."),
         ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only the name \"b\" or \"c\"."),
+        ("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"enum\": [\"c\"]}, {\"minLength\": 2}]}}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes only the name \"c\", a name that matches ^b, or a name with at least 2 characters."),
         ("{\"propertyNames\": {\"not\": {\"const\": \"b\"}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but \"b\"."),
         ("{\"propertyNames\": {\"not\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"maxLength\": 2}]}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but a name that matches ^b or a name with at most 2 characters."),
     ] { assert of(rule, value)? == want }
+    assert of("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"oneOf\": [{\"const\": \"c\"}, {\"minLength\": 2}]}]}}", "{\"d\": 1}")?.starts_with(".a.d is not allowed by the schema, which takes only ")
 }
 
 test "of many names or values, those that are spelled most like the one in the file" {

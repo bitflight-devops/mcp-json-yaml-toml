@@ -361,6 +361,17 @@ priv fn missing(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.ru
     worst
 }
 
+/// Say of faults about a name, which were found in a table of its own, in which row the name is.
+priv fn put_at(mut faults: Vec<Fault>, at: u64) {
+    for f in mut faults {
+        f.at = at
+        f.broken = match std.mem.replace(mut f.broken, .Never) {
+            .NoForm { forms, tied, only } => { for form in mut forms { put_at(mut form.faults, at) }; .NoForm { forms: move forms, tied, only } },
+            other => move other,
+        }
+    }
+}
+
 @inline(never)
 priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
     let worst: Answer = .Fits
@@ -373,7 +384,7 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
         let answer = ask_inside(mut r, s, name, n, 0)
         if answer is .Breaks {
             let faults: Vec<Fault> = []
-            if r.mode is .Tell { faults = apart(mut r, s, name, .Tell, n, 0).faults; for f in mut faults { f.at = i } }
+            if r.mode is .Tell { faults = apart(mut r, s, name, .Tell, n, 0).faults; put_at(mut faults, i) }
             let _ = fault(mut r, s, t, i, place, .Name(move faults))
         }
         if answer is .Unsure && r.mode is .Doubt | .Tell {
