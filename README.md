@@ -144,7 +144,7 @@ PATH="$HOME/.blood/bin:$PATH" scripts/build_core.sh
 
 ### Run the benchmarks
 
-The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures `benchmarks/test_internals.py` on each pull request and reports changes in performance.
+The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures `benchmarks/test_internals.py` and `benchmarks/test_start.py` on each pull request and reports changes in performance.
 
 ```bash
 # Run the benchmarks once, as tests

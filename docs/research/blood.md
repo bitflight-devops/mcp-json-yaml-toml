@@ -5,12 +5,12 @@
 ## The choice
 
 1. **The whole server becomes one program.** It reads the files, makes the outline, finds the schemas, checks the data, speaks MCP, and is the command `mcp-json-yaml-toml`. In the wheel of `uv` 0.14.0, the command `uv` is the Rust program itself, and Python runs only for `python -m uv`. Ours will be the same.
-2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline goes first, then the schemas, then the server itself.
+2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline went first, and [the check](#the-second-part) second. The search for schemas and the server itself are still Python.
 3. **Released part by part.** The outline is the first part that people get, with [pull request 279](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/279), which lists the parts that follow. Until the last one, the package is half program and half Python. The maintainer first wanted all parts at once, and on 1 January 2027 chose not to wait.
 4. **No system loses the server without a word.** Python goes only when the program works on Windows. Intel Macs may stay on the last Python version if Blood does not work there, and the documentation then says so.
 5. **`data_diff` does not move.** It is removed, because agents [compared as well without it](removed-tools.md).
-6. **The check covers JSON Schema draft 4, 6, 7, 2019-09, and 2020-12.** Of the 1,376 schemas that we could read from the catalog of SchemaStore on 1 January 2027, 41 name draft 4, 11 name draft 6, and 15 name 2019-09. The templates of Azure use draft 4 too. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for all five versions.
-7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
+6. **The check covers JSON Schema draft 4, 6, 7, 2019-09, and 2020-12.** Of the 1,376 schemas that we could read from the catalog of SchemaStore on 1 January 2027, 41 name draft 4, 11 name draft 6, and 15 name 2019-09. The templates of Azure use draft 4 too. A file whose schema uses another version is reported as "not checked". The Python check had to stay until the one in Blood passed the official tests for all five versions. It does, and the Python one is gone.
+7. **Blood reads YAML in place of `yq`.** The condition was that merge keys work and both agree on [a large set of real files](#how-we-know-that-the-outlines-are-right). The server does not run `yq` any more.
 8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
 9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We ran the program on real files that we collected, to find faults. [A list](#what-differs-from-the-python-outline) has the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
 10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. A log of 1 GB takes 7 seconds and 14 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
@@ -82,7 +82,7 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 | TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                                                                                |
 | JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                                                                                |
 | Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                                                                                       |
-| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). One covers both of our versions                                                                                                  |
+| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). We wrote [our own](#the-second-part)                                                                                             |
 | Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel. Its authors call it early, not audited, and not for production |
 | File locks, safe writes, starting Git | Work                                                                                                                                                                                                      |
 | Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                                                                                               |
@@ -100,9 +100,9 @@ An earlier version of this page said that there is none, which was wrong. On 31 
 | [BunhourLong/blood-json-schema](https://github.com/BunhourLong/blood-json-schema/tree/7accb0bb83e55d3b99e41981c079c9ee24b7234e) | 2020-12                 | 1,349 of 1,402                             | 11,169 |
 | [NusretOzates/blood-jsonschema](https://github.com/NusretOzates/blood-jsonschema/tree/ad7d15f)                                  | A part of it            | Not run                                    | 557    |
 
-On the 4,886 test files of SchemaStore, Blood-Libs and the Rust library behind our check both gave an answer for 4,837, and the same one for 4,825. The other 12 are all files for Azure IoT Edge, where the Rust library also checks `contentMediaType`.
+On the 4,886 test files of SchemaStore, Blood-Libs and `jsonschema-rs`, which was behind our check then, both gave an answer for 4,837, and the same one for 4,825. The other 12 are all files for Azure IoT Edge, where the Rust library also checks `contentMediaType`.
 
-Our check needs two things that Blood-Libs does not do:
+Our check needs two things that Blood-Libs did not do:
 
 - **Say "not checked".** None of the four has such an answer. Blood-Libs reads a schema with an unknown version as 2020-12 and can then call the file valid. Miskoto and BunhourLong refuse such a schema.
 - **Say why each form of a `oneOf` failed.** Of the four, only BunhourLong does.
@@ -174,6 +174,30 @@ Each of these is on purpose, except the one with a link to an issue:
 | YAML with a key of more than 1,024 characters              | Read                                         | Refused                                                                              | YAML does not allow it without a `?`                                                     |
 | A key of more than 64 KB                                   | Read                                         | Refused, with the line. A log is read without that line                              | No outline can show it, and 48 such names of 4 MB took more than 1 GB of memory          |
 | A system without the program                               | The same outline                             | A message that says so                                                               | The code exists once                                                                     |
+
+## The second part
+
+The check of a file against its schema is in the program now, from reading the file to the sentences. `validate`, the command `check`, and the check after an edit use it. The Python validator is deleted, and so are the download of `yq` and the code that ran it.
+
+Python calls the program more than once for a file:
+
+1. Without a schema, the program reads the file. It says whether the file can be read, and which schema it names itself. Python then looks for the schema that counts.
+2. With a schema, the program reads only the schema at first, and names every linked schema that it needs. Python downloads them, and calls again until the program names no more. The program opens the data file only when it has them all, or the reason why one is missing.
+3. After an edit, and only if there is something to report, Python also gives it the version from the last commit. The program then lists only what is new.
+
+What the program does with them:
+
+- **It checks by the rules of five versions of JSON Schema:** draft 4, draft 6, draft 7, 2019-09, and 2020-12. `official_tests.blood` runs the required official tests of each, and all pass. The optional ones, and those that need a check of `format`, are left out.
+- **It says "not checked" where it cannot decide,** with the reason. Examples are a schema of another version, a linked schema that is missing, a [YAML tag](yaml-tags.md), and a [date without quotes](dates.md) in TOML. A file is `valid` only if all of it was read and every rule was decided.
+- **It writes the sentences.** Each one names the line, the key path, what stands there, and what the schema takes there. For a value that fits no form of an `anyOf` or `oneOf`, it says what is wrong with [the closest one](union-errors.md).
+
+Python still does this:
+
+- It finds the schema of a file, in the order of [How a schema is chosen](../schema-choice.md).
+- It downloads catalogs and schemas, and keeps the copies.
+- It asks Git for the last commit, and remembers what the check after an edit has reported.
+- It judges the form of the side file `.schemas/config.json`, with the library `jsonschema` ([#345](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/345)).
+- It is the MCP server and the command `mcp-json-yaml-toml`.
 
 ## What `uv` does to build its wheels, and what we take from it
 

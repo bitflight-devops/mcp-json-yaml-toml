@@ -33,12 +33,12 @@ Outside a Git repository, every file counts as new.
 
 A broken file cannot be parsed. The check needs no schema for it:
 
-| In the last commit       | When the check reports the file                                                 |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| The file could be parsed | It is broken now.                                                               |
-| The file did not exist   | It is broken.                                                                   |
-| The file was broken      | It is still broken. A YAML file whose only fault is a repeated key is left out. |
-| The file had content     | It is empty now.                                                                |
+| In the last commit       | When the check reports the file                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| The file could be parsed | It is broken now.                                                                                                        |
+| The file did not exist   | It is broken.                                                                                                            |
+| The file was broken      | It is still broken. A YAML file is left out if its only fault is repeated keys, and the last commit had as many or more. |
+| The file had content     | It is empty now.                                                                                                         |
 
 These rules complete the table:
 
@@ -48,11 +48,15 @@ These rules complete the table:
 
 Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines.
 
-If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note.
+If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note. The check also sends a note once if an edit adds one of these, with which the file can still be read:
+
+- a key that is there twice in one object of a JSON file
+- a line of YAML that is not indented enough
+- a list or an object as a key in YAML
 
 ## Schema errors
 
-If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
+If the file has a schema, the check reports what breaks it. It does not list the errors that the last commit had too, and says how many it left out. If the file in the last commit named another schema or could not be read, the check lists all errors, and says that it does not know which are new. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
 
 | What the server knows about the schema                                                                                                                  | What the check reports                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -117,7 +121,7 @@ The first report on a file lists the faults as [`validate`](tools.md#validate) d
 
 | New result                                                                                       | What the check sends                                                                           |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Other faults than before, or the same one with another value                                     | The full report again                                                                          |
+| Other faults than before, or the same one with another value, or a broken line with another text | The full report again                                                                          |
 | The same faults in a broken file or from an explicit schema, also if they are on other lines now | A reminder of up to 300 characters, with the first fault, and whether the last report had more |
 | The same errors from an implied schema, also if the number of other schemas changed              | Nothing                                                                                        |
 | The same reason why the file was not checked                                                     | Nothing                                                                                        |
