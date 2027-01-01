@@ -1064,6 +1064,29 @@ def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
     assert f"orders.git#{new}:" in result["schema_info"]["url"]
 
 
+def test_refresh_when_a_download_before_it_was_slow_then_it_has_its_own_time(
+    host: GitHost,
+    shop: Path,
+    tmp_path: Path,
+    wait: Callable[[float], None],
+    mocker: MockerFixture,
+) -> None:
+    def hang(_: httpx.Request) -> httpx.Response:
+        wait(9)
+        raise httpx.ConnectTimeout("too slow")
+
+    host.publish("orders", ORDERS)
+    order = f"git+{HOST}/orders.git#main:contracts/order.schema.json"
+    own = write(tmp_path / "own.json", catalog(entry("Order", order, "**")))
+    data_schema("add_catalog", name="own", uri=Path(own).as_uri())
+    validate(shop)
+    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=hang)
+    data_schema("add_catalog", name="slow", uri="https://slow.example.com/catalog.json")
+    wait(HOUR)
+
+    assert "old_copies_used" not in validate(shop)
+
+
 def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
     host: GitHost,
     shop: Path,

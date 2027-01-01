@@ -502,7 +502,8 @@ class GitLookup:
 
     Attributes:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
-        refresh_deadline: The same for a repository with an old copy here.
+        refresh_seconds: How long the repositories with an old copy here can still take.
+            Only one that could not be refreshed uses up some of it.
         old_copies: Why an old commit was used, for each repository that could not be
             refreshed.
         unknown_keys: The keys that this server does not know, for each side file that
@@ -513,7 +514,7 @@ class GitLookup:
         """Start a search."""
         self.files = files
         self.deadline = deadline
-        self.refresh_deadline = time.monotonic() + QUICK_FETCH_SECONDS
+        self.refresh_seconds = QUICK_FETCH_SECONDS
         self.old_copies: dict[str, str] = {}
         self.unknown_keys: dict[str, str] = {}
 
@@ -533,15 +534,13 @@ class GitLookup:
         Raises:
             UnusableSchemaError: If its repository cannot be read.
         """
-        started, soon = time.monotonic(), self.refresh_deadline
-        copy = self.files.read(address, self.deadline, soon)
+        refresh_deadline = time.monotonic() + self.refresh_seconds
+        copy = self.files.read(address, self.deadline, refresh_deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
-        else:
-            # A server that answers slowly does not use up the time of the next ones
-            soon += time.monotonic() - started
-            self.refresh_deadline = max(self.refresh_deadline, soon)
+            left = refresh_deadline - time.monotonic()
+            self.refresh_seconds = min(self.refresh_seconds, left)
         return replace(place, url=str(copy.address)), copy.file
 
     def at_commit(self, schema: SchemaInfo) -> SchemaInfo:
