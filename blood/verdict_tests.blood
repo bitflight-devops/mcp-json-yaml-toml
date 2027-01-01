@@ -586,23 +586,35 @@ test "one kind of fault does not hide the others" {
 priv fn twice(n: u64) -> str { "{${std.text.join(["\"k$i\": {\"a\": 1, \"a\": 2}" for i in 0..n], ",\n")}}" }
 priv fn commas(n: u64) -> str { std.text.join(["k$i = {a = 1,}\n" for i in 0..n], "") }
 
-test "a note has other numbers if it is about something else, and not if only its lines are others" {
+test "something odd has another name if it is something else, and not if only its line is another" {
     for (name, one, other, same) in [
         ("/a.json", twice(7), "\n\n${twice(7)}", true), ("/a.json", twice(7), twice(8), false),
         ("/a.toml", commas(12), "\n\n${commas(12)}", true), ("/a.toml", commas(12), commas(13), false),
         ("/a.yaml", "{{ a }}: 1\n", "b: 1\n{{ c }}: 1\n", true),
     ] {
         let (a, b) = (checked(name, one, "")?, checked(name, other, "")?)
+        assert (std.json.encode(a.odd) == std.json.encode(b.odd)) == same
         assert a.note_ids.len() == a.notes.len() && a.notes.len() > 0
-        assert (a.note_ids == b.note_ids) == same
+        for about in b.note_ids { assert !about.is_empty(); for id in about { assert b.odd.contains(id) } }
     }
 }
 
-test "the print is the same for the same findings, and another for others" {
+test "the print and the count of what is odd are about all of the file, whatever the older version has" {
+    let twice = "{\"n\": 1, \"n\": 2}"
+    for (name, old, text) in [
+        ("/a.json", "{\"tags\": [\"c\", \"a\"]}", "{\"tags\": [\"c\", \"c\"]}"), ("/a.jsonl", "x\n", "x\nx\n"), ("/a.yaml", "- {n: 1, n: 2}\n", "- {n: 1, n: 2}\n- {n: 1, n: 2}\n"),
+        ("/a.json", "[$twice]", "[$twice, $twice]"), ("/a.json", "[1] // why", "[1,] // why"), ("/a.toml", "a = [07:32]\n", "a = [07:32,\n07:32]\n"), ("/a.json", "{}\n{}\n", "{}\n{}\n{}\n"),
+    ] {
+        let said = [[a.print.clone(), std.json.encode(a.odd)] for a in [checked(name, old, PERSON)?, checked(name, text, PERSON)?, since(name, old, text)?]]
+        assert said[0] != said[1] && said[1] == said[2]
+    }
+}
+
+test "the print is the same for the same faults, and another for others" {
     let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.print
     for (text, same) in [
         ("{\n\n\"tags\": [\"c\", \"b\"],\n\"name\": 1}", true), ("{\"name\": 1, \"age\": 2, \"tags\": [\"c\"]}", true),
-        ("{\"name\": 2, \"tags\": [\"c\"]}", false), ("{\"name\": 1, \"tags\": [\"c\", \"c\"]}", false), ("{\"name\": 1, \"tags\": [\"d\"]}", false), ("{\"name\": 1, \"tags\": [\"c\"]} // why", false), ("{\"name\": 1}", false),
+        ("{\"name\": 2, \"tags\": [\"c\"]}", false), ("{\"name\": 1, \"tags\": [\"c\", \"c\"]}", false), ("{\"name\": 1, \"tags\": [\"d\"]}", false), ("{\"name\": 1, \"tags\": [\"c\"]} // why", true), ("{\"name\": 1}", false),
     ] { assert (checked("/a.json", text, PERSON)?.print == first) == same }
     for (name, one, other, same) in [
         ("/a.jsonl", "x\n{}\n", "{}\n\nx\n", true), ("/a.jsonl", "x\n{}\n", "y\n{}\n", false),

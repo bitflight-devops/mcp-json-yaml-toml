@@ -2437,7 +2437,7 @@ def test_hook_when_an_edit_brings_another_fault_into_a_side_file_then_reports_it
     assert not clean
     assert "config.json: breaks its schema (" in first
     assert "config.json: breaks its schema (" in other
-    assert "config.json: still breaks its schema, as in the last report: " in same
+    assert "config.json: still breaks its schema. The first fault: " in same
 
 
 def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_counts(

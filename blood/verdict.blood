@@ -43,9 +43,13 @@ pub struct Answer {
     pub comma: Option<u64> = .None
     /// What is odd about the file
     pub notes: Vec<str> = []
-    /// For each note, a number for each thing that it is about. They stay the same if only the lines change
-    pub note_ids: Vec<Vec<u64>> = []
-    /// The same for the same findings, also if they move to other lines
+    /// For each note, the names in `odd` of all that it is about
+    pub note_ids: Vec<Vec<str>> = []
+    /// How often each thing that is odd is in the file, also if the older version has it too. Its name stays the
+    /// same if only the lines change
+    pub odd: Map<str, u64> = Map.new()
+    /// The same for the same faults, also if they move to other lines or to other items of a list. It is about all
+    /// of the file, also about what the older version has too
     pub print: str = ""
 }
 
@@ -82,7 +86,7 @@ priv struct Seen {
     unread_sum: u64
     /// What is odd about it, without what the older version has too
     odd: jyt.remark.Odd
-    /// A number for all keys in it that are twice in one object, and how many the older version has too
+    /// A number for all keys in it that are twice in one object, and how many of them the older version has too
     twice_sum: u64
     twice_known: u64
     /// See `jyt.source.Source.too_many`
@@ -122,11 +126,12 @@ priv fn repeated(t: jyt.tape.Tape) -> Vec<u64> {
     out
 }
 
-/// Whether to tell what is odd at one place: the older version has not the same.
+/// Count what is odd at one place. The answer is whether to tell it: the older version has not the same.
 @overflow(wrap)
 priv fn Seen.tells(mut seen: Seen, mut since: jyt.since.Since, about: jyt.remark.About, id: u64, place: u64) -> bool {
+    if !seen.odd.see(about, id) { return false }
     let tells = since.tells(id, 0, place)
-    if about is .Twice { if tells { seen.twice_sum += id } else { seen.twice_known += 1 } }
+    if about is .Twice { seen.twice_sum += id; if !tells { seen.twice_known += 1 } }
     tells
 }
 
@@ -151,7 +156,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     seen.large = !seen.lines && s.size > jyt.source.MOST_WHOLE
     if seen.large && !(s.format is .Document) {
         seen.parts = 1
-        if seen.tells(mut remarks, .Unread, 1, 0) { seen.odd.add(.Unread, "", 0, 1) }
+        if seen.tells(mut remarks, .Unread, 1, 0) { seen.odd.add(.Unread, "", 0) }
         return
     }
     let number: u64 = 0
@@ -186,7 +191,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     seen.unread_count = unread_count
     seen.unread_sum = s.broken_sum()
     for r in s.remarks.all { if seen.tells(mut remarks, r.about, r.id, r.place) { seen.odd.add(r.about, r.path, r.line, r.id) } }
-    seen.odd.more = s.remarks.more
+    seen.odd.more = seen.odd.more || s.remarks.more
     seen.others = s.others
     seen.too_many = s.too_many()
     if seen.large && seen.tells(mut remarks, .Large, 0, 0) { seen.odd.add(.Large, "", 0) }
@@ -393,15 +398,15 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         seen.schema_named = move named
         seen.fault = .Some(jyt.source.Fault { text, id })
     } }
-    answer(ask, c, seen, old, allowed, move undecided)
+    answer(ask, c, mut seen, old, allowed, move undecided)
 }
 
 @overflow(wrap)
-priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move undecided: Vec<str>) -> Answer {
+priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, move undecided: Vec<str>) -> Answer {
     let found = c.run.found
     let broken = short(seen.unread)
     if seen.unread_count > broken.len() { broken.push("${counted(seen.unread_count - broken.len(), "more line", "more lines")} cannot be read.") }
-    let print = seen.unread_sum + found.sum
+    let print = seen.unread_sum + found.sum + if seen.yaml { seen.twice_sum } else { 0 }
     if seen.fault is .Some(f) { broken.push(f.text.clone()); print += f.id }
     let unread = seen.unread_count + old.lines.known
     let json = std.text.ascii_lower_str(ask.file).ends_with(".json")
@@ -411,11 +416,10 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     if seen.yaml && !notes.is_empty() {
         for note in std.mem.take(mut notes) { broken.push(note.text.clone()) }
         broken.push("YAML allows a key only once in an object.")
-        print += seen.twice_sum
     }
     notes.append_move(seen.odd.notes())
     let too_many = !seen.too_many.is_empty()
-    if too_many { if old.too_many { notes.push(jyt.remark.Note { text: seen.too_many.clone(), ids: [3] }) } else { broken.push(seen.too_many.clone()) } }
+    if too_many { if old.too_many { notes.push(jyt.remark.Note { text: seen.too_many.clone(), ids: ["lines"] }) } else { broken.push(seen.too_many.clone()) } }
     if !seen.nothing.is_empty() { broken.push(seen.nothing.clone()) }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
@@ -423,9 +427,11 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
     undecided.append_move(open_of(seen, found))
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
-    let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allowed.comment { .None } else { .Some(seen.comment) }
-    let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allowed.comma { .None } else { .Some(seen.comma) }
-    let whole = "${verdict ?? ""} ${seen.empty} $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
-    print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], print: "$print" }
+    let odd = std.mem.take(mut seen.odd.seen)
+    if too_many { odd.insert("lines", 1) }
+    let (comment, comma) = (Option<u64>.None, Option<u64>.None)
+    if json && seen.comment > 0 && !allowed.comment { odd.insert("comment", 1); if !old.comment { comment = .Some(seen.comment) } }
+    if json && seen.comma > 0 && !allowed.comma { odd.insert("comma", 1); if !old.comma { comma = .Some(seen.comma) } }
+    print += std.hash.xxh64(std.bytes.of_str("${verdict ?? ""} ${seen.empty} $too_many"), 4)
+    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], odd: move odd, print: "$print" }
 }

@@ -239,7 +239,8 @@ def test_check_when_another_branch_is_checked_out_then_compares_with_its_version
 
     assert check("c: 1") == "{}"
     git(tmp_path, "checkout", "-qf", "plain")
-    assert REPEATED_KEY in report(check("c: 2"))
+    result = report(check("c: 2"))
+    assert result.startswith(f"{path}: {REPEATED_KEY}")
 
 
 def test_check_when_a_broken_file_was_committed_then_still_reports_it(
@@ -882,9 +883,8 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
     head = f"# yaml-language-server: $schema={schema_url}\nmode: turbo\n"
     path = tmp_path / "app.yaml"
     left = (
-        f"{path}: still breaks its schema, as in the last report: Line 3: .mode is "
-        '"turbo", and the schema takes "fast" or "slow". The rest of that report still '
-        "holds, too."
+        f"{path}: still breaks its schema. The first fault: Line 3: .mode is "
+        '"turbo", and the schema takes "fast" or "slow".'
     )
 
     first = edit("app.yaml", f"{head}ports: [a, b]\n")
@@ -906,17 +906,13 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.toml",
             ["a = 1\nb = \n", "a = 2\nb = \n"],
-            "a.toml: still broken, as in the last report: Line 2 ",
+            "a.toml: still broken. The first fault: Line 2 ",
         ),
-        (
-            "a.json",
-            ["", " "],
-            "a.json: still broken, as in the last report: The file is",
-        ),
+        ("a.json", ["", " "], "a.json: still broken. The first fault: The file is"),
         (
             "a.jsonl",
             ["{\n[\n1\n", "{\n[\n2\n"],
-            "a.jsonl: still broken, as in the last report: Line 1 ",
+            "a.jsonl: still broken. The first fault: Line 1 ",
         ),
     ],
 )
@@ -975,7 +971,6 @@ def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_is_for_both(
     assert 'Line 2: .mode is "turbo"' in first
     assert len(again.splitlines()) == 1
     assert again.startswith(f"{tmp_path / 'app.jsonl'}: still broken")
-    assert again.endswith("The rest of that report still holds, too.")
 
 
 def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_short(
@@ -989,8 +984,51 @@ def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_shor
     again = edit(name, f"{text}more: 1\n")
 
     assert len(again) <= 300
-    assert "app.yaml: still breaks its schema, as in the last report: Line 2: " in again
-    assert again.endswith("The rest of that report still holds, too.")
+    assert "app.yaml: still breaks its schema. The first fault: Line 2: " in again
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "twice"),
+    [
+        (
+            "a.yaml",
+            "# $schema: URL\nports: [a,\n  1]\n",
+            "# $schema: URL\nports: [a,\n  a]\n",
+        ),
+        ("a.jsonl", "1\n{\n", "1\n{\n{\n"),
+        ("a.yaml", "- a: 1\n  a: 2\n- a: 1\n", "- a: 1\n  a: 2\n- a: 1\n  a: 3\n"),
+        ("a.json", '[\n{"a": 1, "a": 2}]', '[\n{"a": 1, "a": 2},\n{"a": 1, "a": 2}]'),
+    ],
+    ids=["schema", "json-lines", "yaml-key", "json-key"],
+)
+def test_check_when_a_committed_fault_comes_a_second_time_then_tells_only_that_one(
+    tmp_path: Path,
+    schema_url: str,
+    edit: Callable[..., str],
+    name: str,
+    text: str,
+    twice: str,
+) -> None:
+    first = edit(name, text.replace("URL", schema_url))
+    commit(tmp_path)
+    second = edit(name, twice.replace("URL", schema_url))
+
+    assert "ine 2" in first
+    assert f"ine {len(twice.splitlines())}" in second
+    assert "ine 2" not in second
+    assert " still " not in second
+
+
+def test_check_when_a_fault_moves_to_another_item_then_the_reminder_names_that_one(
+    tmp_path: Path, schema_url: str, edit: Callable[..., str]
+) -> None:
+    text = f"# yaml-language-server: $schema={schema_url}\nports: [a, 1]\n"
+
+    assert ".ports[0] is" in edit("app.yaml", text)
+    assert edit("app.yaml", text.replace("a, 1", "1, a")) == (
+        f"{tmp_path / 'app.yaml'}: still breaks its schema. The first fault: Line 2: "
+        '.ports[1] is "a", and the schema takes a whole number.'
+    )
 
 
 def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
@@ -1006,6 +1044,10 @@ def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
         lambda: [(implied, ["app.json"])],
     )
 
+    assert ".ports[0] is" in edit("app.json", '{"ports": ["a", 1]}')
+    assert not edit("app.json", '{"ports": [1, "a"]}')
+    commit(tmp_path)
+    assert ".ports[0] is" in edit("app.json", '{"ports": ["a", "a"]}')
     assert "breaks its implied schema" in edit("app.json", '{"mode": "turbo"}')
     assert not edit("app.json", '{"mode": "turbo", "a": 1}')
     assert '"hyper"' in edit("app.json", '{"mode": "hyper"}')

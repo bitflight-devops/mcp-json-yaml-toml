@@ -38,7 +38,7 @@ pub struct Reader {
     pub broken_count: u64
     /// What an older version of the file had too is not in `broken`, and not counted there
     pub since: jyt.since.Since
-    /// The sum of a number for each of them
+    /// The sum of a number for each line that cannot be read, also if the older version has it too
     pub broken_sum: u64
     /// The same as in `jyt.source.Source`
     pub comment: u64
@@ -299,8 +299,8 @@ priv const MOST_BROKEN: u64 = 5
 @overflow(wrap)
 priv fn Reader.leave_out(mut r: Reader, line: u64, text: [u8], move what: str) {
     let id = std.hash.xxh64(text, 0)
-    if !r.since.tells(id, 0, 0) { return }
     r.broken_sum += jyt.tape.mix(id, 1)
+    if !r.since.tells(id, 0, 0) { return }
     r.broken_count += 1
     if r.broken.len() < MOST_BROKEN { r.broken.push(Broken { line, what }) }
 }

@@ -412,9 +412,7 @@ def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_unchanged(
     assert not check()
     config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
     left = "Line 2: .port is 80, and the schema takes a string."
-    assert check() == (
-        f"{config}: still breaks its schema, as in the last report: {left}"
-    )
+    assert check() == (f"{config}: still breaks its schema. The first fault: {left}")
 
 
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(

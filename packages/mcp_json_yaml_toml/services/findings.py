@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
-from itertools import chain
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.schemas.messages import (
     cut_middle,
@@ -18,12 +16,13 @@ from mcp_json_yaml_toml.services.git_reads import way_to_ignore
 from mcp_json_yaml_toml.services.json_note import json_note
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from mcp_json_yaml_toml.backends.core import FileReport
     from mcp_json_yaml_toml.services.file_check import FileCheck
 
-__all__ = ["Odd", "Told", "shorten", "tell"]
+__all__ = ["Told", "shorten", "tell"]
 
 # The program lists up to 8,000 bytes, and a client shows only so much of a report
 MAX_LIST_CHARS = 3000
@@ -31,20 +30,6 @@ MAX_ABOUT_CHARS = 1700
 MAX_REMINDER_CHARS = 300
 MAX_REMINDER_PATH_CHARS = 120
 CUT_CHARS = len(" [...] ")
-
-
-class Odd(NamedTuple):
-    """What a check saw in a file that is no fault, so that the next one need not say it.
-
-    Attributes:
-        comment: Whether a ``.json`` file has comments, and its schema does not allow it.
-        comma: The same for trailing commas.
-        notes: What the other sentences were about, by the numbers in ``note_ids``.
-    """
-
-    comment: bool = False
-    comma: bool = False
-    notes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,22 +41,23 @@ class Told:
         reminder: The first thing that an edit could have corrected.
         notes: What is odd about it. They are no fault, and each is said once.
         print: The same for the same findings, also if they move to other lines.
-        odd: What the next check need not say.
+        odd: What is odd about it, and how often, so that the next check need not say it.
     """
 
     report: str = ""
     reminder: str = ""
     notes: str = ""
     print: int = 0
-    odd: Odd = field(default_factory=Odd)
+    odd: Mapping[str, int] = field(default_factory=dict)
 
 
-def tell(checked: FileCheck, known: Odd, *, was_emptied: bool) -> Told:
+def tell(checked: FileCheck, known: Mapping[str, int], *, was_emptied: bool) -> Told:
     """Word what is known about a file, for the agent that changed it.
 
     Args:
-        checked: What is known about it, without what the last commit had too.
-        known: What the last check said about it that is no fault.
+        checked: What is known about it. Its sentences leave out what the last commit had
+            too.
+        known: What was odd about it at the last check, and how often.
         was_emptied: Whether it is empty, and had content in the last commit.
     """
     broken = list(checked.report.broken) if checked.report else []
@@ -87,7 +73,8 @@ def tell(checked: FileCheck, known: Odd, *, was_emptied: bool) -> Told:
     ]
     notes, odd = "", known
     if not broken and checked.report and not checked.timed_out:
-        notes, odd = tell_odd(checked.path, checked.report, known)
+        notes = tell_odd(checked.path, checked.report, known)
+        odd = checked.report.odd
     return Told(
         "\n".join(parts), remind(checked, broken), notes, identity(checked), odd
     )
@@ -118,30 +105,28 @@ def tell_schema(checked: FileCheck) -> str:
     return "\n".join(filter(None, (text, after)))
 
 
-def tell_odd(path: Path, report: FileReport, known: Odd) -> tuple[str, Odd]:
-    """Say what is odd about a file, unless it was said before."""
+def tell_odd(path: Path, report: FileReport, known: Mapping[str, int]) -> str:
+    """Say what is odd about a file, unless it had that as often at the last check."""
+    new = {about for about, count in report.odd.items() if count > known.get(about, 0)}
     note = json_note(
         path,
-        None if known.comment else report.comment,
-        None if known.comma else report.comma,
+        report.comment if "comment" in new else None,
+        report.comma if "comma" in new else None,
     )
     said = [f"{path} {note}"] if note else []
-    ids = tuple(chain.from_iterable(report.note_ids))
-    # Two things can have the same number, such as the same key twice in two items
-    new = Counter(ids) - Counter(known.notes)
     said += [
         f"{path}: {text}"
         for text, about in zip(report.notes, report.note_ids, strict=True)
-        if any(number in new for number in about)
+        if not new.isdisjoint(about)
     ]
-    odd = Odd(report.comment is not None, report.comma is not None, ids)
-    return "\n".join(said), odd
+    return "\n".join(said)
 
 
 def remind(checked: FileCheck, broken: list[str]) -> str:
-    """Name the first fault that an edit left as it was.
+    """Name the first fault of a file that has the same ones as at its last check.
 
-    Nobody is reminded of an implied schema, which can be the wrong one.
+    It can stand elsewhere now. Nobody is reminded of an implied schema, which can be the
+    wrong one.
     """
     is_explicit = checked.schema and not checked.schema.implied
     faults = checked.report.faults if checked.report and is_explicit else []
@@ -150,10 +135,8 @@ def remind(checked: FileCheck, broken: list[str]) -> str:
         return ""
     path = cut_middle(str(checked.path), MAX_REMINDER_PATH_CHARS)
     state = "broken" if broken else "breaks its schema"
-    start = f"{path}: still {state}, as in the last report: "
-    end = " The rest of that report still holds, too." if len(left) > 1 else ""
-    room = MAX_REMINDER_CHARS - len(start) - len(end) - CUT_CHARS
-    return f"{start}{cut_middle(left[0], room)}{end}"
+    start = f"{path}: still {state}. The first fault: "
+    return f"{start}{cut_middle(left[0], MAX_REMINDER_CHARS - len(start) - CUT_CHARS)}"
 
 
 def identity(checked: FileCheck) -> int:

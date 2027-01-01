@@ -544,6 +544,17 @@ def test_check_when_the_last_commit_had_a_key_twice_then_says_nothing(
     assert not edit(path, '{"mode": "fast",\n"mode": "slow", "a": 1}\n')
 
 
+def test_check_when_the_last_commit_had_a_value_on_each_line_then_says_so_once(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"a": 1}\n{"a": 2}\n')
+
+    told = edit(path, '{"a": 1}\n{"a": 2}\n{"a": 3}\n')
+
+    assert told.startswith(f"{path}: Line 2 has another JSON value after the first")
+    assert not edit(path, '{"a": 1}\n{"a": 4}\n')
+
+
 def test_check_when_an_edit_brings_a_comma_and_a_wrong_value_then_names_both(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:

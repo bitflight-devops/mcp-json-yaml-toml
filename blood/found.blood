@@ -89,7 +89,7 @@ pub struct Found {
     pub more_faults: u64, pub more_doubts: u64
     /// What an older version of the file had too is not in `faults`, and not counted here
     pub since: jyt.since.Since
-    /// The sum of a number for each fault and doubt, kept or not
+    /// The sum of a number for each fault and doubt, kept or not, also of a fault that the older version has too
     pub sum: u64
     priv way: jyt.way.Way
     /// The number of the value that is checked, among all that were
@@ -182,9 +182,9 @@ priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move faul
     remember(mut f.told, here, .Breaks)
     f.way.go(t, fault.at)
     fault.id = identity(s, t, fault, f.way.likeness())
+    f.sum += jyt.tape.mix(fault.id, 1)
     let item = f.way.item(t)
     if !f.since.tells(fault.id, if !f.since.compares() || t.after(item) - item > MOST_COMPARED { 0 } else { t.hash(item) }, jyt.tape.mix(f.number, f.way.place())) { return }
-    f.sum += jyt.tape.mix(fault.id, 1)
     let rule = joined(kind_of_place(fault.place), 0)
     let is_new = !f.kinds.contains(rule)
     match room(mut f, kind, f.faults.len(), if is_new { 2 * f.most } else { f.most }) {

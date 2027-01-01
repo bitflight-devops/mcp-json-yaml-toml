@@ -15,11 +15,13 @@ from mcp_json_yaml_toml.services.change_check import (
     check_change,
     start_time,
 )
-from mcp_json_yaml_toml.services.findings import Odd, shorten
+from mcp_json_yaml_toml.services.findings import shorten
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from mcp_json_yaml_toml.services.findings import Told
 
 __all__ = ["check_changed_files"]
@@ -36,12 +38,12 @@ START_SECONDS = 6
 CHECK_SECONDS = 22
 
 
-# When each file was edited and what was wrong with it, as a number, from its last check,
-# unless that report was left out
-last_checks: dict[Path, tuple[int, int]] = {}
+# When each file was edited, and all that was wrong with it, as a number, from its last
+# check. None if that check said nothing. One whose report was left out does not count
+last_checks: dict[Path, tuple[int, int | None]] = {}
 
-# What the next check of a file need not say, by its path without links
-settled: dict[str, Odd] = {}
+# What was odd about each file at its last check, and how often, by its path without links
+odd_before: dict[str, Mapping[str, int]] = {}
 
 
 @agent_tool(annotations={"readOnlyHint": True, "title": "Check changed files"})
@@ -72,7 +74,7 @@ def check_changed_files(
             path,
             schema_manager,
             started,
-            settled.get(real_path, Odd()),
+            odd_before.get(real_path, {}),
             called + CHECK_SECONDS,
             called + QUICK_FETCH_SECONDS,
         )
@@ -84,8 +86,8 @@ def check_changed_files(
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_checks[path] = (edited, told.print)
-        settled[real_path] = told.odd
+        last_checks[path] = (edited, told.print if told.report else None)
+        odd_before[real_path] = told.odd
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
         more = " more" if found else ""
@@ -101,12 +103,9 @@ def check_changed_files(
     })
 
 
-def what_is_new(told: Told, edited: int, last: tuple[int, int] | None) -> str:
+def what_is_new(told: Told, edited: int, last: tuple[int, int | None] | None) -> str:
     """Say what is wrong with a file, or only remind of it if that was said before."""
-    if last is None:
-        return told.report
-    edited_before, found_before = last
-    if told.print != found_before:
+    if last is None or last[1] != told.print:
         return told.report
     # An edit that failed leaves the file as it was
-    return "" if edited == edited_before else told.reminder
+    return "" if edited == last[0] else told.reminder

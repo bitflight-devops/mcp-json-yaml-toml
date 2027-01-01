@@ -99,7 +99,8 @@ class FileReport:
     comment: int | None
     comma: int | None
     notes: list[str]
-    note_ids: list[list[int]]
+    note_ids: list[list[str]]
+    odd: dict[str, int]
     print: str
 
 

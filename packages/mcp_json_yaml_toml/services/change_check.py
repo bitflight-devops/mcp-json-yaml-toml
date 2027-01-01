@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING
 from mcp_json_yaml_toml.backends.core import CoreError, RefusedError, check
 from mcp_json_yaml_toml.formats.base import file_to_read
 from mcp_json_yaml_toml.services.file_check import ask, check_data_file
-from mcp_json_yaml_toml.services.findings import Odd, Told, tell
+from mcp_json_yaml_toml.services.findings import Told, tell
 from mcp_json_yaml_toml.services.git_reads import committed_content
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from mcp_json_yaml_toml.backends.core import FileReport
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.services.file_check import FileCheck
@@ -75,7 +77,7 @@ def check_change(
     path: Path,
     schema_manager: SchemaManager,
     started: float,
-    known: Odd,
+    known: Mapping[str, int],
     deadline: float,
     git_deadline: float,
 ) -> Told:
@@ -85,7 +87,7 @@ def check_change(
         path: The file.
         schema_manager: Finds its schema.
         started: When the edit began.
-        known: What the last check of the file said about it that is no fault.
+        known: What was odd about the file at its last check, and how often.
         deadline: When the check ends, on the clock of ``time.monotonic``.
         git_deadline: When the search for its schema in Git repositories ends.
     """
@@ -116,7 +118,7 @@ def check_change(
 
 
 def compare_with_commit(checked: FileCheck, started: float, deadline: float) -> bool:
-    """Leave out of a report what the last commit from before an edit had too.
+    """Leave out of the sentences what the last commit from before an edit had too.
 
     Returns:
         Whether the file is empty, and had content in that commit.
