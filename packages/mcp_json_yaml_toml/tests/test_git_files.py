@@ -28,7 +28,12 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager, git_files
-from mcp_json_yaml_toml.schemas.git_files import GitFiles, copy_name, replace_damaged
+from mcp_json_yaml_toml.schemas.git_files import (
+    GitFiles,
+    copy_name,
+    replace_damaged,
+    run_git,
+)
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
@@ -1399,6 +1404,33 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
 
     assert messages[0] == "$.id: 7 is not of type 'string'"
     assert messages[-1] == "$.id: 7 is not of type 'null'"
+
+
+def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    def run_slowly(*args: Any, **options: Any) -> subprocess.CompletedProcess[bytes]:
+        done = run_git(*args, **options)
+        if "fetch" in args and options["objects"]:
+            wait(100)
+        return done
+
+    host.publish("orders", TWO_SCHEMAS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    for name in ("data/orders/a.json", "data/orders/b.json"):
+        validate(shop, name)
+    changed = {"order.json": id_is("null"), "return.json": id_is("array")}
+    host.publish("orders", changed)
+    wait(2 * HOUR)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.run_git", run_slowly)
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
 
 
 def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
