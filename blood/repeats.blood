@@ -75,7 +75,7 @@ pub fn Check.found(c: Check) -> Option<Found> {
     if c.given_up || c.ids.len() <= 20 || c.ids.len() * 5 > c.records * 4 { return .None }
     let same: Vec<Vec<str>> = []
     for q in 0..c.same.len() {
-        if !c.holds[q] { continue }
+        // Empty for one that does not hold
         let seen: Set<u64> = Set.new()
         for s in c.sums[q] { if seen.len() * 5 < c.ids.len() { let _ = seen.insert(s) } }
         if seen.len() * 5 >= c.ids.len() { same.push(c.same[q].clone()) }

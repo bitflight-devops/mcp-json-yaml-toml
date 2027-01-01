@@ -349,14 +349,14 @@ RECORD = (
             "]}",
             [
                 ".r  list, 1x",
-                '.r[]  object, {n}x; holds: .["é\\""] .t .l .o',
-                '.r[]["é\\""]  number, {n}x: 1.50e3',
-                '.r[].t  string, {n}x: "x\\n\\"yé"',
-                ".r[].l  list, {n}x",
-                ".r[].l[]  list {n}x or boolean {n}x or null {n}x, {3n}x: true {n}x, null {n}x",
-                ".r[].l[][]  number, {n}x: -0",
-                ".r[].o  object, {n}x; holds: .k",
-                ".r[].o.k  object, {n}x",
+                '.r[]  object, <n>x; holds: .["é\\""] .t .l .o',
+                '.r[]["é\\""]  number, <n>x: 1.50e3',
+                '.r[].t  string, <n>x: "x\\n\\"yé"',
+                ".r[].l  list, <n>x",
+                ".r[].l[]  list <n>x or boolean <n>x or null <n>x, <3n>x: true <n>x, null <n>x",
+                ".r[].l[][]  number, <n>x: -0",
+                ".r[].o  object, <n>x; holds: .k",
+                ".r[].o.k  object, <n>x",
             ],
             id="records",
         ),
@@ -366,13 +366,13 @@ RECORD = (
             f"{RECORD}\n",
             "",
             [
-                '.["é\\""]  number, {n}x (of {n+1}): 1.50e3',
-                '.t  string, {n}x (of {n+1}): "x\\n\\"yé"',
-                ".l  list, {n}x (of {n+1})",
-                ".l[]  list {n}x or boolean {n}x or null {n}x, {3n}x: true {n}x, null {n}x",
-                ".l[][]  number, {n}x: -0",
-                ".o  object, {n}x (of {n+1}); holds: .k",
-                ".o.k  object, {n}x",
+                '.["é\\""]  number, <n>x (of <n+1>): 1.50e3',
+                '.t  string, <n>x (of <n+1>): "x\\n\\"yé"',
+                ".l  list, <n>x (of <n+1>)",
+                ".l[]  list <n>x or boolean <n>x or null <n>x, <3n>x: true <n>x, null <n>x",
+                ".l[][]  number, <n>x: -0",
+                ".o  object, <n>x (of <n+1>); holds: .k",
+                ".o.k  object, <n>x",
             ],
             id="lines",
         ),
@@ -384,8 +384,8 @@ RECORD = (
             [
                 ".r  list, 1x",
                 (
-                    ".r[]  string {n}x or number {n}x or boolean {n}x, {3n}x: "
-                    '-1.50e3 {n}x, "x\\n\\"yé" {n}x, false {n}x'
+                    ".r[]  string <n>x or number <n>x or boolean <n>x, <3n>x: "
+                    '-1.50e3 <n>x, "x\\n\\"yé" <n>x, false <n>x'
                 ),
             ],
             id="values",
@@ -399,7 +399,7 @@ def test_outline_when_an_entry_stands_anywhere_in_a_file_then_it_is_read_right(
     size = len(entry.encode())
     n = 1_200_000 // size
     file = tmp_path / f"a.{suffix}"
-    numbers = {f"{n}": n, "{3n}": 3 * n, "{n+1}": n + 1}
+    numbers = {"<n>": n, "<3n>": 3 * n, "<n+1>": n + 1}
     for name, number in numbers.items():
         described = [line.replace(name, str(number)) for line in described]
 
