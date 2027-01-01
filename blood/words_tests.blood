@@ -169,7 +169,7 @@ test "what a value holds says which form is meant" {
 
 test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [{\"required\": [\"directory\"]}, {\"required\": [\"directories\"]}, {\"required\": [\"x\"]}]}", "{\"directory\": 1, \"directories\": 2}")? == ".a fits 2 forms, and the schema takes only one of them: an object with \"directory\" and an object with \"directories\"."
-    assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"$$ref\": \"#/$$defs/c\"}], \"$$defs\": {}}".replace("{\"$$ref\": \"#/$$defs/c\"}", "{\"type\": [\"object\", \"null\"]}"), "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
+    assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"type\": [\"object\", \"null\"]}]}", "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
     // A list fits all forms that only say what names an object has
     assert of("{\"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
 }
