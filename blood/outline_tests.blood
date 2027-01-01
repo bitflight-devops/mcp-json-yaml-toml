@@ -264,6 +264,9 @@ test "no name is taken for another whose path ends like it" { provide { std.task
     let text = "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n"
     assert line(told("/a.json", "[${text.replace("\n", ",")}{}]", Ask { file: "" })?.text, ".[][\"foo\\\"]\"]") == "string, 1x (of 3): \"q\""
     assert block(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == ".  2x\n  1x in line 1: {\"x.foo\":1}\n  1x in line 2: {\"foo\\\"]\":\"q\"}"
+    let dots = told("/a.json", "[{\"log\": {\"level\": 1}}, {\"log\": {\"log.level\": \"x\"}}]", Ask { file: "" })?.text
+    assert line(dots, ".[].log.level") == "number, 1x (of 2): 1"
+    assert line(dots, ".[].log[\"log.level\"]") == "string, 1x (of 2): \"x\""
 } }
 
 test "a large list that comes first takes no kinds from a later one" { provide { std.tasks.PoolTasks } {

@@ -224,7 +224,7 @@ If such a file has no explicit schema, it is `not checked`, and `schema_message`
 
 #### Versions
 
-A project follows the tag or branch that it names. The server looks for a new commit if its copy is more than an hour old.
+A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one.
 
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
@@ -232,11 +232,11 @@ A project follows the tag or branch that it names. The server looks for a new co
 
 A release can need something that the data of a project does not have yet. The check after an edit names only the errors that the edit brought in, so it leaves these out. To find them, run [`check`](ci-check.md) on all files of the project.
 
-If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so. The check after each edit says so if it reports that a file breaks its schema or was not checked. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
+If the server cannot reach a repository, it uses the saved commit. No reply says so, because nobody knows whether there is a newer one. If a file that the server needs was never read before, it is not saved, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
-For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits, unless an old copy was used.
+For up to an hour after a release, two people can have different commits, and for longer if the computer of one cannot reach the repository. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits.
 
-All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If an old copy of a repository is here, the server waits at most 8 seconds for a new commit of it. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
+All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If a commit of a repository is saved, the server waits at most 8 seconds for a new one. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
 
 The server asks for only the files that it needs. To find the file that has an address as its `$id`, it needs all JSON files beside the shared catalog, once for each commit. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 

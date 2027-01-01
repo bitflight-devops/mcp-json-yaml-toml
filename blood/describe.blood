@@ -296,11 +296,13 @@ priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
     d.fields.truncate(mine)
 }
 
-/// Whether a path is `...` + `.name`. Any other path, such as `...["a name"]`, is found by a search.
+/// Whether the last step of a path is `.name`. Any other step, such as `["a name"]`, is found by a search.
 @inline
 priv fn ends_with_name(path: str, name: [u8]) -> bool {
     let p: [u8] = path
     p.len > name.len && p[p.len - 1] != ']' && p[p.len - name.len - 1] == '.' && std.bytes.eq(p[p.len - name.len..], name)
+        // `log.level` is no step, but the end of `.log.level`
+        && std.bytes.find_byte(name, 0, name.len, '.') == name.len
 }
 
 /// A name that is data, for the first time. The sample gets enough of them to see that they are.
