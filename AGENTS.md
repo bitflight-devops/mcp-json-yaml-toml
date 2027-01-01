@@ -69,6 +69,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
 | A feature names the projects it was compared with    | `pull-request.yml` checks the links. Review reads the comparison    |
 | A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
+| A breaking change starts no major release for now    | `.github/scripts/next_version.py`, with a test                      |
 
 ## Agent skills
 

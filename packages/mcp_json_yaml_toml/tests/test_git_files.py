@@ -28,7 +28,12 @@ from pydantic_core import to_jsonable_python
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager, git_files
-from mcp_json_yaml_toml.schemas.git_files import GitFiles, copy_name, replace_damaged
+from mcp_json_yaml_toml.schemas.git_files import (
+    GitFiles,
+    copy_name,
+    replace_damaged,
+    run_git,
+)
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
@@ -141,8 +146,8 @@ class GitHost:
         )
 
 
-@pytest.fixture(autouse=True)
-def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+def start_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    """Let Git find the repositories of HOST in a folder."""
     host = GitHost(tmp_path)
     for folder in (host.repositories, host.work):
         folder.mkdir()
@@ -155,13 +160,22 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
 
 
 @pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    return start_host(tmp_path, monkeypatch)
+
+
+def start_manager(tmp_path: Path, mocker: MockerFixture) -> SchemaManager:
     """Use an empty cache of Git files, and a list of public schemas without any."""
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     write(manager.catalog_path, catalog())
     for user in ("check", "tools.data", "tools.schema", "tools.hook"):
         mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
     return manager
+
+
+@pytest.fixture(autouse=True)
+def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+    return start_manager(tmp_path, mocker)
 
 
 @pytest.fixture
@@ -487,6 +501,7 @@ UNUSABLE = {
     "no-such-repository": ("none.git", "does not appear to be a git repository"),
     "no-catalog": ("bare.git", "there is no such file"),
     "no-catalog-in-a-folder": ("orders.git#v1:contracts", "there is no such file"),
+    "no-second-catalog": ("side.git#HEAD:.schemas/a.json", "there is no such file"),
     "a-folder": ("orders.git#v1:folder.json", "it is a folder"),
     "a-link": ("orders.git#v1:link.json", "it is a symbolic link"),
     "a-broken-catalog": (
@@ -514,6 +529,7 @@ def test_file_when_an_address_does_not_lead_to_its_schema_then_each_check_says_w
     (host.work / "orders/link.json").symlink_to("contracts/order.schema.json")
     host.publish("orders", {**ORDERS, "folder.json/a": ""}, "v1")
     host.publish("bare", {"README": ""})
+    host.publish("side", {SIDE_FILE: extends()})
     host.publish("broken", {".schemas/catalog.json": '{"schemas": ['})
     outside = entry("Order", "../../a.json", "**")
     host.publish("outside", {".schemas/catalog.json": catalog(outside)})
@@ -1390,6 +1406,33 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
     assert messages[-1] == "$.id: 7 is not of type 'null'"
 
 
+def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    def run_slowly(*args: Any, **options: Any) -> subprocess.CompletedProcess[bytes]:
+        done = run_git(*args, **options)
+        if "fetch" in args and options["objects"]:
+            wait(100)
+        return done
+
+    host.publish("orders", TWO_SCHEMAS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    for name in ("data/orders/a.json", "data/orders/b.json"):
+        validate(shop, name)
+    changed = {"order.json": id_is("null"), "return.json": id_is("array")}
+    host.publish("orders", changed)
+    wait(2 * HOUR)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.run_git", run_slowly)
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
+
+
 def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     host: GitHost,
     shop: Path,
@@ -1438,6 +1481,27 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
     ours = {path for path in files if path.parent.name != "pack"}
     assert {"HEAD", "config"} < {path.name for path in ours}
     assert {path for path in ours if path.stat().st_ino not in on_the_disk} == set()
+
+
+def test_cache_when_files_are_fetched_later_then_the_folder_that_others_read_has_one_pack(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    first = host.publish("orders", TWO_SCHEMAS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    for name in ("data/orders/a.json", "data/orders/b.json"):
+        validate(shop, name)
+    changed = {"order.json": id_is("null"), "return.json": id_is("array")}
+    second = host.publish("orders", changed)
+    wait(2 * HOUR)
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
+    # On Windows, Git fails if it has to write a pack that another Git is reading
+    packs = manager.git_files.cache.glob("*/*.git/objects/pack/*.pack")
+    folders = sorted(pack.parents[2].name for pack in packs)
+    assert folders == sorted([f"{first}.git", f"{second}.git"])
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -2164,7 +2228,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     orders = {"catalog": f"git+{HOST}/orders.git", "file": ["data/returns/**"]}
     content = json.dumps({
         "root": True,
-        "sources": [],
+        "source": [],
         "extends": [f"git+{HOST}/orders.git", orders],
     })
     place = write(shop / SIDE_FILE, content)
@@ -2179,7 +2243,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     shown = data(path, data_type="schema")
     exit_code = check_files([fine, fine])
 
-    keys = "$.extends[1].file, $.root, $.sources"
+    keys = "$.extends[1].file, $.root, $.source"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["unknown_keys"] == {place: keys}
     for text in (shown["message"], hook_report(shop), capsys.readouterr().out):
