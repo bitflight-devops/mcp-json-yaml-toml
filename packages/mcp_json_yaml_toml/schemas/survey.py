@@ -22,6 +22,7 @@ from mcp_json_yaml_toml.schemas.loading import (
 from mcp_json_yaml_toml.schemas.lookup import (
     Catalogs,
     Fit,
+    Step,
     catalog_step,
     decide,
     each_once,
@@ -31,9 +32,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-    from mcp_json_yaml_toml.schemas.lookup import KnownSchema, Step
+    from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes, Source
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes, Source, Stop
 
 
 @dataclass(frozen=True)
@@ -44,11 +45,11 @@ class Survey:
         chosen: What the search for the schema of the file gives, as ``decide`` does.
         known: The schemas, starting with what counts first. Several places can name the
             same one.
-        sources: What names a schema for the file.
+        sources: What names a schema for the file, or ends the search for one.
         unread: The places of schemas that cannot be read, each with its problem.
-        turned_off: Whether the file says that it has no schema.
+        stop: What ended the search for the schema of the file, if it is no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
-        notes: What a reader has to know about the search.
+        git_lookup: Read the catalogs of the search.
         catalogs: Those that count for the file or folder, if the search was about one.
     """
 
@@ -56,10 +57,15 @@ class Survey:
     known: list[KnownSchema]
     sources: set[Source]
     unread: list[SchemaInfo]
-    turned_off: bool
+    stop: Stop | None
     missed: dict[str, str]
-    notes: SearchNotes
+    git_lookup: GitLookup
     catalogs: Catalogs | None
+
+    @property
+    def notes(self) -> SearchNotes:
+        """What a reader has to know about the search, also in ``located``."""
+        return self.git_lookup.notes
 
     def located(self, schema: SchemaInfo) -> SchemaInfo:
         """Get a schema with the file that has its address, as ``Catalogs.locate`` does."""
@@ -103,44 +109,46 @@ def take_survey(
     """
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     steps: list[Step] = []
-    chosen: list[SchemaInfo] = []
+    decided = Step()
     at_commits: list[SchemaInfo] = []
     catalogs = Catalogs(place, git_lookup) if place else None
     of_folder = catalogs
     if place and catalogs and not catalogs.is_folder:
         of_folder = Catalogs(catalogs.folder, git_lookup)
         to_decide, all_steps = tee(schema_manager.steps(place, None, catalogs))
-        chosen = decide(to_decide).chosen()
+        decided = decide(to_decide)
         # Before the other repositories can use up the time
-        at_commits = [catalogs.locate(s) for s in git_lookup.at_commits(chosen)]
+        chosen = git_lookup.at_commits(decided.chosen())
+        at_commits = [catalogs.locate(schema) for schema in chosen]
         steps += all_steps
     if everywhere or of_folder is catalogs:
         steps += map(catalog_step, of_folder.levels()) if of_folder else ()
         steps.append(schema_manager.added_step(None))
         if everywhere:
             steps.append(schema_manager.public_step(None))
-    return make_survey(steps, chosen, at_commits, git_lookup.notes, catalogs)
+    return make_survey(steps, decided, at_commits, git_lookup, catalogs)
 
 
 def make_survey(
     steps: list[Step],
-    chosen: list[SchemaInfo],
+    decided: Step,
     at_commits: list[SchemaInfo],
-    notes: SearchNotes,
+    git_lookup: GitLookup,
     catalogs: Catalogs | None,
 ) -> Survey:
     """Collect what all steps found.
 
     Args:
         steps: The steps of the search.
-        chosen: What ``decide`` got from them.
-        at_commits: The same, with the full commit in each address of a Git repository.
-        notes: As in the survey.
+        decided: What ``decide`` got from them.
+        at_commits: Its chosen schemas, with the full commit in each address of a Git
+            repository.
+        git_lookup: As in the survey.
         catalogs: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
     linked: dict[str, SchemaInfo] = {}
-    for schema, found in zip(chosen, at_commits, strict=True):
+    for schema, found in zip(decided.chosen(), at_commits, strict=True):
         for address in (checked_address(schema).url, found.url):
             linked.setdefault(normalize_schema_url(address), found)
     known = []
@@ -159,11 +167,12 @@ def make_survey(
     return Survey(
         each_once(at_commits),
         known,
-        {one.schema.source for step in steps for one in step.known if one.fit},
+        {one.schema.source for step in steps for one in step.known if one.fit}
+        | {step.stop.source for step in steps if step.stop},
         list(unread.values()),
-        any(step.turns_off for step in steps),
+        decided.stop,
         dict(chain.from_iterable(step.missed.items() for step in steps)),
-        notes,
+        git_lookup,
         catalogs,
     )
 

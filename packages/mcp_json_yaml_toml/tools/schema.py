@@ -296,9 +296,7 @@ def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
         equal = {schema.url for schema in survey.chosen}
         count = sum(known.schema.url in equal for known in found)
         return f"The first {count} schemas fit the file equally, so it has none of them"
-    if survey.turned_off and not survey.chosen:
-        return "The file turns its schema off with $schema=none"
-    return ""
+    return survey.stop.why if survey.stop else ""
 
 
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:

@@ -20,7 +20,7 @@ from mcp_json_yaml_toml.json_text import (
     holds_comment,
     holds_trailing_comma,
 )
-from mcp_json_yaml_toml.schemas.loading import schema_url_in, turns_schema_off
+from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.models import FoundSchemas, UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import (
     Version,
@@ -400,10 +400,7 @@ def check_schema(
 
 def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
-    now = change.now
     if not unavailable:
-        return []
-    if now.text and turns_schema_off(schema_url_in(now.text, change.path.name)):
         return []
     reasons = {
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()

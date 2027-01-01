@@ -15,7 +15,7 @@ The server uses the first of these that gives a schema:
 | 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                                                | Explicit |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                             | Implied  |
 
-An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 6 out](#explicit-only-files-that-get-no-implied-schema) for some files.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
@@ -100,12 +100,12 @@ If `.schemas/catalog.json` cannot be read, `validate` does not check the files t
 
 #### Schema files of a project
 
-An address leads to a file beside the project's catalog, or beside one that its [side file](#schemas-in-other-repositories) names by a path, if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. For schema files in other folders, the key [`sources`](#sources-where-the-schemas-with-an-address-are) of the side file says where they are. If no file has the address, the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
+An address leads to a file if the schema in it has the address as its `$id`, or as its `id` in Draft 4, and if the file is beside a catalog that counts for the data file. That is the project's own catalog, or one that its [side file](#schemas-in-other-repositories) brings in, also from another repository. There, the files in the commit of the catalog count. For schema files in other folders, the key [`sources`](#sources-where-the-schemas-with-an-address-are) of the side file says where they are. If no file has the address, the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
 
 - Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
 - If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first.
 - If several folders above the data file have a catalog, the closest one with the address counts.
-- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it.
+- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it. In another repository, a symbolic link cannot be read either.
 
 ### Schemas in other repositories
 
@@ -159,7 +159,7 @@ If a side file is not valid JSON, or a value in it has another form, the files t
 
 All entries of the shared catalog count for these files, also those that its owner wrote for the settings of that repository. Without `files` for each of several components, the `settings/app.json` of one component can get the schema of another one. A pattern such as `data/orders/**` prevents that.
 
-To share only a part, a repository can keep a second catalog, such as `.schemas/public.json` above. What `.schemas/config.json` says in `extends` counts only for `.schemas/catalog.json`, so the second catalog brings in no others. What it says in `sources` counts for both.
+To share only a part, a repository can keep a second catalog, such as `.schemas/public.json` above. What `.schemas/config.json` says in `extends` and [`explicitOnly`](#explicit-only-files-that-get-no-implied-schema) counts only for `.schemas/catalog.json`, so the second catalog brings in no others. What it says in `sources` counts for both.
 
 #### Which schema counts
 
@@ -180,7 +180,7 @@ If a catalog names a schema that cannot be used, or several schemas that fit, th
 
 An address can also lead to one schema, such as `git+https://git.example.com/orders.git#v2:contracts/order.schema.json`. It works as the `url` of an entry, in a file, as `schema_url`, and with `associate`. An entry names a schema and never a catalog.
 
-In a shared catalog, `url` can also be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address leads to the file that a [source](#sources-where-the-schemas-with-an-address-are) gives for it, to a [file of the project](#schema-files-of-a-project), or to the web. That a file beside the shared catalog has the address as its `$id` does not count. A `file://` address is refused, because it leads to a file on the computer of the reader.
+In a shared catalog, `url` can also be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address or a URN means the same as in the [project's own catalog](#schema-files-of-a-project). A `file://` address is refused, because it leads to a file on the computer of the reader.
 
 #### Sources: where the schemas with an address are
 
@@ -202,7 +202,24 @@ The address `https://schemas.example.com/product/contracts/order.json` then lead
 
 If the folder does not have the schema, a file that another catalog at the same step has for the address counts, so two shared repositories can have the same start. Without one, the data file is `not checked`, and `schema_message` names the path. No catalog further away and no copy on the web takes its place, because then nobody would see that the path is wrong. If a catalog further away has the address, the message names its file. An address with a `?` is not looked up in a folder that its start fits, because what follows can name a version.
 
-The catalogs count for an address in the [same order](#which-schema-counts) as for a file, and only those that count for the file. Beside one catalog, a source counts before a file with the address as its `$id`. If two catalogs at the same step have a file for the address, the server uses none, and the message names both. If a shared catalog cannot be read, the search goes on, and `validate` names that catalog in `catalogs_not_read`.
+The catalogs count for an address in the [same order](#which-schema-counts) as for a file, and only those that count for the file. At each step, a source counts before a file with the address as its `$id`, also if the two are beside different catalogs. If the sources of two catalogs at the same step have a file for the address, the server uses none, and the message names both. Without such a source, the same holds for two files with the address as their `$id` that are beside different catalogs. If a shared catalog cannot be read, or the files beside it cannot be fetched, the search goes on, and `validate` names the catalog or its folder in `catalogs_not_read`. The schema can then come from the web, although the other repository has a file for its address.
+
+#### Explicit only: files that get no implied schema
+
+The key `explicitOnly` of a side file names the files for which no schema from SchemaStore.org or an editor extension counts:
+
+```json
+{
+  "explicitOnly": ["data/**"]
+}
+```
+
+With it, `data/version.json` no longer gets the schema of another tool because of its name. Rows 1 to 5 of [the order](#the-order) still count, so `data/orders/a.json` keeps the schema that it names itself or that an entry of a catalog gives it.
+
+- **The [patterns](#patterns)** start where those of `fileMatch` do, in the folder that holds `.schemas` in the project whose file is checked. This holds also for the side file of another repository. So they differ from the paths in `sources`, which stay in the repository of their side file.
+- **The lists are joined.** In the side file of `product`, the list counts for each project that extends `product`, next to the list of the project itself and those of the folders further up. None replaces another. `files` in `extends` limits the list of the other repository together with its catalog.
+
+If such a file has no explicit schema, it is `not checked`, and `schema_message` names the side file and the pattern. The check after an edit says nothing about it, and `check` counts it as `without a schema`. [`find`](tools.md#find) still lists the public schemas that fit the file, and says in `message` why they do not count.
 
 #### Versions
 
@@ -220,9 +237,9 @@ For up to an hour after a release, two people can have different commits. Each m
 
 All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If an old copy of a repository is here, the server waits at most 8 seconds for a new commit of it. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
 
-The server asks for only the files that it needs. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
+The server asks for only the files that it needs. To find the file that has an address as its `$id`, it needs all JSON files beside the shared catalog, once for each commit. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
-An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits. A release that reads the side file but not the key `sources` names that key in `unknown_keys`, and gets the schemas from the web.
+An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits. A release that reads the side file but not the key `sources` names that key in `unknown_keys`, and gets the schemas from the web. One that does not know `explicitOnly` names it there too, and still uses implied schemas. A release that reads only the schema files beside the project's own catalog gets those beside a shared catalog from the web too, unless `sources` names their folder, and does not say so.
 
 ## Catalogs that you add
 
@@ -241,6 +258,8 @@ If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `va
 | `!(old\|new).json` | Every JSON file except `old.json` and `new.json`                                                             |
 
 `**/app.json` matches in every folder.
+
+A pattern that ends in a slash fits no file, and a side file with one is not valid. `data/**` stands for all files in the folder `data` and in the folders below it.
 
 ## Links in a file
 
