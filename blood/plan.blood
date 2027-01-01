@@ -60,23 +60,27 @@ pub fn Plan.show(p: Plan) -> str {
     out
 }
 
-/// Whether reading the file by `old` left out something that `new` asks for.
-pub fn Plan.misses(old: Plan, new: Plan, ids: bool) -> bool {
+/// Whether the file has to be read again by `new`. Early in the file, each difference is reason enough, and
+/// so are objects that share an ID. Once all of it is read, only what `old` did not tell apart is: where it
+/// told apart without need, what it found is still true, and a second pass takes as long as the first.
+pub fn Plan.misses(old: Plan, new: Plan, early: bool) -> bool {
     let known: Map<str, u64> = Map.new()
     for i in 0..old.places.len() { known.insert(old.places[i].path.clone(), i) }
     for place in new.places {
-        let .Some(at) = known.lookup_str(place.path) else { if ids || !place.by.is_empty() || place.entries { return true }; continue }
+        let .Some(at) = known.lookup_str(place.path) else { if early || place.special() { return true }; continue }
         let was = old.places[at]
-        if jyt.path.names(was.by) != jyt.path.names(place.by) || was.entries != place.entries { return true }
-        if ids && jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
+        if place.special() && (was.entries != place.entries || jyt.path.names(was.by) != jyt.path.names(place.by)) { return true }
+        if early && jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
     }
-    old.special() != new.special()
+    early && old.count_special() != new.count_special()
 }
 
-/// How many places have kinds, or names that are data.
-priv fn Plan.special(p: Plan) -> u64 {
+/// Whether it has kinds, or names that are data
+priv fn Place.special(p: Place) -> bool { !p.by.is_empty() || p.entries }
+
+priv fn Plan.count_special(p: Plan) -> u64 {
     let n: u64 = 0
-    for x in p.places { if !x.by.is_empty() || x.entries { n += 1 } }
+    for x in p.places { if x.special() { n += 1 } }
     n
 }
 
