@@ -77,8 +77,8 @@ MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters, and two lists of
-# places can come before the errors
+# The check after an edit cuts its report on a file at 3,000 characters, and two full lists
+# of places and a short one, of catalogs that are not trusted, can come before the errors
 MAX_PLACES = 3
 MAX_PLACE_CHARS = 300
 
@@ -202,6 +202,7 @@ def implied_note(schema: SchemaInfo) -> str:
 SEARCH_NOTES = {
     "old_copies_used": "An old copy was used, because a refresh failed",
     "unknown_keys": "Keys that this server does not know have no effect",
+    "catalogs_not_trusted": "Catalogs that are not trusted",
 }
 
 

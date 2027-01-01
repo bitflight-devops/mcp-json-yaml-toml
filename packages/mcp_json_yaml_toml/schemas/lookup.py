@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo
 from mcp_json_yaml_toml.schemas.own_files import read_own_files
+from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -133,20 +134,41 @@ def best_fit(
     return found
 
 
-def project_catalogs(folder: Path) -> Iterator[Path]:
-    """Find the catalogs for the files of a folder, the closest first.
+def catalogs_above(folder: Path) -> Iterator[tuple[Path, str]]:
+    """Find the catalogs above the files of a folder, the closest first.
 
     A catalog applies below its project's folder, up to the top of a Git repository.
 
     Yields:
         The path of each catalog that exists, or where it would be if only its side file
-        does.
+        does, and why it must not be used. Empty text if it can be.
     """
     for place in (folder, *folder.parents):
         if holds_catalog(place):
-            yield place / CATALOG_PATH
-        if (place / ".git").exists():
+            catalog = place / CATALOG_PATH
+            yield catalog, distrust(catalog.parent)
+        if is_repository(place):
             break
+
+
+def project_catalogs(folder: Path, git_lookup: GitLookup) -> Iterator[Path]:
+    """Get the catalogs that count for the files of a folder, the closest first.
+
+    Args:
+        folder: The folder.
+        git_lookup: Reads the side files, and gets a note about each catalog that is left
+            out, unless one before it extends that one.
+
+    Yields:
+        The path of each, as ``catalogs_above`` finds it.
+    """
+    trusted: list[Path] = []
+    for catalog, problem in catalogs_above(folder):
+        if not problem:
+            trusted.append(catalog)
+            yield catalog
+        elif not any(catalog in local_catalogs(own, git_lookup) for own in trusted):
+            git_lookup.told["catalogs_not_trusted"][str(catalog)] = problem
 
 
 def is_address(url: str) -> bool:
@@ -176,7 +198,7 @@ def with_own_files(
         return schemas
     projects = [
         read_own_files(catalog)
-        for own_catalog in project_catalogs(folder)
+        for own_catalog in project_catalogs(folder, git_lookup)
         for catalog in local_catalogs(own_catalog, git_lookup)
     ]
 
@@ -201,8 +223,12 @@ def catalog_to_edit(folder: Path) -> Path | None:
         The closest one, or the place for one at the top of the Git repository. None
         without any of the two.
     """
-    top = next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
-    return next(project_catalogs(folder), top and top / CATALOG_PATH)
+    catalogs = dict(catalogs_above(folder))
+    if top := next(filter(is_repository, (folder, *folder.parents)), None):
+        place = top / CATALOG_PATH
+        problem = distrust(place.parent) if place.parent.exists() else ""
+        catalogs.setdefault(place, problem)
+    return next((catalog for catalog, problem in catalogs.items() if not problem), None)
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
@@ -234,7 +260,7 @@ def project_steps(file_path: Path, git_lookup: GitLookup) -> Iterator[Step]:
         The steps of each catalog.
     """
     path = file_path.resolve()
-    for catalog in project_catalogs(path.parent):
+    for catalog in project_catalogs(path.parent, git_lookup):
         name = path.relative_to(catalog.parents[1])
         yield from catalog_steps(name, catalog, git_lookup)
 

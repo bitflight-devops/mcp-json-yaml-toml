@@ -32,6 +32,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     try_load_local_schema,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.shared_folders import is_repository
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -337,7 +338,7 @@ def extended_url(text: str, side_file: str) -> str:
         return base.beside(catalog_at(text))
     folder = local_path(side_file).resolve().parent
     path = Path(os.path.normpath(folder / unquote(catalog_at(text))))
-    top = next((p for p in folder.parents if (p / ".git").exists()), None)
+    top = next(filter(is_repository, folder.parents), None)
     if top and not path.is_relative_to(top):
         raise UnusableSchemaError(
             f"it leads out of the repository {top}, to {path}. A catalog in another "

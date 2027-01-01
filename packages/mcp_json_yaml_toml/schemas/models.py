@@ -70,9 +70,12 @@ class SchemaInfo:
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
-# that it is about: why an old commit of a Git repository was used, and which keys of a
-# side file have no effect, because this server does not know them
-SearchNotes = dict[Literal["old_copies_used", "unknown_keys"], dict[str, str]]
+# that it is about: why an old commit of a Git repository was used, which keys of a side
+# file have no effect, because this server does not know them, and why a catalog above the
+# file does not count unless a side file names it
+SearchNotes = dict[
+    Literal["old_copies_used", "unknown_keys", "catalogs_not_trusted"], dict[str, str]
+]
 
 
 @dataclass
