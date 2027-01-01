@@ -27,16 +27,23 @@ pub fn schema_in(file: [u8], toml: bool) -> Option<str> {
 
 priv fn space(c: u8) -> bool { c == ' ' || c == '\t' }
 
-priv fn past_spaces(text: str, from: u64) -> u64 {
+/// The next place at which a space starts or ends. A comment that was copied from a web page can have
+/// other spaces than that of the keyboard.
+priv fn past(text: str, from: u64, spaces: bool) -> u64 {
     let at = from
-    while at < text.len() && space(text.byte(at)) { at += 1 }
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if std.text.is_whitespace(next.c) != spaces { break }
+        at += next.len
+    }
     at
 }
 
+priv fn past_spaces(text: str, from: u64) -> u64 { past(text, from, true) }
+
 /// The word at a place, or nothing if none starts there
 priv fn word(text: str, from: u64) -> Option<str> {
-    let end = from
-    while end < text.len() && !space(text.byte(end)) { end += 1 }
+    let end = past(text, from, false)
     if end == from || end - from > MOST_NAME { .None } else { .Some(text[from..end].clone()) }
 }
 

@@ -349,6 +349,20 @@ def test_outline_when_the_file_is_large_then_memory_stays_small(
     )
 
 
+def test_outline_when_much_space_stands_before_a_value_then_it_is_read(
+    tmp_path: Path,
+) -> None:
+    """The space is longer than the longest value."""
+    found = outline(tmp_path / "a.json", f"[1,{' ' * 70_000_000}\n2]")
+
+    assert found.result == ".  list, 1x\n.[]  number, 2x: 1 1x, 2 1x\n"
+
+
+def test_outline_when_a_value_is_too_long_then_names_its_line(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match=r"Line 5 cannot be read: a value is longer"):
+        outline(tmp_path / "a.json", f'[\n1,\n\n\n"{"x" * 70_000_000}"\n]')
+
+
 @pytest.mark.e2e
 def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     tmp_path: Path,

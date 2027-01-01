@@ -13,7 +13,9 @@ pub const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
 priv const NO_ROW: u32 = 0xffff_ffff
 priv const MOST_ROWS: u64 = 4_194_304
 
-priv const NO_COMMA: u64 = 0xffff_ffff_ffff_ffff
+/// The comma that no value follows yet: its place in this piece, or its line if it stands in an earlier one
+@derive(Copy)
+priv enum Comma { None, At(u64), Line(u64) }
 
 /// An object or list that has not ended. `row` is `NO_ROW` once its row was in an earlier piece.
 @derive(Copy)
@@ -40,8 +42,7 @@ pub struct Reader {
     pub names: Option<str>
     priv open: Vec<Open>
     priv ended: bool
-    /// The place of a comma that no value follows yet, or `NO_COMMA`
-    priv comma: u64
+    priv comma: Comma
     priv at: u64
     priv until: u64
     priv end_of_file: bool
@@ -49,7 +50,7 @@ pub struct Reader {
 }
 
 pub fn Reader.new(lines: bool) -> Reader {
-    Reader { lines, broken: [], broken_count: 0, comment: 0, trailing_comma: 0, names: .None, open: [], ended: false, comma: NO_COMMA, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, broken: [], broken_count: 0, comment: 0, trailing_comma: 0, names: .None, open: [], ended: false, comma: .None, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -66,6 +67,8 @@ pub fn Reader.go(mut r: Reader, from: u64, until: u64, mut tape: jyt.tape.Tape) 
 
 /// The line of a place in bytes that start in `line`
 priv fn line_at(bytes: [u8], place: u64, line: u64) -> u64 { line + std.bytes.count_byte(bytes[0..place], '\n') }
+
+priv fn Comma.line(c: Comma, bytes: [u8], line: u64) -> u64 { match c { .None => 0, .At(place) => line_at(bytes, place, line), .Line(known) => known } }
 
 /// Move past spaces, and past comments unless the file has one value on each line. A comment that does
 /// not end stays. `line` is the line in which the bytes start.
@@ -180,9 +183,9 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, line: u64, mut side: jyt.ta
         if rows.len() > MOST_ROWS && !whole { return }
         let from = at
         if depth > 0 && bytes[at] == (if object { '}' } else { ']' }) {
-            if r.comma != NO_COMMA {
+            if !(r.comma is .None) {
                 if !relaxed { fail Expected { what: "a value after the comma", at } }
-                if r.trailing_comma == 0 { r.trailing_comma = line_at(bytes, r.comma, line) }
+                if r.trailing_comma == 0 { r.trailing_comma = r.comma.line(bytes, line) }
             }
             at += 1
             let holder = r.open[depth - 1]
@@ -194,11 +197,11 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, line: u64, mut side: jyt.ta
                 rows[holder.row.to_u64()].text.end = at.to_u32()
             }
             r.ended = true
-            r.comma = NO_COMMA
+            r.comma = .None
             continue
         }
         if r.ended {
-            if depth > 0 && bytes[at] == ',' { r.comma = at; at += 1; r.ended = false; continue }
+            if depth > 0 && bytes[at] == ',' { r.comma = .At(at); at += 1; r.ended = false; continue }
             if !whole && cut_off(bytes, at) { r.at = from; return }
             fail Expected { what: if depth > 0 { "a comma" } else if r.lines { "the end of the line" } else { "the end of the file after its first value" }, at }
         }
@@ -233,7 +236,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, line: u64, mut side: jyt.ta
                 if depth == MOST_LEVELS { fail Expected { what: "at most $MOST_LEVELS objects and lists inside each other", at: start } }
                 r.open.push(Open { row: next - 1, object: inner, from })
                 rows.push(jyt.tape.Row { type: if inner { .Object } else { .List }, key, text, next })
-                r.comma = NO_COMMA
+                r.comma = .None
                 continue
             }
             .Str => { rows.push(jyt.tape.Row { type: .String, key, text: text_span(bytes, start + 1, at - 1, mut side), next }) }
@@ -243,7 +246,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, line: u64, mut side: jyt.ta
             _ => { fail fault(bytes, start, "a value") }
         }
         r.ended = true
-        r.comma = NO_COMMA
+        r.comma = .None
     }
 }
 
@@ -256,7 +259,7 @@ priv fn Reader.cut(mut r: Reader, size: u64, mut rows: Vec<jyt.tape.Row>) {
         if o.from > size / 2 {
             r.at = o.from
             r.ended = false
-            r.comma = NO_COMMA
+            r.comma = .None
             rows.truncate(o.row.to_u64())
             r.open.truncate(i)
             return
@@ -292,7 +295,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
                 }
             }
             r.ended = false
-            r.comma = NO_COMMA
+            r.comma = .None
         }
         r.at = end + 1
         line += 1
@@ -307,16 +310,14 @@ pub fn Reader.at_end(r: Reader, tape: jyt.tape.Tape) -> bool { r.end_of_file && 
 /// Write the next piece: `piece` bytes, or more if its first value is longer. The answer is false when
 /// there is none.
 pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
-    // A comma stays until the value behind it was read, because its line is needed if there is none
-    let read = std.num.min(r.at, tape.text.len())
-    let done = std.num.min(read, r.comma)
+    let done = std.num.min(r.at, tape.text.len())
+    if r.comma is .At(_) { r.comma = .Line(r.comma.line(tape.text.view_of(), tape.line)) }
     tape.line += std.bytes.count_byte(tape.text.view_of()[0..done], '\n')
     tape.text.consume(done)
     tape.base += done
     tape.rows.clear()
     tape.side.clear()
-    r.at = read - done
-    if r.comma != NO_COMMA { r.comma -= done }
+    r.at = 0
     let want = piece
     loop {
         while tape.text.len() < want && !r.end_of_file {
