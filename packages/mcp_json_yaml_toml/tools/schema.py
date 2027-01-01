@@ -258,13 +258,18 @@ def handle_schema_scan(
     if not search_paths:
         raise ToolError("search_paths required for scan action")
     paths = [Path(p).expanduser().resolve() for p in search_paths]
-    discovered = schema_manager.scan_for_schema_dirs(paths, max_depth=max_depth)
-    return {
+    discovered, not_trusted = schema_manager.scan_for_schema_dirs(
+        paths, max_depth=max_depth
+    )
+    result: dict[str, Any] = {
         "success": True,
         "action": "scan",
         "discovered_count": len(discovered),
         "discovered_dirs": [str(p) for p in discovered],
     }
+    if not_trusted:
+        result["dirs_not_trusted"] = not_trusted
+    return result
 
 
 def handle_schema_add_dir(
