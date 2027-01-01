@@ -81,4 +81,7 @@ pub fn Source.next(mut s: Source, fd: std.os.Fd) -> bool needs { std.sys.Fs } fa
 }
 
 /// The lines that could not be read.
+/// The first lines that cannot be read. `broken_count` says how many there are.
 pub fn Source.broken(s: Source) -> Vec<jyt.json.Broken> { [jyt.json.Broken { line: b.line, what: b.what.clone() } for b in s.reader.broken] }
+
+pub fn Source.broken_count(s: Source) -> u64 { s.reader.broken_count }

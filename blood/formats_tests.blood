@@ -167,6 +167,13 @@ test "a text of many lines at the left edge is read as a whole" {
     assert line(text_of("/a.yaml", text)?, ".b") == "number, 1x: 2"
 }
 
+test "the first lines without JSON are named, and the others counted" {
+    let notes = told("/a.jsonl", "${"x\n".repeat(1000)}{\"a\": 1}\n", Ask { file: "" })?.notes
+    assert notes.len() == 6
+    assert notes[4].starts_with("Line 5 is left out")
+    assert notes[5] == "995 further lines are left out for such reasons."
+}
+
 test "a part that is not found says which lines could not be read" {
     assert refused("/a.jsonl", "x\ny\n", Ask { file: "", key_path: "a" })?.ends_with(" 2 lines cannot be read, the first is line 1: expected a value, at column 1.")
 }

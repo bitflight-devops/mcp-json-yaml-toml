@@ -230,15 +230,23 @@ MEMORY_KB = 50_000
 
 
 @pytest.mark.e2e
-def test_outline_when_the_file_is_large_then_memory_stays_small(tmp_path: Path) -> None:
-    """The limit is set only on Linux, to less than the file has."""
+@pytest.mark.parametrize(
+    ("before", "times", "records"),
+    [
+        pytest.param("", 20_000, 1_200_000, id="sound"),
+        pytest.param("x\n" * 5_000_000, 1, 60, id="mostly-broken-lines"),
+    ],
+)
+def test_outline_when_the_file_is_large_then_memory_stays_small(
+    tmp_path: Path, before: str, times: int, records: int
+) -> None:
+    """The limit is set only on Linux. The sound file is larger than it."""
     log = tmp_path / "large.jsonl"
-    log.write_text(LOG * 20_000, encoding="utf-8")
+    log.write_text(before + LOG * times, encoding="utf-8")
     command = [str(core.CORE_PATH), "outline", str(log)]
     if sys.platform == "linux":
         command = ["sh", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "sh", *command]
-    assert log.stat().st_size > MEMORY_KB * 1024
 
     done = subprocess.run(command, capture_output=True, check=True, text=True)
 
-    assert '"text":".  object, 1200000x; 2 kinds by .type' in done.stdout
+    assert f'"text":".  object, {records}x; 2 kinds by .type' in done.stdout

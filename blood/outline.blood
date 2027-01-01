@@ -145,8 +145,8 @@ priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Ve
     // A YAML file only has the line of its first such key, which may stand in another part
     let twice = if whole { s.twice } else { 0 }
     let bad = s.broken()
-    for i in 0..std.num.min(bad.len(), 5) { out.push("Line ${bad[i].line} is left out, because it cannot be read: ${bad[i].what}.") }
-    if bad.len() > 5 { out.push("${bad.len() - 5} further lines are left out for such reasons.") }
+    for b in bad { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
+    if s.broken_count() > bad.len() { out.push("${s.broken_count() - bad.len()} further lines are left out for such reasons.") }
     for i in 0..std.num.min(d.repeated.len(), 5) {
         // Of several, a YAML file does not say which one its line belongs to
         let line = if d.repeated[i].line == 0 && d.repeated_count == 1 { twice } else { d.repeated[i].line }
@@ -171,7 +171,7 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask, move pl
     let whole = jyt.path.write(jyt.path.read(ask.key_path) ?? []).is_empty()
     if d.nodes[0].seen == 0 {
         let bad = s.broken()
-        let unread = if bad.is_empty() { "" } else { " ${bad.len()} lines cannot be read, the first is line ${bad[0].line}: ${bad[0].what}." }
+        let unread = if bad.is_empty() { "" } else { " ${s.broken_count()} lines cannot be read, the first is line ${bad[0].line}: ${bad[0].what}." }
         let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
         if !whole { fail Refused { text: "The file has nothing at ${ask.key_path}. Without a key path, the outline names what the file has.$late$unread" } }
         if bad.is_empty() && jyt.source.format_of(ask.file) is .Some(.Document) { fail Refused { text: "The file is empty." } }

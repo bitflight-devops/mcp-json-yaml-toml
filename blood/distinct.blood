@@ -90,8 +90,11 @@ pub fn Distinct.count(d: Distinct) -> Count {
     if d.rising { return Count { number: d.added, exact: true } }
     if d.registers.is_empty() { return Count { number: d.used, exact: true } }
     let sum: f64 = 0.0
-    for r in d.registers { sum = sum + 1.0 / (1u64 << r.to_u64()).to_f64() }
+    let empty: u64 = 0
+    for r in d.registers { sum = sum + 1.0 / (1u64 << r.to_u64()).to_f64(); if r == 0 { empty += 1 } }
     let m = REGISTERS.to_f64()
-    let guess = (0.7213 / (1.0 + 1.079 / m) * m * m / sum).to_u64()
-    Count { number: std.num.min(guess, d.added), exact: false }
+    let guess = 0.7213 / (1.0 + 1.079 / m) * m * m / sum
+    // With few values, the empty registers say more. Without them, 640 values seemed to be 3,000
+    if guess <= 2.5 * m && empty > 0 { guess = m * (m / empty.to_f64()).ln() }
+    Count { number: std.num.min(guess.to_u64(), d.added), exact: false }
 }

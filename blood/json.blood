@@ -28,7 +28,9 @@ pub struct Reader {
     lines: bool
     sizes: Sizes
     /// The lines that could not be read
+    /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
+    pub broken_count: u64
     priv open: Vec<Open>
     priv ended: bool
     priv comma: bool
@@ -39,7 +41,7 @@ pub struct Reader {
 }
 
 pub fn Reader.new(lines: bool, move sizes: Sizes) -> Reader {
-    Reader { lines, sizes, broken: [], open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, sizes, broken: [], broken_count: 0, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -226,6 +228,14 @@ priv fn Reader.cut(mut r: Reader, size: u64, mut rows: Vec<jyt.tape.Row>) {
     }
 }
 
+/// Lines without JSON can be as many as the file has, so only the first ones are kept.
+priv const MOST_BROKEN: u64 = 5
+
+priv fn Reader.leave_out(mut r: Reader, line: u64, move what: str) {
+    r.broken_count += 1
+    if r.broken.len() < MOST_BROKEN { r.broken.push(Broken { line, what }) }
+}
+
 priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
     let size = tape.text.len()
     let line = tape.line
@@ -240,7 +250,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
                 Expected { what, at } => {
                     tape.rows.truncate(mark)
                     r.open.clear()
-                    r.broken.push(Broken { line, what: "expected $what, at column ${at - start + 1}" })
+                    r.leave_out(line, "expected $what, at column ${at - start + 1}")
                 }
             }
             r.ended = false
@@ -274,7 +284,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> boo
             if r.read_lines(mut tape) > 0 { return true }
             if r.end_of_file || tape.base + r.at >= r.until { return false }
             if want >= r.sizes.longest {
-                r.broken.push(Broken { line: tape.line, what: "is longer than ${r.sizes.longest} bytes" })
+                r.leave_out(tape.line, "is longer than ${r.sizes.longest} bytes")
                 r.skip_line = true
                 r.at = size
                 return true

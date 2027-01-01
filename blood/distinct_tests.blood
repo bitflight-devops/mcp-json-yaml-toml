@@ -30,6 +30,16 @@ test "a rising value is exact without memory" {
     assert !d.count().exact
 }
 
+test "an estimate is near from the first value on" {
+    for n in [650u64, 1000, 3000, 9000, 11_000, 20_000] {
+        // Without room, a field changes to an estimate behind 640 values
+        let spare: u64 = 0
+        let c = filled(n, mut spare).count()
+        assert !c.exact
+        assert c.number * 100 >= n * 95 && c.number * 100 <= n * 105
+    }
+}
+
 test "no room makes an estimate, and gives the room back" {
     let spare: u64 = 3000
     let c = filled(5000, mut spare).count()
