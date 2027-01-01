@@ -201,16 +201,30 @@ def test_explicit_only_when_the_side_file_is_not_for_the_file_then_it_has_no_eff
 
 
 @pytest.mark.parametrize(
-    ("value", "problem"),
+    ("side_file", "problem"),
     [
-        ("data/**", "$.explicitOnly: 'data/**' is not of type 'array'"),
-        (["data/**", 7], "$.explicitOnly[1]: 7 is not of type 'string'"),
+        (
+            {"explicitOnly": "data/**"},
+            "$.explicitOnly: 'data/**' is not of type 'array'",
+        ),
+        (
+            {"explicitOnly": ["data/**", 7]},
+            "$.explicitOnly[1]: 7 is not of type 'string'",
+        ),
+        (
+            {"explicitOnly": ["data/"]},
+            "$.explicitOnly[0]: 'data/' does not match '[^/]$'",
+        ),
+        (
+            {"extends": [{"catalog": PRODUCT, "files": ["data/"]}]},
+            "$.extends[0].files[0]: 'data/' does not match '[^/]$'",
+        ),
     ],
 )
-def test_explicit_only_when_it_has_another_form_then_the_side_file_is_refused(
-    shop: Path, value: Any, problem: str
+def test_side_file_when_patterns_have_another_form_then_it_is_refused(
+    shop: Path, side_file: dict[str, Any], problem: str
 ) -> None:
-    write(shop / SIDE_FILE, json.dumps({"explicitOnly": value}))
+    write(shop / SIDE_FILE, json.dumps(side_file))
 
     of_side_file = validate(shop, SIDE_FILE)
     of_data = validate(shop, NAME)

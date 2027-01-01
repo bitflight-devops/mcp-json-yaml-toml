@@ -259,6 +259,8 @@ If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `va
 
 `**/app.json` matches in every folder.
 
+A pattern that ends in a slash fits no file, and a side file with one is not valid. `data/**` stands for all files in the folder `data` and in the folders below it.
+
 ## Links in a file
 
 If a file names its schema by a path, the path starts in the folder of that file. For a symbolic link, that is the folder of the real file.
