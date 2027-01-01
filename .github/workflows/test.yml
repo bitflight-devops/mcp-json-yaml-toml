@@ -5,8 +5,6 @@ on:
     branches:
       - main
   pull_request:
-    branches:
-      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -104,7 +102,7 @@ jobs:
         run: npx -y markdownlint-cli2
 
       - name: Check Formatting (Prettier)
-        run: npx -y prettier --check "**/*.{md,json,yaml,yml}" --ignore-path .gitignore
+        run: npx -y prettier --check "**/*.{md,json,yaml,yml}" --ignore-path .gitignore --ignore-path .prettierignore
 
       - name: ShellCheck
         run: |
@@ -112,21 +110,125 @@ jobs:
             find scripts -name "*.sh" | xargs -r shellcheck
           fi
 
-      - name: shfmt
-        run: |
-          if [ -d "scripts" ]; then
-            find scripts -name "*.sh" | xargs -r npx -y shfmt -d
-          fi
+      - name: Check Formatting (shfmt)
+        run: uv run prek run shell-fmt-go --all-files --show-diff-on-failure
 
-  validate-manifest:
-    name: Validate MCPB Manifest
+  bundle:
+    name: Start the Server from the MCPB Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Validate manifest
-        run: npx -y @anthropic-ai/mcpb validate manifest.json
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Pack the bundle with the package of this commit
+        run: |
+          uv build --wheel
+          scripts/pack_bundle.sh "$(basename dist/*.whl | cut -d- -f2)" "$RUNNER_TEMP/server.mcpb"
+          unzip "$RUNNER_TEMP/server.mcpb" -d "$RUNNER_TEMP/bundle"
+
+      # An app installs the package from PyPI, which does not have this commit
+      - name: Start the server with the command of its manifest
+        env:
+          UV_FIND_LINKS: ${{ github.workspace }}/dist
+        working-directory: ${{ runner.temp }}
+        run: |
+          mapfile -t command < <(jq -r --arg folder "$PWD/bundle" \
+            '.server.mcp_config | .command, .args[] | gsub("\\$\\{__dirname\\}"; $folder)' bundle/manifest.json)
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' |
+            "${command[@]}" | jq -e '.result.serverInfo.name == "mcp-json-yaml-toml"'
+
+  blood:
+    name: Blood (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: "3.15"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Test jyt-core and build it into a wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Test what Python does with jyt-core
+        timeout-minutes: 5
+        run: uv run pytest packages/mcp_json_yaml_toml/tests/test_outline.py --no-cov
+
+  # Blood has no compiler that runs on an Intel Mac, so another Mac builds for it.
+  intel-mac-wheel:
+    name: Blood (build for Intel Macs)
+    runs-on: macos-latest
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Build jyt-core into a wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+        with:
+          target: x86_64-apple-darwin
+
+      - name: Hand the wheel to an Intel Mac
+        uses: actions/upload-artifact@v7
+        with:
+          name: intel-mac-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  intel-mac:
+    name: Blood (macos-15-intel)
+    needs: intel-mac-wheel
+    runs-on: macos-15-intel
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Get the wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: intel-mac-wheel
+          path: dist
+
+      - name: Install the server from its wheel, as users get it
+        run: |
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+          unzip -j dist/*.whl '*/binaries/jyt-core' -d packages/mcp_json_yaml_toml/binaries
+
+      # Python compiles the server then. On a slow Mac that takes longer than a test waits
+      - name: Start the server for the first time
+        timeout-minutes: 5
+        run: '"$MCP_SERVER_DIR/mcp-json-yaml-toml" </dev/null'
+
+      - name: Run end-to-end tests
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
 
   test:
     name: Tests
@@ -142,6 +244,10 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+
+      - name: Build the wheel, and jyt-core for the tests
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
 
       - name: Run all tests on the oldest supported Python
         timeout-minutes: 10
@@ -160,7 +266,6 @@ jobs:
         env:
           UV_PYTHON: "3.15"
         run: |
-          uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
 
@@ -198,10 +303,13 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Build the wheel with jyt-core
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
       - name: Install the server from its wheel, as users get it
         shell: bash
         run: |
-          uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
 
@@ -262,7 +370,15 @@ jobs:
   release:
     name: Start the Release
     needs:
-      [format, lint, typecheck, lint-extra, test, platform, validate-manifest]
+      - format
+      - lint
+      - typecheck
+      - lint-extra
+      - blood
+      - intel-mac
+      - test
+      - platform
+      - bundle
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

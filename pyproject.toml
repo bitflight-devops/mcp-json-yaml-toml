@@ -65,6 +65,7 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     {include-group = "release"},
+    "hatchling>=1.33.0",
     "opentelemetry-sdk>=1.30.0",
     "prek>=0.2.19",
     "pytest-asyncio>=1.2.0",
@@ -85,23 +86,19 @@ release = [
     "markdown-it-py>=4.4.0",
 ]
 
-[tool.hatch.build.targets.sdist]
-include = [
-    "packages/mcp_json_yaml_toml",
-    "README.md",
-    "LICENSE",
-    "PRIVACY.md",
-    "pyproject.toml",
-]
-
 [tool.hatch.build.targets.wheel]
 include = ["packages/mcp_json_yaml_toml"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.hatch.build.targets.wheel.sources]
 "packages/mcp_json_yaml_toml" = "mcp_json_yaml_toml"
 
 [tool.hatch.version]
 source = "vcs"
+
+[tool.uv]
+required-version = ">=0.13.0" # The first release that installs the final Python 3.15, not a pre-release
 
 [tool.pytest.ini_options]
 addopts = [

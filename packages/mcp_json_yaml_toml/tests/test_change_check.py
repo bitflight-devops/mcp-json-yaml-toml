@@ -981,14 +981,14 @@ def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
     (tmp_path / ".gitattributes").symlink_to(pipe)
     # An open writer that sends nothing: a reader waits until it closes
     writer = os.open(pipe, os.O_RDWR)
-    closer = threading.Timer(2, os.close, [writer])
+    closer = threading.Timer(20, os.close, [writer])
     closer.start()
 
-    started = time.monotonic()
-
     assert "cannot be parsed" in edit("a.yaml", BROKEN)
-    assert time.monotonic() - started < 2
-    closer.join()
+    # The first check also downloads yq, so its time says nothing about the pipe
+    assert closer.is_alive()
+    closer.cancel()
+    os.close(writer)
 
 
 @pytest.mark.parametrize(

@@ -105,9 +105,9 @@ def extract_from_yaml(content: str) -> str | None:
     - Top-level $schema key
     """
     for comment in header_comments(content).splitlines():
-        if re.match(
-            r"#+(?:\s*yaml-language-server\s*:|\s+\$schema:)", comment, re.IGNORECASE
-        ) and (named := re.search(r"\$schema(?:=|:\s*)(\S+)", comment, re.IGNORECASE)):
+        if re.match(r"#\s+(?:yaml-language-server\s*:|\$schema:)", comment) and (
+            named := re.search(r"\$schema(?:=|:\s*)(\S+)", comment)
+        ):
             return named.group(1)
 
     try:
@@ -124,7 +124,9 @@ def extract_from_toml(content: str) -> str | None:
     - Taplo directive at the top: #:schema URL
     - Top-level $schema key
     """
-    directive_match = re.search(r"#:schema\s+(\S+)", header_comments(content))
+    directive_match = re.search(
+        r"^#:schema[^\S\n]+(\S+)", header_comments(content), re.MULTILINE
+    )
     if directive_match:
         return directive_match.group(1)
 

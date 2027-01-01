@@ -13,11 +13,11 @@ from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.messages import SEARCH_NOTES, place_of
 from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
 from mcp_json_yaml_toml.services.file_check import validate_file
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
-from mcp_json_yaml_toml.services.schema_validation import SEARCH_NOTES, place_of
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

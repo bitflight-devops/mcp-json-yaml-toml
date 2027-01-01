@@ -51,7 +51,7 @@ it equally, its schema could not be used, or only a part of it was checked.
 ### The shape of a data file
 
 **Outline**:
-A summary of a data file with each label path once, and with the types, the count, the size, and a few values of what is there. It describes what the file holds, not what a schema allows.
+A summary of a data file with each label path once, and with the types, the count, and a few values of what is there, or the length of long texts. It describes what the file holds, not what a schema allows.
 _Avoid_: map, collection, keys
 
 **Key path**:
@@ -63,6 +63,10 @@ The way to all values that share it, such as `.users[].role`.
 **Dictionary**:
 An object whose keys are data, such as IDs, and whose entries are alike. An outline describes its entries together.
 _Avoid_: map, collection
+
+**Kind**:
+The records of a data file that have the same value in one field, such as all lines of a log with `"type": "user"`. An outline describes each kind separately.
+_Avoid_: shape, variant
 
 ### Where a schema comes from
 
