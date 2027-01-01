@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, TypeVar
 from urllib.parse import quote, unquote, urlsplit
@@ -115,6 +115,10 @@ IS_A_LINK = "it is a symbolic link, and links are not followed"
 
 # What a commit has at a path instead of a file, by the mode that Git gives it
 NO_FILES = {"040000": "it is a folder", LINK: IS_A_LINK, "160000": "it is a submodule"}
+
+# The endings of what the cache keeps about a commit beside the copies of its files
+ABSENT = ".absent"
+LIST = ".list"
 
 # A path can start with a mark that means something to Git. Its cleanup deletes what no
 # branch leads to, and the commits here have no branch. Before version 2.29, Git knows
@@ -462,14 +466,19 @@ class GitFiles:
         self, base: Path, folder: GitAddress, ending: re.Pattern[str], deadline: float
     ) -> dict[str, Path | None]:
         """Do what ``read_folder`` does, and keep the list for the next process."""
-        name = digest(f"{folder.path}/{ending.pattern}")
-        kept = base / folder.ref / f"{name}.list"
+        copies = base / folder.ref
+        kept = copies / f"{digest(f'{folder.path}/{ending.pattern}')}{LIST}"
         # A commit never changes, and on Windows each start of a program takes long
-        files = read_list(kept)
-        if files is None:
-            files = self.fetch_folder(base, folder, ending, deadline)
-            names = {path: copy.name if copy else "" for path, copy in files.items()}
-            remember(kept, json.dumps(names).encode())
+        if listed := read_list(kept):
+            files = {
+                path: copies / n if n else None for path, n in listed.files.items()
+            }
+            if all(map(file_exists, filter(None, files.values()))):
+                return files
+        files = self.fetch_folder(base, folder, ending, deadline)
+        names = {path: copy.name if copy else "" for path, copy in files.items()}
+        listed = FolderList(folder.path, ending.pattern, ending.flags, names)
+        remember(kept, json.dumps(asdict(listed)).encode())
         return files
 
     def fetch_folder(
@@ -570,7 +579,7 @@ class GitFiles:
         file = base / address.ref / copy_name(address.path)
         if not file_exists(file):
             # As in keep_folder, Git is not asked again
-            absent = file.with_name(f"{file.name}.absent")
+            absent = file.with_name(f"{file.name}{ABSENT}")
             if file_exists(absent):
                 return None
             blob = find_blob(git_folder(base, address.ref), address, deadline)
@@ -712,16 +721,34 @@ def together(read: Callable[[S], T], places: list[S]) -> list[T]:
         return list(executor.map(read, places))
 
 
-def read_list(kept: Path) -> dict[str, Path | None] | None:
-    """Read which copies there are for a folder of a commit. None if one of them is gone."""
+@dataclass(frozen=True)
+class FolderList:
+    """Which files a folder of a commit has, as the cache keeps it.
+
+    Attributes:
+        folder: Its path, or empty text for the top one.
+        ending: The pattern that the path of a file has to fit.
+        flags: Those of the pattern.
+        files: The name of the copy of each file by its path, or empty text for a link.
+    """
+
+    folder: str
+    ending: str
+    flags: int
+    files: dict[str, str]
+
+    def takes(self, path: str) -> bool:
+        """Tell whether a file of a commit belongs in the list."""
+        is_here = posixpath.dirname(path) == self.folder
+        return is_here and bool(re.search(self.ending, path, self.flags))
+
+
+def read_list(kept: Path) -> FolderList | None:
+    """Read the list of a folder, if the cache has it and can read it."""
     try:
-        names = json.loads(retry_while_in_use(kept.read_bytes))
-    except (OSError, ValueError):
+        return FolderList(**json.loads(retry_while_in_use(kept.read_bytes)))
+    except (OSError, ValueError, TypeError):
         return None
-    files = {
-        path: kept.with_name(name) if name else None for path, name in names.items()
-    }
-    return files if all(map(file_exists, filter(None, files.values()))) else None
 
 
 def remember(file: Path, answer: bytes) -> None:
@@ -821,21 +848,28 @@ def new_objects(repository: Path) -> Generator[Path]:
 
 
 def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
-    """Fetch the files that were read from an old commit as they are in a new one."""
+    """Fetch the files that were read from an old commit as they are in a new one.
+
+    Also those that the old one did not have: a file that a check looked for, and one in
+    a folder that it read.
+    """
     if not old or old == new or not (base / old).is_dir():
         return
     copies = base / new
-    wanted = {
-        file.name
-        for file in (base / old).iterdir()
-        if not file_exists(copies / file.name)
-    }
+    kept = list((base / old).iterdir())
+    was_read = {file.name.removesuffix(ABSENT) for file in kept}
+    folders = [
+        listed for file in kept if file.suffix == LIST and (listed := read_list(file))
+    ]
     blobs = {}
-    listed = list_tree(git_folder(base, new), "-r", new, deadline=deadline)
-    for path, (mode, blob) in listed.items():
-        name = copy_name(path)
-        if name in wanted and mode not in NO_FILES:
-            blobs[copies / name] = blob
+    there = list_tree(git_folder(base, new), "-r", new, deadline=deadline)
+    for path, (mode, blob) in there.items():
+        copy = copies / copy_name(path)
+        is_wanted = copy.name in was_read or any(
+            folder.takes(path) for folder in folders
+        )
+        if is_wanted and mode not in NO_FILES and not file_exists(copy):
+            blobs[copy] = blob
     keep_files(base, new, blobs, deadline)
 
 
@@ -1000,7 +1034,8 @@ def list_tree(
     for line in done.stdout.split(b"\0")[:-1]:
         place, _, path = line.partition(b"\t")
         mode, _, blob = place.decode().split()
-        listed[path.decode(errors="replace")] = mode, blob
+        # Names that are no UTF-8 stay different from each other
+        listed[path.decode(errors="backslashreplace")] = mode, blob
     return listed
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -722,6 +723,22 @@ def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
     assert after == before
     assert " fetch " not in host.log.read_text("utf-8").removeprefix(before)
     assert copies == {file: inode(file) for file in copies}
+
+
+def test_shared_folder_when_names_differ_in_bytes_that_are_no_text_then_each_file_counts(
+    host: GitHost, shop: Path
+) -> None:
+    names = {"null": b"r\xe9gle.json", "string": b"r\xe8gle.json"}
+    files = {
+        f".schemas/{os.fsdecode(name)}": with_id(f"{COMPANY}{kind}.json", kind)
+        for kind, name in names.items()
+    }
+    host.publish("product", standard_form() | files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    for kind in names:
+        name_in_file(shop, f"{COMPANY}{kind}.json")
+        assert validate(shop)["schema_message"] == BROKEN.replace("string", kind)
 
 
 @pytest.mark.parametrize("address", [ADDRESS, f"{COMPANY}nowhere.json"])
