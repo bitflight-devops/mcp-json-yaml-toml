@@ -11,18 +11,21 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import lookup
+from mcp_json_yaml_toml.schemas import git_files, lookup
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 from mcp_json_yaml_toml.tests.test_change_check import git
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
+    HOST,
     SIDE_FILE,
+    GitHost,
     associate,
     catalog,
     entry,
     hook_report,
     id_is,
+    start_host,
     start_manager,
     validate,
 )
@@ -778,3 +781,64 @@ def test_associate_when_a_source_outside_leads_to_no_file_then_nothing_is_saved(
         data_schema("associate", other, schema_name="Order")
 
     assert "schema_info" not in data_schema("validate", other)
+
+
+@pytest.fixture
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
+    """Serve a catalog with a schema for the file that every test has."""
+    folder = tmp_path / "git"
+    folder.mkdir()
+    host = start_host(folder, monkeypatch)
+    content = catalog(entry("Order", "order.json", "**/a.json"))
+    files = {".schemas/catalog.json": content, ".schemas/order.json": id_is("string")}
+    host.publish("orders", files, "v1")
+    return host
+
+
+ORDERS = f"git+{HOST}/orders.git#v1"
+
+
+def test_check_when_a_catalog_outside_is_in_git_then_no_server_is_asked_for_it(
+    shop: Path,
+    outside: Path,
+    host: GitHost,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for_others = run_check(capsys, shop / NAME)
+    side_file(outside, extends=[ORDERS], future=1)
+
+    unknown = run_check(capsys, shop / NAME)
+    asked_by_check = host.was_asked_for("orders")
+    checked = validate(shop)
+    asked = host.was_asked_for("orders")
+    monkeypatch.setattr(git_files, "MAX_AGE_SECONDS", 0)
+    known = run_check(capsys, shop / NAME)
+
+    assert unknown == for_others
+    assert asked_by_check == 0
+    assert checked["schema_message"] == breaks("string")
+    assert checked["schema_info"]["source"] == "computer"
+    url = checked["schema_info"]["url"]
+    assert url.endswith(":.schemas/order.json")
+    assert known[0] == 0
+    assert known[1].startswith(f"{LEFT_OUT}{shop / NAME}: {url}, named by ")
+    assert known[1].endswith(f"\n{for_others[1]}")
+    assert known[1].count("\n") == 2
+    assert host.was_asked_for("orders") == asked
+
+
+def test_check_when_git_is_not_asked_for_one_file_then_it_is_for_the_next(
+    shop: Path, outside: Path, host: GitHost, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del host
+    side_file(outside, extends=[ORDERS])
+    other = shop.parents[1] / "other"
+    write(other / NAME, '{"id": 7}')
+    (other / ".git").mkdir()
+    side_file(other, extends=[ORDERS])
+
+    exit_code = check_files([str(shop / NAME), str(other / NAME)])
+
+    assert exit_code == 1
+    assert "2 files: 1 without a schema, 1 invalid." in capsys.readouterr().out
