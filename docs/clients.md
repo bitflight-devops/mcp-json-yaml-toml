@@ -190,7 +190,7 @@ env:
 
 ## Install the server on an Intel Mac
 
-Set `UV_NO_BUILD_PACKAGE` to `cryptography caio` before the first start, in the place that [Change the settings of the server](#change-the-settings-of-the-server) names for your client. To try it in a terminal:
+Set `UV_NO_BUILD_PACKAGE` to `cryptography caio` before the first start, in the place that [Change the settings of the server](#change-the-settings-of-the-server) names for your client. It needs `uv` 0.6.5 or newer, because older versions ignore it. To try it in a terminal:
 
 ```bash
 UV_NO_BUILD_PACKAGE="cryptography caio" uvx mcp-json-yaml-toml --help
