@@ -12,7 +12,8 @@
 6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
 8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
-9. **The Python outline goes when both outlines are the same on the real files that we collected.** The pull request lists each difference that is left, and the maintainer approves the list. The comparison runs again when the version of Blood changes.
+9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We run both on the real files that we collected, to find faults. The pull request that deletes the Python outline lists the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
+10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. In a try-out, a log of 1 GB took 4.8 seconds and 17 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
 
 ## What Blood offers
 
