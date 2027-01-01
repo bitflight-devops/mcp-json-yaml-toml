@@ -379,7 +379,7 @@ class SchemaManager:
         Args:
             schema: As ``find_schemas`` or ``with_copy`` returns it. Otherwise no copy on
                 this computer counts.
-            notes: Get the note about an old download, for a caller that makes a reply.
+            notes: Get the note about a saved download, for a caller that makes a reply.
 
         Returns:
             Path to the schema file. A missing file that the user named is returned.
@@ -718,7 +718,7 @@ class SchemaManager:
         cache_path = download_path(self.cache_dir, url)
         schema = self.fetch_schema(url, notes)
 
-        # A failed fetch may still leave a stale copy to use
+        # A failed fetch may still leave a saved copy to use
         if cache_path.exists():
             return cache_path
 
@@ -763,16 +763,16 @@ class SchemaManager:
             why = f"{download_problem(e)} (the next try is a minute after a failed one)"
             if cache_path.exists():
                 try:
-                    stale: Schema = load_json(cache_path.read_bytes())
+                    saved: Schema = load_json(cache_path.read_bytes())
                     days = int((time.time() - cache_path.stat().st_mtime) // 86400)
                 except (OSError, ValueError):
                     pass
                 else:
                     if notes is not None:
                         age = f"{days} {'day' if days == 1 else 'days'}"
-                        told = notes.setdefault("old_copies_used", {})
+                        told = notes.setdefault("saved_copies_used", {})
                         told[shown_address(url)] = f"downloaded {age} ago, {why}"
-                    return stale
+                    return saved
             raise UnusableSchemaError(why) from e
         return schema
 

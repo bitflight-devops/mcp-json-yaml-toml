@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -629,7 +630,7 @@ def keep_download(manager: SchemaManager, content: str, days_old: float) -> None
 
 
 def told_by_validate(people: Path, _capsys: pytest.CaptureFixture[str]) -> str:
-    return json.dumps(validate(people).get("old_copies_used"))
+    return json.dumps(validate(people).get("saved_copies_used"))
 
 
 def told_by_check(people: Path, capsys: pytest.CaptureFixture[str]) -> str:
@@ -651,7 +652,7 @@ READERS = [told_by_validate, told_by_check, told_after_an_edit, told_with_the_sc
 
 @pytest.mark.parametrize(("days_old", "age"), [(1.5, "1 day"), (30.5, "30 days")])
 @pytest.mark.parametrize("told_by", READERS)
-def test_schema_when_only_an_old_download_is_left_then_the_reply_says_how_old_it_is(
+def test_schema_when_it_cannot_be_downloaded_again_then_the_reply_says_when_it_was_saved(
     people: Path,
     manager: SchemaManager,
     web: dict[str, str],
@@ -667,13 +668,15 @@ def test_schema_when_only_an_old_download_is_left_then_the_reply_says_how_old_it
 
     assert PERSON in told
     assert f"downloaded {age} ago, the server answered HTTP 404" in told
+    # Nobody can know whether the published schema has changed since then
+    assert not {"old", "stale", "outdated"} & set(re.findall(r"[a-z]+", told.lower()))
 
 
 @pytest.mark.parametrize(
     ("online", "days_old"), [(True, 30), (False, 0.5)], ids=["refreshed", "recent"]
 )
 @pytest.mark.parametrize("told_by", READERS)
-def test_schema_when_its_download_is_not_old_then_the_reply_does_not_speak_of_it(
+def test_schema_when_no_new_download_failed_then_the_reply_does_not_speak_of_one(
     people: Path,
     manager: SchemaManager,
     web: dict[str, str],

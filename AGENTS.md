@@ -35,7 +35,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
-- A message to an agent states the fact and names each option with its steps. The agent chooses. Give advice only on what the server controls.
+- A message to an agent states only what the server saw, and no conclusion from it. After a failed download, a saved copy is not "old", because nobody knows whether the original has changed. The message names each option with its steps. The agent chooses. Give advice only on what the server controls.
 
 ## Writing
 

@@ -333,7 +333,7 @@ class GitCopy:
     Attributes:
         file: The copy. None if the commit has nothing at the path.
         address: Where it comes from, with the full commit id as its ref.
-        refresh_problem: Why an old commit was used. Empty if it is up to date.
+        refresh_problem: Why a saved commit was used. Empty if it is up to date.
     """
 
     file: Path | None
@@ -505,7 +505,7 @@ class GitFiles:
         """Find the commit that a ref leads to, and ask for a new one if it is old.
 
         Returns:
-            The commit, and why it is an old one or empty text.
+            The commit, and why it is a saved one or empty text.
         """
         known, asked = read_pointer(base / digest(address.ref))
         if COMMIT_ID.fullmatch(address.ref):
@@ -601,7 +601,7 @@ class GitLookup:
 
     Attributes:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
-        refresh_seconds: How long the repositories with an old copy here can still take.
+        refresh_seconds: How long the repositories with a saved copy here can still take.
             Only one that could not be refreshed uses up some of it.
         told: What the search came across, for ``notes``.
     """
@@ -612,7 +612,7 @@ class GitLookup:
         self.deadline = deadline
         self.refresh_seconds = QUICK_FETCH_SECONDS
         self.told: SearchNotes = {
-            "old_copies_used": {},
+            "saved_copies_used": {},
             "unknown_keys": {},
             "catalogs_not_trusted": {},
             "catalogs_not_read": {},
@@ -665,7 +665,7 @@ class GitLookup:
         copy = self.files.read(address, self.deadline, refresh_deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
-            self.told["old_copies_used"][address.source] = why
+            self.told["saved_copies_used"][address.source] = why
             left = refresh_deadline - time.monotonic()
             self.refresh_seconds = min(self.refresh_seconds, left)
         # The ID of a commit follows nothing, but the catalog can have followed a name

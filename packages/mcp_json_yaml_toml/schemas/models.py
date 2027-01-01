@@ -75,7 +75,7 @@ class SchemaInfo:
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
-# that it is about: why an old commit of a Git repository or an old download of a schema
+# that it is about: why a saved commit of a Git repository or a saved download of a schema
 # was used, which keys of a side file have no effect, because this server does not know
 # them, why a catalog above the file does not count unless a side file names it, why
 # nobody could look beside a catalog for the address of a schema, which schemas only this
@@ -84,7 +84,7 @@ class SchemaInfo:
 # address: those that only this computer has, and those from MCP_SCHEMA_CACHE_DIRS
 SearchNotes = dict[
     Literal[
-        "old_copies_used",
+        "saved_copies_used",
         "unknown_keys",
         "catalogs_not_trusted",
         "catalogs_not_read",
