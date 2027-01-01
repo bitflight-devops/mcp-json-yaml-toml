@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -30,11 +31,11 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
-from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
+from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
 from mcp_json_yaml_toml.schemas.lookup import Fit
 from mcp_json_yaml_toml.schemas.manager import (
-    is_web_address,
     name_problems,
+    needs_download,
     shown_address,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
 CALL_SECONDS = 50
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+MAX_FOUND_NAMES = 100
 SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
 
@@ -352,31 +354,37 @@ def find_by_name(
     folder = file.resolve().parent
     survey = take_survey(schema_manager, folder, everywhere=True)
     named = {
-        normalize_schema_url(known.schema.url): known.schema
+        normalize_schema_url(followed_url(known.schema)): known.schema
         for known in survey.known
         if known.schema.name == name
     }
-    missed = not_searched(file, survey, schema_manager)
+    missed = not_searched(file, survey)
     if not named:
         raise ToolError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
         )
     if len(named) > 1:
-        listed = "; ".join(address_of(schema) for schema in named.values())
+        listed = "; ".join(
+            address_of(replace(schema, url=followed_url(schema)))
+            for schema in named.values()
+        )
         raise ToolError(
             f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
             f"schema_url of one: {listed}"
         )
     [schema] = named.values()
+    url = followed_url(schema)
+    # As the saved association will lead to it
+    schema = replace(schema, url=resolve_reference(url, file))
     try:
         # A download can fail now and work later
-        if not is_web_address(schema.url):
+        if not needs_download(schema):
             schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
         raise ToolError(message) from e
-    return followed_url(schema), missed
+    return url, missed
 
 
 def handle_schema_disassociate(
@@ -412,7 +420,7 @@ def handle_schema_find(
     file = None if place is None or place.is_dir() else place
     survey = take_survey(schema_manager, place, everywhere=bool(words))
     found = survey.listed(words)
-    listed = found[:MAX_FOUND_SCHEMAS]
+    listed, others = first_of_each_kind(found)
 
     result: dict[str, Any] = {
         "success": True,
@@ -421,20 +429,36 @@ def handle_schema_find(
     }
     if file and not words and (why := why_none_is_used(survey)):
         result["message"] = why
-    if len(found) > MAX_FOUND_SCHEMAS:
-        result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
-    if missed := not_searched(place, survey, schema_manager):
+    if others:
+        result["not_listed"] = len(others)
+        result["more_names"] = [k.schema.name for k in others[:MAX_FOUND_NAMES]]
+    if missed := not_searched(place, survey):
         result["not_searched"] = missed
     schemas = [known.schema for known in listed]
     steps = next_steps(file, survey, schemas, searched=bool(words))
     return {**result, **survey.notes, "next": steps}
 
 
-def not_searched(
-    place: Path | None, survey: Survey, schema_manager: SchemaManager
-) -> str:
+def first_of_each_kind(
+    found: list[KnownSchema],
+) -> tuple[list[KnownSchema], list[KnownSchema]]:
+    """Split a list into what is shown in full and the rest.
+
+    Thousands of public schemas can match a word, so they must not hide those that
+    somebody chose, nor the other way round.
+    """
+    shown, others = [], []
+    counts = {True: 0, False: 0}
+    for known in found:
+        counts[known.schema.implied] += 1
+        is_shown = counts[known.schema.implied] <= MAX_FOUND_SCHEMAS
+        (shown if is_shown else others).append(known)
+    return shown, others
+
+
+def not_searched(place: Path | None, survey: Survey) -> str:
     """Name the places of schemas that a search could not read, each with the reason."""
-    problems = name_problems(schema_manager.catalog_problems)
+    problems = name_problems(survey.missed)
     problems += [f"{address_of(place)}: {place.problem}" for place in survey.unread]
     if place is None:
         problems.append("The catalogs of a project: pass file_path to search them too")

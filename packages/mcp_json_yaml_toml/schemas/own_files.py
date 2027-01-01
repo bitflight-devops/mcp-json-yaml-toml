@@ -68,7 +68,8 @@ class OwnFiles:
 
 def read_own_files(catalog: Path) -> OwnFiles:
     """Read the schema files beside a project's catalog, but not those in subfolders."""
-    side_file = catalog.parent.resolve() / Path(SIDE_FILE_PATH).name
+    side_file = catalog.parent.parent / SIDE_FILE_PATH
+    side_file = side_file.parent.resolve() / side_file.name
     catalog = catalog.resolve()  # As for a path in the catalog, which can be a link
     folder = catalog.parent
     own = OwnFiles()

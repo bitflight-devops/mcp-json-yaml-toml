@@ -37,6 +37,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
 from mcp_json_yaml_toml.schemas.git_files import (
     FETCH_SECONDS,
     NOT_IN_COMMIT,
+    PREFIX,
     RETRY_SECONDS,
     GitFiles,
     GitLookup,
@@ -198,6 +199,19 @@ def declared_id(schema: Schema) -> str:
 def named_place(uri: str) -> str:
     """Get what ``named_by`` says for an added catalog: its path, or its shown address."""
     return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
+
+
+def known_problem(schema: SchemaInfo) -> str:
+    """Say why a schema cannot be used, if its address already shows that."""
+    if schema.problem or schema.url.startswith(PREFIX):
+        return schema.problem
+    return NAMES_A_PART if names_part(schema.url) else ""
+
+
+def needs_download(schema: SchemaInfo) -> bool:
+    """Tell whether only a download can show that a schema cannot be used."""
+    is_remote = is_web_address(schema.url) or schema.url.startswith(PREFIX)
+    return is_remote and not known_problem(schema)
 
 
 def names_part(url: str) -> bool:
@@ -452,16 +466,14 @@ class SchemaManager:
                 catalog names a file that is missing, or the URL names only a part of a
                 schema.
         """
-        if schema.problem:
-            raise UnusableSchemaError(schema.problem)
+        if problem := known_problem(schema):
+            raise UnusableSchemaError(problem)
         if address := parse_git_address(schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
             file = self.git_files.read(address, deadline).file
             if not file:
                 raise UnusableSchemaError(NOT_IN_COMMIT)
             return file
-        if names_part(schema.url):
-            raise UnusableSchemaError(NAMES_A_PART)
         if schema.file:
             return Path(schema.file)
         if schema.url.startswith("file://"):
@@ -538,7 +550,7 @@ class SchemaManager:
         )
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
-        schemas = with_own_files(schemas, file_path.resolve().parent)
+        schemas = with_own_files(schemas, file_path.resolve().parent, git_lookup)
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
@@ -580,23 +592,22 @@ class SchemaManager:
             )
 
         yield from project_steps(file_path, git_lookup)
-        yield from self.list_steps(file_path)
+        yield self.added_step(file_path)
+        yield self.public_step(file_path)
 
-    def list_steps(self, file_path: Path | None) -> Iterator[Step]:
-        """Search the lists of schemas that belong to no project.
-
-        Args:
-            file_path: File to find schemas for. Without it, all schemas count.
-
-        Yields:
-            What the catalogs that the user added name, then what editor extensions and
-            Schema Store name.
-        """
-        yield Step([
+    def added_step(self, file_path: Path | None) -> Step:
+        """Search the catalogs that the user added. Without a file, all schemas count."""
+        known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()
             for known in catalog_schemas(file_path, catalog, "added", named_place(uri))
-        ])
+        ]
+        problems = self.catalog_problems.items()
+        missed = {uri: why for uri, why in problems if uri != SCHEMA_STORE_CATALOG_URL}
+        return Step(known, missed=missed)
+
+    def public_step(self, file_path: Path | None) -> Step:
+        """Search editor extensions and Schema Store. Without a file, all schemas count."""
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         extensions = []
         for named, patterns in self.ide_provider.schemas():
@@ -607,7 +618,9 @@ class SchemaManager:
         public = catalog_schemas(
             file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
         )
-        yield Step([*extensions, *public])
+        problems = self.catalog_problems.items()
+        missed = {uri: why for uri, why in problems if uri == SCHEMA_STORE_CATALOG_URL}
+        return Step([*extensions, *public], missed=missed)
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None

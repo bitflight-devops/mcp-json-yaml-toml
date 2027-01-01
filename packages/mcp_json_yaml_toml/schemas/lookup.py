@@ -18,6 +18,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
     CATALOG_PATH,
     catalogs_by_distance,
     holds_catalog,
+    local_catalogs,
     read_project_catalog,
     written_in,
 )
@@ -69,11 +70,13 @@ class Step:
         known: The schemas that fit the file, or all schemas if no file is given.
         unread: The places of schemas that cannot be read, each with its problem.
         turns_off: Whether the file says that it has no schema.
+        missed: Why each list of schemas that could not be loaded is missing, by its URL.
     """
 
     known: list[KnownSchema] = field(default_factory=list)
     unread: list[SchemaInfo] = field(default_factory=list)
     turns_off: bool = False
+    missed: dict[str, str] = field(default_factory=dict)
 
     def best(self) -> list[SchemaInfo]:
         """Get the schemas that fit the file best, each once."""
@@ -145,7 +148,9 @@ def is_address(url: str) -> bool:
     return bool(has_scheme) and not url.startswith(("file:", PREFIX))
 
 
-def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
+def with_own_files(
+    schemas: list[SchemaInfo], folder: Path, git_lookup: GitLookup
+) -> list[SchemaInfo]:
     """Name the project's file for each schema whose address is the $id of one.
 
     So an address leads to the same schema, whether a catalog, a file, or a call names it.
@@ -153,6 +158,7 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     Args:
         schemas: The schemas.
         folder: The folder whose project counts.
+        git_lookup: Reads the side files.
 
     Returns:
         The schemas. One has a problem if the file named like it cannot be read, so that
@@ -160,7 +166,11 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     """
     if not any(is_address(schema.url) for schema in schemas):
         return schemas
-    projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
+    projects = [
+        read_own_files(catalog)
+        for own_catalog in project_catalogs(folder)
+        for catalog in local_catalogs(own_catalog, git_lookup)
+    ]
 
     def with_own_file(schema: SchemaInfo) -> SchemaInfo:
         if not is_address(schema.url):
@@ -188,21 +198,25 @@ def catalog_to_edit(folder: Path) -> Path | None:
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
-    """Name the entries of a project's catalog that fit a file as closely as its path.
+    """List the entries of a project's catalog that fit a file as closely as its path.
 
     Args:
         file: Path of the file from the folder that the patterns start in.
         catalog: The project's catalog.
 
+    Returns:
+        The name of each, with the pattern that fits.
+
     Raises:
         UnusableSchemaError: If the file is not a catalog.
     """
     own_fit = Fit.FOLDER if len(file.parts) > 1 else Fit.NAME
-    return [
-        entry.name or entry.url
-        for entry in read_project_catalog(catalog)
-        if best_fit(file, entry.fileMatch, match_from_top)[0] >= own_fit
-    ]
+    found = []
+    for entry in read_project_catalog(catalog):
+        fit, pattern = best_fit(file, entry.fileMatch, match_from_top)
+        if fit >= own_fit:
+            found.append(f"{entry.name or entry.url} ({pattern})")
+    return found
 
 
 def project_steps(file_path: Path, git_lookup: GitLookup) -> Iterator[Step]:

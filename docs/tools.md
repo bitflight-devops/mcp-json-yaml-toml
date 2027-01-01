@@ -256,20 +256,20 @@ Shows which schemas a file could have, and how to give it one of them:
 | The call has                  | The reply lists                                                                                                              |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `file_path`                   | The schemas that fit the file, in [the order](schema-choice.md#the-order) in which they count. The file need not exist.      |
-| `file_path` and `schema_name` | The known schemas that match any word of `schema_name`, those that fit the file first                                        |
+| `file_path` and `schema_name` | The known schemas that match any word of `schema_name`: those that fit the file first, and public ones last                  |
 | A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
 | `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
 
 With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files of the project bring in. So does `associate` with a name. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
 
-| Field                             | Meaning                                                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemas`                         | Up to 10 schemas, with the same fields as [`schema_info`](#schema_info). `used` marks the one that the file has. `files` has up to 5 patterns, if there are more than the one in `pattern`. |
-| `message`                         | Why the file has none of the schemas that fit it, such as two that fit equally                                                                                                              |
-| `not_listed`                      | How many more there are                                                                                                                                                                     |
-| `not_searched`                    | The places that could not be read, each with the reason. They can have more schemas.                                                                                                        |
-| `old_copies_used`, `unknown_keys` | As in the reply of [`validate`](#validate)                                                                                                                                                  |
-| `next`                            | The calls that show a schema and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect                       |
+| Field                             | Meaning                                                                                                                                                                                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemas`                         | Up to 10 schemas that somebody chose for a project or for this computer, and up to 10 public ones, with the same fields as [`schema_info`](#schema_info). `used` marks the one that the file has. `files` has up to 5 patterns, if there are more than the one in `pattern`. |
+| `message`                         | Why the file has none of the schemas that fit it, such as two that fit equally                                                                                                                                                                                               |
+| `not_listed`, `more_names`        | How many more there are, and the names of the first 100 of them                                                                                                                                                                                                              |
+| `not_searched`                    | The places that could not be read, each with the reason. They can have more schemas.                                                                                                                                                                                         |
+| `old_copies_used`, `unknown_keys` | As in the reply of [`validate`](#validate)                                                                                                                                                                                                                                   |
+| `next`                            | The calls that show a schema, list all schemas of the project, and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect. For a shared schema also where an edit counts for all projects      |
 
 `implied` is missing for a schema that nothing links to the file.
 
@@ -288,6 +288,8 @@ A file can pass the check of a wrong schema, so read what the schema is for befo
 ```
 
 `schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If a place could not be read, the reply names it in `not_searched`, because it can have another schema with the name. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
+
+If you pass a name, nothing is saved for a schema that the server can tell is unusable without a download, such as a file that is missing. A schema that has to be downloaded is saved without a try, because the download can fail now and work later. `validate` then says whether it works.
 
 ### `disassociate`
 
