@@ -70,7 +70,10 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, wh
 
 /// Keep a value that is whole in its piece. A field with the name `whole` keeps long texts, because
 /// the caller wants to know the kinds by them.
-pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64, whole: str) { if s.tape.rows.len() < MOST { s.write(from, at, 0, whole) } }
+pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64, whole: str) {
+    s.tape.yaml = from.yaml
+    if s.tape.rows.len() < MOST { s.write(from, at, 0, whole) }
+}
 
 /// An object or list that goes on behind its piece.
 pub fn Sample.enter(mut s: Sample, from: jyt.tape.Tape, at: u64) {

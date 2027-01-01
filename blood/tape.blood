@@ -26,6 +26,8 @@ pub struct Tape {
     pub rows: Vec<Row>
     /// The rows of dates and times without quotes in TOML. Their type is a text, as JSON has none for them
     pub dates: Set<u64>
+    /// Whether it is YAML, which agents read with `yq`. See `jyt.path.number`
+    pub yaml: bool
     /// Where `text` starts in the file
     pub base: u64
     /// The number of the line that `text` starts in
@@ -33,7 +35,7 @@ pub struct Tape {
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), base: 0, line: 1 }
+    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), yaml: false, base: 0, line: 1 }
 }
 
 @inline
