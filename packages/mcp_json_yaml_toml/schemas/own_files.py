@@ -76,6 +76,8 @@ def read_own_files(catalog: Path) -> OwnFiles:
     own = OwnFiles()
     try:
         files = list(folder.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return own
     except OSError as e:
         own.unlisted = f"the folder {folder} cannot be listed ({e})"
         return own

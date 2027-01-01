@@ -354,11 +354,12 @@ def find_by_name(
     # Of the folder, because the file can name the same schema at another version
     folder = file.resolve().parent
     survey = take_survey(schema_manager, folder, everywhere=True)
-    named = {
-        normalize_schema_url(followed_url(known.schema)): known.schema
-        for known in survey.known
-        if known.schema.name == name
-    }
+    named: dict[str, SchemaInfo] = {}
+    for known in survey.known:
+        if known.schema.name == name:
+            # The nearest one, because a file: address works only on its own computer
+            address = normalize_schema_url(followed_url(known.schema))
+            named.setdefault(address, known.schema)
     missed = not_searched(file, survey)
     if not named:
         raise ToolError(
