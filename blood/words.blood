@@ -424,13 +424,28 @@ priv fn values_of(s: jyt.rules.Schema, places: Vec<jyt.rules.Place>) -> Map<str,
     out
 }
 
-/// Add what each of several forms takes instead of the value at `at`.
+/// The types that the `type` beside the rule at a place takes
+priv fn types_beside(s: jyt.rules.Schema, p: jyt.rules.Place) -> u8 {
+    for n in s.nodes {
+        if n.place.file != p.file { continue }
+        let steps = s.steps[n.from.to_u64()..n.until.to_u64()]
+        if steps.any({ (step: jyt.rules.Step) -> bool => step.row == p.row }) { for step in steps { if step.rule is .Type(bits) { return bits } }; break }
+    }
+    ALL_TYPES
+}
+
+/// Add what each of several forms takes instead of the value at `at`, without what the `type` beside them refuses.
 priv fn each(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault, mut k: Takes, what: str) {
     let .NoForm { forms, others, more, .. } = f.broken else { return }
-    for g in forms { instead(s, t, at, g.faults, g.more, mut k, what) }
-    k.more += more.to_u64()
+    let all = Takes.new()
+    for g in forms { instead(s, t, at, g.faults, g.more, mut all, what) }
     // Forms for another type than the value are not about a part of it
-    if f.at == at { for g in others { instead(s, t, at, g.faults, g.more, mut k, what) } }
+    if f.at == at { for g in others { instead(s, t, at, g.faults, g.more, mut all, what) } }
+    let types = if f.at == at { types_beside(s, f.place) } else { ALL_TYPES }
+    k.add_values(of_types(all.values, types))
+    k.types |= common(all.types, types)
+    for o in all.others { k.add(o.clone()) }
+    k.more += all.more + more.to_u64()
 }
 
 /// What the forms inside a form take, which needs something else too.

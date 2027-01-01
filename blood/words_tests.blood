@@ -160,6 +160,9 @@ test "a form for another type is named too, if the value itself is wrong, and no
         // what can be there instead of the whole value does not help with a part of it
         ("{\"anyOf\": [$text, $object]}", "{\"b\": 1, \"c\": 2}", ".a.c is 2, and the schema takes null."),
         ("{\"anyOf\": [$text, {\"type\": \"array\", \"uniqueItems\": true}]}", "[2, 2]", ".a[1] is 2, the same as .a[0], and the schema takes each item once."),
+        // the type beside the forms counts for each of them
+        ("{\"type\": \"string\", \"anyOf\": [{\"const\": \"b\"}, {\"const\": 1}, {\"type\": [\"integer\", \"object\"]}, {\"pattern\": \"^x\"}]}", "\"c\"", ".a is \"c\", and the schema takes \"b\" or a string that matches ^x."),
+        ("{\"type\": [\"number\", \"null\"], \"anyOf\": [{\"const\": \"b\"}, {\"type\": [\"integer\", \"null\"], \"minimum\": 3}, {\"type\": [\"null\", \"string\"]}]}", "2", ".a is 2, and the schema takes null or a number of at least 3."),
         // a form that takes nothing is none
         ("{\"anyOf\": [false, {\"maxLength\": 1}]}", "\"ab\"", ".a is \"ab\", and the schema takes a string with at most 1 character."),
     ] { assert of(rule, value)? == want }
