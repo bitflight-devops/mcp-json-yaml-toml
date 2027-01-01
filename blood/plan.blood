@@ -477,7 +477,7 @@ priv fn Table.apart(t: Table) -> f64 {
 priv struct Flat { at: Map<str, u64>, path: Vec<Vec<str>>, hash: Vec<Vec<u64>>, text: Vec<u64>, numbers: Vec<bool> }
 
 /// Whether a text starts with a date such as `2026-01-31`. Records of one time need not belong together.
-priv fn dated(text: [u8]) -> bool {
+pub fn dated(text: [u8]) -> bool {
     if text.len < 10 { return false }
     for i in 0..10 { if (if i == 4 || i == 7 { text[i] != '-' } else { text[i] < '0' || text[i] > '9' }) { return false } }
     true

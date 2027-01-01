@@ -21,8 +21,6 @@ pub struct File {
     /// A schema can have any extension, and is JSON if that says nothing. It is never
     /// JSON Lines, and never empty
     pub schema: bool = false
-    /// The size of the parts that a log is read in. Only a test names one
-    pub part: Option<u64> = .None
 }
 
 /// Why a file cannot be read, as a sentence. It names the line if that is known.
@@ -187,7 +185,7 @@ pub fn Part.end(move p: Part) -> Ended { let Part { reader, failed, .. } = move 
 
 /// Each part starts to learn from nothing, so a large file has larger ones. The size comes from the
 /// file alone: what an outline says must not differ between computers.
-priv fn Source.part_size(s: Source) -> u64 { s.file.part ?? std.num.max(PART, (s.size + MOST_PARTS - 1) / MOST_PARTS) }
+priv fn Source.part_size(s: Source) -> u64 { std.num.max(PART, (s.size + MOST_PARTS - 1) / MOST_PARTS) }
 
 /// How many parts a file with one value on each line has
 pub fn Source.count_parts(s: Source) -> u64 { std.num.max((s.size + s.part_size() - 1) / s.part_size(), 1) }

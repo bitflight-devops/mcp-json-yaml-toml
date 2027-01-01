@@ -9,9 +9,11 @@ pub struct Lines { priv hashes: Vec<u64>, priv given_up: bool }
 
 pub fn Lines.new() -> Lines { Lines { hashes: [], given_up: false } }
 
-/// `spare` is the room that all counts share, in numbers of 64 bits.
+/// `spare` is the room that all counts share, in numbers of 64 bits. Space at the end of a line is no part of its record.
 pub fn Lines.add(mut l: Lines, text: [u8], mut spare: u64) {
-    if l.room(1, mut spare) { l.hashes.push(std.hash.xxh64(text, 0)) }
+    let end = text.len
+    while end > 0 && text[end - 1] <= ' ' { end -= 1 }
+    if l.room(1, mut spare) { l.hashes.push(std.hash.xxh64(text[0..end], 0)) }
 }
 
 pub fn Lines.join(mut l: Lines, others: Lines, mut spare: u64) {

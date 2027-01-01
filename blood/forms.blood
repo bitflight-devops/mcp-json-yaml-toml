@@ -15,6 +15,9 @@ pub fn field(node: u32, type: jyt.tape.Type) -> u32 { node * 3 + (match type { .
 
 priv fn node_of(field: u32) -> u32 { field / 3 }
 
+/// The same field at another node
+priv fn moved(field: u32, node: u32) -> u32 { node * 3 + field % 3 }
+
 priv struct Form {
     hash: u64
     /// In the order of the numbers
@@ -37,12 +40,13 @@ pub struct Room { pub most: u64, pub size: jyt.example.Size, pub longest: u64 }
 
 pub struct Forms {
     priv all: Vec<Form>
-    /// Objects of further forms
+    /// Objects of further forms, and whether some of them can have one of the forms in `all`
     priv more: u64
+    priv more_known: bool
     priv recent: u64
 }
 
-pub fn Forms.new() -> Forms { Forms { all: [], more: 0, recent: 0 } }
+pub fn Forms.new() -> Forms { Forms { all: [], more: 0, more_known: false, recent: 0 } }
 
 @overflow(wrap)
 priv fn hash_of(fields: [u32]) -> u64 {
@@ -77,15 +81,19 @@ priv fn Forms.find(mut f: Forms, hash: u64, fields: [u32], line: u64) -> Option<
 
 /// Add the forms of later lines. `names` has this side's node for each of the other side's, or `NONE`.
 pub fn Forms.join(mut f: Forms, other: Forms, before: u64, names: Vec<u32>, from: jyt.tape.Tape, mut into: jyt.tape.Tape) {
+    let known = f.all.len()
+    let found: Set<u64> = Set.new()
     f.more += other.more
     for o in other.all {
         let fields: Vec<u32> = []
-        for x in o.fields { if names[node_of(x).to_u64()] != NONE { fields.push(names[node_of(x).to_u64()] * 3 + x % 3) } }
+        for x in o.fields { if names[node_of(x).to_u64()] != NONE { fields.push(moved(x, names[node_of(x).to_u64()])) } }
         let .Some(i) = f.find(hash_of(fields), fields, before + o.first) else { f.more += o.count; continue }
+        let _ = found.insert(f.all[i].hash)
         f.all[i].count += o.count
         f.all[i].last = before + o.last
         if o.example != NONE && o.gaps < f.all[i].gaps && jyt.example.room(into) { f.all[i].example = jyt.example.move_to(from, o.example, mut into); f.all[i].gaps = o.gaps }
     }
+    if other.more_known || (other.more > 0 && f.all[0..known].any({ x => !found.contains(x.hash) })) { f.more_known = true }
 }
 
 /// How many fields of `all` are not in `some`, or nothing if `some` has others.
@@ -116,6 +124,13 @@ priv fn Forms.groups(f: Forms) -> Vec<Form> {
     }
     out.sort_by({ (a: Form, b: Form) -> std.Ordering => a.first.cmp(b.first) })
     out
+}
+
+/// Whether each of these objects has this field, and not as null. Nothing if that is not known.
+pub fn Forms.always(f: Forms, node: u32) -> Option<bool> {
+    if f.more > 0 { return .None }
+    for x in f.all { if !x.fields.any({ f => node_of(f) == node }) { return .Some(false) } }
+    .Some(true)
 }
 
 /// The first line that has one of these objects
@@ -149,7 +164,7 @@ pub fn Forms.show(f: Forms, examples: jyt.tape.Tape, room: Room, before: str, na
         if g.example != NONE { line.push(": ${jyt.example.write(examples, g.example, room.size, room.longest)}") }
         out.push(move line)
     }
-    if rest > 0 { out.push("$before${rest}x in further forms") }
+    if rest > 0 { out.push("$before${rest}x in further forms${if f.more_known { ", or in one of these" } else { "" }}") }
 }
 
 /// Whether these objects have a form that the records `beside` do not show. The objects stand at `path`

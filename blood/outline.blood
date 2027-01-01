@@ -17,7 +17,7 @@ pub struct Ask {
 }
 
 pub struct Answer {
-    /// At most 9,500 characters
+    /// At most 9,500 characters, and 20,000 on the first page about the records of a log
     pub text: str
     pub page: u64
     pub pages: u64

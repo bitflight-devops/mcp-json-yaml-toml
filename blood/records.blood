@@ -1,10 +1,16 @@
 /// The page about a whole log: real records of each kind and form, the values of their fields, and what
-/// runs through the lines. A kind that does not fit is shortened, and the next pages have it in full.
+/// runs through the lines. A kind that does not fit is shortened, and the next pages have more of it.
 namespace jyt.records
 
 /// Characters of the first page. A second call costs an agent more than these do
 pub const PAGE: u64 = 20_000
-priv const FOOT: u64 = 400
+priv const FOOT: u64 = 500
+/// For what the fields that many kinds have are like
+priv const COMMON: u64 = 6_000
+/// For one line of values, so that a page has room for it
+priv const LINE: u64 = 3_000
+/// For the names of all fields of a kind that the first page shortens
+priv const ALL_NAMES: u64 = 8_000
 /// Of a kind with fewer records, more of its lists is shown, and no values
 priv const RARE: u64 = 50
 
@@ -14,7 +20,7 @@ priv struct Level { forms: jyt.forms.Room, parts: u64, fields: u64, values: u64,
 
 /// From all of it to its name alone
 priv const LEVELS: [Level; 8] = [
-    Level { forms: .{ most: 24, size: .{ text: 60, items: 2, names: 120, depth: 24 }, longest: 3000 }, parts: 100, fields: 60, values: 32, names: 0 },
+    Level { forms: .{ most: 24, size: .{ text: 60, items: 2, names: 120, depth: 24 }, longest: 3000 }, parts: 100, fields: std.u64.MAX, values: 32, names: 0 },
     Level { forms: .{ most: 8, size: .{ text: 40, items: 2, names: 60, depth: 4 }, longest: 1000 }, parts: 4, fields: 20, values: 8, names: 3200 },
     Level { forms: .{ most: 3, size: .{ text: 30, items: 1, names: 30, depth: 2 }, longest: 500 }, parts: 2, fields: 14, values: 5, names: 2400 },
     Level { forms: .{ most: 2, size: .{ text: 30, items: 1, names: 30, depth: 1 }, longest: 300 }, parts: 1, fields: 6, values: 5, names: 1900 },
@@ -25,10 +31,14 @@ priv const LEVELS: [Level; 8] = [
 ]
 
 /// A kind on the later pages
-priv const WHOLE: Level = .{ forms: .{ most: 24, size: .{ text: 60, items: 2, names: 120, depth: 24 }, longest: 3000 }, parts: 100, fields: 60, values: 32, names: 6000 }
+/// How much to write of the fields that all kinds have
+priv const SHARED: Level = .{ forms: .{ most: 3, size: .{ text: 40, items: 2, names: 60, depth: 4 }, longest: 300 }, parts: 3, fields: std.u64.MAX, values: 12, names: 0 }
+
+/// In front of a kind that is shortened
+priv const MARK: u64 = 2
 
 /// What a page says of the values of one field. `tells` is as in `Field.in_log`, and `deep` how many steps lead to the field
-priv struct Values { text: str, tells: u64, deep: u64 }
+priv struct Values { path: str, text: str, tells: u64, deep: u64 }
 
 /// The part of a page about one kind, while it is written
 priv struct Block {
@@ -42,6 +52,15 @@ priv struct Block {
     records: Vec<u32>
 }
 
+/// Keep the values that tell most, and say how many more there are.
+priv fn Block.cut(mut b: Block) -> u64 {
+    if b.values.len() <= b.level.fields { return 0 }
+    let more = b.values.len() - b.level.fields
+    b.values.sort_by({ (x: Values, y: Values) -> std.Ordering => if x.tells == y.tells { x.deep.cmp(y.deep) } else { x.tells.cmp(y.tells) } })
+    b.values.truncate(b.level.fields)
+    more
+}
+
 /// The forms of an object, each with an example. `before` stands in front of each.
 priv fn forms(d: jyt.describe.Describe, n: jyt.describe.Node, before: str, mut b: Block, mut out: Vec<str>) {
     let room = b.level.forms
@@ -49,23 +68,42 @@ priv fn forms(d: jyt.describe.Describe, n: jyt.describe.Node, before: str, mut b
     n.forms.show(d.examples, room, before, { x => d.nodes[x.to_u64()].inside.strip_prefix(n.inside) ?? d.nodes[x.to_u64()].inside }, mut out)
 }
 
-/// What stands below the fields of an object: other forms of its objects, and values. `told` has the
-/// fields that the top of the page is about.
-priv fn below(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
+/// What the top of a page says of a field that several kinds have
+@derive(Copy)
+priv enum Told {
+    /// What its values are, or how they rise
+    Values
+    /// Also that they are all different
+    Unique
+    /// In which lines it has which type, and nothing of the values
+    Types
+}
+
+/// What is said of the values beside that
+priv fn said(f: jyt.field.Field, told: Option<Told>, most: u64) -> (str, u64) {
+    match told {
+        .None => f.in_log(most)
+        .Some(.Types) => f.values_in_log(most)
+        .Some(.Values) => (if f.unique() && !f.timed() { "all different" } else { "" }, 0)
+        .Some(.Unique) => ("", 0)
+    }
+}
+
+/// What stands below the fields of an object: other forms of its objects, and values. `told` has the fields
+/// that the top of the page is about.
+priv fn below(d: jyt.describe.Describe, at: u32, told: Map<u32, Told>, mut b: Block) {
     let n = d.nodes[at.to_u64()]
     for c in n.names.values_view() { part(d, c, told, mut b) }
     if n.items != jyt.describe.NONE { part(d, n.items, told, mut b) }
 }
 
-priv fn part(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
+priv fn names_of(n: jyt.describe.Node) -> str { "  the names in ${shown(n.inside)} are data: ${n.keys.count().about()} different, such as${n.first_names}" }
+
+priv fn part(d: jyt.describe.Describe, at: u32, told: Map<u32, Told>, mut b: Block) {
+    value(d, at, told, mut b)
     let n = d.nodes[at.to_u64()]
-    let by = d.within(b.kind, at)
-    let said: (str, u64) = if n.across == jyt.describe.NONE || !told.contains(n.across) { n.field.in_log(b.level.values) } else { ("", 0) }
-    let (text, tells) = move said
-    if !by.is_empty() { text.push("${if text.is_empty() { "" } else { ", " }}all different per $by"); tells = 0 }
-    if !text.is_empty() { b.values.push(Values { text: "${n.inside} $text", tells, deep: (jyt.path.read(n.inside) ?? []).len() }) }
     if n.field.objects() > 0 {
-        if d.is_data(at) && b.parts < b.level.parts { b.lines.push("  the names in ${n.inside} are data: ${n.keys.count().about()} different, such as${n.first_names}"); b.parts += 1 }
+        if d.is_data(at) && b.parts < b.level.parts { b.lines.push(names_of(n)); b.parts += 1 }
         let lines: Vec<str> = []
         if b.parts < b.level.parts {
             let rest: u64 = 0
@@ -79,7 +117,19 @@ priv fn part(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
     for k in n.kinds.values_view() { below(d, k, told, mut b) }
 }
 
-priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Set<u32>) -> Vec<str> {
+/// The path of a field in its record, or a point for the record itself
+priv fn shown(inside: str) -> str { if inside.is_empty() { "." } else { inside.clone() } }
+
+/// What is said of the values at one place.
+priv fn value(d: jyt.describe.Describe, at: u32, told: Map<u32, Told>, mut b: Block) {
+    let n = d.nodes[at.to_u64()]
+    let by = d.within(b.kind, at)
+    let (text, tells) = said(n.field, told.lookup(n.across), b.level.values)
+    if !by.is_empty() { text.push("${if text.is_empty() { "" } else { ", " }}all different per $by"); tells = 0 }
+    if !text.is_empty() { b.values.push(Values { path: n.inside.clone(), text, tells, deep: (jyt.path.read(n.inside) ?? []).len() }) }
+}
+
+priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Map<u32, Told>) -> Vec<str> {
     let n = d.nodes[k.to_u64()]
     let again = if k > 0 && n.again is .Some(x) && x > 0 { ", $x of which repeat an earlier one exactly" } else { "" }
     let head = "${jyt.path.shown(n.path)}  ${n.field.seen()}x$again${d.repeats(n)}"
@@ -87,53 +137,94 @@ priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Set<u32>) ->
     let b = Block { level: level.clone(), kind: k, lines: [], values: [], parts: 0, records: n.forms.examples(level.forms.most) }
     let lines: Vec<str> = [move head]
     forms(d, n, "  ", mut b, mut lines)
+    if d.is_data(k) { lines.push(names_of(n)) }
+    value(d, k, told, mut b)
     below(d, k, told, mut b)
     lines.append_move(std.mem.take(mut b.lines))
-    if level.names > 0 { lines.push("  all fields: ${jyt.tree.write(d, k, level.names)}") }
+    let names = if level.names == 0 && jyt.tree.widest(d, k) > level.forms.size.names { ALL_NAMES } else { level.names }
+    if names > 0 { lines.push("  all fields: ${jyt.tree.write(d, k, names)}") }
     if n.field.seen() > RARE && !b.values.is_empty() && level.fields > 0 {
-        let more = ""
-        if b.values.len() > level.fields {
-            more = "; ${b.values.len() - level.fields} more fields"
-            b.values.sort_by({ (x: Values, y: Values) -> std.Ordering => if x.tells == y.tells { x.deep.cmp(y.deep) } else { x.tells.cmp(y.tells) } })
-            b.values.truncate(level.fields)
+        let more = b.cut()
+        let line = "  values:"
+        for v in b.values {
+            if line.len() + v.text.len() > LINE { lines.push(move line); line = "  values:" }
+            line.push("${if line.ends_with(":") { "" } else { ";" }} ${shown(v.path)} ${v.text}")
         }
-        lines.push("  values: ${std.text.join([v.text.clone() for v in b.values], "; ")}$more")
+        if more > 0 { line.push("; $more more fields") }
+        lines.push(move line)
     }
     lines
 }
 
-/// What is true of the whole log. `told` gets the fields that this is about.
-priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Set<u32>) -> Vec<str> {
+/// How many records there are, and of which kinds
+priv fn head(d: jyt.describe.Describe, kinds: Vec<u32>) -> str {
     let root = d.nodes[0]
-    let out: Vec<str> = []
     let objects = root.field.objects()
-    let first = "${root.field.seen()} records, one on each line"
+    let out = "${root.field.seen()} records, one on each line"
     let again: Option<u64> = if objects == root.field.seen() && root.more_kinds + root.long_kinds == 0 { .Some(0) } else { .None }
     for k in kinds { again = if again is .Some(x) { if d.nodes[k.to_u64()].again is .Some(y) { .Some(x + y) } else { .None } } else { .None } }
-    if again == .Some(0) { first.push(" and all different") }
-    if objects < root.field.seen() { first.push(", of which $objects are objects") }
-    if root.kinds.is_empty() { first.push(". No field tells kinds apart.") } else {
-        let p = d.plan.places[root.place.to_u64()]
-        let parts: Vec<str> = []
-        for n in d.nodes { if n.level == 0 && !n.kinds.is_empty() { parts.push("${n.kinds.len() - (if n.kinds.contains_str("null") { 1 } else { 0 })} kinds by ${jyt.path.names(d.by(n))}") } }
-        first.push(", of ${std.text.join(parts, ", and without that ")}${if p.given { "" } else { ", which is a guess" }}.")
+    if again == .Some(0) { out.push(" and all different") }
+    if objects < root.field.seen() { out.push(if objects == 0 { ", and none is an object" } else { ", of which $objects are objects" }) }
+    // A second field can tell the records apart that lack the first
+    let parts: Vec<str> = []
+    let without = ""
+    for n in d.nodes {
+        if n.level > 0 || n.kinds.is_empty() { continue }
+        let by = jyt.path.names(d.by(n))
+        let none = n.kinds.lookup_str("null")
+        parts.push("${if n.more_kinds > 0 { "more than " } else { "" }}${n.kinds.len() - (if none is .Some(_) { 1 } else { 0 })} kinds by $by")
+        if none is .Some(k) { if d.nodes[k.to_u64()].kinds.is_empty() { without.push(" ${d.nodes[k.to_u64()].field.seen()} ${if parts.len() > 1 { "of the others" } else { "records" }} have no $by.") } }
     }
-    if again is .Some(n) && n > 0 { first.push(" $n of them repeat an earlier one exactly${if kinds.len() > 1 { ", and each kind says how many" } else { "" }}.") }
-    first.push(if root.kinds.is_empty() { " Below is a real record of each form that they have" } else { " Below is each kind with its number, a real record of each form that it has" })
-    first.push(", and the values of the fields. … marks what is cut.")
-    out.push(move first)
-    if root.more_kinds > 0 { out.push("${root.more_kinds} records of further kinds are not described.") }
+    if !parts.is_empty() { out.push(", of ${std.text.join(parts, ", and without that ")}${if d.plan.places[root.place.to_u64()].given { "" } else { ", which is a guess" }}") }
+    out.push(".$without")
+    if parts.is_empty() && objects > 0 { out.push(" No field was found that tells kinds apart.") }
+    if again is .Some(n) && n > 0 { out.push(" $n of them repeat an earlier one exactly${if kinds.len() > 1 { ", and each kind says how many" } else { "" }}.") }
+    out.push(if objects == 0 { " Below are their values." } else if parts.is_empty() { " Below is a real record of each form that they have, and the values of the fields." } else { " Below is each kind with its number, a real record of each form that it has, and the values of the fields." })
+    if objects > 0 { out.push(" … marks what is cut.") }
+    out
+}
+
+/// What is true of the whole log. `told` gets the fields whose values this is about.
+priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map<u32, Told>) -> Vec<str> {
+    let root = d.nodes[0]
+    let out: Vec<str> = [head(d, kinds)]
+    if root.more_kinds > 0 { out.push("${root.more_kinds} records of further kinds are not described.${if root.more_known { " Some of them can also be of the kinds below, so these can have more records than stands there." } else { "" }}") }
     if root.long_kinds > 0 { out.push("${root.long_kinds} records are not described, because the name of their kind is too long.") }
+    let by: Set<str> = Set.new()
+    for n in d.nodes { if n.level == 0 && !n.kinds.is_empty() { let _ = by.insert(jyt.path.names(d.by(n))) } }
     let common: Vec<str> = []
+    let at: Map<str, u64> = Map.new()
+    let cut: Set<str> = Set.new()
+    let room = COMMON
     for i in d.shared() {
         let a = d.across[i.to_u64()]
-        let family = d.nodes[a.family.to_u64()]
-        if a.count * 50 < family.field.seen() || a.path == jyt.path.names(d.by(family)) { continue }
-        let text = a.show(lines, family.kinds.len() <= 1)
+        if a.count * 50 < root.field.seen() || by.contains(a.path) { continue }
+        let types = d.types(i)
+        let text = a.show(types, lines, kinds.len() <= 1)
         if text.is_empty() { continue }
-        let _ = told.insert(i)
-        common.push("  ${a.path}: $text")
+        if text.len() > room { let _ = cut.insert(a.path.clone()); continue }
+        room -= text.len()
+        told.insert(i, if a.by_type(types) { Told.Types } else if a.unique(types) { Told.Unique } else { Told.Values })
+        at.insert(a.path.clone(), common.len())
+        common.push("  ${shown(a.path)}: $text")
     }
+    // No kind has the values of a field that all kinds have, or all kinds of the records without the first field
+    for f in 0..d.nodes.len() {
+        if d.nodes[f].level > 0 || d.nodes[f].kinds.is_empty() { continue }
+        let b = Block { level: SHARED.clone(), kind: f.to_u32(), lines: [], values: [], parts: 0, records: [] }
+        value(d, f.to_u32(), told, mut b)
+        below(d, f.to_u32(), told, mut b)
+        let those = if f == 0 { "" } else { d.nodes[f].path.clone() }
+        for v in b.values {
+            if by.contains(v.path) { continue }
+            if v.text.len() > room { let _ = cut.insert(v.path.clone()); continue }
+            room -= v.text.len()
+            let _ = cut.remove(v.path)
+            if f == 0 && at.lookup_str(v.path) is .Some(line) { common[line].push("; ${v.text}") } else { common.push("  $those${shown(v.path)}: ${v.text}") }
+        }
+        common.append_move(std.mem.take(mut b.lines))
+    }
+    if cut.len() > 0 { common.push("  and ${cut.len()} more fields") }
     if !common.is_empty() {
         out.push("")
         out.push(if kinds.len() > 1 { "Fields that many kinds have:" } else { "Over the lines of the file:" })
@@ -157,7 +248,7 @@ priv fn size_of(lines: Vec<str>) -> u64 {
 /// The text of a page, and how many there are. `lines` is how many lines the file has.
 pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     let kinds = d.kinds()
-    let told: Set<u32> = Set.new()
+    let told: Map<u32, Told> = Map.new()
     let head = top(d, kinds, lines, mut told)
     let room = PAGE - std.num.min(size_of(head) + FOOT, PAGE)
 
@@ -168,7 +259,7 @@ pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     for k in kinds {
         let of_kind: Vec<Vec<str>> = []
         let their: Vec<u64> = []
-        for level in LEVELS { let b = block(d, k, level, told); their.push(size_of(b)); caps.push(size_of(b)); of_kind.push(move b) }
+        for level in LEVELS { let b = block(d, k, level, told); let size = size_of(b) + MARK; their.push(size); caps.push(size); of_kind.push(move b) }
         blocks.push(move of_kind)
         sizes.push(move their)
     }
@@ -196,14 +287,16 @@ pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     }
 
     let text = std.text.join(head, "\n")
-    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what some lack, ! values that never repeat, [] a list, and {…} names that did not fit.") }
+    if chosen.any({ level => level > 0 }) { text.push("\n\nA kind with * is shortened. `all fields` has the names of all that its records hold: ? marks what is not always set, ! values that never repeat, [] a list, (a|b) values of more than one type, and {…} names that did not fit.") }
     text.push("\n")
     used = 0
     let later: Vec<str> = []
+    let whole = LEVELS[0].clone()
+    whole.names = ALL_NAMES
     let left: u64 = 0
     for k in 0..kinds.len() {
         let level = chosen[k]
-        if level > 0 { later.append_move(block(d, kinds[k], WHOLE, told)); later.push("") }
+        if level > 0 { later.append_move(block(d, kinds[k], whole, told)); later.push("") }
         if used + sizes[k][level] > room { left += 1; continue }
         used += sizes[k][level]
         text.push(if level > 0 { "\n* " } else { "\n" })
@@ -214,6 +307,6 @@ pub fn page(d: jyt.describe.Describe, lines: u64, want: u64) -> (str, u64) {
     let (found, count) = jyt.lines.page(later, if want > 1 { want - 1 } else { 0 })
     let pages = count + 1
     if want > 1 { return ("$found-- page $want of $pages.\n", pages) }
-    text.push("\n-- page 1 of $pages. The next pages have the kinds with * in full${if left > 0 { ", and $left more that are left out here" } else { "" }}.\n")
+    text.push("\n-- page 1 of $pages. The next pages have more of the kinds with *${if left > 0 { ", and $left that are left out here" } else { "" }}.\n")
     (move text, pages)
 }

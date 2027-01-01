@@ -1,4 +1,5 @@
-/// Which of two numbers is larger, as they stand in a file. None is parsed, so a long ID stays exact.
+/// Which of two numbers is larger, as they stand in a file. Only numbers with an exponent are parsed, so a
+/// long ID stays exact.
 namespace jyt.numbers
 
 /// Where the whole part of a number ends, or `EXPONENT` if it has an exponent

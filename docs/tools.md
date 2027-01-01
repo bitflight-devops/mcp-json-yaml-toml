@@ -114,7 +114,10 @@ For a whole JSON Lines file, the `result` is about its records:
 900 records, one on each line and all different, of 3 kinds by .type, which is a guess. Below is each kind with its number, a real record of each form that it has, and the values of the fields. … marks what is cut.
 
 Fields that many kinds have:
-  .id: rises with the lines from 0 to 899, and never goes back
+  .id: rises with the lines from 0 to 899, and never goes back, all different
+
+Texts of one field that stand in another, each counted once:
+  .call: all 150 in .message.id, which has 300, some more than once
 
 select(.type == "user")  300x
   300x in lines 1 to 899: {"type":"user","id":0,"session":"s1","turn":1,"text":"question 0"}
@@ -130,18 +133,18 @@ select(.type == "tool")  150x
 ```
 
 - Each [kind](#kinds) has a real record of each form, with the lines where that form first and last stands. So you see names, types, and nesting as they are in the file.
-- `values` has the values of a field with their counts if they are few, and otherwise the range of its numbers or the form of its texts.
+- `values` has the values of a field with their counts if they are few, and otherwise the range of its numbers or what its texts look like. If a field has values of several types, it says in which lines each stands. The values of a field that all kinds have stand at the top.
 - The first line says whether records repeat an earlier one exactly.
-- `all different` means that no value comes twice. `all different per .session` means that the number is counted anew in each session, so it is no ID alone.
-- If the texts of one field stand in another, as the ID of a call stands in its answer, the top of the page says which, and how many of them do.
+- `all different` means that no value comes twice. `all different per .session` means that no value comes twice in one session, but that several sessions have the same.
+- If the texts of one field stand in another, as the `.call` of a tool is the `.message.id` of an answer, the top of the page says how many of them do, and whether the other field has some of them more than once.
 
-All of this counts for the whole file and not for a sample. Some facts need every value to be compared. If there are too many to keep, the page says nothing of them.
+All of this counts for the whole file and not for a sample. Values and lines are compared as they are written, so `1` and `1.0` are two values. Some facts need every value to be compared. If there are too many to keep, the page says nothing of them.
 
 The first page names every kind. If a kind has more than fits, its line starts with `*`, and the next pages have more of it. To see the types and counts path by path, give a part as the `key_path`, such as `.message`.
 
 #### Time and memory
 
-A log of 350 MB takes about 2 seconds on 4 cores, and the program less than 100 MB of memory. Many fields with very many different values can take up to 300 MB. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
+A log of 350 MB takes about 2 seconds on 4 cores, and the program less than 100 MB of memory. Many fields with very many different values can take up to 300 MB. Each line is read as a whole, so very long lines take more: 620 MB for a line with a list of 25 million numbers, and 1.3 GB for five of them. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
 
 #### Values and paths
 
@@ -156,7 +159,7 @@ The paths are in the language of `jq` and yq. `[]` stands for all items of a lis
 
 #### Kinds
 
-Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. In a log, a second field can split the records that lack the first one. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. In a log, a second field can split the records that lack the first one. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It describes at most 256 kinds, and says so if there are more. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
 
 If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once. In the [log above](#logs), this is the message of an answer.
 

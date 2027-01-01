@@ -22,6 +22,7 @@ priv const FEW: u64 = 12
 priv const FEW_NUMBERS: u64 = 6
 priv const SHORT_IN_LOG: u64 = 48
 /// How little a text tells that has no values: see `Field.in_log`
+priv const TYPES: u64 = 100
 priv const RANGE: u64 = 1000
 priv const NUMBER: u64 = 2000
 /// With fewer values, that all differ says little
@@ -35,7 +36,7 @@ pub struct Field {
     /// Whether the page about a log is to come, which also says the range and the forms of the texts
     priv log: bool
     priv seen: u64
-    priv types: [u64; 6]
+    pub types: jyt.types.Types
     priv longest: u64
     priv values: Vec<Value>
     priv many: bool
@@ -53,30 +54,22 @@ pub struct Mark { pub hash: u64, pub worth: Option<f64> }
 
 pub fn Field.new(log: bool) -> Field {
     Field {
-        log, seen: 0, types: [0, 0, 0, 0, 0, 0], longest: 0, values: [], many: false
+        log, seen: 0, types: jyt.types.Types.new(), longest: 0, values: [], many: false
         distinct: jyt.distinct.Distinct.new(jyt.distinct.MOST), example: "", example_type: .Null
         range: jyt.numbers.Range.new(), shapes: jyt.shapes.Shapes.new()
     }
 }
 
-priv fn index(k: jyt.tape.Type) -> u64 {
-    match k { .Object => 0, .List => 1, .String => 2, .Number => 3, .Boolean => 4, .Null => 5, .Leave => 5 }
-}
-
-priv fn type_name(i: u64) -> str {
-    match i { 0 => "object", 1 => "list", 2 => "string", 3 => "number", 4 => "boolean", _ => "null" }
-}
-
-/// Count an object or a list. What it holds has paths of its own.
-pub fn Field.hold(mut f: Field, type: jyt.tape.Type) {
+/// Count an object or a list in this line. What it holds has paths of its own.
+pub fn Field.hold(mut f: Field, type: jyt.tape.Type, line: u64) {
     f.seen += 1
-    f.types[index(type)] += 1
+    f.types.note(type, line)
 }
 
 /// Count a simple value. `rare` is set if it came only a few times so far, so that a sample should have it.
 /// `spare` is the room that all counts share, in numbers of 64 bits.
-pub fn Field.note(mut f: Field, text: [u8], type: jyt.tape.Type, mut spare: u64, mut rare: bool) -> Mark {
-    f.hold(type)
+pub fn Field.note(mut f: Field, text: [u8], type: jyt.tape.Type, line: u64, mut spare: u64, mut rare: bool) -> Mark {
+    f.hold(type, line)
     if text.len > f.longest { f.longest = text.len }
     let hash = std.hash.xxh64(text, if type is .String { 3 } else { 4 })
     f.list(text, type, hash, mut spare, mut rare)
@@ -107,10 +100,10 @@ priv fn Field.list(mut f: Field, text: [u8], type: jyt.tape.Type, hash: u64, mut
     if !(type is .Null) { let _ = f.distinct.add(hash, text, mut spare) }
 }
 
-/// Add what the same field has in a later part of the file.
-pub fn Field.join(mut f: Field, next: Field, mut spare: u64) {
+/// Add what the same field has in a later part of the file. `before` is what its lines count from.
+pub fn Field.join(mut f: Field, next: Field, before: u64, mut spare: u64) {
     f.seen += next.seen
-    for i in 0..6u64 { f.types[i] += next.types[i] }
+    f.types.join(next.types, before)
     f.longest = std.num.max(f.longest, next.longest)
     if next.many { f.many = true }
     for v in next.values {
@@ -128,32 +121,35 @@ pub fn Field.join(mut f: Field, next: Field, mut spare: u64) {
 
 pub fn Field.seen(f: Field) -> u64 { f.seen }
 
-pub fn Field.objects(f: Field) -> u64 { f.types[0] }
+pub fn Field.objects(f: Field) -> u64 { f.types.of(.Object) }
 
 /// Whether it has only texts, too many to list, of which at least a fifth is a repetition
-pub fn Field.returns(f: Field) -> bool { f.many && f.types[2] == f.seen && f.distinct.count().number * 5 <= f.seen * 4 }
+pub fn Field.returns(f: Field) -> bool { f.many && f.types.of(.String) == f.seen && f.distinct.count().number * 5 <= f.seen * 4 }
 
 /// Whether its values are like IDs, and none came twice
 pub fn Field.unique(f: Field) -> bool {
     let c = f.distinct.count()
-    c.exact && c.number == f.simple() && c.number >= ENOUGH && f.longest <= LONGEST_ID && (f.types[2] == c.number || (f.types[3] == c.number && f.range.whole()))
+    c.exact && c.number == f.simple() && c.number >= ENOUGH && f.longest <= LONGEST_ID && (f.types.of(.String) == c.number || (f.types.of(.Number) == c.number && f.range.whole()))
 }
+
+/// Whether its values are times. That these differ says nothing.
+pub fn Field.timed(f: Field) -> bool { f.example_type is .String && jyt.plan.dated(f.example) }
 
 /// The different values, if all are texts that can be IDs. An inexact count means that they were too many to keep
 pub fn Field.ids(f: Field) -> Option<jyt.distinct.Distinct> {
-    if f.types[2] == 0 || f.types[2] + f.types[5] != f.seen || f.longest > LONGEST_ID { .None } else { .Some(f.distinct.clone()) }
+    if f.types.of(.String) == 0 || f.types.of(.String) + f.types.of(.Null) != f.seen || f.longest > LONGEST_ID { .None } else { .Some(f.distinct.clone()) }
 }
 
-pub fn Field.texts(f: Field) -> u64 { f.types[2] }
+pub fn Field.texts(f: Field) -> u64 { f.types.of(.String) }
 
 /// If these are whole numbers and some come more than once, how many there are from the lowest to the highest
 pub fn Field.repeats(f: Field) -> Option<f64> {
     let c = f.distinct.count()
-    if f.types[3] != f.seen || (if c.exact { c.number == f.seen } else { c.number * 10 > f.seen * 9 }) { return .None }
+    if f.types.of(.Number) != f.seen || (if c.exact { c.number == f.seen } else { c.number * 10 > f.seen * 9 }) { return .None }
     f.range.spread()
 }
 
-priv fn Field.simple(f: Field) -> u64 { f.types[2] + f.types[3] + f.types[4] + f.types[5] }
+priv fn Field.simple(f: Field) -> u64 { f.types.simple() }
 
 priv fn Field.all_short(f: Field, most: u64) -> bool {
     for v in f.values { if v.text.len() > most { return false } }
@@ -172,19 +168,7 @@ priv fn literal(text: str, type: jyt.tape.Type) -> str { if type is .String { "\
 /// The types, how often each value is there, and the values, such as `string, 12x (of 20): "a" 7x, "b" 5x`.
 /// `of` is how many objects could have it, or 0 if it cannot be missing.
 pub fn Field.in_outline(f: Field, of: u64) -> str {
-    "${f.type_names()}, ${f.seen}x${if of > 0 && f.seen < of { " (of $of)" } else { "" }}${f.listed()}"
-}
-
-priv fn Field.type_names(f: Field) -> str {
-    let used = [i for i in 0..6u64 if f.types[i] > 0]
-    used.sort_by({ (a: u64, b: u64) -> std.Ordering => f.types[b].cmp(f.types[a]) })
-    let out = ""
-    for i in used {
-        if !out.is_empty() { out.push(" or ") }
-        out.push(type_name(i))
-        if used.len() > 1 { out.push(" ${f.types[i]}x") }
-    }
-    out
+    "${f.types.names()}, ${f.seen}x${if of > 0 && f.seen < of { " (of $of)" } else { "" }}${f.listed()}"
 }
 
 priv fn Field.listed(f: Field) -> str {
@@ -216,10 +200,19 @@ priv fn Field.listed(f: Field) -> str {
 
 /// What the page about a log says of the values, or nothing if the records that stand there say enough.
 /// Of a list, it has at most `most` values. The number is smaller the more the text tells: how many values
-/// there are if it lists them, then `RANGE` for their range or form, and `NUMBER` for only how many differ.
+/// there are if it lists them, then `TYPES` if their type differs, `RANGE` for their range or form, and
+/// `NUMBER` for only how many differ.
 pub fn Field.in_log(f: Field, most: u64) -> (str, u64) {
+    let (values, tells) = f.values_in_log(most)
+    if !f.types.differ() { return (move values, tells) }
+    let types = f.types.over_lines(", ", { _ => "" })
+    (if values.is_empty() { move types } else { "$types, $values" }, std.num.min(tells, TYPES))
+}
+
+/// The same without the types
+pub fn Field.values_in_log(f: Field, most: u64) -> (str, u64) {
     let simple = f.simple()
-    let numbers = f.types[3] > 0 && f.types[3] + f.types[5] == simple
+    let numbers = f.types.of(.Number) > 0 && f.types.of(.Number) + f.types.of(.Null) == simple
     if simple == 0 || (!f.many && f.values.len() == 1) { return ("", NUMBER) }
     if f.values.len() <= (if numbers { FEW_NUMBERS } else { FEW }) && simple > f.values.len() && f.all_short(SHORT_IN_LOG) {
         let order = f.by_count()
@@ -228,7 +221,7 @@ pub fn Field.in_log(f: Field, most: u64) -> (str, u64) {
         return ("${std.text.join(["${literal(f.values[i].text, f.values[i].type)}:${f.values[i].count}" for i in order], " ")}$more", f.values.len())
     }
     if numbers { return ("${f.range.show()}${if f.unique() { ", all different" } else { "" }}", RANGE) }
-    if f.types[2] == 0 { return ("", NUMBER) }
+    if f.types.of(.String) == 0 { return ("", NUMBER) }
     let c = f.distinct.count()
     let like = f.shapes.show()
     ("${if c.exact && c.number == simple { "all different" } else { "${c.about()} different" }}${if like.is_empty() { "" } else { " like $like" }}", if like.is_empty() { NUMBER } else { RANGE })

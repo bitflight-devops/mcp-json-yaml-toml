@@ -498,7 +498,10 @@ RECORD = (
             [
                 ".  <n+1>x",
                 '  <n>x in lines 2 to <n+1>: {"é\\"":1.50e3,"t":"x\\n\\"yé","l":[true,null,"… 1 more"],"o":{"k":{}}}',
-                "  values: .l[] true:<n> null:<n>",
+                (
+                    "  values: .l[] a list <n>x in lines 2 to <n+1>, a boolean <n>x in lines 2 to <n+1>, "
+                    "true:<n> null:<n>"
+                ),
             ],
             id="lines",
         ),

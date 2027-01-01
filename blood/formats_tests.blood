@@ -103,7 +103,7 @@ test "a number, a boolean, or a field inside tells kinds apart if no text does" 
     let text = many({ i => if i % 2 == 0 { "{\"op\": 1, \"is\": \"q\", \"a\": $i}" } else { "{\"op\": 2, \"is\": \"r\", \"b\": $i}" } })
     assert text_of("/a.jsonl", text)?.contains(" of 2 kinds by .is, which is a guess.")
     let missing = many({ i => if i % 20 > 0 { "{\"code\": ${i % 2}, \"n\": $i${if i % 2 == 0 { ", \"a\": 1" } else { "" }}}" } else { "{\"b\": $i}" } })
-    assert text_of("/a.jsonl", missing)?.contains(" No field tells kinds apart.")
+    assert text_of("/a.jsonl", missing)?.contains(" No field was found that tells kinds apart.")
 } }
 
 test "a number behind a point is a key, or an item of a list if there is no such key" { provide { std.tasks.PoolTasks } {

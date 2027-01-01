@@ -3,6 +3,8 @@ namespace jyt.links
 
 /// Different texts that a field has at least
 priv const ENOUGH: u64 = 20
+/// Fields that are compared with each other. Of 14 seconds for a log with 9,500 of them, this took 12
+priv const FIELDS: u64 = 1_000
 /// Lines at most
 priv const LINES: u64 = 8
 /// Texts that are looked up before all are
@@ -34,37 +36,45 @@ priv fn all(d: jyt.describe.Describe) -> Vec<Ids> {
     out
 }
 
+/// `once` is whether `to` has none of its texts twice
 @derive(Copy)
-priv struct Link { from: u64, to: u64, both: u64 }
+priv struct Link { from: u64, to: u64, both: u64, once: bool }
+
+/// What is there once is what the others mean. Of two such fields, the one that has more of the texts counts,
+/// and then the smaller one
+priv fn Link.beats(l: Link, size: u64, b: Link, its: u64) -> bool {
+    if l.once != b.once { return l.once }
+    l.both > b.both || (l.both == b.both && size < its)
+}
 
 pub fn lines(d: jyt.describe.Describe) -> Vec<str> {
     let ids = all(d)
+    if ids.len() > FIELDS { return [] }
     let links: Vec<Link> = []
     for from in 0..ids.len() {
         let .Some(texts) = ids[from].set.hashes() else { continue }
         let best: Option<Link> = .None
         for to in 0..ids.len() {
-            // Only what is there once can be what the others mean
-            let size = ids[to].set.count().number
-            if to == from || ids[to].times != size { continue }
+            if to == from { continue }
             if !texts[0..std.num.min(FIRST, texts.len())].any({ h => ids[to].set.has(h) }) { continue }
             let both: u64 = 0
             for h in texts { if ids[to].set.has(h) { both += 1 } }
             if both * 10 < texts.len() * 9 { continue }
-            let better = if best is .Some(b) { both > b.both || (both == b.both && size < ids[b.to].set.count().number) } else { true }
-            if better { best = .Some(Link { from, to, both }) }
+            let size = ids[to].set.count().number
+            let link = Link { from, to, both, once: ids[to].times == size }
+            if if best is .Some(b) { link.beats(size, b, ids[b.to].set.count().number) } else { true } { best = .Some(link) }
         }
         if best is .Some(b) { links.push(b) }
     }
-    links.sort_by({ (a: Link, b: Link) -> std.Ordering => if a.both == b.both { a.from.cmp(b.from) } else { b.both.cmp(a.both) } })
+    links.sort_by({ (a: Link, b: Link) -> std.Ordering => if a.once != b.once { if a.once { .Less } else { .Greater } } else if a.both == b.both { a.from.cmp(b.from) } else { b.both.cmp(a.both) } })
     let out: Vec<str> = []
     for l in links {
-        // Of two fields that stand in each other, the smaller is said to stand in the larger
+        // Of two fields that stand in each other, the one is named that has each text once, and then the larger
         let size = ids[l.from].set.count().number
         let other = ids[l.to].set.count().number
-        if links.any({ m => m.from == l.to && m.to == l.from }) && (size > other || (size == other && l.from > l.to)) { continue }
+        if links.any({ m => m.from == l.to && m.to == l.from && (if m.once == l.once { size > other || (size == other && l.from > l.to) } else { m.once }) }) { continue }
         if out.len() == LINES { break }
-        out.push("  ${ids[l.from].path}: ${if l.both == size { "all $size" } else { "${l.both} of $size" }} in ${ids[l.to].path}, which has $other")
+        out.push("  ${ids[l.from].path}: ${if l.both == size { "all $size" } else { "${l.both} of $size" }} in ${ids[l.to].path}, which has $other${if l.once { "" } else { ", some more than once" }}")
     }
     out
 }

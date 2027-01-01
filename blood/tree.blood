@@ -1,7 +1,8 @@
 /// The names of all fields below an object in one line, such as `id body?{tags[] user{login}}`. Nothing
 /// else tells so much about a wide object in so little room.
 ///
-/// `?` marks a field that some of these objects do not have, `!` one whose values never repeat, and `{…}` an object that did not fit.
+/// `?` marks a field that some of these objects do not have or that is null there, `(number|[])` one that has
+/// several types, `!` one whose values never repeat, and `{…}` an object that did not fit.
 /// `type="text"(...)` has what only the objects of one kind have, and `<9 names>` stands for names that are data.
 namespace jyt.tree
 
@@ -25,6 +26,16 @@ pub fn write(d: jyt.describe.Describe, at: u32, most: u64) -> str {
         }
     }
     names(d, at, open, most)
+}
+
+/// How many names the widest object at a node or below it has
+pub fn widest(d: jyt.describe.Describe, at: u32) -> u64 {
+    let n = d.nodes[at.to_u64()]
+    let most = n.names.len()
+    if n.above != jyt.describe.NONE { most += d.nodes[n.above.to_u64()].names.len() }
+    for c in n.names.values_view() { most = std.num.max(most, widest(d, c)) }
+    for k in n.kinds.values_view() { most = std.num.max(most, widest(d, k)) }
+    if n.items == jyt.describe.NONE { most } else { std.num.max(most, widest(d, n.items)) }
 }
 
 priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> bool { !n.names.is_empty() || !n.kinds.is_empty() || n.keys.count().number > 0 }
@@ -52,7 +63,10 @@ priv fn names(d: jyt.describe.Describe, at: u32, open: Set<u32>, most: u64) -> s
             if c.field.seen() == 0 { continue }
             if used > most { left += 1; continue }
             let name = jyt.path.below("", .Name(keys[i].clone()))
-            let text = "${name.strip_prefix(".") ?? name}${if c.field.seen() < h.field.objects() { "?" } else { "" }}${if c.field.unique() { "!" } else { "" }}${inside(d, fields[i], open)}"
+            let set = c.field.seen() - c.field.types.of(.Null) == h.field.objects()
+            // What all kinds share is counted for all of them
+            if !set && holder != at { set = n.forms.always(fields[i]) ?? false }
+            let text = "${name.strip_prefix(".") ?? name}${if set { "" } else { "?" }}${if c.field.unique() { "!" } else { "" }}${inside(d, fields[i], open)}"
             used += text.len() + 1
             out.push(move text)
         }
@@ -72,11 +86,11 @@ priv fn names(d: jyt.describe.Describe, at: u32, open: Set<u32>, most: u64) -> s
     std.text.join(out, " ")
 }
 
-/// What a field holds, behind its name
+/// What a field holds, behind its name. If its type differs, such as from one version to the next, each type
+/// is named: `(number|[])`
 priv fn inside(d: jyt.describe.Describe, at: u32, open: Set<u32>) -> str {
     let n = d.nodes[at.to_u64()]
-    let out = ""
-    if !d.is_data(at) && n.items != jyt.describe.NONE { out.push("[]${inside(d, n.items, open)}") }
-    if holds(d, n) { out.push("{${if open.contains(at) { names(d, at, open, std.u64.MAX) } else { "…" }}}") }
-    out
+    let list = if !d.is_data(at) && n.items != jyt.describe.NONE { "[]${inside(d, n.items, open)}" } else { "" }
+    let object = if holds(d, n) { "{${if open.contains(at) { names(d, at, open, std.u64.MAX) } else { "…" }}}" } else { "" }
+    if n.field.types.differ() { "(${n.field.types.short(object, list)})" } else { "$list$object" }
 }
