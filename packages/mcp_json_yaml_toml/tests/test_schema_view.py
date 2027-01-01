@@ -181,6 +181,25 @@ def test_view_when_a_part_ends_behind_what_is_read_at_once_then_does_not_cut_it(
     assert ".part.long  string, 1x" in reply["outline"]
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        pytest.param('["{}"]', "It is not a schema", id="a list"),
+        pytest.param('{{"a": "{}"}} 1', "Line 1 cannot be read", id="two values"),
+        pytest.param('{{"a": "{}", b}}', "Line 1 cannot be read", id="broken"),
+    ],
+)
+def test_view_when_a_huge_file_holds_no_schema_then_blames_the_file(
+    project: Path, text: str, reason: str
+) -> None:
+    url = write(project / "huge.json", text.format("x" * 34_000_000))
+
+    reply = view(project / "app.json", url)
+
+    assert not reply["success"]
+    assert f"cannot be shown: {reason}" in reply["message"]
+
+
 def test_view_when_the_file_does_not_exist_then_shows_the_schema_of_the_call(
     project: Path, long_schema: str
 ) -> None:
