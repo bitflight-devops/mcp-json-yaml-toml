@@ -649,3 +649,57 @@ def test_find_when_a_copy_gives_a_schema_its_content_then_names_it_as_validate_d
 
     assert found["schemas"][0]["file"] == copy
     assert found["copies_only_on_this_computer"] == {copy: PERSON}
+
+
+@pytest.mark.parametrize("keep_copy", [copy_in_a_scanned_folder, copy_of_an_extension])
+def test_validate_when_the_schema_was_just_downloaded_then_a_copy_has_to_be_named(
+    people: Path, keep_copy: Callable[[Path, str], str]
+) -> None:
+    validate(people)
+    copy = keep_copy(people, age_is("array"))
+
+    downloaded = validate(people)["schema_message"]
+    data_schema("add_dir", path=str(Path(copy).parent))
+
+    assert downloaded == NOT_A_NUMBER
+    assert validate(people)["schema_message"] == NOT_A_LIST
+
+
+def test_associate_when_only_a_copy_has_a_schema_then_its_name_can_be_saved(
+    people: Path,
+) -> None:
+    url = "urn:acme:person"
+    associate(people, entry("Person", url, "data/bills/*"))
+    copy_in_an_added_folder(people, age_is("integer", url))
+
+    saved = data_schema("associate", str(people / NAME), schema_name="Person")
+
+    assert saved["schema_url"] == url
+    assert validate(people)["schema_message"] == NOT_A_NUMBER
+
+
+@pytest.mark.parametrize("added_with", ["add_dir", "environment"])
+def test_copy_when_the_project_has_a_file_with_the_address_then_the_file_counts(
+    people: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    added_with: str,
+) -> None:
+    own = write(people / ".schemas/person.json", age_is("integer"))
+    copy = write(people.parent / "copies/person.json", age_is("string"))
+    if added_with == "add_dir":
+        data_schema("add_dir", path=str(Path(copy).parent))
+    else:
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    checked = validate(people)
+
+    assert checked["schema_info"]["file"] == own
+    assert checked["schema_message"] == NOT_A_NUMBER
+    assert run_check(capsys, people) == (
+        1,
+        (
+            f"{people / NAME}: breaks its schema ({PERSON}, in {own}): {NOT_A_NUMBER}\n"
+            "1 file: 1 invalid.\n"
+        ),
+    )

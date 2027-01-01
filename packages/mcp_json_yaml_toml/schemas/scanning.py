@@ -95,19 +95,18 @@ def get_saved_schema_dirs(config_key: str) -> list[Path]:
     ]
 
 
-def get_user_schema_dirs() -> list[Path]:
-    """Get the directories that the user named as schema directories.
+def get_variable_schema_dirs() -> list[Path]:
+    """Get the existing directories that MCP_SCHEMA_CACHE_DIRS names."""
+    names = os.getenv("MCP_SCHEMA_CACHE_DIRS")
+    if not names:
+        return []
+    folders = [Path(name.strip()).expanduser() for name in names.split(os.pathsep)]
+    return [folder for folder in folders if folder.is_dir()]
 
-    They come from the add_dir action and from MCP_SCHEMA_CACHE_DIRS.
-    """
-    locations = get_saved_schema_dirs("custom_cache_dirs")
-    env_dirs = os.getenv("MCP_SCHEMA_CACHE_DIRS")
-    if env_dirs:
-        for dir_str in env_dirs.split(os.pathsep):
-            dir_path = Path(dir_str.strip()).expanduser()
-            if dir_path.exists() and dir_path.is_dir():
-                locations.append(dir_path)
-    return locations
+
+def get_user_schema_dirs() -> list[Path]:
+    """Get the directories that the user named, those from the add_dir action first."""
+    return [*get_saved_schema_dirs("custom_cache_dirs"), *get_variable_schema_dirs()]
 
 
 def get_ide_schema_locations() -> list[Path]:

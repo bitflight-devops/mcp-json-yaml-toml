@@ -201,6 +201,7 @@ def find_by_name(
     schema = replace(known, url=resolve_reference(url, file))
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     schema = Catalogs(file, git_lookup).locate(schema)
+    schema = schema_manager.with_copy(schema, git_lookup)
     try:
         # A download can fail now and work later
         if not needs_download(schema):
@@ -247,7 +248,15 @@ def handle_schema_find(
     survey = take_survey(schema_manager, named, everywhere=bool(words))
     found = survey.listed(words)
     shown, others = first_of_each_kind(found)
-    listed = [replace(one, schema=survey.located(one.schema)) for one in shown]
+    listed = [
+        replace(
+            one,
+            schema=schema_manager.with_copy(
+                survey.located(one.schema), survey.git_lookup
+            ),
+        )
+        for one in shown
+    ]
 
     result: dict[str, Any] = {
         "success": True,

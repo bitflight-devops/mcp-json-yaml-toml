@@ -6,9 +6,9 @@ import fnmatch
 import logging
 import os
 import re
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 import tomlkit
@@ -290,6 +290,16 @@ def names_folder(pattern: str) -> bool:
     """Tell whether a file pattern spells out a folder, or only the file's name."""
     folders = pattern.replace("\\", "/").split("/")[:-1]
     return any(folder.strip("*?") for folder in folders)
+
+
+def schema_filename(url: str) -> str:
+    """Get the filename a schema URL points to, always ending in .json."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:  # Such as http://[host]/
+        path = url
+    name = PurePosixPath(path).name or "schema"
+    return name if name.endswith(".json") else f"{name}.json"
 
 
 def words_of(text: str) -> list[str]:

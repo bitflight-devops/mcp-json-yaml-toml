@@ -618,6 +618,8 @@ class GitLookup:
             "catalogs_not_read": {},
             "left_out": {},
             "only_on_this_computer": {},
+            "copies_only_on_this_computer": {},
+            "copies_from_cache_dirs": {},
         }
 
     @property

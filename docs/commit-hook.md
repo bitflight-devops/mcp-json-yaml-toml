@@ -75,6 +75,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | The server used an old copy of such a repository                                                           | Only if the file breaks the schema | The reason, once               |
 | `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once                  |
 | Only your computer assigns a schema to the file                                                            | No                                 | The schema, once for each file |
+| A [copy of a schema](#copies-of-schemas) from `MCP_SCHEMA_CACHE_DIRS` was used                             | Only if the file breaks the schema | The copy, once                 |
 | The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                   | No                                 | The reason, once               |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                              | No                                 | A note                         |
 | The file fits its schema, or has none                                                                      | No                                 | Counted in the last line       |
@@ -99,7 +100,20 @@ If a public list or an extension has a schema for the file, `check` uses that on
 
 To give everyone this check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
 
-A [local copy of a schema](schema-choice.md#local-copies-of-schemas) still counts, also one that only your computer has. If it differs from the schema at the address, `check` can give another result on your computer than elsewhere, and the output does not name the copy ([#347](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/347)).
+### Copies of schemas
+
+If a schema has a web address, `validate` can use a [local copy](schema-choice.md#local-copies-of-schemas) of it. `check` leaves out the copies that only your computer has: those from `add_dir`, `scan`, and editor extensions. It uses the schema at the address, and keeps a download for 24 hours. So for up to a day after the schema there changes, two people can get different results. If the schema cannot be downloaded, the file is `not checked`, and the reason names the copy that was left out:
+
+```text
+The check leaves out /home/me/copies/person.json, a copy that only this computer has.
+```
+
+To check files without access to the address, everybody needs the schema. The project can have it [beside its catalog](schema-choice.md#schema-files-of-a-project) or in a [source](schema-choice.md#sources-where-the-schemas-with-an-address-are). `check` also uses the copies in the directories of [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), and names each one that it used:
+
+```text
+A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content: /srv/schemas/person.json: https://acme.example/person.json
+1 file: 1 valid.
+```
 
 ## Turn the check off for a file
 

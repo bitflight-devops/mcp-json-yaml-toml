@@ -242,6 +242,13 @@ SEARCH_NOTES = {
         "Only this computer assigns this schema to the file, and the commit check leaves "
         "that out"
     ),
+    "copies_only_on_this_computer": (
+        "Only this computer has the copy that gives a schema its content, and the commit "
+        "check leaves that copy out"
+    ),
+    "copies_from_cache_dirs": (
+        "A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content"
+    ),
 }
 
 
@@ -515,7 +522,7 @@ def retrieve_linked_schema(uri: str) -> Resource:
     if not uri.lower().startswith(("http://", "https://")):
         raise NoSuchResource(ref=uri)
     try:
-        contents = schema_manager.fetch_schema(uri, linked=True)
+        contents = schema_manager.fetch_schema(uri)
     except UnusableSchemaError as e:
         raise NoSuchResource(ref=uri) from e
     return Resource.from_contents(contents, default_specification=DRAFT202012)
