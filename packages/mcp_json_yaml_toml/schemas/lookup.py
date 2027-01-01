@@ -345,13 +345,20 @@ class Catalogs:
         return replace(schema, looked_in=self.looked_in())
 
     def find_beside(self, level: Level, address: str) -> list[Beside]:
-        """Find the schema with an address beside each catalog of a level."""
+        """Find the schema with an address beside each catalog of a level.
+
+        Returns:
+            What the sources lead to, if one of them has the file. Somebody wrote a source
+            for the address, and another file with it as its $id can be a copy.
+        """
         there = [catalog for catalog in level.catalogs if catalog.is_there]
         for catalog in level.catalogs:
             if not catalog.is_there:
                 told = self.git_lookup.told["catalogs_not_read"]
                 told[written_in(catalog.place.url)] = catalog.place.problem
         in_sources = [self.find_in_source(side, address) for side in self.sides(there)]
+        if any(one and one.file for one in in_sources):
+            return [one for one in in_sources if one]
         found = list(zip([c.place.url for c in there], in_sources, strict=True))
         # Before the search in each, because a folder can wait for its server
         together(self.own_files, list({url for url, one in found if not one}))

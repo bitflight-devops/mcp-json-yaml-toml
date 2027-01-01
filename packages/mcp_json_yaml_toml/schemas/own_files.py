@@ -13,6 +13,7 @@ from urllib.parse import unquote
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_PATH
+from mcp_json_yaml_toml.schemas.config_file import retry_while_in_use
 from mcp_json_yaml_toml.schemas.git_files import IS_A_LINK, parse_git_address
 from mcp_json_yaml_toml.schemas.loading import (
     GENERIC_SCHEMA_NAMES,
@@ -165,7 +166,7 @@ def read_address(file: Path, written: int, changed: int, size: int) -> str:
     """
     if not file.is_file():  # Reading a pipe could wait forever
         raise OSError("it is no file")
-    return stated_address(load_json_with_comments(file.read_bytes()))
+    return stated_address(load_json_with_comments(retry_while_in_use(file.read_bytes)))
 
 
 def stated_address(schema: Schema) -> str:

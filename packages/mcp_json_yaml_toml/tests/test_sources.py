@@ -737,6 +737,22 @@ def test_shared_schema_when_the_branch_moved_on_then_the_commit_of_the_catalog_c
     assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:{OWN_ORDER}"
 
 
+def test_source_when_another_shared_folder_has_the_address_too_then_nobody_waits_for_it(
+    host: GitHost, shop: Path
+) -> None:
+    commit = publish(host)
+    host.publish("people", standard_form() | {OWN_ORDER: with_id(ADDRESS, "boolean")})
+    write(shop / SIDE_FILE, side_file(None, PEOPLE, PRODUCT))
+    read_only_catalogs(shop)
+    host.rename("people", "gone")
+
+    checked = validate(shop)
+
+    assert checked["schema_message"] == BROKEN
+    assert checked["schema_info"]["file"] == f"{PRODUCT}#{commit}:contracts/order.json"
+    assert "catalogs_not_read" not in checked
+
+
 def test_shared_schema_when_two_repositories_have_it_then_both_are_named(
     host: GitHost, shop: Path
 ) -> None:
