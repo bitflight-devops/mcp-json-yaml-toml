@@ -706,6 +706,10 @@ def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_
     ("uri", "problem"),
     [
         ("https://c.example/c.json?...", "stands for an address"),
+        ("https://c.example/c.json?...&path=b.json", "stands for an address"),
+        ("https://c.example/c.json?token=...", "stands for an address"),
+        ("https://c.example/c.json?... ", "stands for an address"),
+        ("https://user:...@c.example/c.json", "stands for an address"),
         ("https://...", "stands for an address"),
         ("https://new:hunter2@c.example/c.json?...", "stands for an address"),
         ("https:/new:hunter2@c.example/c.json?next=https://d.example", "https://"),

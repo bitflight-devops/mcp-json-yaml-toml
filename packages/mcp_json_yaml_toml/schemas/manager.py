@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -161,12 +162,14 @@ def shown_address(uri: str) -> str:
 
 
 def hides_a_part(address: str) -> bool:
-    """Tell whether an address is what ``shown_address`` made of another one."""
+    """Tell whether ``shown_address`` made an address, also if it was edited since."""
     try:
         parts = urlsplit(address)
     except ValueError:
         return False
-    return HIDDEN in {parts.netloc, parts.username, parts.query, parts.fragment}
+    login = parts.netloc.rpartition("@")[0]
+    pieces = [parts.netloc, parts.fragment, *re.split(r"[&=]", parts.query)]
+    return HIDDEN in {piece.strip() for piece in [*pieces, *login.split(":")]}
 
 
 def name_problems(catalog_problems: dict[str, str]) -> list[str]:
