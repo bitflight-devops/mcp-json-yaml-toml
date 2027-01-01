@@ -467,6 +467,8 @@ class GitFiles:
                 lambda: keep_file(base, address.ref, blob, file, deadline),
                 deadline,
             )
+        # Another process can be moving it into place, and its readers would not wait
+        retry_while_in_use(lambda: file.open("rb").close())
         return file
 
     def unless_failed(self, name: str, get: Callable[[], T], deadline: float) -> T:
