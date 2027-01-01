@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.core import (
@@ -26,6 +27,7 @@ from mcp_json_yaml_toml.models.responses import (
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
+from mcp_json_yaml_toml.schemas.loading import schema_url_reader
 from mcp_json_yaml_toml.schemas.messages import (
     address_of,
     implied_note,
@@ -169,21 +171,28 @@ def get_structure(
         InputError: If the file cannot be read, or has nothing at the key path.
     """
     require_format_enabled(detect_file_format(path))
-    try:
-        found = outline(
+    # A large file takes the program seconds, in which the search for a schema can run
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        outlined = executor.submit(
+            outline,
             path,
             key_path=key_path,
             page=page,
             document_index=document_index,
             kinds_by=kinds_by,
         )
-    except CoreError as e:
-        raise InputError(str(e)) from e
-    # An outline needs no schema, so it waits for one only as long as a check after an edit
-    deadline = time.monotonic() + QUICK_FETCH_SECONDS
-    schemas = schema_manager.find_schemas(
-        path, git_deadline=deadline, name_in=lambda _: found.names
-    )
+        try:
+            named = outlined.result().names if schema_url_reader(path.name) else None
+            # An outline needs no schema, so it waits for one only as long as a check
+            # after an edit
+            schemas = schema_manager.find_schemas(
+                path,
+                git_deadline=time.monotonic() + QUICK_FETCH_SECONDS,
+                name_in=lambda _: named,
+            )
+            found = outlined.result()
+        except CoreError as e:
+            raise InputError(str(e)) from e
     notes = [*found.notes, search_note(schemas.notes)]
     return DataResponse(
         success=True,

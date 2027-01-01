@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
+from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
@@ -114,6 +116,27 @@ def test_outline_when_the_file_names_its_schema_then_schema_info_has_it(
     assert info is not None
     assert info.source == "content"
     assert info.url == "./own.json"
+
+
+def test_outline_when_a_log_takes_long_then_the_schema_search_does_not_wait_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searched = threading.Event()
+    find_schemas, run_core = SchemaManager.find_schemas, core.run_core
+
+    def search(*args: Any, **options: Any) -> Any:
+        found = find_schemas(*args, **options)
+        searched.set()
+        return found
+
+    def outline_after_the_search(arguments: list[str]) -> bytes:
+        assert searched.wait(timeout=5)
+        return run_core(arguments)
+
+    monkeypatch.setattr(SchemaManager, "find_schemas", search)
+    monkeypatch.setattr(core, "run_core", outline_after_the_search)
+
+    assert "60" in outline(tmp_path / "a.jsonl", LOG).result
 
 
 @pytest.mark.parametrize("name", ["a.json", "a.toml"])
