@@ -81,7 +81,7 @@ priv struct Work { tape: jyt.tape.Tape, plan: Plan, logs: Vec<f64>, returning: S
 /// The objects of one place. `above` is the path of all kinds if this is one of them, and `skip`
 /// the names that are described there. `records` is false for an object that is one field of
 /// another: what it repeats is said there.
-priv struct Spot { path: str, above: str, skip: Vec<str>, depth: u64, records: bool }
+priv struct Spot { path: str, above: str, skip: Set<str>, depth: u64, records: bool }
 
 /// The plan for the values of a sample. `root` is their path, and `by` a field that the caller
 /// names for the objects at `root`, or nothing. `returning` has what a sample cannot show: the
@@ -113,7 +113,7 @@ priv fn place(mut w: Work, values: Vec<u32>, path: str, by: Vec<str>, depth: u64
     // The caller's field counts for the objects, or for the items if there are only lists
     let mine: Vec<str> = if objects.is_empty() { by.clone() } else { [] }
     if !items.is_empty() { place(mut w, items, jyt.path.below(path, .Items), mine, depth + 1, true) }
-    if !objects.is_empty() { of_objects(mut w, objects, by, Spot { path: path.clone(), above: path.clone(), skip: [], depth, records }) }
+    if !objects.is_empty() { of_objects(mut w, objects, by, Spot { path: path.clone(), above: path.clone(), skip: Set.new(), depth, records }) }
 }
 
 /// What stands below the objects of one place, by name, in the order of the file.
@@ -157,7 +157,7 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         for i in 0..names.rows.len() {
             let simple = names.types[i] & 3 == 0
             let name = names.at.keys_view()[i]
-            if names.rows[i].len() == objects.len() && simple && !skip.contains(name) { shared.push(name.clone()) }
+            if names.rows[i].len() == objects.len() && simple && !skip.contains_str(name) { shared.push(name.clone()) }
         }
         let groups: Map<str, u64> = Map.new()
         let rows: Vec<Vec<u32>> = []
@@ -172,8 +172,8 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
             }
             rows[g].push(o)
         }
-        let out = shared.clone()
-        for s in skip { out.push(s.clone()) }
+        let out = skip.clone()
+        for name in shared { let _ = out.insert(name.clone()) }
         w.plan.places.push(Place { path: path.clone(), by: field.clone(), given: !by.is_empty(), shared: move shared })
         for g in 0..rows.len() {
             let text = groups.keys_view()[g].clone()
@@ -183,9 +183,11 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         return
     }
     if data_names(names, objects.len()) is .Some(fields) {
+        let known: Set<str> = Set.new()
+        for name in fields { let _ = known.insert(name.clone()) }
         let values: Vec<u32> = []
         for i in 0..names.rows.len() {
-            if !fields.contains(names.at.keys_view()[i]) { for v in names.rows[i] { values.push(v) } }
+            if !known.contains_str(names.at.keys_view()[i]) { for v in names.rows[i] { values.push(v) } }
         }
         w.plan.places.push(Place { path: path.clone(), entries: true, fields: fields.clone() })
         place(mut w, values, jyt.path.below(path, .Items), [], depth + 1, true)
@@ -200,25 +202,19 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
     }
     for i in 0..names.rows.len() {
         let name = names.at.keys_view()[i]
-        if names.types[i] & 3 == 0 || skip.contains(name) { continue }
+        if names.types[i] & 3 == 0 || skip.contains_str(name) { continue }
         place(mut w, names.rows[i], jyt.path.below(path, .Name(name.clone())), [], depth + 1, false)
     }
 }
 
-/// The value of a field as JSON, or `null`, `object`, or `array`. Two kinds differ if these texts do,
-/// so 1.0 and 1e0 are 1, as they are for `select(...)`.
+/// The value of a field as JSON, or `null`, `object`, or `array`. Two kinds differ if these texts do.
 pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
     let .Some(at) = t.find(object, field) else { return "null" }
     let row = t.rows[at]
     if row.type.holds() { return if row.type is .Object { "object" } else { "array" } }
+    if row.type is .Number { return jyt.path.number(t.slice(row.text), t.yaml) }
     let text = std.text.from_utf8_lossy(t.slice(row.text))
-    if row.type is .String { return "\"$text\"" }
-    if row.type is .Number && (text.contains(".") || text.contains("e") || text.contains("E")) {
-        let x = std.num.parse_f64(text) ?? std.f64.NAN
-        if x.abs() < 9_007_199_254_740_992.0 && x == x.trunc() { return "${x.to_i64()}" }
-        if x.abs() < std.f64.INFINITY { return "$x" }
-    }
-    text
+    if row.type is .String { "\"$text\"" } else { text }
 }
 
 /// `value` is what `value_of` gives, so a text has its two quotes.
@@ -311,13 +307,14 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
     let tops: Map<str, u64> = Map.new()
     let fields: Map<str, u64> = Map.new()
     let candidates: Vec<Candidate> = []
+    let rows: Map<u64, u32> = Map.new()
     for o in all {
         let end = w.tape.after(o)
         let child = o + 1
         while child < end {
             let key = w.tape.key(child)
             if tops.lookup_bytes(key) is .None { tops.insert(std.bytes.to_str(key) ?? "", tops.len()) }
-            add_candidate(w.tape, child, [], mut fields, mut candidates)
+            add_candidate(w.tape, child, o, [], mut rows, mut fields, mut candidates)
             child = w.tape.after(child)
         }
     }
@@ -335,12 +332,22 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
         if c < n && c >= least && some.len() < MOST_FEATURES { dense.push(some.len().to_u32()); some.push(i.to_u32()) } else { dense.push(NONE) }
     }
     if some.is_empty() { return [] }
+    // `best_of` goes through all sets for each candidate, so only these features stay, by their place in `some`
+    let sets: Vec<u32> = []
+    let from: u64 = 0
+    for i in 0..n {
+        let end = f.ends[i].to_u64()
+        for j in from..end { let s = dense[f.sets[j].to_u64()]; if s != NONE { sets.push(s) } }
+        from = end
+        f.ends[i] = sets.len().to_u32()
+    }
+    f.sets = move sets
 
     // A text says most surely what an object is, and then what stands in the object itself
     for turn in [(1u64, true), (1, false), (2, true)] {
         let of_turn: Vec<Candidate> = []
         for c in candidates { if c.path.len() == turn.0 { of_turn.push(Candidate { path: c.path.clone(), fits: if turn.1 { c.texts } else { c.fits }, texts: c.texts }) } }
-        let found = best_of(w, all, of_turn, turn.1, f, dense, some, tops)
+        let found = best_of(w, all, of_turn, turn.1, f, some, tops, rows)
         if !found.is_empty() { return found }
     }
     []
@@ -349,8 +356,24 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
 /// A field that could tell kinds apart: how many objects have a short value there, and how many a text.
 priv struct Candidate { path: Vec<str>, fits: u64, texts: u64 }
 
-priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
+/// The key of a name of an object in `rows`, which has the first row with that name
+priv fn row_key(object: u64, name: [u8]) -> u64 { jyt.tape.mix(object, std.hash.xxh64(name, 1)) }
+
+/// What `Tape.find` gives for an object of the sample. That goes through all names before the field, and
+/// here each field is looked up in each object.
+priv fn find(rows: Map<u64, u32>, object: u64, path: Vec<str>) -> Option<u64> {
+    let at = object
+    for name in path {
+        let .Some(row) = rows.lookup(row_key(at, name)) else { return .None }
+        at = row.to_u64()
+    }
+    .Some(at)
+}
+
+priv fn add_candidate(t: jyt.tape.Tape, at: u64, object: u64, above: Vec<str>, mut rows: Map<u64, u32>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
     let row = t.rows[at]
+    let key = row_key(object, t.key(at))
+    if rows.lookup(key) is .None { rows.insert(key, at.to_u32()) }
     if row.type is .List | .Null | .Leave { return }
     let path = above.clone()
     path.push(std.bytes.to_str(t.key(at)) ?? "")
@@ -358,7 +381,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Ma
         if path.len() > 1 { return }
         let end = t.after(at)
         let child = at + 1
-        while child < end { add_candidate(t, child, path, mut fields, mut candidates); child = t.after(child) }
+        while child < end { add_candidate(t, child, at, path, mut rows, mut fields, mut candidates); child = t.after(child) }
         return
     }
     if t.value(at).len > jyt.sample.SHORT { return }
@@ -370,7 +393,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Ma
 }
 
 /// The field that says most about the others, or nothing if none says enough.
-priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, dense: Vec<u32>, some: Vec<u32>, tops: Map<str, u64>) -> Vec<str> {
+priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, some: Vec<u32>, tops: Map<str, u64>, rows: Map<u64, u32>) -> Vec<str> {
     let n = all.len()
     let best: Vec<str> = []
     let best_saved: f64 = 0.0
@@ -384,7 +407,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         let most = std.num.min(MOST_KINDS, n / 2)
         for o in all {
             let h: u64 = 0
-            if w.tape.find(o, c.path) is .Some(at) {
+            if find(rows, o, c.path) is .Some(at) {
                 let type = w.tape.rows[at].type
                 if type is .String || (!texts && type is .Number | .Boolean) { h = w.tape.hash(at) }
             }
@@ -395,7 +418,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         if of.len() < n || groups.len() < 2 { continue }
         // The names beside a field that stands deeper count: they can differ with it
         let own = if c.path.len() > 1 { NONE } else { (tops.lookup_str(c.path[0]) ?? 0).to_u32() }
-        let t = Table.new(f, of, groups.len(), dense, some)
+        let t = Table.new(f, of, groups.len(), some.len())
         let saved = t.saved(w.logs, f, of.len(), some, own)
         // A field that stands in every object goes before one that some lack
         let whole = c.fits == n
@@ -414,8 +437,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
 /// How many objects of each kind have each feature
 priv struct Table { wide: u64, sizes: Vec<u64>, cells: Vec<u32> }
 
-priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some: Vec<u32>) -> Table {
-    let wide = some.len()
+priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, wide: u64) -> Table {
     let sizes = Vec.filled<u64>(groups, 0)
     let cells = Vec.filled<u32>(groups * wide, 0)
     let from: u64 = 0
@@ -423,10 +445,7 @@ priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some:
         let g = of[i].to_u64()
         sizes[g] += 1
         let end = f.ends[i].to_u64()
-        for j in from..end {
-            let s = dense[f.sets[j].to_u64()]
-            if s != NONE { cells[g * wide + s.to_u64()] += 1 }
-        }
+        for j in from..end { cells[g * wide + f.sets[j].to_u64()] += 1 }
         from = end
     }
     Table { wide, sizes: move sizes, cells: move cells }
