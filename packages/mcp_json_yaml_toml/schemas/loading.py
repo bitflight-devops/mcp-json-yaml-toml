@@ -18,7 +18,7 @@ from tomlkit.exceptions import ParseError, TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.json_text import load_json_with_comments
-from mcp_json_yaml_toml.schemas.config_file import file_exists, retry_while_in_use
+from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.models import SchemaCatalog
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
@@ -291,9 +291,8 @@ class OwnFiles:
 
 def read_own_files(catalog: Path) -> OwnFiles:
     """Read the JSON files beside a project's catalog, but not those in subfolders."""
-    folder = (
-        catalog.resolve().parent
-    )  # As for a path in the catalog, which can be a link
+    # As for a path in the catalog, which can be a link
+    folder = catalog.resolve().parent
     own = OwnFiles()
     try:
         files = list(folder.iterdir())
@@ -322,7 +321,7 @@ def read_json_file(file: Path) -> Any:
     """
     if not file.is_file():  # Reading a pipe could wait forever
         raise FileNotFoundError("it leads to no file")
-    return load_json_with_comments(retry_while_in_use(file.read_bytes))
+    return load_json_with_comments(file.read_bytes())
 
 
 def address_in(schema: Schema) -> str:

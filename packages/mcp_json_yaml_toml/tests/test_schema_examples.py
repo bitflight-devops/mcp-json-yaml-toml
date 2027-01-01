@@ -190,8 +190,9 @@ def test_validate_when_the_catalog_is_a_link_then_looks_beside_the_real_one(
     files = {name.replace(".schemas", "shared"): OWN_FILES[name] for name in OWN_FILES}
     repository = write_repository(tmp_path, files)
     (repository / ".schemas").mkdir()
+    shared = repository / "shared" / "catalog.json"
     try:
-        (repository / ".schemas/catalog.json").symlink_to("../shared/catalog.json")
+        (repository / ".schemas" / "catalog.json").symlink_to(shared)
     except OSError:
         pytest.skip("this system does not let the user make links")
 
@@ -207,7 +208,7 @@ def test_validate_when_the_schema_is_a_link_to_nowhere_then_no_other_one_takes_o
     files = {".schemas/catalog.json": CATALOG, "app.json": {}}
     repository = write_repository(tmp_path, files)
     try:
-        (repository / ".schemas/settings.json").symlink_to("../gone/settings.json")
+        (repository / ".schemas" / "settings.json").symlink_to(repository / "gone")
     except OSError:
         pytest.skip("this system does not let the user make links")
 
