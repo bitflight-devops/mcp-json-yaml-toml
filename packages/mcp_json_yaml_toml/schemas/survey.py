@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     catalog_steps,
     decide,
     project_catalogs,
+    with_own_files,
 )
 from mcp_json_yaml_toml.schemas.manager import FETCH_SECONDS
 
@@ -105,7 +106,18 @@ def take_survey(
         for catalog in project_catalogs(folder) if folder else ():
             steps += catalog_steps(None, catalog, git_lookup)
         steps += islice(schema_manager.list_steps(None), None if everywhere else 1)
-    return make_survey(steps, chosen, at_commits, git_lookup.old_copies)
+    survey = make_survey(steps, chosen, at_commits, git_lookup.old_copies)
+    if not folder:
+        return survey
+    own = with_own_files([known.schema for known in survey.known], folder)
+    return replace(
+        survey,
+        chosen=with_own_files(survey.chosen, folder),
+        known=[
+            replace(known, schema=schema)
+            for known, schema in zip(survey.known, own, strict=True)
+        ],
+    )
 
 
 def make_survey(

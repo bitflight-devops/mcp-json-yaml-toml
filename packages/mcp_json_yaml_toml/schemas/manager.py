@@ -13,9 +13,9 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 import httpx
@@ -46,7 +46,6 @@ from mcp_json_yaml_toml.schemas.loading import (
     normalize_schema_url,
     parse_catalog,
     resolve_reference,
-    schema_filename,
     try_load_local_schema,
     turns_schema_off,
 )
@@ -57,6 +56,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     decide,
     named_step,
     project_steps,
+    with_own_files,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -105,6 +105,16 @@ NOT_A_CATALOG = "it is missing or is not a schema catalog"
 CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
+
+
+def schema_filename(url: str) -> str:
+    """Get the filename a schema URL points to, always ending in .json."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:  # Such as http://[host]/
+        path = url
+    name = PurePosixPath(path).name or "schema"
+    return name if name.endswith(".json") else f"{name}.json"
 
 
 def editor_cache_filenames(url: str) -> tuple[str, str]:
@@ -428,7 +438,8 @@ class SchemaManager:
             if schema.source != "project":
                 raise
             raise UnusableSchemaError(
-                f"{e}. No file beside the catalog has this address as its $id"
+                f"{e}. No readable JSON file beside the catalog has this address as its "
+                "$id"
             ) from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:
@@ -485,6 +496,7 @@ class SchemaManager:
         )
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
+        schemas = with_own_files(schemas, file_path.resolve().parent)
         # Repositories that were asked together fail in any order
         return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
 

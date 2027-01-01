@@ -42,8 +42,7 @@ class SchemaInfo:
         description: What the list that names it says about it.
         follows: The tag or branch that led to the commit in the URL, as an address has
             it.
-        file: The file of the project that has the URL as its $id. Empty if the URL says
-            where the schema is.
+        file: The file of the project that has the URL as its $id. Empty if there is none.
     """
 
     name: str

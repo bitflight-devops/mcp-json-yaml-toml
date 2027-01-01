@@ -16,6 +16,7 @@ from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_pat
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
+from mcp_json_yaml_toml.services.schema_validation import place_of
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 
 if TYPE_CHECKING:
@@ -124,7 +125,8 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
         return Outcome("valid for an implied schema" if schema["implied"] else check)
-    why = f"({schema['url']}): {result['schema_message']}"
+    place = place_of(schema["url"], schema.get("file", ""))
+    why = f"({place}): {result['schema_message']}"
     if schema["implied"]:
         return Outcome(
             "invalid for an implied schema", (f"breaks its implied schema {why}",)

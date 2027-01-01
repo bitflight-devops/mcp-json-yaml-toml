@@ -365,7 +365,7 @@ def check_schema(
             Finding(
                 path,
                 f"breaks its {kind}",
-                f" ({place_of(schema)})",
+                f" ({place_of(schema.url, schema.file)})",
                 problems,
                 # The finding about the gap has it already
                 about_old_copies="" if gap else about_old_copies,

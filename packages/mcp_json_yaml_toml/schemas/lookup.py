@@ -6,6 +6,7 @@ reader that stops early reads no file and asks no repository for the rest.
 
 from __future__ import annotations
 
+from collections import ChainMap
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING
@@ -20,7 +21,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     without_login,
 )
 from mcp_json_yaml_toml.schemas.loading import (
-    SchemaFolder,
+    files_by_address,
     match_from_top,
     names_folder,
     normalize_schema_url,
@@ -132,6 +133,27 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
             break
 
 
+def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
+    """Name the project's file for each schema whose address is the $id of one.
+
+    So an address leads to the same schema, whether a catalog, a file, or a call names it.
+
+    Args:
+        schemas: The schemas.
+        folder: The folder whose project counts.
+    """
+    if all(schema.url.startswith(("file:", PREFIX)) for schema in schemas):
+        return schemas
+    files = ChainMap(
+        # As for a path in the catalog, which can be a link
+        *(files_by_address(c.resolve().parent) for c in project_catalogs(folder))
+    )
+    return [
+        replace(schema, file=str(files.get(normalize_schema_url(schema.url), "")))
+        for schema in schemas
+    ]
+
+
 def catalog_to_edit(folder: Path) -> Path | None:
     """Get the project's catalog whose entries count first for the files of a folder.
 
@@ -193,8 +215,6 @@ def catalog_steps(
         SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
     seen: set[str] = set()
-    # As for a path in the catalog, which can be a link
-    own_files = SchemaFolder(project_catalog.resolve().parent)
     while catalogs:
         step = Step()
         further: dict[str, SchemaInfo] = {}
@@ -223,7 +243,7 @@ def catalog_steps(
                 fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
                 if name and not fit:
                     continue
-                named = named_in(catalog, entry, project_catalog, own_files)
+                named = named_in(catalog, entry, project_catalog)
                 if is_route:
                     further.setdefault(named.url, named)
                 else:
@@ -249,25 +269,18 @@ def read_project_catalog(file: Path) -> list[SchemaEntry]:
 
 
 def named_in(
-    catalog: SchemaInfo,
-    entry: SchemaEntry,
-    project_catalog: Path,
-    own_files: SchemaFolder,
+    catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
 ) -> SchemaInfo:
     """Get what an entry of a project's or a shared catalog names."""
     address = parse_git_address(catalog.url)
     if not address:
-        url = resolve_reference(entry.url, project_catalog)
-        can_be_an_id = ":" in url and not url.startswith(("file:", PREFIX))
-        own_file = own_files.find(url) if can_be_an_id else None
         return SchemaInfo(
             entry.name,
-            url,
+            resolve_reference(entry.url, project_catalog),
             "project",
             implied=False,
             named_by=str(project_catalog),
             description=entry.description,
-            file=str(own_file or ""),
         )
     url = address.beside(entry.url)
     return SchemaInfo(

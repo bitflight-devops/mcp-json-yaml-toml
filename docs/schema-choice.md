@@ -71,15 +71,21 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 }
 ```
 
-- `url` is the address of a schema, such as a web address or a URN. If a JSON file in the `.schemas` folder itself has this address as its `$id`, or as its `id` in Draft 4, the server uses that file, and the address need not exist on the web. Otherwise it gets the schema from the web.
+- `url` is the address of a schema, such as a web address or a URN. If a [file of the project](#schema-files-of-a-project) has it, the address need not exist on the web.
 - `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a file in another Git repository](#schemas-in-other-repositories). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
-
-If several files in the folder have the address, the one with the file name from the address counts, or else the first in the order of their names. A broken file with the address counts too, so the file to check is `not checked` until somebody corrects the schema.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
+
+#### Schema files of a project
+
+An address leads to a file beside the project's catalog if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. Otherwise the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file.
+
+- Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
+- If several files have the address, the one that is named like it counts, or else the first in the order of their names. If several folders above the data file have a catalog, the closest one with the address counts.
+- A broken file with the address counts too, so the data file is `not checked` until somebody corrects the schema.
 
 ### Schemas in other repositories
 
@@ -131,7 +137,7 @@ For `data/orders/a.json` in `shop`, the server reads the catalog of `product`, t
 | `git+ssh://git@git.example.com/orders.git#v2`                           | The same with SSH                                  |
 
 - The server uses the Git program of the computer and the login that Git has there. It asks nobody for one. Only a program that the variable `GIT_ASKPASS` names still runs, because it can know the answer. An address that holds a password, or a user name with `https`, is refused, because messages repeat the address.
-- In a shared catalog, which is one that an entry leads to, `url` can be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address in a shared catalog always leads to the web, also if a file beside that catalog has it as its `$id`. A `file://` address is refused, because it leads to a file on the computer of the reader.
+- In a shared catalog, which is one that an entry leads to, `url` can be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address leads to the web or to a [file of the project](#schema-files-of-a-project), but not to a file beside the shared catalog that has the address as its `$id`. A `file://` address is refused, because it leads to a file on the computer of the reader.
 - An address that leads to one schema also works in a file, as `schema_url`, and with `associate`.
 
 #### Which files an entry is for

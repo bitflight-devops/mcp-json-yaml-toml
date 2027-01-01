@@ -29,6 +29,7 @@ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import MAX_CHARS, outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
+    address_of,
     no_schema_message,
     old_copies_note,
     read_schema,
@@ -107,7 +108,7 @@ def read_found_schema(
         content = read_schema(schema_file)
     except UnusableSchemaError as e:
         message = (
-            f"The schema {schema.url} cannot be shown: {e}"
+            f"The schema {address_of(schema)} cannot be shown: {e}"
             if schema.source == "call"
             else unchecked_schema_message(schema, str(e))
         )

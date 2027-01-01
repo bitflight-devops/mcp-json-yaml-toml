@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
 import fnmatch
+import json
 import logging
 import os
 import re
-from dataclasses import dataclass
-from functools import cached_property
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 import tomlkit
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
@@ -259,75 +257,52 @@ def normalize_schema_url(url: str) -> str:
     return url
 
 
-def schema_filename(url: str) -> str:
-    """Get the filename a schema URL points to, always ending in .json."""
-    try:
-        path = urlsplit(url).path
-    except ValueError:  # Such as http://[host]/
-        path = url
-    name = PurePosixPath(path).name or "schema"
-    return name if name.endswith(".json") else f"{name}.json"
-
-
 def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
 
 
-@dataclass(frozen=True)
-class SchemaFile:
-    """A file beside a catalog.
+# The first address in a file that is broken and cannot be parsed
+ADDRESS_IN_TEXT = re.compile(r'"\$?id"\s*:\s*"([^"\s:]+:[^"\s]+)"')
 
-    Attributes:
-        path: The file.
-        address: The URL or URN that the schema gives itself, or empty text.
-        broken_text: What the file holds if it is no JSON object. Otherwise None.
+
+def address_in(file: Path) -> str:
+    """Get the URL or URN that a JSON schema file gives itself, also if it is broken."""
+    if schema := try_load_local_schema(file):
+        return declared_id(schema)
+    if not file_exists(file):
+        return ""
+    try:
+        content = file.read_bytes()
+    except OSError:
+        return ""
+    text = content.decode(json.detect_encoding(content), errors="replace")
+    found = ADDRESS_IN_TEXT.search(text)
+    return found[1] if found else ""
+
+
+def files_by_address(folder: Path) -> dict[str, Path]:
+    """Find the JSON files of a folder that have an address, but not in its subfolders.
+
+    Of several files with one address, the one that is named like it counts, or else the
+    first by name. A broken file counts too, so that its reader hears about it and no
+    other schema takes its place.
     """
-
-    path: Path
-    address: str
-    broken_text: str | None
-
-
-class SchemaFolder:
-    """The schema files beside a catalog. They are read once, and only if needed."""
-
-    def __init__(self, folder: Path) -> None:
-        """Use the files in a folder, but not those in the folders below it."""
-        self.folder = folder
-
-    @cached_property
-    def files(self) -> list[SchemaFile]:
-        """All JSON files of the folder, in the order of their names."""
-        found = []
-        for path in sorted(self.folder.iterdir()):
-            if path.suffix.lower() not in {".json", ".jsonc"} or not file_exists(path):
-                continue
-            schema = try_load_local_schema(path)
-            broken_text = None
-            if schema is None:
-                broken_text = ""
-                with contextlib.suppress(OSError):
-                    broken_text = path.read_bytes().decode(errors="replace")
-            address = normalize_schema_url(declared_id(schema or {}))
-            found.append(SchemaFile(path, address, broken_text))
-        return found
-
-    def find(self, url: str) -> Path | None:
-        """Find the file whose schema has an address.
-
-        A broken file that could be the one is found too, so that the reader hears about
-        it, and no other schema takes its place.
-        """
-        wanted, filename = normalize_schema_url(url), schema_filename(url)
-        ranked = []
-        for file in self.files:
-            has_address = url in (file.broken_text or "") or file.address == wanted
-            has_name = file.path.name == filename
-            if has_address or (has_name and file.broken_text is not None):
-                ranked.append((not has_address, not has_name, file.path))
-        return min(ranked)[2] if ranked else None
+    try:
+        files = sorted(folder.iterdir())
+    except OSError:
+        return {}
+    found: dict[str, Path] = {}
+    for file in files:
+        if file.suffix.lower() not in {".json", ".jsonc", ".jsonschema"}:
+            continue
+        if address := address_in(file):
+            name = PurePosixPath(unquote(address)).name.removesuffix("#")
+            is_named_like_it = file.name in {name, f"{name}.json"}
+            if is_named_like_it or normalize_schema_url(address) not in found:
+                found[normalize_schema_url(address)] = file
+    return found
 
 
 def names_folder(pattern: str) -> bool:

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
 from mcp_json_yaml_toml.server import data_schema
@@ -36,8 +37,8 @@ def serve(web: dict[str, Any], tmp_path: Path, mocker: MockerFixture) -> None:
         ),
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
-    for tool in ("schema", "hook"):
-        mocker.patch(f"mcp_json_yaml_toml.tools.{tool}.schema_manager", manager)
+    for user in ("tools.schema", "tools.hook", "check"):
+        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
 
 
 def write_repository(tmp_path: Path, files: dict[str, Any]) -> Path:
@@ -58,7 +59,9 @@ def test_validate_when_run_on_an_example_then_uses_the_expected_schema(
     serve(example.get("web", {}), tmp_path, mocker)
     repository = write_repository(tmp_path, example["files"])
 
-    result = data_schema("validate", str(repository / example["file"]))
+    result = data_schema(
+        "validate", str(repository / example["file"]), schema_url=example.get("call")
+    )
 
     expected = example["expected"]
     schema = expected["schema"]
@@ -79,17 +82,70 @@ OWN_FILES = {
 }
 
 
-def test_associate_when_a_public_list_has_the_address_too_then_saves_the_projects_file(
-    tmp_path: Path, mocker: MockerFixture
+@pytest.mark.parametrize("names_it", [{}, {"$schema": ADDRESS}], ids=["no", "yes"])
+def test_associate_when_a_public_list_has_the_address_too_then_the_projects_file_counts(
+    names_it: dict[str, str], tmp_path: Path, mocker: MockerFixture
 ) -> None:
     public = {"schemas": [{"name": "Own", "url": ADDRESS, "fileMatch": []}]}
     web = {SCHEMA_STORE_CATALOG_URL: public, ADDRESS: {"type": "object"}}
     serve(web, tmp_path, mocker)
-    other = str(write_repository(tmp_path, OWN_FILES) / "other.json")
+    files = OWN_FILES | {"other.json": names_it}
+    other = str(write_repository(tmp_path, files) / "other.json")
 
     data_schema("associate", other, schema_name="Own")
 
-    assert data_schema("validate", other)["schema_check"] == "invalid"
+    checked = data_schema("validate", other)
+    assert checked["schema_info"]["source"] == "user"
+    assert checked["schema_check"] == "invalid"
+
+
+def test_find_when_the_project_has_the_schema_then_names_its_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+
+    [found] = data_schema("find", str(repository / "app.json"))["schemas"]
+
+    own_file = str(repository / ".schemas" / "settings.json")
+    assert (found["url"], found["file"], found["used"]) == (ADDRESS, own_file, True)
+
+
+def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+
+    check_files([str(repository / "app.json")])
+
+    own_file = repository / ".schemas" / "settings.json"
+    assert f"({ADDRESS}, in {own_file})" in capsys.readouterr().out
+
+
+def test_validate_when_the_schema_is_no_utf8_then_no_other_schema_takes_its_place(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({ADDRESS: {"type": "object"}}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+    own_file = repository / ".schemas" / "settings.json"
+    own_file.write_text(own_file.read_text("utf-8"), "utf-16")
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_info"]["file"] == str(own_file)
+
+
+def test_validate_when_the_folder_cannot_be_listed_then_gets_the_schema_from_the_web(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({ADDRESS: {"type": "object"}}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+    mocker.patch.object(Path, "iterdir", side_effect=PermissionError("not allowed"))
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_check"] == "valid"
 
 
 def test_hook_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(

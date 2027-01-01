@@ -316,11 +316,11 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
         ToolError: If no schema has the name, several do, or it cannot be used.
     """
     survey = take_survey(schema_manager, file, everywhere=True)
-    named: dict[str, SchemaInfo] = {}
-    for known in survey.known:
-        if known.schema.name == name and known.fit != Fit.NAMED:
-            # A project can have a file for an address that a public list has too
-            named.setdefault(normalize_schema_url(known.schema.url), known.schema)
+    named = {
+        normalize_schema_url(known.schema.url): known.schema
+        for known in survey.known
+        if known.schema.name == name and known.fit != Fit.NAMED
+    }
     if not named:
         missed = not_searched(file, survey, schema_manager)
         raise ToolError(
@@ -339,8 +339,7 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
     missing = "" if ":" in schema.url else "the file does not exist"
     if problem := schema.problem or missing:
         raise ToolError(f"'{name}' cannot be used ({address_of(schema)}): {problem}")
-    # Saved for one file, the address alone would lead to the web
-    return Path(schema.file).as_uri() if schema.file else followed_url(schema)
+    return followed_url(schema)
 
 
 def handle_schema_disassociate(
