@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
 )
 from mcp_json_yaml_toml.schemas.git_files import (
     CATALOG_PATH,
+    FETCH_SECONDS,
     NOT_IN_COMMIT,
     ON_THIS_COMPUTER,
     RETRY_SECONDS,
@@ -99,11 +100,6 @@ MAX_CACHE_STEM_CHARS = 50
 
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
-
-# The time to fetch from all Git repositories that lead to the schema of a file, or to
-# those of all files of an edit. A download can follow, and the hook of Pi and OMP waits 25
-# seconds for its check
-FETCH_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 

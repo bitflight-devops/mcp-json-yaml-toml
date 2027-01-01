@@ -576,6 +576,21 @@ def test_address_when_it_holds_a_login_then_no_message_repeats_it(
     assert not [text for text in texts if SECRET in text]
 
 
+@pytest.mark.parametrize("name", [extend, name_in_entries])
+def test_address_when_it_has_a_query_then_it_is_refused_and_hidden(
+    shop: Path, name: Callable[[Path, str], None]
+) -> None:
+    name(shop, f"git+{HOST}/orders.git?private_token={SECRET}#v1")
+
+    validated = validate(shop)
+    texts = (str(validated), hook_report(shop), str(data_schema("list")))
+
+    assert validated["schema_check"] == "not checked"
+    assert f"(git+{HOST}/orders.git?...#v1" in validated["schema_message"]
+    assert "a part that starts with a question mark" in validated["schema_message"]
+    assert not [text for text in texts if SECRET in text]
+
+
 def test_address_when_it_holds_a_token_and_its_tag_has_the_same_mark_then_it_is_hidden(
     shop: Path,
 ) -> None:
@@ -957,6 +972,70 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
 
     assert reason in first["schema_message"]
     assert validate(shop)["schema_check"] == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "then"),
+    [(6.5, "$.id: 7 is not of type 'string'"), (1.5, "the Git server took too long")],
+)
+def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_tries_again(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+    then: str,
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 1)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", seconds)
+
+    after_edit = hook_report(shop)
+    write(host.settings, SETTINGS)
+    result = validate(shop)
+
+    assert "the Git server took too long" in after_edit
+    assert then in result["schema_message"]
+
+
+def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetch(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    validate(shop)
+    wait(HOUR)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    host.publish("orders", {"README.md": "A new commit, so that the server sends one"})
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 1)
+    started = time.monotonic()
+
+    result = validate(shop)
+
+    assert time.monotonic() - started < 4
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["old_copies_used"]
+
+
+def test_copy_when_the_clock_was_ahead_then_the_server_is_asked_again(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    wait(30 * 24 * HOUR)
+    validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
+    wait(-30 * 24 * HOUR)
+
+    asked_again = validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
+
+    assert asked_again["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert validate(shop) == asked_again
 
 
 def test_refresh_when_this_computer_cannot_keep_it_then_the_old_copy_counts(
@@ -1607,7 +1686,7 @@ def test_edit_when_it_changes_several_files_then_their_repositories_share_the_ti
         *({"catalog": f"git+{HOST}/{n}.git", "files": [f"{n}.json"]} for n in names),
     )
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.FETCH_SECONDS", 1.5)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 1.5)
     started = time.monotonic()
 
     told = check_changed_files(str(shop), command=patch(*(f"{n}.json" for n in names)))

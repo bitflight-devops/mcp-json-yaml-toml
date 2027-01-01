@@ -69,6 +69,10 @@ OTHER_SCHEME = (
     "only https:// and ssh:// addresses can be used after git+. An address such as "
     "git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 )
+HOLDS_A_QUERY = (
+    "the address has a part that starts with a question mark, which Git cannot use. A "
+    "login belongs in the settings of Git"
+)
 NOT_IN_COMMIT = "the commit has no such file"
 OUTSIDE = "its path does not lead to a file inside the repository"
 ON_THIS_COMPUTER = (
@@ -76,18 +80,29 @@ ON_THIS_COMPUTER = (
     "name a file of its own repository, with a path"
 )
 COULD_NOT_KEEP = "this computer could not fetch or keep it"
+TOOK_TOO_LONG = (
+    "the Git server took too long. For a first copy, validate and the command check wait "
+    "30 seconds, and a check after an edit 8. For a minute, only a check that waits longer "
+    "tries again"
+)
 
 # A release arrives within this time. A refresh takes about a second
 MAX_AGE_SECONDS = 60 * 60
+
+# The time for all Git servers on the way to a schema. Without a first copy, a file cannot
+# be checked at all, so a check that somebody asked for waits longer. A client can wait 60
+# seconds for it
+FETCH_SECONDS = 30.0
+
+# The same for a check after an edit, and for a new commit where an old one is here. A
+# download can follow, and the hook of Pi and OMP waits 25 seconds for its check
+QUICK_FETCH_SECONDS = 8.0
 
 # A server that does not answer costs seconds, so each lookup must not try again
 RETRY_SECONDS = 60
 
 # A question about what is on this computer can follow a request that took all of the time
 LOCAL_SECONDS = 1.0
-
-# With less time than this, a fetch that takes too long can work in the next lookup
-FAIR_SECONDS = 4.0
 
 # Each fetch mostly waits for its server, and a product can have 20 repositories
 MAX_FETCHES = 32
@@ -153,11 +168,31 @@ QUIET = {
 
 
 class OutOfTimeError(UnusableSchemaError):
-    """The time was too short to tell whether a repository can be read."""
+    """The time ended before a repository was read."""
+
+    def __init__(self, problem: str, seconds: float) -> None:
+        """Keep how many seconds the Git command had."""
+        super().__init__(problem)
+        self.seconds = seconds
 
 
 class MissingCommitError(UnusableSchemaError):
     """The cache does not have a commit, or not all of it."""
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A fetch that failed.
+
+    Attributes:
+        at: When it was tried, by ``time.monotonic``.
+        problem: Why it failed.
+        needs: The seconds that another try needs to be worth it.
+    """
+
+    at: float
+    problem: str
+    needs: float
 
 
 @dataclass(frozen=True)
@@ -240,6 +275,8 @@ def refusal(address: GitAddress) -> str:
         return OTHER_SCHEME
     if not has_host:
         return NOT_AN_ADDRESS
+    if "?" in address.repository:
+        return HOLDS_A_QUERY
     return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
 
 
@@ -253,7 +290,7 @@ def shown_url(url: str) -> str:
 
 
 def without_login(url: str) -> str:
-    """Hide what can be a login in an address that must not be used."""
+    """Hide what can be a login in an address that must not be used, also a query."""
     before, _, place = url.rpartition("@")
     scheme, mark, login = before.partition("://")
     if not mark:
@@ -261,7 +298,10 @@ def without_login(url: str) -> str:
     host = url.partition("://")[2].partition("/")[0]
     has_name = "@" in host and not scheme.endswith("ssh")
     # A password can hold the marks that end a host, so all before the last "@" goes
-    return f"{scheme}{mark}...@{place}" if ":" in login or has_name else url
+    shown = f"{scheme}{mark}...@{place}" if ":" in login or has_name else url
+    repository, hash_mark, version = shown.partition("#")
+    start, question_mark, _ = repository.partition("?")
+    return f"{start}?...{hash_mark}{version}" if question_mark else shown
 
 
 @dataclass(frozen=True)
@@ -295,14 +335,18 @@ class GitFiles:
         self.folder: Path | None = None
         self.folder_lock = threading.Lock()
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
-        self.failures: dict[str, tuple[float, str]] = {}
+        self.failures: dict[str, Failure] = {}
 
-    def read(self, address: GitAddress, deadline: float) -> GitCopy:
+    def read(
+        self, address: GitAddress, deadline: float, refresh_deadline: float = math.inf
+    ) -> GitCopy:
         """Get a file, from the cache if it is there and not too old.
 
         Args:
             address: The file.
             deadline: When ``time.monotonic`` reaches this, Git is stopped.
+            refresh_deadline: An earlier one for the search for a new commit, if there is
+                an old one.
 
         Raises:
             UnusableSchemaError: If its repository cannot be read, and there is no old
@@ -310,13 +354,19 @@ class GitFiles:
         """
         try:
             base = self.folder_for(address.repository)
-            return self.copy_in(base, address, deadline)
+            return self.copy_in(
+                base, address, deadline, min(deadline, refresh_deadline)
+            )
         except OSError as e:
             raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
 
-    def copy_in(self, base: Path, address: GitAddress, deadline: float) -> GitCopy:
+    def copy_in(
+        self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
+    ) -> GitCopy:
         """Get a file from the folder of its repository, and fetch what is missing."""
-        commit, refresh_problem = self.find_commit(base, address, deadline)
+        commit, refresh_problem = self.find_commit(
+            base, address, deadline, refresh_deadline
+        )
         found = replace(address, ref=commit)
         try:
             return GitCopy(
@@ -352,7 +402,7 @@ class GitFiles:
             return folder
 
     def find_commit(
-        self, base: Path, address: GitAddress, deadline: float
+        self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
     ) -> tuple[str, str]:
         """Find the commit that a ref leads to, and ask for a new one if it is old.
 
@@ -363,13 +413,13 @@ class GitFiles:
         if COMMIT_ID.fullmatch(address.ref):
             # The id can be the one of a tag, which leads to a commit with another id
             return known or address.ref, ""
-        if known and time.time() - asked < MAX_AGE_SECONDS:
+        if not known:
+            return self.refresh(base, address, known, deadline), ""
+        if is_recent(asked):
             return known, ""
         try:
-            return self.refresh(base, address, known, deadline), ""
+            return self.refresh(base, address, known, refresh_deadline), ""
         except UnusableSchemaError as e:
-            if not known:
-                raise
             return known, str(e)
 
     def refresh(
@@ -390,19 +440,18 @@ class GitFiles:
 
         def refresh() -> str:
             commit, asked = read_pointer(unfinished)
-            is_old = time.time() - asked >= MAX_AGE_SECONDS
-            if is_old or not is_whole(base, commit, deadline):
+            if not is_recent(asked) or not is_whole(base, commit, deadline):
                 asked = time.time()
                 commit = fetch(base, address, deadline)
                 replace_file(unfinished, f"{commit} {asked}".encode())
             keep_files_of(base, known, commit, deadline)
             # Last, so that the known commit counts until then. Another process can have
             # asked later and finished earlier
-            if read_pointer(pointer)[1] < asked:
+            if not asked < read_pointer(pointer)[1] <= time.time():
                 replace_file(pointer, f"{commit} {asked}".encode())
             return commit
 
-        return self.unless_failed(address.source, refresh)
+        return self.unless_failed(address.source, refresh, deadline)
 
     def read_file(
         self, base: Path, address: GitAddress, deadline: float
@@ -414,23 +463,31 @@ class GitFiles:
             if not blob:
                 return None
             self.unless_failed(
-                str(address), lambda: keep_file(base, address.ref, blob, file, deadline)
+                str(address),
+                lambda: keep_file(base, address.ref, blob, file, deadline),
+                deadline,
             )
         return file
 
-    def unless_failed(self, name: str, get: Callable[[], T]) -> T:
+    def unless_failed(self, name: str, get: Callable[[], T], deadline: float) -> T:
         """Fetch something, or raise the same problem again if that failed just now."""
-        failed_at, problem = self.failures.get(name, (-math.inf, ""))
-        if time.monotonic() - failed_at < RETRY_SECONDS:
-            raise UnusableSchemaError(problem)
+        now = time.monotonic()
+        failure = self.failures.get(name)
+        if (
+            failure
+            and now - failure.at < RETRY_SECONDS
+            and deadline - now < failure.needs
+        ):
+            raise UnusableSchemaError(failure.problem)
         try:
             return get()
-        except OutOfTimeError:
+        except OutOfTimeError as e:
+            self.failures[name] = Failure(time.monotonic(), str(e), 2 * e.seconds)
             raise
         except (OSError, UnusableSchemaError) as e:
             why = f"{COULD_NOT_KEEP}: {e}" if isinstance(e, OSError) else e
             problem = f"{why} (a running server tries again a minute after a failure)"
-            self.failures[name] = (time.monotonic(), problem)
+            self.failures[name] = Failure(time.monotonic(), problem, math.inf)
             raise UnusableSchemaError(problem) from e
 
 
@@ -439,6 +496,7 @@ class GitLookup:
 
     Attributes:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
+        refresh_deadline: The same for a repository with an old copy here.
         old_copies: Why an old commit was used, for each repository that could not be
             refreshed.
         unknown_keys: The keys that this server does not know, for each side file that
@@ -449,6 +507,7 @@ class GitLookup:
         """Start a search."""
         self.files = files
         self.deadline = deadline
+        self.refresh_deadline = time.monotonic() + QUICK_FETCH_SECONDS
         self.old_copies: dict[str, str] = {}
         self.unknown_keys: dict[str, str] = {}
 
@@ -468,7 +527,7 @@ class GitLookup:
         Raises:
             UnusableSchemaError: If its repository cannot be read.
         """
-        copy = self.files.read(address, self.deadline)
+        copy = self.files.read(address, self.deadline, self.refresh_deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
@@ -569,6 +628,11 @@ def is_whole(base: Path, commit: str, deadline: float) -> bool:
     args = ("ls-tree", "-r", "--name-only", commit)
     done = run_git(git_folder(base, commit), *args, deadline=deadline)
     return done.returncode == 0
+
+
+def is_recent(asked: float) -> bool:
+    """Tell whether an answer still counts. The clock can have been ahead then."""
+    return 0 <= time.time() - asked < MAX_AGE_SECONDS
 
 
 def read_pointer(pointer: Path) -> tuple[str, float]:
@@ -683,8 +747,8 @@ def git_output(repository: Path, *args: str, deadline: float) -> bytes:
     """Run a Git command in a repository of the cache, and return what it prints.
 
     Raises:
-        OutOfTimeError: If there was too little time for it.
-        UnusableSchemaError: If Git is missing, fails, or takes too long.
+        OutOfTimeError: If it takes longer than until the deadline.
+        UnusableSchemaError: If Git is missing or fails.
     """
     done = run_git(repository, *args, deadline=deadline)
     if done.returncode:
@@ -718,7 +782,7 @@ def run_git(
     seconds = deadline - time.monotonic()
     if seconds <= 0:
         raise OutOfTimeError(
-            "there was no time left to ask for it, because others took too long"
+            "there was no time left to ask for it, because others took too long", 0
         )
     git = find_program("git")
     if git is None:
@@ -747,8 +811,7 @@ def run_git(
         try:
             code = process.wait(seconds)
         except subprocess.TimeoutExpired:
-            kind = OutOfTimeError if seconds < FAIR_SECONDS else UnusableSchemaError
-            raise kind("the Git server took too long") from None
+            raise OutOfTimeError(TOOK_TOO_LONG, seconds) from None
         finally:
             stop(process)
         return subprocess.CompletedProcess(args, code, content(output), content(errors))
@@ -797,9 +860,11 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 __all__ = [
     "CATALOG_PATH",
+    "FETCH_SECONDS",
     "NOT_IN_COMMIT",
     "ON_THIS_COMPUTER",
     "PREFIX",
+    "QUICK_FETCH_SECONDS",
     "RETRY_SECONDS",
     "GitFiles",
     "GitLookup",

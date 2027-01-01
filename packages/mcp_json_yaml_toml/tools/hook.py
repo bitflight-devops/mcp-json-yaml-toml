@@ -11,7 +11,7 @@ from fastmcp.tools import tool
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.manager import FETCH_SECONDS
+from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
 from mcp_json_yaml_toml.services.change_check import (
     changed_files,
     check_file,
@@ -64,7 +64,7 @@ def check_changed_files(
             continue
         known = settled.get(real_path, OutsideJson())
         checked = check_file(
-            path, schema_manager, started, known, called + FETCH_SECONDS
+            path, schema_manager, started, known, called + QUICK_FETCH_SECONDS
         )
         # The note is said only once, so it is never cut
         report = shorten(news(checked, last_checks.get(path)), MAX_FILE_CHARS)
