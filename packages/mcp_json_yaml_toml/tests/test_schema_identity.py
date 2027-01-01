@@ -9,7 +9,6 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, loading
 from mcp_json_yaml_toml.schemas.manager import download_path
@@ -33,7 +32,6 @@ EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 def home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> Path:
-    monkeypatch.setenv("YQ_BINARY_PATH", str(get_yq_binary_path()))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
     mocker.patch(

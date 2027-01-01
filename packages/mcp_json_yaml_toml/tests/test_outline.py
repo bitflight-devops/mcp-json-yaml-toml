@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tracemalloc
@@ -18,7 +19,6 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services import get_operations
@@ -159,6 +159,16 @@ def test_outline_when_there_is_none_then_the_error_is_that_of_the_program(
         outline(tmp_path / name, content, **options)
 
 
+@pytest.fixture
+def yq() -> str:
+    """Find the yq whose language the paths are in."""
+    program = shutil.which("yq")
+    # Another program with that name runs jq
+    if not program or b"mikefarah" not in subprocess.check_output([program, "-V"]):
+        pytest.skip("https://github.com/mikefarah/yq is not on PATH")
+    return program
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("content", "key_path"),
@@ -179,7 +189,7 @@ def test_outline_when_there_is_none_then_the_error_is_that_of_the_program(
     ],
 )
 def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
-    tmp_path: Path, content: Any, key_path: str | None
+    tmp_path: Path, yq: str, content: Any, key_path: str | None
 ) -> None:
     path = tmp_path / "a.json"
 
@@ -189,7 +199,7 @@ def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
         assert count, line
         # yq gives null where an object has not the field
         query = f"[{yq_path} | select(. != null)] | length"
-        found = subprocess.check_output([get_yq_binary_path(), query, path], text=True)
+        found = subprocess.check_output([yq, query, path], text=True)
         assert int(found) == int(count[1]), line
 
 

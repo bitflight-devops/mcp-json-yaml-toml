@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from loguru import logger
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -47,10 +46,7 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
 
 @pytest.fixture(scope="session", autouse=True)
 def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
-    """Keep the schema associations in the developer's home folder out of the tests.
-
-    HOME itself stays, because yq is found below it.
-    """
+    """Keep the schema associations in the developer's home folder out of the tests."""
     empty = tmp_path_factory.mktemp("home")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(lookup, "home_folder", lambda: empty)
@@ -241,7 +237,7 @@ def pytest_configure(config: Any) -> None:
         "markers", "unit: marks unit tests with mocked dependencies"
     )
     config.addinivalue_line(
-        "markers", "integration: marks integration tests with real yq binary"
+        "markers", "integration: marks tests that run a real program"
     )
     config.addinivalue_line(
         "markers", "slow: marks tests as slow (deselect with '-m \"not slow\"')"
@@ -317,13 +313,7 @@ def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
     clients: list[MCPClient] = []
 
     def start(*args: str, **env: str) -> MCPClient:
-        variables = {
-            **os.environ,
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "YQ_BINARY_PATH": str(get_yq_binary_path()),
-            **env,
-        }
+        variables = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), **env}
         client = MCPClient(variables, list(args))
         clients.append(client)
         client.start()

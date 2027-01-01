@@ -33,7 +33,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 - **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against an explicit schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
 - **Shows what a large file holds.** An outline shows paths, types, counts, and the few values that come again. For a log, it describes each kind of record, even if the file has gigabytes. The agent then reads the values it needs with its own tools.
 
-The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).
+The tools never write to your data files. Your files stay on your computer. The server downloads schemas. [The privacy page](PRIVACY.md) lists what it requests.
 
 > [!NOTE]
 >
@@ -185,5 +185,5 @@ In February 2026, two Claude Code agents with the same model and the same task l
 ---
 
 <p align="center">
-  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>
+  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a>
 </p>

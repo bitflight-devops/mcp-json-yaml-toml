@@ -238,4 +238,4 @@ To try a change to the server, clone this repository and start the server from t
 
 3. Read the [log file](environment-variables.md#logging) of the server.
 
-If the server cannot download yq, see [Run the server without downloading yq](install-yq.md). For any other fault, [open an issue](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues).
+If that does not show the fault, [open an issue](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues).

@@ -13,7 +13,6 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
@@ -1512,25 +1511,6 @@ def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_val
     )
     assert bad["schema_check"] == "invalid"
     assert '.a is "x"' in bad["schema_message"]
-
-
-@pytest.mark.integration
-def test_validate_when_yq_is_missing_then_still_checks_the_file(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    file = tmp_path / "a.yaml"
-    file.write_text("v: 1\n", encoding="utf-8")
-    schema = tmp_path / "s.yaml"
-    schema.write_text("type: object\n", encoding="utf-8")
-    missing = YQBinaryNotFoundError("yq binary not found")
-    get_yq = mocker.patch(
-        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path", side_effect=missing
-    )
-
-    result = data_schema("validate", str(file), schema_path=str(schema))
-
-    assert result["schema_check"] == "valid"
-    assert not get_yq.called
 
 
 @pytest.mark.integration

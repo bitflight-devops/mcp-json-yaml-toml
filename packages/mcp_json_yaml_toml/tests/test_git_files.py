@@ -25,7 +25,6 @@ import pytest
 from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager, git_files
 from mcp_json_yaml_toml.schemas.git_files import (
@@ -2506,7 +2505,7 @@ def start_check(
     return subprocess.Popen(
         [*before, *(command or server_command()), "check", "data/orders/a.json"],
         cwd=project,
-        env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | folders | env,
+        env=os.environ | folders | env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

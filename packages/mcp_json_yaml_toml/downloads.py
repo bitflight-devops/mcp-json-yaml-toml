@@ -21,7 +21,7 @@ if sys.platform == "darwin":
     import truststore
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator, Mapping
+    from collections.abc import Generator, Iterator
 
 # Where OpenSSL looks if no variable names another folder
 SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
@@ -59,9 +59,7 @@ class UntrustedCertificateError(httpx.ConnectError):
 
 
 @contextlib.contextmanager
-def open_download(
-    url: str, *, timeout: float, headers: Mapping[str, str] | None = None
-) -> Generator[httpx.Response]:
+def open_download(url: str, *, timeout: float) -> Generator[httpx.Response]:
     """Request a URL and follow its redirects.
 
     Yields:
@@ -80,7 +78,7 @@ def open_download(
                 verify=context,
                 mounts=proxies_with_tls(context),
             )
-            request = stack.enter_context(client).stream("GET", url, headers=headers)
+            request = stack.enter_context(client).stream("GET", url)
             try:
                 answer = stack.enter_context(request)
                 break

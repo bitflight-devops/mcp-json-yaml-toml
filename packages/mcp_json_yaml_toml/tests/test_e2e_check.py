@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 from markdown_it import MarkdownIt
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 pytestmark = pytest.mark.e2e
@@ -35,7 +34,7 @@ def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[
     return subprocess.run(
         command,
         cwd=folder,
-        env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | env,
+        env=os.environ | env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
@@ -190,7 +189,7 @@ def default_program_search(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("default_program_search")
-@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
+@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd"])
 def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
     home: Path, tmp_path: Path, name: str
 ) -> None:
@@ -198,8 +197,6 @@ def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_
     (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
 
     env = {"HOME": str(home), "USERPROFILE": str(home)}
-    if name.startswith("yq"):
-        env["YQ_BINARY_PATH"] = ""
     result = run(project, *server_command(), "check", "app.yaml", **env)
 
     assert not mark.exists(), f"check ran {name} of the project: {result.stderr}"
