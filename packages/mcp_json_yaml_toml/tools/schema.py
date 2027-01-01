@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
 from mcp_json_yaml_toml.schemas.lookup import Fit
+from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.json_note import json_note
@@ -274,7 +275,7 @@ def handle_schema_add_catalog(
         "success": True,
         "action": "add_catalog",
         "name": name,
-        "uri": uri,
+        "uri": shown_address(saved_uri),
         "message": "Custom catalog added"
         if loaded
         else "Custom catalog added, but it could not be loaded",
@@ -399,12 +400,11 @@ def not_searched(
     place: Path | None, survey: Survey, schema_manager: SchemaManager
 ) -> str:
     """Name the places of schemas that a search could not read, each with the reason."""
-    problems = schema_manager.catalog_problems | {
-        address_of(catalog): catalog.problem for catalog in survey.unread
-    }
+    problems = name_problems(schema_manager.catalog_problems)
+    problems += [f"{address_of(place)}: {place.problem}" for place in survey.unread]
     if place is None:
-        problems["The catalogs of a project"] = "pass file_path to search them too"
-    return "; ".join(f"{at}: {why}" for at, why in problems.items())
+        problems.append("The catalogs of a project: pass file_path to search them too")
+    return "; ".join(problems)
 
 
 def found_schema(known: KnownSchema, used: SchemaInfo | None) -> dict[str, Any]:
@@ -442,6 +442,8 @@ def why_none_is_used(survey: Survey) -> str:
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = load_config(schema_manager.config_path)
+    catalogs = config.custom_catalogs.items()
+    config.custom_catalogs = {name: shown_address(uri) for name, uri in catalogs}
     return {"success": True, "action": "list", "config": config}
 
 
