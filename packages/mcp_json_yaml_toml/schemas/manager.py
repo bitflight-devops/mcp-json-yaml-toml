@@ -485,9 +485,8 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        found = git_lookup.at_commits(
-            decide(self.steps(file_path, schema_url, git_lookup))
-        )
+        step = decide(self.steps(file_path, schema_url, git_lookup))
+        found = git_lookup.at_commits(step.chosen())
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
         # Repositories that were asked together fail in any order

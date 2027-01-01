@@ -97,7 +97,7 @@ def take_survey(
     if place and not place.is_dir():
         folder = place.resolve().parent
         to_decide, all_steps = tee(schema_manager.steps(place, None, git_lookup))
-        chosen = decide(to_decide)
+        chosen = decide(to_decide).chosen()
         # Before the other repositories can use up the time
         at_commits = git_lookup.at_commits(chosen)
         steps += all_steps

@@ -108,7 +108,7 @@ def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
 
     def match() -> list[str]:
         step = Step(catalog_schemas(path, catalog, "schemastore", named_by=""))
-        return [schema.name for schema in decide([step])]
+        return [schema.name for schema in decide([step]).chosen()]
 
     # The server compiles each glob once and then keeps it
     match()
