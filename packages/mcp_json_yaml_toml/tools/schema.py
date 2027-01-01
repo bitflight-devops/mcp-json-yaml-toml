@@ -13,7 +13,7 @@ from pydantic import Field, TypeAdapter
 from mcp_json_yaml_toml.backends.core import CoreError, schema_named_in
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
+from mcp_json_yaml_toml.formats.base import detect_file_format, full_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, followed_url
@@ -70,14 +70,14 @@ def handle_schema_validate(
         raise InputError("file_path required for validate action")
     if schema_url and schema_path:
         raise InputError("Use schema_url or schema_path, not both")
-    path = resolve_file_path(file_path)
+    path = full_path(file_path)
     file_format = detect_file_format(path)
     require_format_enabled(file_format)
     checked = check_data_file(
         path,
         schema_manager,
         schema_url=schema_url,
-        schema_file=resolve_file_path(schema_path) if schema_path else None,
+        schema_file=full_path(schema_path).resolve() if schema_path else None,
         document=document_index,
     )
     reply: dict[str, Any] = {"file": str(path), "format": file_format}
@@ -182,7 +182,7 @@ def handle_schema_associate(
     """Handle associate action, which saves a user schema association."""
     if not file_path:
         raise InputError("file_path required for associate action")
-    file_path_obj = resolve_file_path(file_path)
+    file_path_obj = full_path(file_path)
 
     url, missed = schema_url, ""
     if not url and schema_name:
@@ -285,7 +285,7 @@ def handle_schema_disassociate(
     """Handle disassociate action, which removes a user schema association."""
     if not file_path:
         raise InputError("file_path required for disassociate action")
-    file_path_obj = resolve_file_path(file_path, must_exist=False)
+    file_path_obj = full_path(file_path, must_exist=False)
     removed = schema_manager.remove_file_association(file_path_obj)
     return {
         "success": True,
@@ -308,12 +308,10 @@ def handle_schema_find(
             "find needs file_path, to list the schemas that fit a file, or schema_name, "
             "to search for a tool or format"
         )
-    place = resolve_file_path(file_path, must_exist=False) if file_path else None
+    place = full_path(file_path, must_exist=False) if file_path else None
     file = None if place is None or place.is_dir() else place
-    # A public pattern fits the name of a link, as in the check after an edit
-    named = Path(file_path).expanduser() if file and file_path else place
     schema_named = schema_named_in(file, NAME_SECONDS) if file else None
-    survey = take_survey(schema_manager, named, schema_named, everywhere=bool(words))
+    survey = take_survey(schema_manager, place, schema_named, everywhere=bool(words))
     found = survey.listed(words)
     shown, others = first_of_each_kind(found)
     listed = [
@@ -339,7 +337,7 @@ def handle_schema_find(
     if missed := not_searched(place, survey):
         result["not_searched"] = missed
     schemas = [known.schema for known in listed]
-    steps = next_steps(file, survey, schemas, searched=bool(words))
+    steps = next_steps(file and file.resolve(), survey, schemas, searched=bool(words))
     return {**result, **survey.notes, "next": steps}
 
 

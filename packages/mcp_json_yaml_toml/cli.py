@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 from importlib import import_module
 
@@ -28,6 +29,8 @@ def main() -> None:  # pragma: no cover
     check.add_argument("files", nargs="*", metavar="FILE")
     options = parser.parse_args()
     if options.command == "check":
+        # Python would wait for all downloads that run before it ends
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
         sys.exit(check_files(options.files))
     # Only now, because FastMCP takes longer to load than a check of files
     import_module("mcp_json_yaml_toml.server").serve(hook=options.hook)

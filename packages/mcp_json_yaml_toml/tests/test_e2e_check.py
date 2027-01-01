@@ -7,6 +7,8 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -63,6 +65,37 @@ def test_check_when_the_output_cannot_show_a_name_then_still_reports_the_file(
 
     assert result.returncode == 1
     assert "\\xf6\\xdfe.json: Line 1 cannot be read" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No test can press Ctrl-C there")
+def test_check_when_a_person_presses_ctrl_c_during_a_download_then_ends_at_once(
+    home: Path, tmp_path: Path
+) -> None:
+    command = [*server_command(), "check", "app.json"]
+    env = os.environ | {"HOME": str(home), "NO_PROXY": "127.0.0.1"}
+    with socket.create_server(("127.0.0.1", 0)) as silent_server:
+        silent_server.settimeout(60)
+        address = f"http://127.0.0.1:{silent_server.getsockname()[1]}/app.json"
+        (tmp_path / "links.json").write_text(json.dumps({"$ref": address}), "utf-8")
+        (tmp_path / "app.json").write_text('{"$schema": "./links.json"}', "utf-8")
+        with subprocess.Popen(
+            command,
+            cwd=tmp_path,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as check:
+            download, _ = silent_server.accept()
+            with download:
+                os.killpg(check.pid, signal.SIGINT)
+                try:
+                    out, err = check.communicate(timeout=5)
+                finally:
+                    check.kill()
+
+    assert out == b""
+    assert b"Traceback" not in err
 
 
 def test_check_when_it_runs_then_does_not_load_the_mcp_libraries(

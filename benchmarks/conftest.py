@@ -32,7 +32,6 @@ class Workspace:
 
     config: dict[str, Any]
     schema: dict[str, Any]
-    log_records: list[dict[str, Any]]
     schema_file: Path
     json_file: Path
     yaml_file: Path
@@ -206,7 +205,6 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
 
     config = build_config()
     schema = build_schema()
-    records = build_log_records()
 
     schema_file = root / SCHEMA_NAME
     schema_file.write_text(json.dumps(schema, indent=2), encoding="utf-8")
@@ -227,7 +225,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     )
     log_file = root / "requests.jsonl"
     log_file.write_text(
-        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
+        "".join(json.dumps(record) + "\n" for record in build_log_records()),
+        encoding="utf-8",
     )
 
     with pytest.MonkeyPatch.context() as patch:
@@ -239,7 +238,6 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
         yield Workspace(
             config=config,
             schema=schema,
-            log_records=records,
             schema_file=schema_file,
             json_file=json_file,
             yaml_file=yaml_file,

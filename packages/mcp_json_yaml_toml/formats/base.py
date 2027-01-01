@@ -1,4 +1,8 @@
-"""What the path of a file says: its format, and whether the file is there."""
+"""What the path of a file says: its format, and whether the file is there.
+
+A reply names a file as the caller did, and a public pattern can fit the name of a link. So
+only who reads the file follows a link.
+"""
 
 from __future__ import annotations
 
@@ -8,14 +12,19 @@ from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.errors import InputError
 
 
+def file_to_read(path: Path) -> Path:
+    """Follow a link, unless only its own name has an ending, which says the format."""
+    real_path = path.resolve()
+    return real_path if real_path.suffix else path
+
+
 def detect_file_format(file_path: str | Path) -> FormatType:
     """Detect format from file extension.
 
     Raises:
         InputError: If format cannot be detected
     """
-    path = Path(file_path)
-    suffix = path.suffix.lower().lstrip(".")
+    suffix = file_to_read(Path(file_path)).suffix.lower().lstrip(".")
     suffix = {"yml": "yaml", "jsonc": "json", "ndjson": "jsonl"}.get(suffix, suffix)
 
     try:
@@ -28,21 +37,18 @@ def detect_file_format(file_path: str | Path) -> FormatType:
         ) from None
 
 
-def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
-    """Resolve and validate a file path.
+def full_path(file_path: str, *, must_exist: bool = True) -> Path:
+    """Get the full path of a file that a caller names, without following a link.
 
     Args:
         file_path: Raw file path string from tool input.
         must_exist: If True (default), raise InputError unless the path is
             an existing file.
 
-    Returns:
-        Resolved absolute Path.
-
     Raises:
         InputError: If must_exist is True and the path does not exist or is a folder.
     """
-    path = Path(file_path).expanduser().resolve()
+    path = Path(file_path).expanduser().absolute()
     if must_exist and not path.exists():
         raise InputError(f"File not found: {file_path}")
     if must_exist and path.is_dir():
@@ -50,4 +56,4 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
-__all__ = ["detect_file_format", "resolve_file_path"]
+__all__ = ["detect_file_format", "file_to_read", "full_path"]

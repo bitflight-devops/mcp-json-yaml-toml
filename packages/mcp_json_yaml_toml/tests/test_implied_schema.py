@@ -303,18 +303,26 @@ def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("name", ["other-name.json", "without-an-ending"])
 @pytest.mark.parametrize("path", ["version.json", "data/../version.json"])
-def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
-    project: Path, path: str
+def test_file_when_a_link_leads_to_it_then_each_reader_goes_by_the_name_of_the_link(
+    project: Path, capsys: pytest.CaptureFixture[str], path: str, name: str
 ) -> None:
     link = project / path
     (project / "data").mkdir()
-    link.symlink_to(write(project / "without-an-ending", "{}"))
+    link.symlink_to(write(project / name, "{}"))
 
     told = hook_report(str(link))
+    printed = check_output(str(link), capsys)
+    validated = data_schema("validate", str(link))
+    shown = data(str(link), data_type="schema")
 
-    assert told.startswith(f"{link}: breaks its implied schema: ")
-    assert f"The file {link} associated schema version.json is implied" in told
+    for text in (told, printed):
+        assert text.startswith(f"{link}: breaks its implied schema: ")
+    for text in (told, printed, validated["schema_message"]):
+        assert f"The file {link} associated schema version.json is implied" in text
+    assert validated["file"] == str(link)
+    assert shown["schema_info"].name == "version.json"
     [found] = data_schema("find", str(link))["schemas"]
     assert found["used"]
 

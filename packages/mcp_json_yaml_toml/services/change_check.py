@@ -5,12 +5,14 @@ from __future__ import annotations
 import contextlib
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.core import CoreError, RefusedError, check
-from mcp_json_yaml_toml.services.file_check import check_data_file, leave_out_older
+from mcp_json_yaml_toml.formats.base import file_to_read
+from mcp_json_yaml_toml.services.file_check import ask, check_data_file
 from mcp_json_yaml_toml.services.findings import Odd, Told, tell
 from mcp_json_yaml_toml.services.git_reads import committed_content
 
@@ -91,15 +93,26 @@ def check_change(
         checked = check_data_file(
             path, schema_manager, deadline=deadline, git_deadline=git_deadline
         )
-        was_emptied = compare_with_commit(checked, started, deadline)
     except RefusedError:  # Such as a folder, or a file that is gone by now
-        return Told(odd=known)
+        return Told()
     except (CoreError, OSError) as e:
         # The same reason can name another folder each time
         return Told(
             f"{path}: could not be checked: {e}", print=hash(type(e)), odd=known
         )
-    return tell(checked, known, was_emptied=was_emptied)
+    was_emptied, not_compared = False, ""
+    try:
+        was_emptied = compare_with_commit(checked, started, deadline)
+    except (CoreError, OSError) as e:
+        not_compared = (
+            "\n  It is not known what of this is new, because the file could not be "
+            f"compared with the last commit: {e}"
+        )
+    told = tell(checked, known, was_emptied=was_emptied)
+    report = told.report
+    if not_compared and not report and checked.report and checked.report.empty:
+        report = f"{path}: The file is empty."
+    return replace(told, report=report and report + not_compared)
 
 
 def compare_with_commit(checked: FileCheck, started: float, deadline: float) -> bool:
@@ -120,10 +133,10 @@ def compare_with_commit(checked: FileCheck, started: float, deadline: float) -> 
         return False
     # Nobody else can look into this folder. The program knows the format by the name
     with TemporaryDirectory() as folder:
-        older = Path(folder) / checked.path.name
+        older = Path(folder) / file_to_read(checked.path).name
         older.touch(0o600)
         older.write_bytes(content)
-        leave_out_older(checked, older, deadline)
+        checked.report = ask(checked, deadline, older)
         return (
             report.empty and not check(older, seconds=deadline - time.monotonic()).empty
         )

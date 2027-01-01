@@ -404,6 +404,71 @@ def test_check_when_it_reads_the_last_commit_then_nobody_else_can_and_it_is_gone
     assert ("no answer" if fails else "hyper") in result
 
 
+def test_check_when_it_fails_once_then_does_not_repeat_a_note_from_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "app.json"
+
+    def edit() -> str:
+        path.write_text('{"mode": "fast"} // why', "utf-8")
+        return check_changed_files(str(tmp_path), file_path=str(path))
+
+    assert "has comments" in edit()
+    with monkeypatch.context() as patched:
+        no_program = tmp_path / "jyt-core"
+        patched.setattr("mcp_json_yaml_toml.backends.core.CORE_PATH", no_program)
+        assert "could not be checked" in edit()
+
+    assert edit() == "{}"
+
+
+# Stands in for the program, and takes long to compare with an older version
+SLOW_TO_COMPARE = """#!{python}
+import os, sys, time
+if "--before" in sys.argv:
+    time.sleep(60)
+os.execv("{core}", sys.argv)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows runs no script as a program")
+@pytest.mark.parametrize(
+    ("edited", "seen"),
+    [
+        ("mode: turbo\nports: [http]\n", ['mode is "turbo"', 'ports[0] is "http"']),
+        ("mode: [\n", ["cannot be read"]),
+        ("", ["The file is empty."]),
+    ],
+    ids=["against-its-schema", "broken", "emptied"],
+)
+def test_check_when_the_comparison_takes_too_long_then_still_tells_the_faults(
+    tmp_path: Path,
+    schema_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    edited: str,
+    seen: list[str],
+) -> None:
+    path = tmp_path / "app.yaml"
+    named = f"# yaml-language-server: $schema={schema_url}\n"
+    path.write_text(f"{named}mode: turbo\n", "utf-8")
+    commit(tmp_path)
+    path.write_text(edited and named + edited, "utf-8")
+    program = tmp_path / "jyt-core"
+    program.write_text(SLOW_TO_COMPARE.format(python=sys.executable, core=CORE_PATH))
+    program.chmod(0o755)
+    monkeypatch.setattr("mcp_json_yaml_toml.backends.core.CORE_PATH", program)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", 3)
+
+    result = report(check_changed_files(str(tmp_path), file_path=str(path)))
+
+    *faults, why = result.splitlines()
+    assert all(fault in "".join(faults) for fault in seen), result
+    assert why.startswith(
+        "  It is not known what of this is new, because the file could not be compared "
+        "with the last commit: jyt-core took longer than "
+    )
+
+
 def test_check_when_many_lines_are_broken_then_names_five_and_counts_the_rest(
     tmp_path: Path,
 ) -> None:

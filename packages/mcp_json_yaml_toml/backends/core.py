@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.errors import InputError
+from mcp_json_yaml_toml.formats.base import detect_file_format, file_to_read
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -118,7 +122,9 @@ def no_program() -> str:
     )
 
 
-def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
+def run_core(
+    arguments: list[str], seconds: float, given: bytes = b""
+) -> dict[str, Any]:
     """Run the program.
 
     Args:
@@ -127,22 +133,23 @@ def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
         given: What it can read on standard input.
 
     Returns:
-        What it writes
+        Its answer.
 
     Raises:
         MissingProgramError: If it does not exist, or the system cannot run it.
         TooSlowError: If it takes longer.
-        CoreError: If it refuses, or fails.
+        CoreError: If it refuses, fails, or gives no answer.
     """
     if not CORE_PATH.is_file():
         raise MissingProgramError(no_program())
+    seconds = max(seconds, 0)
     try:
         result = subprocess.run(
             [CORE_PATH, *arguments],
             input=given,
             capture_output=True,
             check=False,
-            timeout=max(seconds, 0),
+            timeout=seconds,
         )
     except subprocess.TimeoutExpired as e:
         raise TooSlowError(f"jyt-core took longer than {seconds:.0f} seconds.") from e
@@ -155,7 +162,11 @@ def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
         raise refusal(said)
     if result.returncode:
         raise CoreError(f"jyt-core failed with exit code {result.returncode}: {said}")
-    return result.stdout
+    try:
+        answer: dict[str, Any] = json.loads(result.stdout)
+    except ValueError as e:
+        raise CoreError("jyt-core ended without an error and gave no answer.") from e
+    return answer
 
 
 def check(
@@ -186,7 +197,7 @@ def check(
             have the document.
         CoreError: If the program gives no answer.
     """
-    arguments = ["check", str(path)]
+    arguments = ["check", str(file_to_read(path))]
     if document is not None:
         arguments += ["--document", str(document)]
     if before:
@@ -201,18 +212,22 @@ def check(
             for url, place in linked.items()
         }
         given = json.dumps(links).encode()
-    return FileReport(**json.loads(run_core(arguments, seconds, given)))
+    return FileReport(**run_core(arguments, seconds, given))
 
 
 def schema_named_in(path: Path, seconds: float) -> str | None:
     """Get the schema that a file names itself. One that cannot be read names none.
 
+    JSON Lines has no place for a schema, so a log is not read, however large it is.
+
     Raises:
         CoreError: If the program gives no answer.
     """
     try:
+        if detect_file_format(path) is FormatType.JSONL:
+            return None
         return check(path, seconds=seconds).schema_named
-    except RefusedError:
+    except (InputError, RefusedError):
         return None
 
 
@@ -230,14 +245,14 @@ def outline(
     Raises:
         CoreError: If there is no outline
     """
-    arguments = ["outline", str(path), "--page", str(page)]
+    arguments = ["outline", str(file_to_read(path)), "--page", str(page)]
     if key_path:
         arguments += ["--key", key_path]
     if document_index is not None:
         arguments += ["--document", str(document_index)]
     if kinds_by:
         arguments += ["--by", kinds_by]
-    return FileOutline(**json.loads(run_core(arguments, seconds)))
+    return FileOutline(**run_core(arguments, seconds))
 
 
 def show_schema(
@@ -252,7 +267,7 @@ def show_schema(
     arguments = ["schema", str(path), "--page", str(page)]
     if key_path:
         arguments += ["--key", key_path]
-    shown = json.loads(run_core(arguments, seconds))
+    shown = run_core(arguments, seconds)
     if "value" in shown:
         return Schema(value=shown["value"])
     texts = {name: shown.pop(name) for name in ("title", "description")}

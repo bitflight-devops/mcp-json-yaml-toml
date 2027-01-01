@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.backends.core import (
 )
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
+from mcp_json_yaml_toml.formats.base import detect_file_format, full_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.messages import SEARCH_NOTES
 from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
@@ -100,8 +100,8 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
     """
     try:
         # In full, because "~" at the start would stand for a home folder
-        path = resolve_file_path(str(Path(name).absolute()))
-        if read_attribute(path, EDIT_CHECK_ATTRIBUTE) == "unset":
+        path = full_path(str(Path(name).absolute()))
+        if read_attribute(path.resolve(), EDIT_CHECK_ATTRIBUTE) == "unset":
             return Outcome("turned off in .gitattributes")
         file_format = detect_file_format(path)
         if is_turned_off(file_format):

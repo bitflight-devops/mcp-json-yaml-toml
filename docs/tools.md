@@ -24,6 +24,8 @@ The ending of the file name decides the format:
 | `.yaml`, `.yml`     | YAML       |
 | `.toml`             | TOML       |
 
+For a symbolic link, the ending of the file that it leads to decides, if that file has one.
+
 [`MCP_CONFIG_FORMATS`](environment-variables.md#formats-and-schemas) can turn formats off.
 
 ### Several YAML documents

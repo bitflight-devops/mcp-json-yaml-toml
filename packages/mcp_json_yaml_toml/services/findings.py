@@ -118,13 +118,12 @@ def tell_schema(checked: FileCheck) -> str:
 
 def tell_odd(path: Path, report: FileReport, known: Odd) -> tuple[str, Odd]:
     """Say what is odd about a file, unless it was said before."""
-    real_path = path.resolve()
     note = json_note(
-        real_path,
+        path,
         None if known.comment else report.comment,
         None if known.comma else report.comma,
     )
-    said = [f"{real_path} {note}"] if note else []
+    said = [f"{path} {note}"] if note else []
     if len(report.notes) > known.notes:
         said += [f"{path}: {text}" for text in report.notes]
     odd = Odd(report.comment is not None, report.comma is not None, len(report.notes))
@@ -153,7 +152,6 @@ def identity(checked: FileCheck) -> int:
     """Get a number that stays the same as long as the findings do."""
     return hash((
         checked.report.print if checked.report else "",
-        checked.timed_out,
         place_of(checked.schema.url, checked.schema.file) if checked.schema else "",
         "" if checked.timed_out or checked.schema_file else checked.message,
         unread_state(checked.found.unread),

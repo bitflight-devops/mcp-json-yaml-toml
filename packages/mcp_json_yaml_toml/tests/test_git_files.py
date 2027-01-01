@@ -2189,7 +2189,7 @@ def test_file_when_files_are_in_two_places_then_it_has_to_fit_both(
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
-        ("{extends: []}", "it is not valid JSON: Expecting property name enclosed in"),
+        ("{extends: []}", "it cannot be read as JSON: Expecting property name"),
         (extends(f"git+{HOST}/orders.git", "orders.git#v2"), ADDRESS_FORMS),
     ],
 )
@@ -2307,7 +2307,7 @@ def test_side_files_when_their_repositories_are_slow_then_they_are_read_together
 def test_side_file_when_a_key_is_unknown_then_the_hook_names_it(shop: Path) -> None:
     write(shop / SIDE_FILE, '{"extend": []}')
 
-    assert "'extend' was unexpected" in hook_report(shop, SIDE_FILE)
+    assert f"{NO_EFFECT}$.extend" in hook_report(shop, SIDE_FILE)
 
 
 @pytest.mark.parametrize(
@@ -2370,6 +2370,73 @@ def test_side_file_when_it_has_no_list_of_catalogs_then_one_is_shown_and_no_logi
     assert SECRET not in message
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        {SECRET_ADDRESS: []},
+        {"root": SECRET_ADDRESS},
+        {"explicitOnly": [f"{SECRET_ADDRESS}/"]},
+    ],
+)
+def test_side_file_when_a_login_is_where_none_can_be_then_no_check_of_it_repeats_it(
+    shop: Path, capsys: pytest.CaptureFixture[str], content: object
+) -> None:
+    text = json.dumps(content)
+    path = write(shop / SIDE_FILE, f"{text[:-1]}, {text[1:]}")
+
+    check_files([path])
+
+    for said in (
+        json.dumps(validate(shop, SIDE_FILE)),
+        hook_report(shop, SIDE_FILE),
+        capsys.readouterr().out,
+    ):
+        assert "//...@git.example.com/orders.git" in said
+        assert SECRET not in said
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        ('{"extends": []}\n{"root": true}\n', "has one JSON value on each line"),
+        ('{"extends": [], "since": 1e400}', "Number is too large for a 64-bit float"),
+        (r'{"extends": ["\ud800"]}', "surrogates not allowed"),
+    ],
+)
+def test_side_file_when_the_server_cannot_read_it_then_it_is_broken_and_hides_no_file(
+    shop: Path, capsys: pytest.CaptureFixture[str], content: str, why: str
+) -> None:
+    path = write(shop / SIDE_FILE, content)
+    after = write(shop / "after.json", "{")
+
+    validated = validate(shop, SIDE_FILE)
+    exit_code = check_files([path, after])
+
+    assert not validated["parses"]
+    assert why in validated["parse_error"]
+    assert why in hook_report(shop, SIDE_FILE)
+    of_side_file, of_next, counted = capsys.readouterr().out.splitlines()
+    assert why in of_side_file
+    assert of_next.startswith(f"{after}: Line 1 cannot be read")
+    assert counted == "2 files: 2 cannot be parsed."
+    assert exit_code == 1
+
+
+def test_hook_when_an_edit_brings_another_fault_into_a_side_file_then_reports_it(
+    shop: Path,
+) -> None:
+    told = []
+    for content in ("{}", '{"extends": 5}', '{"root": 5}', '{"root": 5 }'):
+        write(shop / SIDE_FILE, content)
+        told.append(hook_report(shop, SIDE_FILE))
+
+    clean, first, other, same = told
+    assert not clean
+    assert "config.json: breaks its schema (" in first
+    assert "config.json: breaks its schema (" in other
+    assert "config.json: still breaks its schema, as in the last report: " in same
+
+
 def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_counts(
     shop: Path,
 ) -> None:
@@ -2381,7 +2448,7 @@ def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_coun
 
     validated = validate(shop, SIDE_FILE)
 
-    assert "'extend' was unexpected" in validated["schema_message"]
+    assert validated["schema_message"] == f"{NO_EFFECT}$.extend"
     assert not validated["schema_info"]["implied"]
     shown = to_jsonable_python(data(str(shop / SIDE_FILE), data_type="schema"))
     assert "extends" in shown["schema"]["properties"]
@@ -2458,7 +2525,7 @@ def test_side_file_when_it_has_two_mistakes_then_both_are_named(shop: Path) -> N
 
     assert validated["schema_check"] == "invalid"
     for text in validated["schema_message"], hook_report(shop, SIDE_FILE):
-        assert "'extend' was unexpected" in text
+        assert f"{NO_EFFECT}$.extend" in text
         assert "/lib/.schemas/catalog.json: there is no such file" in text
 
 
