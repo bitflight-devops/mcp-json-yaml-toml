@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.git_files import PREFIX
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
@@ -69,18 +70,23 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
+# The check after an edit cuts its report on a file at 3,000 characters, and these come
+# before the errors
+MAX_PLACES = 3
+MAX_PLACE_CHARS = 500
+
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
 MAX_LINE_CHARS = 1000
 LIST_INDEX = re.compile(r"\[\d+\]")
 
-# A client that waits 60 seconds gets an error, and learns nothing about the file
 CHECK_SECONDS = 40
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -102,12 +108,19 @@ SCHEMA_ERRORS = (
 )
 
 
+def address_of(schema: SchemaInfo) -> str:
+    """Get the address of a schema, and of the shared catalog to correct, if any."""
+    if not schema.named_by:
+        return schema.url
+    return f"{schema.url}, named by {schema.named_by}"
+
+
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
-        f"The schema for this file could not be used ({schema.url}): "
-        f"{problem.rstrip('.')}. "
-        f"The file was not checked. {CHOOSE_SCHEMA}"
+        f"A schema for this file could not be used or looked up: {schema.name} "
+        f"({address_of(schema)}): {problem.rstrip('.')}. The file is not checked until "
+        f"that is corrected, or until it has another schema. {CHOOSE_SCHEMA}"
     )
 
 
@@ -118,15 +131,25 @@ CHOOSE_SCHEMA = (
 )
 
 
+STAYS_AT_COMMIT = (
+    " An address with a commit ID stays at that commit. To follow a tag or a branch, "
+    "write its name in place of the ID."
+)
+
+
 def several_schemas_message(schemas: list[SchemaInfo]) -> str:
-    """List the schemas that fit a file equally, and say how to choose one."""
-    shown = [f"{schema.name} ({schema.url})" for schema in schemas[:MAX_SCHEMAS]]
+    """Say how to choose one of the schemas that fit a file equally, and list them."""
+    shown = [
+        f"{schema.name} ({address_of(schema)})" for schema in schemas[:MAX_SCHEMAS]
+    ]
     if len(schemas) > MAX_SCHEMAS:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
+    stays = any(schema.url.startswith(PREFIX) for schema in schemas)
+    # The list is at the end, because the check after an edit cuts a long text there
     return (
-        f"{len(schemas)} schemas fit this file equally, so none was used: "
-        f"{listed}. {CHOOSE_SCHEMA}."
+        f"{len(schemas)} schemas fit this file equally, so none was used. "
+        f"{CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''} They are: {listed}."
     )
 
 
@@ -170,6 +193,42 @@ def guess_note(schema: SchemaInfo) -> str:
         f" This schema, {schema.name}, is only a guess from the file's path, so it can "
         f"be the wrong one. {CHOOSE_SCHEMA}."
     )
+
+
+def search_note(found: FoundSchemas) -> str:
+    """Say which old copies a search used, and which keys it did not know.
+
+    Returns:
+        Empty text if there is none of either.
+    """
+    notes = []
+    if found.old_copies:
+        listed = list_places(found.old_copies)
+        notes.append(f"An old copy was used, because a refresh failed: {listed}.")
+    if found.unknown_keys:
+        listed = list_places(found.unknown_keys)
+        notes.append(f"Keys that this server does not know have no effect: {listed}.")
+    return " ".join(notes)
+
+
+def unread_state(catalogs: list[SchemaInfo]) -> str:
+    """Say of a side file that it names catalogs that could not be read."""
+    listed = list_places({catalog.url: catalog.problem for catalog in catalogs})
+    return (
+        "names catalogs that could not be read, and a file that needs one of them is "
+        f"not checked: {listed.rstrip('.')}"
+    )
+
+
+def list_places(places: dict[str, str]) -> str:
+    """List the first places, each with what to say about it, and count the others."""
+    listed = [
+        cut_middle(f"{place}: {text}", MAX_PLACE_CHARS)
+        for place, text in list(places.items())[:MAX_PLACES]
+    ]
+    if len(places) > MAX_PLACES:
+        listed.append(f"and {len(places) - MAX_PLACES} more")
+    return "; ".join(listed)
 
 
 SchemaResult = Literal["valid", "invalid", "not checked"]
@@ -368,10 +427,17 @@ class LineErrors:
         return "; ".join(shown)
 
 
-def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
-    """Check each JSON line against the same schema."""
+def check_lines(data: JsonLines, schema_path: Path, deadline: float) -> SchemaCheck:
+    """Check each JSON line against the same schema.
+
+    Args:
+        data: The lines.
+        schema_path: The schema.
+        deadline: When ``time.monotonic`` reaches this, the check stops also before its
+            own time is over.
+    """
     stopped = ""
-    deadline = time.monotonic() + CHECK_SECONDS
+    deadline = min(deadline, time.monotonic() + CHECK_SECONDS)
     try:
         validator = read_validator(schema_path)
     except UnusableSchemaError as e:
@@ -381,7 +447,7 @@ def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
         for line, errors in find_line_errors(data.records, validator, schema_path):
             found.add(line, errors)
             if time.monotonic() > deadline and found.checked < len(data.records):
-                stopped = f"the check stops after {CHECK_SECONDS} seconds"
+                stopped = "the time for the check was over"
                 break
     except UnusableSchemaError as e:
         if not found.times:
@@ -622,6 +688,7 @@ def find_errors_with(
 
 __all__ = [
     "SchemaCheck",
+    "address_of",
     "check_document",
     "check_documents",
     "check_lines",
@@ -635,6 +702,8 @@ __all__ = [
     "parse_content_for_validation",
     "read_schema",
     "read_validator",
+    "search_note",
     "several_schemas_message",
     "unchecked_schema_message",
+    "unread_state",
 ]

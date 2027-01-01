@@ -21,7 +21,7 @@ from mcp_json_yaml_toml.json_text import (
     holds_trailing_comma,
 )
 from mcp_json_yaml_toml.schemas.loading import schema_url_in, turns_schema_off
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import FoundSchemas, UnusableSchemaError
 from mcp_json_yaml_toml.services.file_versions import (
     Version,
     find_break,
@@ -33,12 +33,15 @@ from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note, may_hold_more
 from mcp_json_yaml_toml.services.schema_validation import (
     LIST_INDEX,
+    address_of,
     cut_middle,
     describe_error,
     find_problems_and_gap,
     missed_schema,
     read_validator,
+    search_note,
     several_schemas_message,
+    unread_state,
 )
 from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
@@ -225,7 +228,11 @@ def new_errors(
 
 
 def check_file(
-    path: Path, schema_manager: SchemaManager, started: float, settled: OutsideJson
+    path: Path,
+    schema_manager: SchemaManager,
+    started: float,
+    settled: OutsideJson,
+    git_deadline: float,
 ) -> CheckedFile:
     """Find what is wrong with a changed file: its syntax, or else its schema.
 
@@ -236,6 +243,7 @@ def check_file(
         schema_manager: Finds its schema.
         started: When the change began.
         settled: The comments and trailing commas that need not be named again.
+        git_deadline: When to stop the search for its schema in Git repositories.
     """
     try:
         edited = path.stat().st_mtime_ns
@@ -251,9 +259,9 @@ def check_file(
     if now.unread:
         found.append(unchecked(path, f"was not checked. {now.unread}"))
     elif not broken or isinstance(now.data, JsonLines):
-        schemas = schemas_of(path, schema_manager)
-        found += check_schema(change, schemas, schema_manager)
-        note = check_json_text(change, settled, schemas, schema_manager)
+        found_schemas = schemas_of(path, schema_manager, git_deadline)
+        found += check_schema(change, found_schemas, schema_manager)
+        note = check_json_text(change, settled, found_schemas.schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
     if not now.unread and not now.faults:
         settled = now.outside_json
@@ -303,16 +311,20 @@ def schema_file(
     return None
 
 
-def schemas_of(path: Path, schema_manager: SchemaManager) -> list[SchemaInfo]:
-    """Find the schemas that a file could have. Empty if the search does not work."""
+def schemas_of(
+    path: Path, schema_manager: SchemaManager, git_deadline: float
+) -> FoundSchemas:
+    """Find the schemas that a file could have. None if the search does not work."""
     try:
-        return schema_manager.find_schemas(path)
+        return schema_manager.find_schemas(
+            path, git_deadline=git_deadline, looks_for_catalogs=True
+        )
     except (OSError, UnicodeDecodeError):
-        return []
+        return FoundSchemas([], {}, {})
 
 
 def check_schema(
-    change: Change, schemas: list[SchemaInfo], schema_manager: SchemaManager
+    change: Change, found_schemas: FoundSchemas, schema_manager: SchemaManager
 ) -> list[Finding]:
     """Find how a changed file breaks its schema, or why it was not checked.
 
@@ -324,31 +336,32 @@ def check_schema(
     data = change.now.data
     if data is None or (isinstance(data, JsonLines) and not data.records):
         return []
+    schemas = found_schemas.schemas
+    about_search = search_note(found_schemas)
     if not schemas:
-        return report_missing_lists(change, schema_manager.catalog_problems)
+        return report_missing_lists(
+            change, schema_manager.catalog_problems, about_search
+        )
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(schemas)}"
-        return [unchecked(path, why)]
+        return [unchecked(path, why, about_search)]
     [schema] = schemas
     kind = "guessed schema" if schema.guessed else "schema"
-    name = f"{schema.name} ({schema.url})"
+    name = f"{schema.name} ({address_of(schema)})"
     try:
         schema_path = schema_manager.get_schema_path(schema)
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
-        return [
-            unchecked(
-                path, f"was not checked. Its {kind} could not be used: {name}: {why}"
-            )
-        ]
+        state = f"was not checked. Its {kind} could not be used or looked up: {name}"
+        return [unchecked(path, f"{state}: {why}", about_search)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
         state = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{state}: {why}"))
+        found.append(unchecked(path, f"{state}: {why}", about_search))
     if problems:
         found.append(
             Finding(
@@ -356,13 +369,19 @@ def check_schema(
                 f"breaks its {kind}",
                 f" ({schema.url})",
                 problems,
+                # The finding about the gap has it already
+                about_search="" if gap else about_search,
                 is_repeated=not schema.guessed,
             )
         )
+    if found_schemas.unread:
+        found.append(unchecked(path, unread_state(found_schemas.unread)))
     return found
 
 
-def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Finding]:
+def report_missing_lists(
+    change: Change, unavailable: dict[str, str], about_search: str
+) -> list[Finding]:
     """Say that a file without a schema can have one in a list that is missing."""
     now = change.now
     if not unavailable:
@@ -372,12 +391,15 @@ def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Fi
     reasons = {
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
-    return [unchecked(change.path, f"was not checked, and {missed_schema(reasons)}")]
+    why = f"was not checked, and {missed_schema(reasons)}"
+    return [unchecked(change.path, why, about_search)]
 
 
-def unchecked(path: Path, state: str) -> Finding:
+def unchecked(path: Path, state: str, about_search: str = "") -> Finding:
     """Say why a file was not checked, or not all of it."""
-    return Finding(path, state.rstrip("."), is_repeated=False)
+    return Finding(
+        path, state.rstrip("."), about_search=about_search, is_repeated=False
+    )
 
 
 def describe_new_errors(

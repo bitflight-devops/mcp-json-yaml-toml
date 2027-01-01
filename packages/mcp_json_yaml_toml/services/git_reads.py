@@ -8,15 +8,9 @@ import re
 import subprocess
 from pathlib import Path
 
-from mcp_json_yaml_toml.programs import find_program
+from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES, find_program
 
-__all__ = [
-    "EDIT_CHECK_ATTRIBUTE",
-    "REPOSITORY_VARIABLES",
-    "attribute_line",
-    "read_attribute",
-    "run_git",
-]
+__all__ = ["EDIT_CHECK_ATTRIBUTE", "attribute_line", "read_attribute", "run_git"]
 
 EDIT_CHECK_ATTRIBUTE = "check-data"
 
@@ -27,9 +21,6 @@ GIT_SECONDS = 5
 # settings. These keep Git from running them.
 GIT_ARGS = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
 GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
-
-# These name the repository to use, whatever the folder. Git sets them for its hooks
-REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
 
 def run_git(folder: Path, *args: str) -> bytes:

@@ -103,13 +103,13 @@ The same rules apply to JSON, YAML, and TOML:
 
 ### Reply
 
-| Field               | Meaning                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `result`            | The outline, or `null` if there is nothing to describe                                                               |
-| `structure_summary` | Why `result` is `null`                                                                                               |
-| `file`              | The absolute path of the file                                                                                        |
-| `advisory`          | What to know about the outline, such as parts or lines that were left out                                            |
-| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md) |
+| Field               | Meaning                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `result`            | The outline, or `null` if there is nothing to describe                                                                                                                                                                                                                                                       |
+| `structure_summary` | Why `result` is `null`                                                                                                                                                                                                                                                                                       |
+| `file`              | The absolute path of the file                                                                                                                                                                                                                                                                                |
+| `advisory`          | What to know about the outline, such as parts or lines that were left out                                                                                                                                                                                                                                    |
+| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the [shared catalog](schema-choice.md#schemas-in-other-repositories) that names it, if one does. |
 
 ## `data_schema`
 
@@ -154,20 +154,23 @@ Without a schema in the call, the server [finds the schema of the file](schema-c
 
 The reply keeps two results apart:
 
-| Field              | Meaning                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `parses`           | `true` or `false`                                                                                               |
-| `parse_error`      | Why the file does not parse                                                                                     |
-| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                            |
-| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results. |
-| `schema_message`   | The errors, or why the file was not checked                                                                     |
-| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess                                           |
-| `schema_file`      | The file with the schema                                                                                        |
-| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                      |
-| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                          |
-| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                |
+| Field              | Meaning                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parses`           | `true` or `false`                                                                                                                                                             |
+| `parse_error`      | Why the file does not parse                                                                                                                                                   |
+| `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                          |
+| `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                               |
+| `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
+| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess. `named_by` is the shared catalog that names it, if one does                                            |
+| `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
+| `unknown_keys`     | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                             |
+| `schema_file`      | The file with the schema                                                                                                                                                      |
+| `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                    |
+| `document_results` | For a YAML file with several documents, the `schema_check` of each one                                                                                                        |
+| `schemas_found`    | Only if no single schema fits: how many do, `0` or more than one                                                                                                              |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
+- If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
 - If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
@@ -312,7 +315,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 - It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
 - It counts lines from 1, and it counts blank lines.
 - If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
-- After 40 seconds, it stops and says how many lines it checked.
+- After 40 seconds, or earlier if the schema took long to arrive, it stops and says how many lines it checked. The command `check` always takes the 40 seconds.
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.
