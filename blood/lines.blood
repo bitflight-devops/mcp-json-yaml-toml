@@ -18,7 +18,7 @@ priv fn type_name(i: u64) -> str {
     match i { 0 => "object", 1 => "list", 2 => "string", 3 => "number", 4 => "boolean", _ => "null" }
 }
 
-priv fn literal(v: jyt.describe.Value) -> str { if v.kind is .String { "\"${v.text}\"" } else { v.text.clone() } }
+priv fn literal(v: jyt.describe.Value) -> str { if v.type is .String { "\"${v.text}\"" } else { v.text.clone() } }
 
 pub fn number(c: jyt.distinct.Count) -> str {
     if c.exact { return "${c.number}" }
@@ -66,7 +66,7 @@ priv fn values(n: jyt.describe.Node) -> str {
     if simple == 1 { return ", ${n.longest} bytes" }
     let c = n.distinct.count()
     if c.exact && c.number == simple { out.push(", all different") } else { out.push(", ${number(c)} different") }
-    if !n.example.is_empty() { out.push(", such as ${if n.example_kind is .String { "\"${n.example}\"" } else { n.example.clone() }}") }
+    if !n.example.is_empty() { out.push(", such as ${if n.example_type is .String { "\"${n.example}\"" } else { n.example.clone() }}") }
     out
 }
 
@@ -83,8 +83,8 @@ priv fn names_of(n: jyt.describe.Node, most: u64) -> str {
 }
 
 priv fn repeats(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
-    if n.check == jyt.describe.NONE { return "" }
-    let c = d.checks[n.check.to_u64()]
+    if n.claim == jyt.describe.NONE { return "" }
+    let c = d.claims[n.claim.to_u64()]
     let .Some(f) = c.found() else { return "" }
     let same = std.text.join([jyt.path.names(q) for q in f.same], ", ")
     let id = jyt.path.names(c.id)

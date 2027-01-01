@@ -176,7 +176,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
             let holder = r.open[depth - 1]
             r.open.truncate(depth - 1)
             if holder.row == NO_ROW {
-                rows.push(jyt.tape.Row { kind: .Leave, key: .{ start: 0, end: 0 }, text: .{ start: 0, end: 0 }, next: rows.len().to_u32() + 1 })
+                rows.push(jyt.tape.Row { type: .Leave, key: .{ start: 0, end: 0 }, text: .{ start: 0, end: 0 }, next: rows.len().to_u32() + 1 })
             } else {
                 rows[holder.row.to_u64()].next = rows.len().to_u32()
                 rows[holder.row.to_u64()].text.end = at.to_u32()
@@ -216,14 +216,14 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
                 let inner = token is .Open
                 if depth == MOST_LEVELS { fail Expected { what: "at most $MOST_LEVELS objects and lists inside each other", at: start } }
                 r.open.push(Open { row: next - 1, object: inner, from, comma: r.comma })
-                rows.push(jyt.tape.Row { kind: if inner { .Object } else { .List }, key, text, next })
+                rows.push(jyt.tape.Row { type: if inner { .Object } else { .List }, key, text, next })
                 r.comma = false
                 continue
             }
-            .Str => { rows.push(jyt.tape.Row { kind: .String, key, text: text_span(bytes, start + 1, at - 1, mut side), next }) }
-            .Number => { rows.push(jyt.tape.Row { kind: .Number, key, text, next }) }
-            .True | .False => { rows.push(jyt.tape.Row { kind: .Boolean, key, text, next }) }
-            .Null => { rows.push(jyt.tape.Row { kind: .Null, key, text, next }) }
+            .Str => { rows.push(jyt.tape.Row { type: .String, key, text: text_span(bytes, start + 1, at - 1, mut side), next }) }
+            .Number => { rows.push(jyt.tape.Row { type: .Number, key, text, next }) }
+            .True | .False => { rows.push(jyt.tape.Row { type: .Boolean, key, text, next }) }
+            .Null => { rows.push(jyt.tape.Row { type: .Null, key, text, next }) }
             _ => { fail fault(bytes, start, "a value") }
         }
         r.ended = true

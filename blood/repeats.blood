@@ -2,7 +2,7 @@
 /// because every record is compared. If there are too many ids to hold, there is no answer.
 namespace jyt.repeats
 
-pub struct Check {
+pub struct Claim {
     pub id: Vec<str>
     pub same: Vec<Vec<str>>
     /// Which of `same` no record has denied
@@ -16,17 +16,17 @@ pub struct Check {
     priv sums: Vec<Vec<u64>>
 }
 
-/// What a check found
+/// What is true of a claim
 pub struct Found { pub ids: u64, pub same: Vec<Vec<str>> }
 
-pub fn Check.new(move id: Vec<str>, move same: Vec<Vec<str>>) -> Check {
+pub fn Claim.new(move id: Vec<str>, move same: Vec<Vec<str>>) -> Claim {
     let n = same.len()
     let sums: Vec<Vec<u64>> = []
     for _ in 0..n { sums.push([]) }
-    Check { id, same, holds: Vec.filled<bool>(n, true), records: 0, given_up: false, table: [], ids: [], sums }
+    Claim { id, same, holds: Vec.filled<bool>(n, true), records: 0, given_up: false, table: [], ids: [], sums }
 }
 
-pub fn Check.give_up(mut c: Check) {
+pub fn Claim.give_up(mut c: Claim) {
     c.given_up = true
     c.table = []
     c.ids = []
@@ -34,11 +34,11 @@ pub fn Check.give_up(mut c: Check) {
 }
 
 /// `spare` is the room that all counts share, in numbers of 64 bits.
-pub fn Check.add(mut c: Check, tape: jyt.tape.Tape, object: u64, mut spare: u64) {
+pub fn Claim.add(mut c: Claim, tape: jyt.tape.Tape, object: u64, mut spare: u64) {
     if c.given_up { return }
     c.records += 1
     let id = tape.find(object, c.id) ?? std.u64.MAX
-    if id == std.u64.MAX || !(tape.rows[id].kind is .String) { c.give_up(); return }
+    if id == std.u64.MAX || !(tape.rows[id].type is .String) { c.give_up(); return }
     if c.ids.len() * 2 >= c.table.len() {
         let size = std.num.max(1024, c.table.len() * 2)
         // The table, and the lists, which double when they are full
@@ -71,7 +71,7 @@ pub fn Check.add(mut c: Check, tape: jyt.tape.Tape, object: u64, mut spare: u64)
 
 /// What holds for every record, if it is worth a line: at least 20 ids, a fifth of the records
 /// repeats one, and the values differ between the ids.
-pub fn Check.found(c: Check) -> Option<Found> {
+pub fn Claim.found(c: Claim) -> Option<Found> {
     if c.given_up || c.ids.len() <= 20 || c.ids.len() * 5 > c.records * 4 { return .None }
     let same: Vec<Vec<str>> = []
     for q in 0..c.same.len() {

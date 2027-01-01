@@ -2,7 +2,7 @@
 namespace jyt.toml
 
 /// A table, a list, or a value with its place in the file
-priv struct Node { kind: jyt.tape.Kind, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64 }
+priv struct Node { type: jyt.tape.Type, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64 }
 
 priv struct Tree { nodes: Vec<Node> }
 
@@ -26,15 +26,15 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
     tape
 }
 
-priv fn Tree.new(mut t: Tree, kind: jyt.tape.Kind) -> u64 {
-    t.nodes.push(Node { kind, names: Map.new(), items: [], from: 0, until: 0 })
+priv fn Tree.new(mut t: Tree, type: jyt.tape.Type) -> u64 {
+    t.nodes.push(Node { type, names: Map.new(), items: [], from: 0, until: 0 })
     t.nodes.len() - 1
 }
 
 /// What stands at a name of a table, new if nothing does
-priv fn Tree.child(mut t: Tree, table: u64, name: str, kind: jyt.tape.Kind) -> u64 {
+priv fn Tree.child(mut t: Tree, table: u64, name: str, type: jyt.tape.Type) -> u64 {
     if t.nodes[table].names.lookup_str(name) is .Some(at) { return at }
-    let at = t.new(kind)
+    let at = t.new(type)
     t.nodes[table].names.insert(name.clone(), at)
     at
 }
@@ -49,7 +49,7 @@ priv fn Tree.entry(mut t: Tree, text: [u8], table: u64, keys: Vec<toml.KeySegmen
 priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
     match value {
         .Scalar { span } => {
-            let at = t.new(kind_of(text[span.start..span.end]))
+            let at = t.new(type_of(text[span.start..span.end]))
             t.nodes[at].from = span.start
             t.nodes[at].until = span.end
             at
@@ -67,8 +67,8 @@ priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
     }
 }
 
-/// The outline has no kind for dates and times, so they are texts.
-priv fn kind_of(text: [u8]) -> jyt.tape.Kind {
+/// The outline has no type for dates and times, so they are texts.
+priv fn type_of(text: [u8]) -> jyt.tape.Type {
     if text[0] == '"' || text[0] == '\'' { return .String }
     if std.bytes.eq(text, "true") || std.bytes.eq(text, "false") { return .Boolean }
     if text.len >= 5 && std.text.is_ascii_digit(text[0]) && (text[2] == ':' || (text[4] == '-' && std.text.is_ascii_digit(text[1]) && std.text.is_ascii_digit(text[3]))) { return .String }
@@ -88,12 +88,12 @@ priv fn plain(text: [u8]) -> str {
 
 priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.Tape) {
     let n = t.nodes[at]
-    if !n.kind.holds() {
+    if !n.type.holds() {
         let text = file[n.from..n.until]
-        if n.kind is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.kind, key, text) }
+        if n.type is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.type, key, text) }
         return
     }
-    let row = tape.begin(n.kind, key)
+    let row = tape.begin(n.type, key)
     for item in n.items { t.write(file, item, "", mut tape) }
     let names = n.names.keys_view()
     for i in 0..names.len { t.write(file, n.names.values_view()[i], names[i], mut tape) }
