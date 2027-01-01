@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.formats.base import (
     wrap_expression_for_document,
 )
 from mcp_json_yaml_toml.formats.json_lines import read_json_lines
+from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.key_paths import KeyPath, parse_key_path, read_expression
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
@@ -28,15 +29,17 @@ from mcp_json_yaml_toml.models.responses import (
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
 from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.services.outline import outline
+from mcp_json_yaml_toml.services.outline import MAX_CHARS, outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
+    address_of,
     no_schema_message,
     read_schema,
     search_note,
     several_schemas_message,
     unchecked_schema_message,
 )
+from mcp_json_yaml_toml.services.union_errors import cut_middle
 from mcp_json_yaml_toml.version import __version__
 from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 
@@ -47,6 +50,9 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
+
+# What a schema says about itself comes beside an outline that fills most of a page
+MAX_ABOUT_CHARS = 1_000
 
 
 def get_server_info() -> ServerInfoResponse:
@@ -67,17 +73,33 @@ def get_server_info() -> ServerInfoResponse:
     )
 
 
-def get_schema(path: Path, schema_manager: SchemaManager) -> SchemaResponse:
-    """Handle GET operation with data_type='schema'."""
-    found = schema_manager.find_schemas(path)
-    response = read_found_schema(path, found.schemas, schema_manager)
-    if note := search_note(found):
+def get_schema(
+    path: Path,
+    schema_manager: SchemaManager,
+    schema_url: str | None = None,
+    key_path: str | None = None,
+) -> SchemaResponse:
+    """Show the schema of a file, or another one.
+
+    Args:
+        path: The file.
+        schema_manager: Finds and reads the schema.
+        schema_url: The schema to show. A relative path starts in the folder of the file.
+        key_path: The part of the schema to show.
+
+    Raises:
+        ToolError: If the key path is invalid, or leads to nothing in the schema.
+    """
+    key = parsed_key_path(key_path or ".")
+    found = schema_manager.find_schemas(path, schema_url)
+    response = read_found_schema(path, found.schemas, key, schema_manager)
+    if note := search_note(found.notes):
         response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 
 
 def read_found_schema(
-    path: Path, schemas: list[SchemaInfo], schema_manager: SchemaManager
+    path: Path, schemas: list[SchemaInfo], key: KeyPath, schema_manager: SchemaManager
 ) -> SchemaResponse:
     """Read the schema that was found for a file, or say why there is not one."""
     if len(schemas) != 1:
@@ -90,20 +112,63 @@ def read_found_schema(
 
     [schema] = schemas
     try:
-        content = read_schema(schema_manager.get_schema_path(schema))
+        schema_file = schema_manager.get_schema_path(schema)
+        content = read_schema(schema_file)
     except UnusableSchemaError as e:
-        return SchemaResponse(
-            success=False,
-            file=str(path),
-            message=unchecked_schema_message(schema, str(e)),
+        message = (
+            f"The schema {address_of(schema)} cannot be shown: {e}"
+            if schema.source == "call"
+            else unchecked_schema_message(schema, str(e))
         )
+        return SchemaResponse(success=False, file=str(path), message=message)
+    part = part_at(content, key)
+    shown = {"schema": part, "message": "Schema found"}
+    if len(dump_json(part)) > MAX_CHARS:
+        shown = outline_of_schema(part, key)
     return SchemaResponse(
         success=True,
         file=str(path),
-        schema=content,
-        message="Schema found",
         schema_info=schema,
+        schema_file=str(schema_file),
+        **shown,
     )
+
+
+def outline_of_schema(part: Any, key: KeyPath) -> dict[str, str]:
+    """Describe a schema, or a part of one, that is too long for a reply."""
+    text, deeper = outline([part], key.parts)
+    about = part if isinstance(part, dict) else {}
+    texts = {name: about.get(name) for name in ("title", "description")}
+    example = f", such as {deeper}" if deeper else ""
+    return {
+        **{
+            name: cut_middle(value, MAX_ABOUT_CHARS)
+            for name, value in texts.items()
+            if isinstance(value, str)
+        },
+        "outline": text,
+        "message": (
+            "This is an outline, because the schema is long. To see a part, pass its "
+            f"key_path{example}. schema_file has the whole schema"
+        ),
+    }
+
+
+def part_at(schema: Any, key: KeyPath) -> Any:
+    """Get the part of a schema at a key path.
+
+    Raises:
+        ToolError: If there is nothing.
+    """
+    part = schema
+    for name in key.parts:
+        try:
+            # A text has parts too, but no key path leads to them
+            children = part if isinstance(part, dict | list) else {}
+            part = children[int(name) if isinstance(children, list) else name]
+        except (LookupError, ValueError) as e:
+            raise ToolError(f"The schema has nothing at '{key.text}'") from e
+    return part
 
 
 def parsed_key_path(key_path: str) -> KeyPath:
@@ -217,7 +282,7 @@ def get_structure(
     deadline = time.monotonic() + QUICK_FETCH_SECONDS
     found = schema_manager.find_schemas(path, git_deadline=deadline)
     schema = found.schemas[0] if len(found.schemas) == 1 else None
-    about = (yaml_key_faults(path, document_index), left_out, search_note(found))
+    about = (yaml_key_faults(path, document_index), left_out, search_note(found.notes))
     notes = [note for note in about if note]
     if all(document is None for document in documents):
         return DataResponse(

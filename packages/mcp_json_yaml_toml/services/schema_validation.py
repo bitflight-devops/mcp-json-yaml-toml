@@ -70,17 +70,17 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
-    from mcp_json_yaml_toml.schemas.models import FoundSchemas
+    from mcp_json_yaml_toml.schemas.models import SearchNotes
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters, and these come
-# before the errors
+# The check after an edit cuts its report on a file at 3,000 characters, and two lists of
+# places can come before the errors
 MAX_PLACES = 3
-MAX_PLACE_CHARS = 500
+MAX_PLACE_CHARS = 300
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
@@ -109,10 +109,14 @@ SCHEMA_ERRORS = (
 
 
 def address_of(schema: SchemaInfo) -> str:
-    """Get the address of a schema, and of the shared catalog to correct, if any."""
-    if not schema.named_by:
-        return schema.url
-    return f"{schema.url}, named by {schema.named_by}"
+    """Get the address of a schema, and the place that names it for the file, if any."""
+    named_by = f", named by {schema.named_by}" if schema.named_by else ""
+    return f"{place_of(schema.url, schema.file)}{named_by}"
+
+
+def place_of(url: str, file: str) -> str:
+    """Get the address of a schema, and the file of the project that has it, if any."""
+    return f"{url}, in {file}" if file else url
 
 
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
@@ -185,30 +189,28 @@ def missed_schema(unavailable: dict[str, str]) -> str:
     )
 
 
-def guess_note(schema: SchemaInfo) -> str:
-    """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
-    if not schema.guessed:
+def implied_note(schema: SchemaInfo) -> str:
+    """Say that a schema is implied and how to choose one. Empty if it is explicit."""
+    if not schema.implied:
         return ""
     return (
-        f" This schema, {schema.name}, is only a guess from the file's path, so it can "
+        f" This schema, {schema.name}, is only implied by the file's path, so it can "
         f"be the wrong one. {CHOOSE_SCHEMA}."
     )
 
 
-def search_note(found: FoundSchemas) -> str:
-    """Say which old copies a search used, and which keys it did not know.
+SEARCH_NOTES = {
+    "old_copies_used": "An old copy was used, because a refresh failed",
+    "unknown_keys": "Keys that this server does not know have no effect",
+}
 
-    Returns:
-        Empty text if there is none of either.
-    """
-    notes = []
-    if found.old_copies:
-        listed = list_places(found.old_copies)
-        notes.append(f"An old copy was used, because a refresh failed: {listed}.")
-    if found.unknown_keys:
-        listed = list_places(found.unknown_keys)
-        notes.append(f"Keys that this server does not know have no effect: {listed}.")
-    return " ".join(notes)
+
+def search_note(notes: SearchNotes) -> str:
+    """Say what a reader has to know about a search. Empty if there is nothing."""
+    return " ".join(
+        f"{SEARCH_NOTES[about]}: {list_places(places)}."
+        for about, places in notes.items()
+    )
 
 
 def unread_state(catalogs: list[SchemaInfo]) -> str:
@@ -687,6 +689,7 @@ def find_errors_with(
 
 
 __all__ = [
+    "SEARCH_NOTES",
     "SchemaCheck",
     "address_of",
     "check_document",
@@ -696,10 +699,11 @@ __all__ = [
     "find_line_errors",
     "find_problems_and_gap",
     "format_errors",
-    "guess_note",
+    "implied_note",
     "missed_schema",
     "no_schema_message",
     "parse_content_for_validation",
+    "place_of",
     "read_schema",
     "read_validator",
     "search_note",

@@ -20,6 +20,7 @@ from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.git_files import (
+    PREFIX,
     parse_git_address,
     together,
     without_login,
@@ -33,16 +34,20 @@ from mcp_json_yaml_toml.schemas.loading import (
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
 __all__ = [
     "CATALOG_PATH",
+    "SIDE_FILE_PATH",
     "SIDE_FILE_SCHEMA",
-    "extended_by",
+    "catalogs_by_distance",
     "holds_catalog",
     "is_side_file",
-    "read_catalog",
+    "local_catalogs",
+    "read_project_catalog",
     "unread_catalogs",
     "written_in",
 ]
@@ -85,6 +90,61 @@ def holds_catalog(folder: Path) -> bool:
     return any(file_exists(folder / path) for path in (CATALOG_PATH, SIDE_FILE_PATH))
 
 
+def catalogs_by_distance(
+    project_catalog: Path, name: Path | None, git_lookup: GitLookup
+) -> Iterator[list[tuple[SchemaInfo, list[SchemaEntry]]]]:
+    """Read a project's catalog, and then those that it extends, the nearest first.
+
+    Args:
+        project_catalog: The project's own catalog. Its side file can be there alone.
+        name: Path of the file from the folder that the patterns start in. Without it,
+            all other catalogs count, whatever files they are for.
+        git_lookup: Reads the catalogs in other repositories.
+
+    Yields:
+        The catalogs at one distance, each once, with its entries or with its problem. The
+        next ones are only read once they are asked for.
+    """
+    url = project_catalog.as_uri()
+    places = [
+        SchemaInfo("The project schema associations", url, "project", implied=False)
+    ]
+    known: set[str] = set()
+    while places:
+        read = {
+            catalog.url: (catalog, entries)
+            for catalog, entries in together(
+                partial(read_catalog, git_lookup=git_lookup), places
+            )
+            if catalog.url not in known
+        }
+        known |= read.keys()
+        yield list(read.values())
+        readable = [catalog for catalog, _ in read.values() if not catalog.problem]
+        places = extended_by(readable, name, git_lookup)
+
+
+def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
+    """Get a project's catalog and those on this computer that it extends."""
+    url = project_catalog.as_uri()
+    places = [SchemaInfo("The catalog", url, "project", implied=False)]
+    found: dict[str, Path] = {}
+    while places:
+        catalog = places.pop(0)
+        file = local_path(catalog.url)
+        is_there = file_exists(file) or holds_catalog(file.parent.parent)
+        # A missing one matters only to the files that no entry before it fits
+        if catalog.url in found or not is_there:
+            continue
+        found[catalog.url] = file
+        places += [
+            place
+            for place, _ in read_extends(catalog, git_lookup)
+            if place.url.startswith("file:") and not place.problem
+        ]
+    return list(found.values())
+
+
 def read_catalog(
     place: SchemaInfo, git_lookup: GitLookup
 ) -> tuple[SchemaInfo, list[SchemaEntry]]:
@@ -124,13 +184,14 @@ def read_project_catalog(file: Path) -> list[SchemaEntry]:
 
 
 def extended_by(
-    catalogs: list[SchemaInfo], name: Path, git_lookup: GitLookup
+    catalogs: list[SchemaInfo], name: Path | None, git_lookup: GitLookup
 ) -> list[SchemaInfo]:
     """Get the catalogs that others extend for a file.
 
     Args:
         catalogs: The other ones, as ``read_catalog`` returns them.
-        name: Path of the file from the folder that the patterns start in.
+        name: Path of the file from the folder that the patterns start in, if there is
+            one.
         git_lookup: Reads the side files in other repositories.
 
     Returns:
@@ -140,7 +201,7 @@ def extended_by(
     found: dict[str, SchemaInfo] = {}
     for places in together(partial(read_extends, git_lookup=git_lookup), catalogs):
         for place, files in places:
-            if any(match_from_top(name, pattern) for pattern in files):
+            if not name or any(match_from_top(name, pattern) for pattern in files):
                 found.setdefault(place.url, place)
     return list(found.values())
 
@@ -161,7 +222,7 @@ def read_extends(
         return [(replace(side_file, problem=str(e)), EVERY_FILE)]
     if said.unknown_keys:
         keys = ", ".join(said.unknown_keys)
-        git_lookup.unknown_keys[written_in(side_file.url)] = keys
+        git_lookup.told["unknown_keys"][written_in(side_file.url)] = keys
     return [(extended_place(text, side_file), files) for text, files in said.extends]
 
 
@@ -180,7 +241,7 @@ def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
     except (OSError, UnusableSchemaError):
         return []
     url = side_file.absolute().as_uri()
-    place = SchemaInfo("The side file", url, "catalog", guessed=False)
+    place = SchemaInfo("The side file", url, "project", implied=False)
     named = [extended_place(text, place) for text, _ in said.extends]
     read = together(partial(read_catalog, git_lookup=git_lookup), named)
     unread = {catalog.url: catalog for catalog, _ in read if catalog.problem}
@@ -249,7 +310,10 @@ def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
     place = replace(
         side_file,
         name="a catalog that the side file names",
+        source="shared" if parse_git_address(side_file.url) else "project",
         named_by=written_in(side_file.url),
+        # A path stays in the commit that the side file was read from
+        follows="" if text.startswith(PREFIX) else side_file.follows,
     )
     try:
         return replace(place, url=extended_url(text, side_file.url))

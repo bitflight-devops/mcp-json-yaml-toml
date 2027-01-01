@@ -6,7 +6,6 @@ import fnmatch
 import logging
 import os
 import re
-from operator import itemgetter
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
@@ -24,13 +23,12 @@ from mcp_json_yaml_toml.schemas.models import SchemaCatalog
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-
     from strong_typing.core import Schema
 
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
-
 logger = logging.getLogger(__name__)
+
+# Names that many unrelated schemas use, so a match on the name alone proves nothing
+GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
@@ -203,6 +201,13 @@ def match_from_top(path: PurePath, pattern: str) -> bool:
     return len(names) in counts
 
 
+def exact_glob(path: PurePath) -> str:
+    """Write the glob that matches only this path."""
+    glob = re.sub(r"[*?[]", r"[\g<0>]", path.as_posix()).replace("!(", "![(]")
+    # A glob has no way to write the backslash that a name can have outside Windows
+    return glob.replace("\\", "?")
+
+
 def name_matches(name: str, pattern: str) -> bool:
     """Match the name of a file or folder. "!(a|b)" stands for anything but a or b."""
     start, negated, rest = pattern.partition("!(")
@@ -277,32 +282,6 @@ def names_folder(pattern: str) -> bool:
     return any(folder.strip("*?") for folder in folders)
 
 
-def best_matches(
-    file_path: Path,
-    schemas: Iterable[tuple[SchemaInfo, list[str]]],
-    fits: Callable[[Path, str], bool] = match_in_any_folder,
-) -> list[SchemaInfo]:
-    """Find the schemas whose patterns fit a file.
-
-    Args:
-        file_path: File to find schemas for.
-        schemas: Each schema with its file patterns.
-        fits: Whether a pattern fits the file.
-
-    Returns:
-        Each schema once. If the pattern of one also names the folder, those that fit
-        only the file's name are left out.
-    """
-    by_folder: dict[str, SchemaInfo] = {}
-    by_name: dict[str, SchemaInfo] = {}
-    for schema, patterns in schemas:
-        for pattern in patterns:
-            if fits(file_path, pattern):
-                found = by_folder if names_folder(pattern) else by_name
-                found.setdefault(normalize_schema_url(schema.url), schema)
-    return list((by_folder or by_name).values())
-
-
 def words_of(text: str) -> list[str]:
     """Split a text into its words, in lower case."""
     return re.findall(r"[^\W_]+", text.lower())
@@ -319,26 +298,3 @@ def matching_words(words: list[str], text: str) -> list[int]:
     parts = words_of(text)
     rest = ["".join(parts[start:]) for start in range(len(parts))]
     return [n for n, word in enumerate(words) if any(r.startswith(word) for r in rest)]
-
-
-def search_entries(entries: Iterable[SchemaEntry], text: str) -> list[SchemaEntry]:
-    """Find the schemas that match any word of a text.
-
-    The URL is not searched: most name the site that hosts the schema. Nor are numbers
-    in the text: the version in "openapi 3.1.0" fits the names of unrelated schemas.
-
-    Returns:
-        The schemas with the most words in their name first, then those with the most
-        words anywhere, then those with the earliest word in their name: a tool comes
-        before what it does, as in "github ci".
-    """
-    words = [w for w in dict.fromkeys(words_of(text)) if not w.isdigit()]
-    ranked = []
-    for entry in entries:
-        everything = " ".join([entry.name, entry.description, *entry.fileMatch])
-        matches = len(matching_words(words, everything))
-        if matches:
-            in_name = matching_words(words, entry.name)
-            rank = (-len(in_name), -matches, in_name[:1], len(entry.name))
-            ranked.append((rank, entry))
-    return [entry for _, entry in sorted(ranked, key=itemgetter(0))]

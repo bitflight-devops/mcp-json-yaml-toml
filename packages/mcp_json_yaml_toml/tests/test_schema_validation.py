@@ -497,7 +497,8 @@ def test_find_when_several_match_then_the_one_with_most_words_is_first(
         ("GitHub Workflow", "https://a.example/2"),
         ("Workflow", "https://a.example/0"),
     ]
-    assert "not_searched" not in response
+    only_projects = "The catalogs of a project: pass file_path to search them too"
+    assert response["not_searched"] == only_projects
 
 
 @pytest.mark.integration

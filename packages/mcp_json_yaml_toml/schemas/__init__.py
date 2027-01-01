@@ -6,6 +6,9 @@ Modules:
     loading: Reading catalogs, addresses, patterns, and the schema that a file names
     git_files: Files in other Git repositories (GitFiles, etc.)
     catalog_files: The two files of a catalog, and the schema of the side file
+    own_files: The schema files beside a project's catalog
+    lookup: The steps of the search for the schema of a file
+    survey: All schemas that a file could have, and a search of the known ones
     scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
     manager: SchemaManager facade class

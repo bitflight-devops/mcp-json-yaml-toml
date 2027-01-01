@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from benchmarks.conftest import build_catalog
 
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
-from mcp_json_yaml_toml.schemas.loading import best_matches
+from mcp_json_yaml_toml.schemas.lookup import Step, decide
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -95,8 +95,8 @@ def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
     path = Path("/home/user/project/.github/workflows/test.yml")
 
     def match() -> list[str]:
-        schemas = catalog_schemas(catalog, guessed=True)
-        return [schema.name for schema in best_matches(path, schemas)]
+        step = Step(catalog_schemas(path, catalog, "schemastore", named_by=""))
+        return [schema.name for schema in decide([step])]
 
     # The server compiles each glob once and then keeps it
     match()
