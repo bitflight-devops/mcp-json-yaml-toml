@@ -124,16 +124,63 @@ priv fn step(t: [u8], mut at: u64, fresh: bool) -> Step fails { Unclear } {
     found
 }
 
-/// Whether two values, written as JSON, are the same for `jq`. It compares numbers as 64-bit floats.
+/// A number with more zeros in a row, at its end or behind its point, is written with an exponent.
+priv const MOST_ZEROS: i64 = 20
+
+/// How a path writes a number. Two numbers are the same if these texts are the same: 1.0 and 1e0
+/// are 1, and every digit counts, also where a 64-bit float has no room for it. `jq` does so since 1.7:
+/// https://github.com/jqlang/jq/blob/11c528d04d76c9b9553781aa76b073e4f40da008/src/jv.c#L746-L779
+/// Only behind a minus in a path, `jq` 1.7 still makes a float of the number. 1.8 does not.
+///
+/// A number that JSON cannot write, such as 0x1F, 1_000, 017, or .inf, is only the same as its own text.
+pub fn number(text: [u8]) -> str {
+    // Most numbers are short and whole, and a path writes them as the file does
+    let short = text.len <= MOST_ZEROS.to_u64() && !std.bytes.starts_with(text, "0")
+    for c in text { if !std.text.is_ascii_digit(c) { short = false; break } }
+    if short { std.text.from_utf8_lossy(text) } else { decimal(text) ?? std.text.from_utf8_lossy(text) }
+}
+
+/// A number as JSON and `jq` can write it, or nothing if `text` is no such number
+priv fn decimal(text: [u8]) -> Option<str> {
+    let minus = std.bytes.starts_with(text, "-")
+    let start: u64 = if minus || std.bytes.starts_with(text, "+") { 1 } else { 0 }
+    let end = std.bytes.find_byte(text, start, std.bytes.find_byte(text, start, text.len, 'e'), 'E')
+    let point = std.bytes.find_byte(text, start, end, '.')
+    let all = text[start..point].to_vec()
+    if all.len() > 1 && all[0] == '0' { return .None }
+    // The number is the digits times 10 to the power of this
+    let power: i64 = 0
+    if point < end { for c in text[point + 1..end] { all.push(c); power -= 1 } }
+    if all.is_empty() { return .None }
+    for c in all { if !std.text.is_ascii_digit(c) { return .None } }
+    if end < text.len {
+        let exponent: Option<i32> = try std.num.parse_i32(std.text.from_utf8_lossy(text[end + 1..]))
+        power += (exponent ?? { return .None }).to_i64()
+    }
+    let first: u64 = 0
+    while first < all.len() && all[first] == '0' { first += 1 }
+    if first == all.len() { return .Some("0") }
+    let last = all.len()
+    while all[last - 1] == '0' { last -= 1; power += 1 }
+    let digits = std.text.from_utf8_lossy(all.view_of()[first..last])
+    // How many digits stand before the point, or below 0, how many zeros stand behind it
+    let whole = digits.len().to_i64() + power
+    let sign = if minus { "-" } else { "" }
+    if power > MOST_ZEROS || -whole > MOST_ZEROS {
+        let rest = if digits.len() > 1 { ".${digits[1..digits.len()]}" } else { "" }
+        return .Some("$sign${digits[0..1]}${rest}e${whole - 1}")
+    }
+    if power >= 0 { return .Some("$sign$digits${std.text.repeat("0", power.to_u64())}") }
+    if whole > 0 { return .Some("$sign${digits[0..whole.to_u64()]}.${digits[whole.to_u64()..digits.len()]}") }
+    .Some("${sign}0.${std.text.repeat("0", (-whole).to_u64())}$digits")
+}
+
+/// Whether two values are the same, as `kind` and `jyt.plan.value_of` write them.
 pub fn same(a: [u8], b: [u8]) -> bool {
     if std.bytes.eq(a, b) { return true }
-    if a[0] == '"' && b[0] == '"' {
-        if std.bytes.find_byte(a, 0, a.len, '\\') == a.len && std.bytes.find_byte(b, 0, b.len, '\\') == b.len { return false }
-        return (std.json.key_str(a[1..a.len - 1]) ?? "") == (std.json.key_str(b[1..b.len - 1]) ?? "")
-    }
-    let x = std.num.parse_f64(std.text.from_utf8_lossy(a)) ?? std.f64.NAN
-    let y = std.num.parse_f64(std.text.from_utf8_lossy(b)) ?? std.f64.NAN
-    x == y
+    if a[0] != '"' || b[0] != '"' { return false }
+    if std.bytes.find_byte(a, 0, a.len, '\\') == a.len && std.bytes.find_byte(b, 0, b.len, '\\') == b.len { return false }
+    (std.json.key_str(a[1..a.len - 1]) ?? "") == (std.json.key_str(b[1..b.len - 1]) ?? "")
 }
 
 /// The names of a field, such as `.type` or `.meta["the type"]`.
@@ -166,15 +213,16 @@ priv fn kind(t: [u8], mut at: u64) -> Step fails { Unclear } {
     spaces(t, mut at)
     let start = at
     let end: u64 = 0
-    if number_at(t[start..]) is .Some(n) { end = n } else {
+    let text = ""
+    if number_at(t[start..]) is .Some(n) { end = n; text = number(t[start..start + n]) } else {
         // The scanner wants a list to end behind a value, so the bracket becomes one
         let value = std.bytes.of_str(std.text.from_utf8_lossy(t[start..]))
         for i in 0..value.len() { if value[i] == ')' && !inside_text(value, i) { value[i] = ']'; break } }
         let token = std.json.lex(value, mut end)
         if !(token is .Str | .True | .False | .Null) { fail Unclear { at, what: "a text in double quotes, a number, true, false, or null" } }
+        text = std.text.from_utf8_lossy(t[start..start + end])
     }
     at = start + end
-    let text = std.text.from_utf8_lossy(t[start..at])
     spaces(t, mut at)
     if at >= t.len || t[at] != ')' { fail Unclear { at, what: ")" } }
     at += 1

@@ -168,9 +168,9 @@ test "a value in select(...) fits however the file writes it" {
 
 test "every path of a kind is a key path, also for numbers and types that JSON does not write that way" {
     let text = ""
-    for i in 0..30 { text.push("- {mode: 0o644, a$i: 1, b: 1}\n- {mode: 0o755, c: 1}\n- {mode: +.inf, d: 1}\n- {mode: {x: 1}, e: 1}\n- {mode: [1], f: 1}\n") }
+    for i in 0..30 { text.push("- {mode: 0o644, a$i: 1, b: 1}\n- {mode: 0o755, c: 1}\n- {mode: +.inf, d: 1}\n- {mode: {x: 1}, e: 1}\n- {mode: [1], f: 1}\n- {mode: 017, g: 1}\n- {mode: 17, h: 1}\n") }
     let whole = told("/a.yaml", text, Ask { file: "", by: ".mode" })?.text
-    for fits in [".mode == 0o644", ".mode == 0o755", ".mode == +.inf", ".mode | type == \"object\"", ".mode | type == \"array\""] {
+    for fits in [".mode == 0o644", ".mode == 0o755", ".mode == +.inf", ".mode == 017", ".mode == 17", ".mode | type == \"object\"", ".mode | type == \"array\""] {
         let path = ".[] | select($fits)"
         assert line(whole, path).starts_with("30x; holds: .")
         assert line(text_of("/a.yaml", text, path)?, path).starts_with("object, 30x")
@@ -193,12 +193,19 @@ test "a key << with a tag of its own merges nothing, and an alias behind a merge
     }
 }
 
-test "a number is one kind however it is written" {
+test "a number is one kind however it is written, and its path finds the records that were counted" {
+    // Each row is one number, as jq 1.7 compares them. The outline writes it like the first
+    let rows = ["1 1.0 1e0 10E-1", "0 -0 0.00 0e5", "-1.5 -15e-1", "100 1E+2", "0.05 5e-2", "9007199254740992 9007199254740992.0", "9007199254740993 90071992547409930e-1", "0.1 0.10", "0.1000000000000000055", "12345678901234567890.5", "123456789012345678901234567890", "100000000000000000000 1e20", "1e21 1000000000000000000000", "1.5e-30 15e-31", "1e999 10e998", "1e1000", "-1e999", "1e-999", "1e99999999999999999999"]
     let text = ""
-    for i in 0..10 { text.push("{\"t\": 1, \"a\": $i}\n{\"t\": 1.0, \"b\": $i}\n{\"t\": 2, \"c\": $i}\n") }
+    for i in 0..rows.len { for number in rows[i].split(" ") { text.push("{\"t\": $number, \"k$i\": 1}\n") } }
     let whole = told("/a.jsonl", text, Ask { file: "", by: ".t" })?.text
-    assert line(whole, "select(.t == 1)") == "20x; holds: .a .b"
-    assert line(text_of("/a.jsonl", text, "select(.t == 1)")?, "select(.t == 1)").starts_with("object, 20x")
+    for i in 0..rows.len {
+        let same = rows[i].split(" ")
+        let path = "select(.t == ${same[0]})"
+        assert line(whole, path) == "${same.len()}x; holds: .k$i"
+        for number in same { assert line(text_of("/a.jsonl", text, "select(.t == $number)")?, path) == "object, ${same.len()}x; holds: .t .k$i" }
+    }
+    for number in ["1.", "+1"] { assert line(text_of("/a.jsonl", text, "select(.t == $number)")?, "select(.t == 1)").starts_with("object, 4x") }
 }
 
 test "a part of a YAML file is found however deep it is" {
