@@ -17,8 +17,6 @@ pub enum Part {
 priv const LONG: u64 = 80
 /// A whole sentence, which only an odd schema can make so long
 priv const LONG_TEXT: u64 = 1_500
-/// Of a longer path, only the start and the end
-priv const LONG_PATH: u64 = 400
 /// Values or names that are all listed. Of more, only the ones most like the one in the file
 priv const MOST_LISTED: u64 = 10
 priv const LIKELY: u64 = 5
@@ -43,8 +41,7 @@ priv fn path_of(t: jyt.tape.Tape, root: u64, at: u64) -> str {
 
 /// The value at the start of a sentence, with its line if that is known
 priv fn subject(t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
-    let path = path_of(t, root, at)
-    if path.len() > LONG_PATH { path = "${path[0..path.floor_char_boundary(LONG_PATH / 2)]} ... ${path[path.floor_char_boundary(path.len() - LONG_PATH / 2)..]}" }
+    let path = jyt.path.short(path_of(t, root, at))
     let line = t.line_of(at)
     match part {
         .File => if path.is_empty() { "The file" } else if line > 0 { "Line $line: $path" } else { move path },

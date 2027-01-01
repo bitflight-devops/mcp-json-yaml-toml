@@ -1,0 +1,83 @@
+/// What is odd about a file that can be read, and the sentences that say so.
+namespace jyt.remark
+
+@derive(Copy, std.Eq)
+pub enum About {
+    /// A key that its object has already, also a second `<<` that merges
+    Twice,
+    /// YAML 1.2 wants a line to start further right
+    Indent,
+    /// The value of a `<<` cannot be merged
+    Merge,
+    /// A key is an object or a list
+    Key,
+    /// The file is too large to look for keys that are there twice
+    Large,
+}
+
+/// What a reader notes at one place. `id` is the same for the same at the same path, apart from positions in
+/// lists, and `place` is a number for the place itself. See `jyt.since.Since.tells`.
+pub struct Remark {
+    pub about: About
+    /// For a key that is there twice
+    pub path: str = ""
+    /// It is 0 if the reader does not know it
+    pub line: u64
+    pub id: u64
+    pub place: u64
+    /// The document of a YAML file that this is about, or nothing if it is about the file
+    pub document: Option<u64> = .None
+}
+
+/// Keys that are named, and lines. The others are counted
+priv const MOST_KEYS: u64 = 5
+priv const MOST_LINES: u64 = 10
+
+priv struct Kind { about: About, first: Vec<(str, u64)>, count: u64 }
+
+/// The first remarks of each kind, and how many there are
+pub struct Odd {
+    priv kinds: Vec<Kind>
+    /// The reader did not note all that is odd
+    pub more: bool
+}
+
+pub fn Odd.new() -> Odd { Odd { kinds: [], more: false } }
+
+/// Whether another key that is there twice is only counted, so that nobody needs its path
+pub fn Odd.is_full(o: Odd) -> bool { o.kinds.any({ (k: Kind) -> bool => k.about is .Twice && k.first.len() == MOST_KEYS }) }
+
+pub fn Odd.add(mut o: Odd, about: About, path: str, line: u64) {
+    let i = for i in 0..o.kinds.len() { if o.kinds[i].about == about { break i } } else { o.kinds.len() }
+    if i == o.kinds.len() { o.kinds.push(Kind { about, first: [], count: 0 }) }
+    let n = o.kinds[i].first.len()
+    if !(about is .Twice) && n > 0 && o.kinds[i].first[n - 1].1 == line { return }
+    o.kinds[i].count += 1
+    if n < (if about is .Twice { MOST_KEYS } else { MOST_LINES }) { o.kinds[i].first.push((jyt.path.short(path), line)) }
+}
+
+priv fn Odd.text(o: Odd, k: Kind) -> Vec<str> {
+    let left = if k.count > k.first.len() { "${k.count - k.first.len()}" } else { "" }
+    if k.about is .Twice {
+        let out = ["${path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}." for (path, line) in k.first]
+        if !left.is_empty() { out.push("${if o.more { "More than " } else { "" }}$left further keys are twice in one object.") }
+        return out
+    }
+    let lines = "line ${std.text.join(["$line" for (_, line) in k.first], ", ")}${if left.is_empty() { "" } else { " and ${if o.more { "more than " } else { "" }}$left more" }}"
+    [match k.about {
+        .Indent => "Not indented enough for YAML 1.2, so some programs refuse the file: $lines. It is read here as yq reads it.",
+        .Merge => "The value of a << is neither an object nor a list of objects, so nothing is merged there: $lines. It is read here as the value of a key with the name <<.",
+        .Key => "A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.",
+        _ => "The file is too large to look for names that are twice in one object.",
+    }]
+}
+
+/// Which keys are there twice
+pub fn Odd.twice(o: Odd) -> Vec<str> { for k in o.kinds { if k.about is .Twice { return o.text(k) } }; [] }
+
+/// What else is odd
+pub fn Odd.notes(o: Odd) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in o.kinds { if !(k.about is .Twice) { out.append_move(o.text(k)) } }
+    out
+}

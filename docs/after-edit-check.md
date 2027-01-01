@@ -53,6 +53,7 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 - a key that is there twice in one object of a JSON file
 - a line of YAML that is not indented enough
 - a list or an object as a key in YAML
+- a `<<` in YAML whose value cannot be merged, because it is no object and no list of objects
 
 ## Schema errors
 

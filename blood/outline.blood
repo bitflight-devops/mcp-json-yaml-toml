@@ -148,9 +148,12 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         text.push("\n")
     }
     let all_notes = s.left_out()
-    all_notes.append_move(s.twice_in(d.repeated, d.repeated_count, whole))
+    let odd = jyt.remark.Odd.new()
+    odd.more = s.more
+    for r in s.remarks { odd.add(r.about, r.path, r.line) }
+    all_notes.append_move(if s.format is .Yaml { odd.twice() } else { d.odd.twice() })
     all_notes.append_move(notes(d))
-    all_notes.append_move(s.notes())
+    all_notes.append_move(odd.notes())
     if !s.too_many().is_empty() { all_notes.push(s.too_many()) }
     Answer { text, page: ask.page, pages, notes: move all_notes, schema_named: s.schema_named.clone() }
 }

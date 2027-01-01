@@ -56,6 +56,14 @@ pub fn below(parent: str, step: Step) -> str {
     }
 }
 
+/// Of a longer path, only the start and the end
+priv const LONG: u64 = 400
+
+pub fn short(path: str) -> str {
+    if path.len() <= LONG { return path.clone() }
+    "${path[0..path.floor_char_boundary(LONG / 2)]} ... ${path[path.floor_char_boundary(path.len() - LONG / 2)..]}"
+}
+
 /// The path of a field of what `parent` names.
 pub fn under(parent: str, names: Vec<str>) -> str {
     let out = parent.clone()

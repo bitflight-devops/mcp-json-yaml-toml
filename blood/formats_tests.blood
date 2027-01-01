@@ -55,11 +55,22 @@ test "a line that is not indented enough is read, and named" {
     assert refused("/a.yaml", "a: 1\n b: 2\n", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
 }
 
-test "a key that is twice in YAML is named with its line, if it is the only one" {
-    assert told("/a.yaml", "a: 1\nb: 2\na: 3\n", Ask { file: "" })?.notes == [".a is there twice in one object: see line 3."]
-    assert told("/a.yaml", "a: 1\na: 2\nb: 1\nb: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b is there twice in one object.", "One of these keys is there again in line 2."]
-    // The reader of YAML meets the inner object first
-    assert told("/a.yaml", "a: 1\na: 2\nb:\n  c: 1\n  c: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b.c is there twice in one object.", "One of these keys is there again in line 5."]
+test "each key that is twice in YAML is named with its line, in the order of the file" {
+    assert told("/a.yaml", "a: 1\nb: [{c: 1, c: 2}]\na: 3\n", Ask { file: "" })?.notes == [".b[0].c is there twice in one object: see line 2.", ".a is there twice in one object: see line 3."]
+    // A merge key hides the first one, and each alias stands for a copy of the second one
+    assert told("/a.yaml", "x:\n  <<:\n    a: 1\n    a: 2\n  a: 3\ny: &y\n  b: 1\n  b: 2\nz: [*y, *y]\n", Ask { file: "" })?.notes == [".x.a is there twice in one object: see line 4.", ".y.b is there twice in one object: see line 8."]
+    assert told("/a.yaml", std.text.join(["k$i: 1\nk$i: 2\n" for i in 0..8], ""), Ask { file: "" })?.notes[4..] == [".k4 is there twice in one object: see line 10.", "3 further keys are twice in one object."]
+    // It is not hidden that other programs refuse the file, whichever part is asked for
+    assert told("/a.yaml", "a:\n  c: 1\n  c: 2\nb: 1\n---\na: 1\na: 2\n", Ask { file: "", key_path: "b", document: .Some(0) })?.notes == [".a.c is there twice in one object: see line 3."]
+}
+
+test "two keys of YAML are only the same if what they hold is the same" {
+    for (one, other) in [("1", "0x1"), ("1.0", "1e0"), ("~", "null"), ("a", "'a'"), ("!!str 1", "'1'"), ("[1, {a: 1, b: 2}]", "[1, {b: 2, a: 1}]"), ("&k [1]", "*k"), ("99999999999999999999", "99999999999999999999")] {
+        assert told("/a.yaml", "? $one\n: 1\n? $other\n: 2\n", Ask { file: "" })?.notes[0].contains(" is there twice in one object")
+    }
+    for (one, other) in [("1", "'1'"), ("1", "1.0"), ("true", "'true'"), ("[1]", "[2]"), ("[1]", "['1']"), ("{a: 1}", "{a: 2}"), ("[1, 2]", "[2, 1]"), ("{{ a }}", "{{ b }}"), ("99999999999999999999", "'99999999999999999999'"), ("!a 1", "!b 1"), ("<<", "'<<'")] {
+        assert !told("/a.yaml", "? $one\n: {}\n? $other\n: 2\n", Ask { file: "" })?.notes.any({ (note: str) -> bool => note.contains("twice") })
+    }
 }
 
 test "a line says how many could have a value only where some lack it, and not where a key is twice" {
@@ -125,7 +136,7 @@ test "an alias that stands for nothing, or for what it stands in, is refused by 
     for (text, want) in [("one: &a 1\n---\ntwo: *a\n", "the alias *a has no anchor above it in its document"), ("? *b\n: 1\n", "the alias *b has no anchor above it in its document"), ("a: &x\n  b: [*x]\n", "the alias *x stands inside the value that it stands for"), ("a:\n  <<: &x\n    b: 1\n    <<: *x\n", "the alias *x stands inside the value that it stands for")] {
         assert refused("/a.yaml", text, Ask { file: "" })? == "refused: The file cannot be read: $want."
     }
-    assert told("/a.yaml", "a: &x {c: 1}\nb: &y {c: 2}\nm:\n  <<: *x\n  <<: *y\n", Ask { file: "" })?.notes == ["Line 5 has a key, or a second <<, that its object has already."]
+    assert told("/a.yaml", "a: &x {c: 1}\nb: &y {c: 2}\nm:\n  <<: *x\n  <<: *y\n", Ask { file: "" })?.notes == [".m[\"<<\"] is there twice in one object: see line 5."]
 }
 
 test "a text in JSON has faults of its own" {
@@ -280,12 +291,6 @@ test "a text that is written in two ways is one value" {
     assert line(whole, "select(.type == \"a/\u{e9}\")").starts_with("60x")
     // Half a character is none, so it stays as the file has it
     assert line(text_of("/a.json", "{\"a\": \"x\\ud800\"}")?, ".a") == "string, 1x: \"x\\ud800\""
-}
-
-test "the line of a repeated key is given only for the whole file, because it may stand in another part" {
-    let text = "a:\n  c: 1\n  c: 2\nb:\n  d: 1\n  d: 2\n"
-    assert told("/a.yaml", text, Ask { file: "", key_path: "b" })?.notes == [".b.d is there twice in one object."]
-    assert told("/a.yaml", "ok: 9\n---\na: 1\na: 2\n", Ask { file: "", document: .Some(0) })?.notes == []
 }
 
 test "a text of many lines at the left edge is read as a whole" {

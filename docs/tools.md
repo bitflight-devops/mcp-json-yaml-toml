@@ -174,6 +174,7 @@ The same rules apply to all formats:
 | A key that is twice in one object                             | Describes both values, and names the key and the line in the `advisory` |
 | A list or an object as a key in YAML, such as `{{ name }}: 1` | Describes the rest, and says so in the `advisory`                       |
 | YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
+| A `<<` in YAML whose value is no object and no list of them   | Describes it as a key, and names the lines in the `advisory`            |
 | An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
 | Anything else that its format does not allow                  | Gives an error with the line                                            |
 
@@ -308,7 +309,7 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 #### Keys that are there twice
 
 - In JSON, both values are checked, and `note` names the key and the line.
-- In YAML, the file does not parse, and both values are still checked.
+- In YAML, the file does not parse, and both values are still checked. A second `<<` in one object counts too. `1` and `"1"` are two keys, and so are `{{ a }}` and `{{ b }}`.
 - In TOML, the file does not parse, and nothing of it is checked.
 
 ### `find`

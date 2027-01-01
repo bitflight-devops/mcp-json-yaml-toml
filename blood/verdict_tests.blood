@@ -96,7 +96,7 @@ test "what the file names, and what is odd about it" {
     assert a.schema_named == .Some("./b.json") && a.notes.len() == 1 && a.notes[0].contains("line 4")
     let names = std.text.join(["\"n$i\": {\"k\": 1, \"k\": 2}" for i in 0..20], ",\n")
     let a = checked("/a.json", "{\"$$schema\": \"none\", $names, \"n3\": 1}", "")?
-    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
+    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n0.k is there twice in one object: see line 1." && a.notes[1] == ".n1.k is there twice in one object: see line 2." && a.notes[5] == "16 further keys are twice in one object."
 }
 
 test "what was as odd in the older version is not said again" {
@@ -106,6 +106,49 @@ test "what was as odd in the older version is not said again" {
     let odd = "name: \"one\ntwo\"\n"
     assert since("/a.yaml", "name: x\n", odd)?.notes.len() == 1
     assert since("/a.yaml", odd, "\n$odd")?.notes.is_empty()
+    // Another thing that is odd is new
+    assert since("/a.yaml", "{{ a }}: 1\n", odd)?.notes[0].starts_with("Not indented enough for YAML 1.2")
+    assert since("/a.yaml", "a: \"one\ntwo\"\n", "{{ a }}: 1\n")?.notes[0].starts_with("A key {...}")
+}
+
+test "a key that is there twice is new if the older version has another one twice, or has it elsewhere" {
+    for (old, text, path, line) in [
+        ("a: 1\na: 2\nb: 1\n", "a: 1\nb: 1\nb: 2\n", ".b", 3u64), ("a: 1\na: 2\nb: 1\n", "a: 1\na: 2\nb: 1\nb: 2\n", ".b", 4), ("a: 1\na: 2\n", "a: 1\na: 2\na: 3\n", ".a", 3),
+        ("- {a: 1}\n- {a: 1, a: 2}\n", "- {a: 1,\n a: 2}\n- {a: 1, a: 2}\n", ".[0].a", 2), ("- {a: 1, a: 2}\n", "- {b: 1}\n- {a: 1, a: 2}\n", "", 0),
+        ("x: {<<: {}, <<: {}}\n", "x: {<<: {}, <<: {}}\ny:\n  <<: {}\n  <<: {}\n", ".y[\"<<\"]", 4),
+    ] {
+        let a = since("/a.yaml", old, text)?
+        assert a.broken == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line.", "YAML allows a key only once in an object."] }
+        assert a.verdict != .Some("valid")
+    }
+    for (old, text, path, line) in [
+        ("{\"a\": 1, \"a\": 2}", "{\"b\": 1,\n\"b\": 2}", ".b", 2u64), ("[{\"a\": 1}, {\"a\": 1, \"a\": 2}]", "[{\"a\": 1,\n\"a\": 2},\n{\"a\": 1, \"a\": 2}]", ".[0].a", 2), ("{\"a\": 1, \"a\": 2}", "{\"c\": [], \"a\": 1, \"a\": 2}", "", 0),
+    ] {
+        assert since("/a.json", old, text)?.notes == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line."] }
+    }
+}
+
+test "the print tells which keys of YAML are there twice, and not in which line" {
+    let prints = [checked("/a.yaml", text, "")?.print.clone() for text in ["a: 1\na: 2\nb: 1\nc: 1\n", "a: 1\nb: 1\nb: 2\nc: 1\n", "\n\na: 1\na: 2\nb: 1\nc: 1\n"]]
+    assert prints[0] != prints[1] && prints[0] == prints[2]
+}
+
+test "a document has the same keys twice whether it is asked for or not" {
+    let text = "name: x\ntags:\n  <<: {}\n  <<: {}\n"
+    for document in [Option<u64>.None, .Some(0)] {
+        let a = checked("/a.yaml", text, PERSON.replace("\"age\"", "\"more\""), Ask { file: "", document })?
+        assert a.broken == [".tags[\"<<\"] is there twice in one object: see line 4.", "YAML allows a key only once in an object."] && a.verdict == .Some("not checked")
+    }
+    assert checked("/a.yaml", "$text---\nname: y\n", PERSON, Ask { file: "", document: .Some(1) })?.broken.is_empty()
+}
+
+test "a << whose value cannot be merged is a key, and that is said with its line" {
+    for (text, line) in [("a:\n  <<:\n  b: 1\n", 2u64), ("a:\n  b: 1\n  <<: 1\n", 3), ("a:\n  <<: [{}, 1]\n", 2), ("x: &x 1\na:\n  <<: *x\n", 3)] {
+        let a = checked("/a.yaml", text, "{\"properties\": {\"a\": {\"required\": [\"<<\"]}}}")?
+        assert a.notes == ["The value of a << is neither an object nor a list of objects, so nothing is merged there: line $line. It is read here as the value of a key with the name <<."]
+        assert a.verdict == .Some("valid") && a.broken.is_empty()
+    }
+    assert checked("/a.yaml", "x: &x {b: 1}\na:\n  <<: [*x, {c: 1}]\n", "")?.notes.is_empty()
 }
 
 test "a date in TOML is the text that a format for dates asks for" {
@@ -143,7 +186,7 @@ test "a file named .json with a value on each line cannot be read by every progr
 }
 
 test "a YAML file with a key twice in one object cannot be read by every program" {
-    for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", "Line 4 has a key, or a second <<, that its object has already.")] {
+    for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", ".tags[\"<<\"] is there twice in one object: see line 4.")] {
         let a = checked("/a.yaml", text, "{\"type\": \"object\"}")?
         assert a.broken == [why.clone(), "YAML allows a key only once in an object."]
         assert a.verdict == .Some("not checked") && a.notes.is_empty()
@@ -151,7 +194,7 @@ test "a YAML file with a key twice in one object cannot be read by every program
     assert since("/a.yaml", "", "name: 1\nname: 2\n")?.faults == ["Line 1: .name is 1, and the schema takes a string.", "Line 2: .name is 2, and the schema takes a string."]
     // Only what the older version has not is told
     let old = "a:\n  b: 1\n  b: 2\n"
-    assert since("/a.yaml", old, "a: 1\na: 2\nc: {d: 1, d: 2}\n")?.broken.len() == 4
+    assert since("/a.yaml", old, "a: 1\na: 2\nc: {d: 1, d: 2}\n")?.broken.len() == 3
     let a = since("/a.yaml", old, "\n$old")?
     assert a.broken.is_empty() && a.verdict == .Some("invalid")
     assert a.summary == "Not listed, because the older version has the same: 2 faults and 1 key that is twice in one object."
