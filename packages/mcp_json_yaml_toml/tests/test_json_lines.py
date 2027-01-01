@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tools.hook import check_changed_files
@@ -180,6 +182,21 @@ def test_validate_when_a_line_has_a_schema_key_then_uses_the_schema_of_the_file(
 
     assert result["schema_info"]["name"] == "Log"
     assert "'$schema' was unexpected" in result["schema_message"]
+
+
+@pytest.mark.usefixtures("empty_schema_store")
+def test_find_schemas_when_a_log_is_large_then_does_not_load_it(tmp_path: Path) -> None:
+    log = tmp_path / "trace.jsonl"
+    log.write_text('{"event": "start"}\n' * 200_000)
+    tracemalloc.start()
+    try:
+        found = schema_manager.find_schemas(log)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert found.schemas == []
+    assert peak < log.stat().st_size / 2
 
 
 def test_validate_when_the_schema_cannot_check_some_lines_then_says_which_it_checked(

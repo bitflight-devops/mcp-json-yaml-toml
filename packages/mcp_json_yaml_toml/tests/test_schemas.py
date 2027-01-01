@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import tracemalloc
 from pathlib import Path
 from unittest.mock import patch
 
@@ -362,6 +363,59 @@ class TestExtractSchemaUrlFromContent:
         """A dotfile named after its extension is still recognized as JSONC."""
         file_path = tmp_path / name
         file_path.write_text('// comment\n{"$schema": "https://example.com/s.json"}')
+
+        assert (
+            extract_schema_url_from_content(file_path) == "https://example.com/s.json"
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "line"),
+        [
+            ("a.json", '{"id": 1, "path": "C:\\\\data", "note": "caf\\u00e9"},\n'),
+            ("a.yaml", '- {id: 1, path: "C:\\\\data"}\n'),
+            ("a.toml", '[[row]]\nid = 1\npath = "C:\\\\data"\n'),
+        ],
+    )
+    def test_extract_schema_url_when_a_large_file_names_none_then_does_not_parse_it(
+        self, tmp_path: Path, name: str, line: str
+    ) -> None:
+        file_path = tmp_path / name
+        text = line * 2_000
+        if name == "a.json":
+            text = f"[{text.rstrip().rstrip(',')}]"
+        file_path.write_text(text, encoding="utf-8")
+        tracemalloc.start()
+        try:
+            url = extract_schema_url_from_content(file_path)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert url is None
+        assert peak < file_path.stat().st_size * 2
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("a.json", '{"rows": [1, 2], "$schema": "URL"}'),
+            ("a.json", r'{"\u0024schema": "URL"}'),
+            ("a.json", r'{"$s\u0063hema": "URL"}'),
+            ("a.json", r'{"$sche\u006Da": "URL"}'),
+            ("a.toml", 'rows = [1, 2]\n"$schema" = "URL"\n'),
+            ("a.toml", '"\\u0024schema" = "URL"\n'),
+            ("a.toml", '"$schem\\U00000061" = "URL"\n'),
+            ("a.toml", "#:schema URL\nrows = 1\n"),
+            ("a.yaml", 'rows: [1, 2]\n$schema: "URL"\n'),
+            ("a.yaml", '"\\x24schema": "URL"\n'),
+            ("a.yaml", '? "$sch\\\n  ema"\n: "URL"\n'),
+            ("a.yaml", "# $SCHEMA: URL\nrows: 1\n"),
+        ],
+    )
+    def test_extract_schema_url_when_named_in_an_unusual_way_then_returns_url(
+        self, tmp_path: Path, name: str, content: str
+    ) -> None:
+        file_path = tmp_path / name
+        file_path.write_text(content.replace("URL", "https://example.com/s.json"))
 
         assert (
             extract_schema_url_from_content(file_path) == "https://example.com/s.json"

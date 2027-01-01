@@ -23,9 +23,19 @@ from mcp_json_yaml_toml.schemas.models import SchemaCatalog
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
+
+# A file that names a schema has one of these: the name of the key, the comment for TOML
+# editors, or a part of the key written as an escape. One pattern for all is much slower.
+WAYS_TO_NAME_A_SCHEMA = (
+    re.compile(rb"\$(?i:schema)"),
+    re.compile(rb"#:schema"),
+    re.compile(rb"\\(?:(?:u00|U000000|x)(?:24|6[1358dD]|73)|[\r\n])"),
+)
 
 # Names that many unrelated schemas use, so a match on the name alone proves nothing
 GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
@@ -100,9 +110,6 @@ def extract_from_yaml(content: str) -> str | None:
         ) and (named := re.search(r"\$schema(?:=|:\s*)(\S+)", comment, re.IGNORECASE)):
             return named.group(1)
 
-    # A backslash may be part of an escaped spelling of the key
-    if "$schema" not in content and "\\" not in content:
-        return None
     try:
         url = query_first_document(content, '.["$schema"]')
     except YQError:
@@ -130,30 +137,44 @@ def extract_from_toml(content: str) -> str | None:
 
 def extract_schema_url_from_content(file_path: Path) -> str | None:
     """Get the schema URL that a file names, or None if it names none."""
-    if not file_path.exists():
+    # A log can have hundreds of megabytes, and JSON Lines has no place for a URL
+    if not schema_url_reader(file_path.name) or not file_path.exists():
         return None
 
     try:
-        content = file_path.read_text(encoding="utf-8")
+        return schema_url_in(file_path.read_bytes(), file_path.name)
     except (OSError, UnicodeDecodeError):
         return None
-    return schema_url_in(content, file_path.name)
 
 
-def schema_url_in(content: str, filename: str) -> str | None:
-    """Get the schema URL that JSON, YAML, or TOML text names.
+def schema_url_in(content: bytes, filename: str) -> str | None:
+    """Get the schema URL that JSON, YAML, or TOML names.
 
-    It is the value of a top-level "$schema" key, or stands in a YAML comment.
+    It is the value of a top-level "$schema" key, or stands in a comment.
+
+    Raises:
+        UnicodeDecodeError: If the content could name one, but is not UTF-8.
     """
+    read = schema_url_reader(filename)
+    # To parse a large file takes seconds, and most data files name no schema
+    if not read or not any(way.search(content) for way in WAYS_TO_NAME_A_SCHEMA):
+        return None
+    return read(content.decode("utf-8"))
+
+
+def schema_url_reader(filename: str) -> Callable[[str], str | None] | None:
+    """Get what reads the schema URL in a file, or None if its format has no place for one."""
     # Path.suffix is empty for a dotfile such as ".jsonc"
     match filename.lower().rpartition(".")[2]:
         case "json" | "jsonc":
-            return extract_from_json(content)
+            return extract_from_json
         case "yaml" | "yml":
             # YAML files might contain JSON, so fall back to JSON extraction
-            return extract_from_yaml(content) or extract_from_json(content)
+            return lambda content: (
+                extract_from_yaml(content) or extract_from_json(content)
+            )
         case "toml":
-            return extract_from_toml(content)
+            return extract_from_toml
         case _:
             return None
 
