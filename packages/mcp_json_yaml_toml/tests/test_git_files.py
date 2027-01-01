@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import portalocker
 import pytest
+from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
@@ -213,9 +214,11 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
     assert validated["schema_info"] == {
         "name": "Order",
         "url": url,
-        "source": "catalog",
-        "guessed": False,
+        "source": "shared",
+        "implied": False,
         "named_by": f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json",
+        "pattern": "data/orders/*",
+        "follows": "v1",
     }
     assert exit_code == 1
     for text in (hook_report(shop), capsys.readouterr().out):
@@ -255,7 +258,24 @@ def test_schema_when_a_git_address_names_it_anywhere_then_the_url_has_the_commit
     result = choose(shop, f"git+{HOST}/orders.git#main:{path}")
 
     assert result["schema_info"]["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert result["schema_info"]["follows"] == "main"
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+
+
+@pytest.mark.parametrize(
+    ("version", "follows"), [("#v1", "v1"), ("", "HEAD"), ("#ID", None)]
+)
+def test_schema_info_when_a_shared_catalog_has_the_schema_then_says_what_it_follows(
+    host: GitHost, shop: Path, version: str, follows: str | None
+) -> None:
+    commit = host.publish("orders", ORDERS, "v1")
+    address = f"git+{HOST}/orders.git{version.replace('ID', commit)}"
+    associate(shop, entry("Orders", address, "**"))
+
+    info = validate(shop)["schema_info"]
+
+    assert f"#{commit}:" in info["url"]
+    assert info.get("follows") == follows
 
 
 def test_schema_when_names_have_marks_of_an_address_then_escapes_lead_to_it(
@@ -541,7 +561,7 @@ def test_file_when_an_address_has_another_scheme_then_the_way_to_write_it_is_nam
     result = validate(shop)
 
     assert result["schema_check"] == "not checked"
-    assert f"(git+{address})" in result["schema_message"]
+    assert f"(git+{address}, " in result["schema_message"]
     assert "ssh://git@host/team/repository.git" in result["schema_message"]
 
 
@@ -1523,16 +1543,18 @@ def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choos
 
 @pytest.mark.usefixtures("offline")
 @pytest.mark.parametrize("url", [WEB_ADDRESS, f"git+{HOST}/none.git#v1"])
-def test_entry_when_it_is_in_the_projects_own_catalog_then_no_catalog_is_named(
+def test_entry_when_it_is_in_the_projects_own_catalog_then_its_path_is_named(
     shop: Path, url: str
 ) -> None:
     associate(shop, entry("Order", url, "**"))
 
     validated = validate(shop)
 
+    own_catalog = str(shop / ".schemas/catalog.json")
     assert f"({url}" in validated["schema_message"]
-    assert "named by" not in validated["schema_message"]
-    assert "named_by" not in validated["schema_info"]
+    assert f", named by {own_catalog})" in validated["schema_message"]
+    assert validated["schema_info"]["source"] == "project"
+    assert validated["schema_info"]["named_by"] == own_catalog
 
 
 def test_lookup_when_each_repository_is_slow_then_all_share_the_time(
@@ -1855,3 +1877,199 @@ def test_check_when_ssh_would_ask_on_the_terminal_then_it_finds_none(
     printed, _ = start_check(shop, home, *in_terminal, **env).communicate(timeout=120)
 
     assert "no terminal; fatal: " in printed
+
+
+BILLING = {
+    ".schemas/catalog.json": catalog(entry("Bill", "bill.json", "data/bills/*")),
+    ".schemas/bill.json": id_is("string"),
+}
+
+
+def find(project: Path, words: str | None = None) -> dict[str, Any]:
+    path = str(project / "data/orders/a.json")
+    return data_schema("find", path, schema_name=words)
+
+
+def lead_to_two(host: GitHost, shop: Path) -> str:
+    """Let a project lead to ORDERS for its file, and to BILLING for others."""
+    commit = host.publish("orders", ORDERS, "v1")
+    associate(
+        shop,
+        entry("Orders", f"git+{HOST}/orders.git#v1", "data/orders/**"),
+        entry("Billing", f"git+{HOST}/billing.git", "data/bills/**"),
+    )
+    return commit
+
+
+def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
+    host: GitHost, shop: Path
+) -> None:
+    commit = lead_to_two(host, shop)
+    billing = host.publish("billing", BILLING)
+
+    listed = find(shop)
+    asked_for_the_list = host.was_asked_for("billing")
+    searched = find(shop, "bill")
+
+    [order] = listed["schemas"]
+    assert order["used"]
+    assert order["url"] == f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
+    assert (order["source"], order["follows"]) == ("shared", "v1")
+    assert "write the text of follows" in listed["next"]["version"]
+    assert asked_for_the_list == 0
+    [bill] = searched["schemas"]
+    at_commit = f"git+{HOST}/billing.git#{billing}:.schemas"
+    assert bill["url"] == f"{at_commit}/bill.json"
+    assert bill["named_by"] == f"{at_commit}/catalog.json"
+    assert bill["follows"] == "HEAD"
+
+
+def test_search_when_a_repository_does_not_answer_then_the_others_are_searched(
+    host: GitHost, shop: Path
+) -> None:
+    lead_to_two(host, shop)
+
+    found = find(shop, "order")
+
+    assert [schema["name"] for schema in found["schemas"]] == ["Order"]
+    named_by = shop / ".schemas/catalog.json"
+    assert (
+        f"git+{HOST}/billing.git#HEAD:.schemas/catalog.json, named by {named_by}: "
+        in found["not_searched"]
+    )
+
+
+def test_find_when_a_needed_repository_does_not_answer_then_no_schema_is_used(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    write(manager.catalog_path, catalog(entry("Public", WEB_ADDRESS, "a.json")))
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+
+    found = find(shop)
+
+    address = f"git+{HOST}/orders.git#HEAD:.schemas/catalog.json"
+    assert f"has no schema until {address} can be read" in found["message"]
+    [public] = found["schemas"]
+    assert public["name"] == "Public"
+    assert "used" not in public
+
+
+def test_find_when_an_old_copy_is_used_then_says_so(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
+) -> None:
+    commit = lead_to_two(host, shop)
+    find(shop)
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    found = find(shop)
+
+    assert found["schemas"][0]["used"]
+    [(address, why)] = found["old_copies_used"].items()
+    assert address == f"git+{HOST}/orders.git#v1"
+    assert why.startswith(f"commit {commit}, ")
+
+
+def test_find_when_other_repositories_use_up_the_time_then_the_used_schema_was_read(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    host.publish("slow", BILLING)
+    path = "contracts/order.schema.json"
+    in_file = f"git+{HOST}/orders.git#main:{path}"
+    write(shop / "data/orders/a.json", json.dumps({"$schema": in_file}))
+    associate(shop, entry("Slow", f"git+{HOST}/slow.git", "**"))
+    slow = 'packObjectsHook = "case $PWD in *slow*) sleep 5;; esac;"'
+    write(host.settings, f"{SETTINGS}{slow}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.survey.FETCH_SECONDS", 2)
+
+    found = find(shop)
+
+    [used] = found["schemas"]
+    assert used["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
+    assert "problem" not in used
+    assert f"git+{HOST}/slow.git" in found["not_searched"]
+
+
+def test_find_when_two_catalogs_name_one_file_then_it_is_listed_once(
+    host: GitHost, shop: Path
+) -> None:
+    commit = lead_to_two(host, shop)
+    address = f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
+    added = write(shop / "added.json", catalog(entry("Added", address, "a.json")))
+    data_schema("add_catalog", name="added", uri=added)
+
+    found = find(shop)
+
+    assert [schema["name"] for schema in found["schemas"]] == ["Order"]
+
+
+def test_associate_when_a_shared_schema_is_named_then_it_follows_new_versions(
+    host: GitHost, shop: Path
+) -> None:
+    lead_to_two(host, shop)
+    host.publish("billing", BILLING, "v3")
+    address = f"git+{HOST}/billing.git#v3"
+    associate(shop, entry("Billing", address, "data/bills/**"))
+    path = str(shop / "data/orders/a.json")
+
+    saved = data_schema("associate", path, schema_name="Bill")
+
+    assert saved["schema_url"] == f"{address}:.schemas/bill.json"
+    assert validate(shop)["schema_info"]["follows"] == "v3"
+
+
+def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source(
+    host: GitHost, shop: Path
+) -> None:
+    lead_to_two(host, shop)
+    path = str(shop / "data/orders/a.json")
+    data_schema("associate", path, schema_name="Order")
+
+    found = find(shop)
+
+    [order] = found["schemas"]
+    assert order["used"]
+    assert order["source"] == validate(shop)["schema_info"]["source"] == "user"
+
+
+def test_find_when_two_catalogs_lead_to_a_silent_repository_then_says_why_none_is_used(
+    shop: Path,
+) -> None:
+    for folder in (shop, shop / "data"):
+        associate(folder, entry(folder.name, f"git+{HOST}/orders.git", "**"))
+
+    found = find(shop)
+
+    address = f"git+{HOST}/orders.git#HEAD:.schemas/catalog.json"
+    assert f"has no schema until {address} can be read" in found["message"]
+
+
+def test_followed_name_when_it_has_marks_then_it_can_be_written_into_the_address(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "fix/#12")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#fix/%2312", "**"))
+    found = validate(shop)["schema_info"]
+
+    source, _, place = found["url"].partition("#")
+    address = f"{source}#{found['follows']}:{place.partition(':')[2]}"
+    path = str(shop / "data/orders/a.json")
+    followed = data_schema("validate", path, schema_url=address)["schema_info"]
+    saved = data_schema("associate", path, schema_name="Order")["schema_url"]
+
+    assert "problem" not in followed
+    assert saved == address
+
+
+def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
+    host: GitHost, shop: Path
+) -> None:
+    own = Path(write(shop / "own.schema.json", id_is("string"))).as_uri()
+    host.publish("orders", {".schemas/catalog.json": catalog(entry("O", own, "**"))})
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "data/bills/**"))
+
+    with pytest.raises(ToolError, match=r"'O' cannot be used .* names a file on this"):
+        data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
+
+    assert validate(shop)["schemas_found"] == 0

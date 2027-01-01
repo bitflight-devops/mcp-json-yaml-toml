@@ -245,13 +245,27 @@ def refusal(address: GitAddress) -> str:
     return OUTSIDE if address.path.split("/")[0] in {"", ".", ".."} else ""
 
 
-def shown_url(url: str) -> str:
-    """Get the URL of a schema or catalog as a message can show it."""
+def checked_address(schema: SchemaInfo) -> SchemaInfo:
+    """Give the address of a schema in a Git repository its one spelling.
+
+    Returns:
+        The same with the problem and without a login if the address must not be used.
+    """
+    if schema.problem:
+        return schema
     try:
-        parse_git_address(url)
-    except UnusableSchemaError:
-        return without_login(url)
-    return url
+        address = parse_git_address(schema.url)
+    except UnusableSchemaError as e:
+        return replace(schema, url=without_login(schema.url), problem=str(e))
+    return replace(schema, url=str(address)) if address else schema
+
+
+def followed_url(schema: SchemaInfo) -> str:
+    """Get the address of a schema with the tag or branch that led to its commit."""
+    address = parse_git_address(schema.url)
+    if address is None or not schema.follows:
+        return schema.url
+    return str(replace(address, ref=unquote(schema.follows)))
 
 
 def without_login(url: str) -> str:
@@ -461,22 +475,21 @@ class GitLookup:
             The same with the full commit in its URL. If it cannot be read, the same with
             the problem.
         """
-        if schema.problem:
-            return schema
-        try:
-            address = parse_git_address(schema.url)
-        except UnusableSchemaError as e:
-            return replace(schema, url=without_login(schema.url), problem=str(e))
+        schema = checked_address(schema)
+        address = None if schema.problem else parse_git_address(schema.url)
         if address is None:
             return schema
         try:
             copy = self.files.read(address, self.deadline)
         except UnusableSchemaError as e:
-            return replace(schema, url=str(address), problem=str(e))
+            return replace(schema, problem=str(e))
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
-        return replace(schema, url=str(copy.address))
+        # The ID of a commit follows nothing, but the catalog can have followed a name
+        is_id = COMMIT_ID.fullmatch(address.ref)
+        follows = schema.follows if is_id else quote(address.ref, PLAIN_MARKS)
+        return replace(schema, url=str(copy.address), follows=follows)
 
 
 def copy_name(path: str) -> str:
@@ -767,8 +780,8 @@ __all__ = [
     "GitFiles",
     "GitLookup",
     "digest",
+    "followed_url",
     "leads_to_catalog",
     "parse_git_address",
-    "shown_url",
     "without_login",
 ]

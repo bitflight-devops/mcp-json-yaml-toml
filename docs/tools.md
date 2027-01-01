@@ -1,14 +1,13 @@
 # Tools
 
-The server has three tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. None of them returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
+The server has two tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. Neither returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
 
 To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and `yq --yaml-fix-merge-anchor-to-spec` for YAML. Without that flag, yq 4.55.1 lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
 
 | Tool                          | What it does                                                          |
 | ----------------------------- | --------------------------------------------------------------------- |
-| [`data`](#data)               | Shows the structure of a file, or the schema that it has              |
+| [`data`](#data)               | Shows the structure of a file, or a schema                            |
 | [`data_schema`](#data_schema) | Checks a file against its schema, and manages which schema a file has |
-| [`data_diff`](#data_diff)     | Compares the data of two files                                        |
 
 To set up the server, see [Add the server to your client](clients.md).
 
@@ -46,20 +45,41 @@ If a file is not UTF-8 text, the result depends on the tool and the format:
 
 ## `data`
 
-Shows the structure of a file as an outline, or returns the schema that the file has. Use it before you read from a file that is large or that you do not know.
+Shows the structure of a file as an outline, or shows a schema: the one that the file has, or any other. Use it before you read from a file that is large or that you do not know.
 
 ### Parameters
 
-| Parameter        | Type    | Default  | Meaning                                                                                       |
-| ---------------- | ------- | -------- | --------------------------------------------------------------------------------------------- |
-| `file_path`      | string  | Required | The file                                                                                      |
-| `key_path`       | string  | None     | The [path of the part](#key-paths) to outline. Without it, the outline covers the whole file. |
-| `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details     |
-| `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                  |
-
-With `data_type` `schema`, the reply has the `schema`, and where it comes from in `schema_info`. If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
+| Parameter        | Type    | Default  | Meaning                                                                                                           |
+| ---------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `file_path`      | string  | Required | The file                                                                                                          |
+| `key_path`       | string  | None     | The [path of the part](#key-paths) to show. Without it, the reply covers the whole file or schema.                |
+| `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details                         |
+| `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                                      |
+| `schema_url`     | string  | None     | With `data_type` `schema`: shows this schema in place of the one that the file has. Then the file need not exist. |
 
 With `data_type` `meta`, the reply has the version and the uptime of the server. The call still needs a `file_path`, but the server does not read the file.
+
+### Schemas
+
+With `data_type` `schema`, the reply has the schema of the file. With a `schema_url`, it has that schema, such as one from [`find`](#find):
+
+```json
+{
+  "file_path": "package.json",
+  "data_type": "schema",
+  "schema_url": "https://www.schemastore.org/package.json"
+}
+```
+
+| Field                  | Meaning                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `schema`               | The schema, or the part of it at the `key_path`, if it has up to 9,500 characters                      |
+| `outline`              | An [outline](#outlines) of a longer schema. Then `schema` is `null`, and a `key_path` leads to a part. |
+| `title`, `description` | What the longer schema says about itself                                                               |
+| `schema_file`          | The file with the whole schema                                                                         |
+| `schema_info`          | [Where the schema comes from](#schema_info)                                                            |
+
+If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
 
 ### Outlines
 
@@ -98,19 +118,36 @@ The same rules apply to JSON, YAML, and TOML:
 | `.` or empty text     | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- For a path that matches nothing, `result` is `null`.
+- For a path that matches nothing in a file, `result` is `null`. In a schema, it gives an error.
 - A negative index before the start of a list gives an error. So does `[-1]` on an empty list or on a key that does not exist.
 - A key path is not a yq or `jq` expression.
 
 ### Reply
 
-| Field               | Meaning                                                                                                                                                                                                                                                                           |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`            | The outline, or `null` if there is nothing to describe                                                                                                                                                                                                                            |
-| `structure_summary` | Why `result` is `null`                                                                                                                                                                                                                                                            |
-| `file`              | The absolute path of the file                                                                                                                                                                                                                                                     |
-| `advisory`          | What to know about the outline, such as parts or lines that were left out                                                                                                                                                                                                         |
-| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the catalog in another repository that names the schema, if one does. |
+| Field               | Meaning                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `result`            | The outline, or `null` if there is nothing to describe                    |
+| `structure_summary` | Why `result` is `null`                                                    |
+| `file`              | The absolute path of the file                                             |
+| `advisory`          | What to know about the outline, such as parts or lines that were left out |
+| `schema_info`       | The [schema that the file has](#schema_info)                              |
+
+### `schema_info`
+
+The replies of `data` and `validate` name the schema of the file, and where the link between the two is written:
+
+| Field         | Meaning                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `url` | The schema. For one in a Git repository, the URL has the full commit                                                                        |
+| `source`      | [What links the file to it](schema-choice.md#where-the-link-to-a-schema-is-written), such as `project` or `schemastore`                     |
+| `implied`     | `true` if only a pattern from a public list or an extension links the two, so that it can be [the wrong schema](schema-choice.md#the-order) |
+| `named_by`    | The place to correct: the path of a file, the address of a catalog, or the ID of an extension                                               |
+| `pattern`     | The pattern that fits the file                                                                                                              |
+| `description` | What the catalog says about the schema                                                                                                      |
+| `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                         |
+| `problem`     | Why the schema cannot be used, if the server knows that already                                                                             |
+
+A field that has no value is left out.
 
 ## `data_schema`
 
@@ -118,16 +155,16 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                                | Needs                                          |
-| ------------------------------- | ----------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema               | `file_path`                                    |
-| [`find`](#find)                 | Searches the known schemas for a tool or format             | `schema_name`                                  |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association       | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file               | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                   | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                               | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some | `search_paths`                                 |
-| [`list`](#list)                 | Shows the saved settings                                    | Nothing                                        |
+| `action`                        | What it does                                                  | Needs                                          |
+| ------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema                 | `file_path`                                    |
+| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones | `file_path`, `schema_name`, or both            |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association         | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file                 | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                     | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                                 | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
+| [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas).
 
@@ -162,7 +199,7 @@ The reply keeps two results apart:
 | `schema_check`     | `valid`, `invalid`, or `not checked`                                                                                                                                          |
 | `note`             | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                               |
 | `schema_message`   | The errors, or why the file was not checked                                                                                                                                   |
-| `schema_info`      | Which schema was used, where it comes from, and whether it is a guess. `named_by` is the catalog in another repository that names it, if one does                             |
+| `schema_info`      | The [schema that was used](#schema_info)                                                                                                                                      |
 | `old_copies_used`  | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one |
 | `schema_file`      | The file with the schema                                                                                                                                                      |
 | `schema_files`     | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                    |
@@ -202,16 +239,36 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 
 ### `find`
 
+Shows which schemas a file could have, and how to give it one of them:
+
 ```json
 {
   "action": "find",
-  "schema_name": "docker compose"
+  "file_path": "data/version.json"
 }
 ```
 
-The reply has up to 10 `schemas`. Each one has its name, description, and URL, and up to 5 patterns for the files it is for. `not_listed` says how many more fit, and `not_searched` names the catalogs that could not be read.
+| The call has                  | The reply lists                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `file_path`                   | The schemas that fit the file, in [the order](schema-choice.md#the-order) in which they count. The file need not exist.      |
+| `file_path` and `schema_name` | The known schemas that match any word of `schema_name`, those that fit the file first                                        |
+| A folder as `file_path`       | The schemas of its project and of the catalogs that you added. With `schema_name`, the search covers the public schemas too. |
+| `schema_name`                 | The matches in the catalogs that you added, in editor extensions, and on SchemaStore.org, but not those of a project         |
 
-A file can pass the check of a wrong schema, so read the description and the patterns. Then pass the URL as `schema_url` to `validate` or `associate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that the project's catalogs lead to for that file. With a folder, or with a `file_path` and words, it reads all that they lead to. So does `associate` with a name. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+
+| Field             | Meaning                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemas`         | Up to 10 schemas, with the same fields as [`schema_info`](#schema_info). `used` marks the one that the file has. `files` has up to 5 patterns, if there are more than the one in `pattern`. |
+| `message`         | Why the file has none of the schemas that fit it, such as two that fit equally                                                                                                              |
+| `not_listed`      | How many more there are                                                                                                                                                                     |
+| `not_searched`    | The places that could not be read, each with the reason. They can have more schemas.                                                                                                        |
+| `old_copies_used` | As in the reply of [`validate`](#validate)                                                                                                                                                  |
+| `next`            | The calls that show a schema and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect                       |
+
+`implied` is missing for a schema that nothing links to the file.
+
+A file can pass the check of a wrong schema, so read what the schema is for before you choose it.
 
 ### `associate`
 
@@ -223,7 +280,7 @@ A file can pass the check of a wrong schema, so read the description and the pat
 }
 ```
 
-`schema_name` is the exact name of a schema in a known catalog. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
+`schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
 
 ### `disassociate`
 
@@ -281,46 +338,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-The reply has the settings in `config`.
-
-## `data_diff`
-
-Compares the data of two files. The files can have different formats. Comments, layout, and the order of keys do not count. Dates and times are compared as text, so `17:00:00.5` and `17:00:00.50` differ. The text of a TOML date has a `T` before the time, also if the file has a space.
-
-### Parameters
-
-| Parameter      | Type    | Default  | Meaning                                                        |
-| -------------- | ------- | -------- | -------------------------------------------------------------- |
-| `file_path1`   | string  | Required | The old file                                                   |
-| `file_path2`   | string  | Required | The new file                                                   |
-| `ignore_order` | boolean | `false`  | Ignores the order of list items, and how often each one occurs |
-
-### Reply of a comparison
-
-```json
-{
-  "file_path1": "staging.yaml",
-  "file_path2": "production.toml"
-}
-```
-
-In this example, the port is 80 in the first file and 81 in the second, and `host` is only in the first. The reply has these fields, and the path and format of both files:
-
-```json
-{
-  "has_differences": true,
-  "summary": "1 values changed, 1 items removed",
-  "differences": {
-    "values_changed": {
-      "root['server']['port']": { "new_value": 81, "old_value": 80 }
-    },
-    "dictionary_item_removed": { "root['server']['host']": "a" }
-  },
-  "statistics": { "values_changed": 1, "dictionary_item_removed": 1 }
-}
-```
-
-`root` stands for the whole file. If both files hold the same data, `has_differences` is `false` and `differences` is `null`.
+The reply has the settings in `config`. To see schemas, use [`find`](#find).
 
 ## JSON with comments
 
@@ -346,7 +364,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 
 - The outline of `data` describes all lines together, such as `.type  string, 50000x`.
 - If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the lines that it left out.
-- `document_index` and `data_diff` do not work with these files.
+- `document_index` does not work with these files.
 
 `validate` checks each line against the one schema of the file:
 
@@ -360,15 +378,12 @@ If the lines have several shapes, give each shape a constant in its option of `o
 
 ## Long integers
 
-yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline, in `data_diff`, and in `validate`. These are the exceptions:
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline and in `validate`. These are the exceptions:
 
-- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` and `data_diff` then name the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
-- For `data_diff`, a float above 2^53 equals an integer of the same value, such as `1e18` and `1000000000000000000`. With `ignore_order`, an integer of more than 308 digits can give an error.
+- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` then names the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
 - A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
 
-Some clients round such an integer when they read a response. Claude Code 2.1.358 is one of them. `data_diff` therefore shows it as text, for example `1100000000000000001 (integer)`. The `advisory` says so.
-
-In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. `data_diff` can report an integer of more than 64 bits as different from the same integer in JSON. The `advisory` names it if it lost digits. For an integer from 2^63 to 2^64-1, `data_diff` gives an error.
+In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. An outline shows the first as a float, such as `1.2345678901234568e+29`, and gives an error for the second.
 
 ## Prompts and skills
 

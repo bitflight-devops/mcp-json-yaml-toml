@@ -13,7 +13,7 @@
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
-- YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for the outline and `data_diff`, through `tomlkit` for the schema check, and through `tomllib` to find faults there.
+- YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for the outline, through `tomlkit` for the schema check, and through `tomllib` to find faults there.
 
 ## Ownership
 
@@ -66,7 +66,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
 | A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
-| A schema that was guessed is marked as a guess       | The required field `SchemaInfo.guessed`                             |
+| A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 
 ## Agent skills
 

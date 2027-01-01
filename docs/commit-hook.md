@@ -1,6 +1,6 @@
 # Check data files before each commit
 
-The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does. As a commit hook, it stops a commit that has a broken file or an error against a chosen schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
+The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does. As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
 
 ## Set up the hook with prek or pre-commit
 
@@ -50,7 +50,7 @@ The output has a line for each problem, and a last line that counts the files:
 
 ```text
 config.yaml: breaks its schema (file:///home/me/shop/.schemas/config.json): $.port: 'eighty' is not of type 'integer'
-2 files: 1 invalid, 1 valid for a guessed schema.
+2 files: 1 invalid, 1 valid for an implied schema.
 ```
 
 The exit code is `1` if a result in the next table stops a commit, `2` if the command does not know an argument, and `0` otherwise.
@@ -60,11 +60,11 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | Result                                                                                                        | Stops the commit                   | Output                   |
 | ------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------ |
 | The file cannot be parsed                                                                                     | Yes                                | The reason               |
-| The file breaks a chosen schema                                                                               | Yes                                | The errors               |
+| The file breaks an explicit schema                                                                            | Yes                                | The errors               |
 | The file is missing, is a folder, or has an unknown ending, or yq does not work                               | Yes                                | The reason               |
-| The file breaks a guessed schema                                                                              | No                                 | The errors               |
+| The file breaks an implied schema                                                                             | No                                 | The errors               |
 | Several schemas fit equally                                                                                   | No                                 | The list of schemas      |
-| The chosen schema is missing, such as a file in `node_modules`, or cannot be used                             | No                                 | The reason               |
+| The explicit schema is missing, such as a file in `node_modules`, or cannot be used                           | No                                 | The reason               |
 | A schema cannot be downloaded, has a broken link, or checks only a part of the file                           | No                                 | The reason               |
 | `.schemas/catalog.json` can be parsed, but is not a schema catalog                                            | No                                 | The reason               |
 | A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be reached | No                                 | The reason               |
@@ -74,7 +74,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | The file fits its schema, or has none                                                                         | No                                 | Counted in the last line |
 | The check is [turned off](#turn-the-check-off-for-a-file) for the file                                        | No                                 | Counted in the last line |
 
-[How a schema is chosen](schema-choice.md) says which schemas are guesses. A guess can be wrong, so it never stops a commit.
+[How a schema is chosen](schema-choice.md) says which schemas are implied. An implied schema can be the wrong one, so it never stops a commit.
 
 The hook reports all errors of a file, also those that an earlier commit already has. The [check after each edit](after-edit-check.md) reports only the new ones.
 

@@ -18,6 +18,8 @@ from mcp_json_yaml_toml.services.get_operations import get_schema
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+    from mcp_json_yaml_toml.models.responses import SchemaResponse
+
 URL = "https://acme.example/config.schema.json"
 DOWNLOADED = {"title": "downloaded", "type": "object"}
 LOCAL = {"title": "local"}
@@ -45,9 +47,13 @@ def save(path: Path, content: Any) -> Path:
     return path
 
 
-def schema_for(home: Path, url: str) -> Any:
+def reply_for(home: Path, url: str) -> SchemaResponse:
     config = save(home / "project" / "settings.json", {"$schema": url})
-    return get_schema(config, SchemaManager()).schema_
+    return get_schema(config, SchemaManager())
+
+
+def schema_for(home: Path, url: str) -> Any:
+    return reply_for(home, url).schema_
 
 
 def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
@@ -100,7 +106,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
 
     winners = []
     for folder in folders:
-        winners.append(schema_for(home, URL)["title"])
+        winners.append(reply_for(home, URL).title)
         (folder / "copy.json").unlink()
         manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 

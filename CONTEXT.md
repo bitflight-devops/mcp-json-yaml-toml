@@ -27,9 +27,13 @@ A schema association that is saved on one machine, with the `data_schema` action
 `associate`.
 _Avoid_: saved choice, user assignment
 
-**Guess**:
-A schema that only a data file's name suggests, from an editor extension or
-SchemaStore.org. It can belong to another tool.
+**Explicit**:
+What a schema is if somebody assigned it to the data file: in the call, in a user schema association, in the file, or in an entry of the project's catalog, a shared catalog, or a catalog that the user added.
+_Avoid_: chosen
+
+**Implied**:
+What a schema is if only a pattern from SchemaStore.org or an editor extension links the data file to it. It can belong to another tool.
+_Avoid_: guess, guessed
 
 **Valid**:
 A schema checked the whole data file, and nothing in it breaks the schema.

@@ -83,7 +83,7 @@ def test_schema_search_when_the_cache_folder_is_relative_then_still_works(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    assert SchemaManager(Path("cache")).load_custom_catalogs() == []
+    assert SchemaManager(Path("cache")).load_custom_catalogs() == {}
 
 
 def test_validate_when_settings_are_saved_for_the_first_time_then_file_is_not_broken(

@@ -6,18 +6,35 @@
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                                                     | Kind   |
-| --------------------------------------------------------------------------------------------------------------- | ------ |
-| 1. `schema_url` in the call                                                                                     | Chosen |
-| 2. A user schema association, saved with [`associate`](tools.md#associate)                                      | Chosen |
-| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Chosen |
-| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json`                     | Chosen |
-| 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                  | Chosen |
-| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                               | Guess  |
+| Where the schema comes from                                                                                     | Kind     |
+| --------------------------------------------------------------------------------------------------------------- | -------- |
+| 1. `schema_url` in the call                                                                                     | Explicit |
+| 2. A user schema association, saved with [`associate`](tools.md#associate)                                      | Explicit |
+| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Explicit |
+| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json`                     | Explicit |
+| 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                  | Explicit |
+| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                               | Implied  |
 
-Different products use the same file names, so a guess can be wrong. The message of `validate` names a guessed schema and says that it is a guess. `schema_info.guessed` is `true` for every guess, also when the file fits it.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. The message of `validate` names an implied schema and says that it is implied. `schema_info.implied` is then `true`, also when the file fits the schema.
 
 A comment in row 3 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
+
+### Where the link to a schema is written
+
+Each reply that names a schema says in `source` what links the file to it, and in `named_by` where that is written:
+
+| `source`      | `named_by`                                                                       | To give the file another schema                                                                       |
+| ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `call`        | Nothing                                                                          | Leave `schema_url` out, or name another one                                                           |
+| `user`        | Nothing                                                                          | `associate` it again, or `disassociate` it. The association counts on this computer only              |
+| `content`     | The path of the data file                                                        | Edit the comment or the `$schema` key                                                                 |
+| `project`     | The path of the project's catalog                                                | Edit the entry                                                                                        |
+| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
+| `added`       | The path of the catalog, or its web address without a login or query             | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
+| `schemastore` | The web address of the list                                                      | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
+| `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
+
+An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
 
 ### Turn the schema of a YAML file off
 
@@ -27,10 +44,11 @@ With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, th
 
 If several schemas in one of the rows 4 to 6 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
 
-If several still fit equally, the server uses none. The message lists the name and URL of each one. To choose one:
+If several still fit equally, the server uses none. The message lists the name and URL of each one, and [`find`](tools.md#find) shows all schemas that fit the file. To choose one:
 
 - Pass its URL as `schema_url` to `validate`. It counts for that call only.
-- Save it as a user schema association, with `associate`.
+- Save it as a user schema association, with `associate`. It counts on this computer only.
+- Give the file an entry in the project's catalog. `find` has the entry for the file and the path of the catalog.
 
 For a schema in [another repository](#schemas-in-other-repositories), the URL has a commit ID, and an address with that ID stays at that commit. To follow a tag or a branch, write its name in place of the ID.
 
@@ -127,7 +145,7 @@ If two schemas fit at the same step, the [rules for several schemas](#several-sc
 
 If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason. No catalog further away takes its place.
 
-If a shared catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names the shared catalog and its commit, so that somebody can correct the entry there.
+If a catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names that catalog, so that somebody can correct the entry there. For a shared catalog, it has the commit too.
 
 #### Versions
 
@@ -149,7 +167,7 @@ An older release of this server cannot read such an address. It says so, and doe
 
 ## Catalogs that you add
 
-A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `associate` finds the schemas of the catalog by name.
+A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `find` searches the schemas of the catalog, and `associate` takes one by its name.
 
 If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `validate` for a file without a schema. If a schema that the catalog names cannot be loaded, `validate` does not check the files that match it.
 

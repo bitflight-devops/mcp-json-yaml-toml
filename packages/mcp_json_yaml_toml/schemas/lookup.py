@@ -1,0 +1,282 @@
+"""The search for the schema of a file, one step after another.
+
+What a step finds counts before what a later one finds. The steps come one at a time, so a
+reader that stops early reads no file and asks no repository for the rest.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from enum import IntEnum
+from typing import TYPE_CHECKING
+
+from mcp_json_yaml_toml.schemas.config_file import file_exists
+from mcp_json_yaml_toml.schemas.git_files import (
+    CATALOG_PATH,
+    ON_THIS_COMPUTER,
+    leads_to_catalog,
+    parse_git_address,
+    without_login,
+)
+from mcp_json_yaml_toml.schemas.loading import (
+    match_from_top,
+    names_folder,
+    normalize_schema_url,
+    parse_catalog,
+    resolve_reference,
+    try_load_local_schema,
+)
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
+    from pathlib import Path
+
+    from mcp_json_yaml_toml.schemas.git_files import GitLookup
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry
+
+
+class Fit(IntEnum):
+    """What links a file to a schema. The highest one in a step counts."""
+
+    NONE = 0
+    NAME = 1  # A pattern for the name of the file
+    FOLDER = 2  # A pattern that also names a folder
+    NAMED = 3  # No pattern: the call, the user, or the file names the schema
+
+
+@dataclass(frozen=True)
+class KnownSchema:
+    """A schema that a step found, with the patterns of all files that it is for."""
+
+    schema: SchemaInfo
+    fit: Fit
+    patterns: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Step:
+    """What the search finds at one distance from the file.
+
+    Attributes:
+        known: The schemas that fit the file, or all schemas if no file is given.
+        unread: The places of schemas that cannot be read, each with its problem.
+        turns_off: Whether the file says that it has no schema.
+    """
+
+    known: list[KnownSchema] = field(default_factory=list)
+    unread: list[SchemaInfo] = field(default_factory=list)
+    turns_off: bool = False
+
+    def best(self) -> list[SchemaInfo]:
+        """Get the schemas that fit the file best, each once."""
+        fit = max((known.fit for known in self.known), default=Fit.NONE)
+        found: dict[str, SchemaInfo] = {}
+        for known in self.known:
+            if known.fit == fit:
+                found.setdefault(normalize_schema_url(known.schema.url), known.schema)
+        return list(found.values())
+
+
+def decide(steps: Iterable[Step]) -> list[SchemaInfo]:
+    """Get the schemas of the first step that decides, and read no further step.
+
+    Returns:
+        Several schemas if they fit equally. If a place of schemas that counts before all
+        others cannot be read, that place, so that no schema further away takes over.
+    """
+    for step in steps:
+        if step.unread:
+            return step.unread[:1]
+        if step.known or step.turns_off:
+            return step.best()
+    return []
+
+
+def named_step(schema: SchemaInfo) -> Step:
+    """Make the step of a schema that is named without a pattern."""
+    if schema.problem:
+        return Step(unread=[schema])
+    return Step([KnownSchema(schema, Fit.NAMED)])
+
+
+def best_fit(
+    file: Path | None, patterns: Iterable[str], fits: Callable[[Path, str], bool]
+) -> tuple[Fit, str]:
+    """Find the pattern that names a file most closely, or empty text if none fits."""
+    found = Fit.NONE, ""
+    if file is None:
+        return found
+    for pattern in patterns:
+        if fits(file, pattern):
+            if names_folder(pattern):
+                return Fit.FOLDER, pattern
+            found = found if found[1] else (Fit.NAME, pattern)
+    return found
+
+
+def project_catalogs(folder: Path) -> Iterator[Path]:
+    """Find the catalogs for the files of a folder, the closest first.
+
+    A catalog applies below its project's folder, up to the top of a Git repository.
+
+    Yields:
+        The path of each catalog that exists.
+    """
+    for place in (folder, *folder.parents):
+        if file_exists(place / CATALOG_PATH):
+            yield place / CATALOG_PATH
+        if (place / ".git").exists():
+            break
+
+
+def catalog_to_edit(folder: Path) -> Path | None:
+    """Get the project's catalog whose entries count first for the files of a folder.
+
+    Returns:
+        The closest one, or the place for one at the top of the Git repository. None
+        without any of the two.
+    """
+    top = next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
+    return next(project_catalogs(folder), top and top / CATALOG_PATH)
+
+
+def equal_entries(file: Path, catalog: Path) -> list[str]:
+    """Name the entries of a project's catalog that fit a file as closely as its path.
+
+    Args:
+        file: Path of the file from the folder that the patterns start in.
+        catalog: The project's catalog.
+
+    Raises:
+        UnusableSchemaError: If the file is not a catalog.
+    """
+    own_fit = Fit.FOLDER if len(file.parts) > 1 else Fit.NAME
+    return [
+        entry.name or entry.url
+        for entry in read_project_catalog(catalog)
+        if not leads_to_catalog(entry.url)
+        and best_fit(file, entry.fileMatch, match_from_top)[0] >= own_fit
+    ]
+
+
+def project_steps(file_path: Path, git_lookup: GitLookup) -> Iterator[Step]:
+    """Search the project schema associations of a file.
+
+    Yields:
+        The steps of each catalog.
+    """
+    path = file_path.resolve()
+    for catalog in project_catalogs(path.parent):
+        name = path.relative_to(catalog.parents[1])
+        yield from catalog_steps(name, catalog, git_lookup)
+
+
+def catalog_steps(
+    name: Path | None, project_catalog: Path, git_lookup: GitLookup
+) -> Iterator[Step]:
+    """Search a project's catalog, and then those that it leads to for a file.
+
+    Args:
+        name: Path of the file from the folder that the patterns start in. Without it,
+            all schemas and all other catalogs count, whatever files they are for.
+        project_catalog: The project's own catalog.
+        git_lookup: Reads the catalogs in other repositories.
+
+    Yields:
+        One step for all catalogs at the same distance, whose schemas count alike.
+    """
+    url = project_catalog.as_uri()
+    catalogs = [
+        SchemaInfo("The project schema associations", url, "project", implied=False)
+    ]
+    seen: set[str] = set()
+    while catalogs:
+        step = Step()
+        further: dict[str, SchemaInfo] = {}
+        for catalog in catalogs:
+            if catalog.problem:
+                step.unread.append(catalog)
+                continue
+            if catalog.url in seen:
+                continue
+            seen.add(catalog.url)
+            address = parse_git_address(catalog.url)
+            try:
+                entries = read_project_catalog(
+                    git_lookup.files.read(address, git_lookup.deadline).file
+                    if address
+                    else project_catalog
+                )
+            except UnusableSchemaError as e:
+                step.unread.append(replace(catalog, problem=str(e)))
+                continue
+            for entry in entries:
+                is_route = leads_to_catalog(entry.url)
+                if is_route and not entry.fileMatch:
+                    further.setdefault(catalog.url, without_files(catalog, entry))
+                    continue
+                fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
+                if name and not fit:
+                    continue
+                named = named_in(catalog, entry, project_catalog)
+                if is_route:
+                    further.setdefault(named.url, named)
+                else:
+                    schema = replace(named, pattern=pattern)
+                    step.known.append(KnownSchema(schema, fit, entry.fileMatch))
+        yield step
+        catalogs = git_lookup.at_commits(list(further.values()))
+
+
+def read_project_catalog(file: Path) -> list[SchemaEntry]:
+    """Read the entries of a catalog that a project keeps.
+
+    Raises:
+        UnusableSchemaError: If the file is not a catalog.
+    """
+    raw_catalog = try_load_local_schema(file)
+    catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
+    if catalog is None:
+        raise UnusableSchemaError(
+            "this file is not a catalog in the format of SchemaStore.org"
+        )
+    return catalog.schemas
+
+
+def named_in(
+    catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
+) -> SchemaInfo:
+    """Get what an entry of a project's or a shared catalog names."""
+    address = parse_git_address(catalog.url)
+    if not address:
+        return SchemaInfo(
+            entry.name,
+            resolve_reference(entry.url, project_catalog),
+            "project",
+            implied=False,
+            named_by=str(project_catalog),
+            description=entry.description,
+        )
+    url = address.beside(entry.url)
+    return SchemaInfo(
+        entry.name,
+        url,
+        "shared",
+        implied=False,
+        problem=ON_THIS_COMPUTER if url.lower().startswith("file:") else "",
+        named_by=catalog.url,
+        description=entry.description,
+        # A path stays in the commit that the catalog was read from
+        follows="" if url == entry.url else catalog.follows,
+    )
+
+
+def without_files(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
+    """Say of a catalog that an entry leads to another one, but not for which files."""
+    entry_name = entry.name or without_login(entry.url)
+    problem = (
+        f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
+        'which says for which files. "**" stands for all files'
+    )
+    return replace(catalog, problem=problem)

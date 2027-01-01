@@ -82,7 +82,7 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
     schema.write_text('{"properties": {"port": {"type": "string"}}}', encoding="utf-8")
     for folder, pattern in (
         (project / ".schemas", "-chosen.*"),
-        (schemas, "guessed.*"),
+        (schemas, "implied.*"),
     ):
         entry = {"name": "port", "url": schema.as_uri(), "fileMatch": [pattern]}
         (folder / "catalog.json").write_text(
@@ -99,9 +99,9 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
         folders = {"HOME": str(home), "USERPROFILE": str(home)}
         return run(project, "prek", "run", **folders)
 
-    guessed = run_hook("guessed.YML")
-    assert guessed.returncode == 0, guessed.stderr
-    assert "guessed.YML: breaks its guessed schema (" in guessed.stdout
+    implied = run_hook("implied.YML")
+    assert implied.returncode == 0, implied.stderr
+    assert "implied.YML: breaks its implied schema (" in implied.stdout
 
     chosen = run_hook("-chosen.yaml")
     assert chosen.returncode == 1

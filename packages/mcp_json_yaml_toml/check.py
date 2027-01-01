@@ -123,10 +123,10 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
     if not schema or check == "not checked":
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
-        return Outcome("valid for a guessed schema" if schema["guessed"] else check)
+        return Outcome("valid for an implied schema" if schema["implied"] else check)
     why = f"({schema['url']}): {result['schema_message']}"
-    if schema["guessed"]:
+    if schema["implied"]:
         return Outcome(
-            "invalid for a guessed schema", (f"breaks its guessed schema {why}",)
+            "invalid for an implied schema", (f"breaks its implied schema {why}",)
         )
     return Outcome(check, (f"breaks its schema {why}",), fails=True)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import datetime
 import hashlib
-import itertools
 import json
 import logging
 import math
@@ -20,8 +19,6 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 import httpx
-from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
-from strong_typing.serialization import json_to_object
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
@@ -32,30 +29,37 @@ from mcp_json_yaml_toml.schemas.config_file import (
     replace_file,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
-    CATALOG_PATH,
-    ON_THIS_COMPUTER,
     RETRY_SECONDS,
     GitFiles,
     GitLookup,
     digest,
-    leads_to_catalog,
     parse_git_address,
     without_login,
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     NAMES_A_PART,
-    best_matches,
     extract_schema_url_from_content,
-    match_from_top,
+    is_url,
+    match_in_any_folder,
     normalize_schema_url,
+    parse_catalog,
+    resolve_reference,
+    try_load_local_schema,
     turns_schema_off,
+)
+from mcp_json_yaml_toml.schemas.lookup import (
+    KnownSchema,
+    Step,
+    best_fit,
+    decide,
+    named_step,
+    project_steps,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
     FoundSchemas,
     SchemaCatalog,
-    SchemaEntry,
     SchemaInfo,
     UnusableSchemaError,
 )
@@ -72,6 +76,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from strong_typing.core import Schema
+
+    from mcp_json_yaml_toml.schemas.models import Source
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +99,8 @@ DOWNLOAD_SECONDS = 10.0
 FETCH_SECONDS = 8.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
+
+CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -120,9 +128,17 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
     )
 
 
-def is_url(reference: str) -> bool:
-    """Tell a URL from a path and from a name such as urn:acme:config."""
-    return "://" in reference
+def is_web_address(uri: str) -> bool:
+    """Tell whether a catalog has to be downloaded."""
+    return uri.startswith(("http://", "https://"))
+
+
+def shown_address(uri: str) -> str:
+    """Get the address of a catalog without what can be a secret: a login or a query."""
+    if not is_web_address(uri):
+        return uri
+    address, mark, _ = without_login(uri).partition("?")
+    return f"{address}{mark}..." if mark else address
 
 
 def declared_id(schema: Schema) -> str:
@@ -143,29 +159,6 @@ def local_path(uri: str) -> Path:
         path = Path(unquote(text))
     # A person can write a file URL without escapes
     return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
-
-
-def resolve_reference(reference: str, file_path: Path) -> str:
-    """Turn a path to an existing schema into a file URL.
-
-    Args:
-        reference: URL or path. A path can have escapes such as %20.
-        file_path: The file that names the schema. A relative path starts in its folder.
-
-    Returns:
-        A file URL if the path leads to a file, with the part of the schema that the
-        reference names after "#". Otherwise the reference as it is.
-    """
-    if is_url(reference):
-        return reference
-    name, _, part = reference.partition("#")
-    folder = file_path.resolve().parent
-    for text in (unquote(name), name):
-        # As in a URL, ".." takes away the folder before it, also if that is a link
-        path = Path(os.path.normpath(folder / text))
-        if file_exists(path):
-            return path.as_uri() + (f"#{part}" if part else "")
-    return reference
 
 
 def names_part(url: str) -> bool:
@@ -247,32 +240,6 @@ def download_catalog(url: str) -> Schema:
     return catalog
 
 
-def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
-    """Read a schema catalog from JSON data, or return None if it is not one."""
-    try:
-        return json_to_object(SchemaCatalog, raw_catalog)
-    except (JsonKeyError, JsonTypeError, JsonValueError) as e:
-        logger.debug("Failed to parse catalog: %s", e)
-        return None
-
-
-def try_load_local_schema(schema_path: Path) -> Schema | None:
-    """Attempt to load a local JSON schema file."""
-    try:
-        if not schema_path.is_file():  # Reading a pipe could wait forever
-            return None
-        bytes_data = schema_path.read_bytes()
-        if not bytes_data:
-            return None
-        data = load_json_with_comments(bytes_data)
-    except (OSError, ValueError):
-        return None
-
-    if isinstance(data, dict) and all(isinstance(k, str) for k in data):
-        return data
-    return None
-
-
 def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
     """Find the file in a folder that holds the schema of a URL, and load it."""
     for name in editor_cache_filenames(schema_url):
@@ -349,137 +316,28 @@ def is_cache_valid(path: Path) -> bool:
 
 
 def catalog_schemas(
-    catalog: SchemaCatalog, *, guessed: bool
-) -> Iterator[tuple[SchemaInfo, list[str]]]:
-    """List the schemas of a catalog, each with its file patterns.
+    file_path: Path | None, catalog: SchemaCatalog, source: Source, named_by: str
+) -> list[KnownSchema]:
+    """Find the schemas of a catalog that fit a file, or all of them without a file.
 
-    Yields:
-        Each schema, marked as a guess or not.
+    A pattern can start in any folder. A catalog can have thousands of entries, so only
+    those that are found are described.
     """
+    found = []
     for entry in catalog.schemas:
-        schema = SchemaInfo(
-            name=entry.name, url=entry.url, source="catalog", guessed=guessed
-        )
-        yield schema, entry.fileMatch
-
-
-def named_catalog(
-    entry: SchemaEntry, catalog: SchemaInfo, name: Path, named_by: str
-) -> SchemaInfo | None:
-    """Get the catalog that an entry of another one leads to for a file, if it does.
-
-    Without patterns, nobody knows for which files it was meant. Then the catalog with
-    the entry is returned with that problem.
-    """
-    if not entry.fileMatch:
-        entry_name = entry.name or without_login(entry.url)
-        problem = (
-            f'its entry "{entry_name}" leads to another catalog and has no fileMatch, '
-            'which says for which files. "**" stands for all files'
-        )
-        return replace(catalog, problem=problem)
-    if any(match_from_top(name, pattern) for pattern in entry.fileMatch):
-        return replace(catalog, name=entry.name, url=entry.url, named_by=named_by)
-    return None
-
-
-def read_project_catalog(file: Path) -> list[SchemaEntry]:
-    """Read the entries of a catalog that a project keeps.
-
-    Raises:
-        UnusableSchemaError: If the file is not a catalog.
-    """
-    raw_catalog = try_load_local_schema(file)
-    catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
-    if catalog is None:
-        raise UnusableSchemaError(
-            "this file is not a catalog in the format of SchemaStore.org"
-        )
-    return catalog.schemas
-
-
-def match_catalogs(
-    name: Path, project_catalog: Path, git_lookup: GitLookup
-) -> list[SchemaInfo]:
-    """Find the schemas of a file in a project's catalog, or in those that it leads to.
-
-    The schemas of all catalogs at the same distance count alike. Only if none fits, the
-    catalogs that they name for the file are read.
-
-    Args:
-        name: Path of the file from the folder that the patterns start in.
-        project_catalog: The project's own catalog.
-        git_lookup: Reads the catalogs in other repositories.
-    """
-    url = project_catalog.as_uri()
-    catalogs = [
-        SchemaInfo("The project schema associations", url, "catalog", guessed=False)
-    ]
-    known = set()
-    while catalogs:
-        schemas: list[tuple[SchemaInfo, list[str]]] = []
-        further: dict[str, SchemaInfo] = {}
-        for catalog in catalogs:
-            if catalog.problem:
-                return [catalog]
-            if catalog.url in known:
-                continue
-            known.add(catalog.url)
-            address = parse_git_address(catalog.url)
-            named_by = catalog.url if address else ""
-            try:
-                entries = read_project_catalog(
-                    git_lookup.files.read(address, git_lookup.deadline).file
-                    if address
-                    else project_catalog
-                )
-            except UnusableSchemaError as e:
-                return [replace(catalog, problem=str(e))]
-            for entry in entries:
-                if not leads_to_catalog(entry.url):
-                    url = (
-                        address.beside(entry.url)
-                        if address
-                        else resolve_reference(entry.url, project_catalog)
-                    )
-                    is_local = address and url.lower().startswith("file:")
-                    problem = ON_THIS_COMPUTER if is_local else ""
-                    schema = replace(
-                        catalog,
-                        name=entry.name,
-                        url=url,
-                        problem=problem,
-                        named_by=named_by,
-                    )
-                    schemas.append((schema, entry.fileMatch))
-                elif named := named_catalog(entry, catalog, name, named_by):
-                    further.setdefault(named.url, named)
-        if found := best_matches(name, schemas, match_from_top):
-            return found
-        catalogs = git_lookup.at_commits(list(further.values()))
-    return []
-
-
-def match_project_associations(
-    file_path: Path, git_lookup: GitLookup
-) -> list[SchemaInfo]:
-    """Find the schemas that a project's own associations give a file.
-
-    They apply to the files below their project's folder, up to the top of a Git
-    repository. Of several catalogs, the closest one that fits the file counts. A
-    catalog that cannot be read is returned in place of a schema, so that no other
-    schema takes over.
-    """
-    path = file_path.resolve()
-    for folder in path.parents:
-        catalog = folder / CATALOG_PATH
-        if file_exists(catalog):
-            name = path.relative_to(folder)
-            if found := match_catalogs(name, catalog, git_lookup):
-                return found
-        if (folder / ".git").exists():
-            break
-    return []
+        fit, pattern = best_fit(file_path, entry.fileMatch, match_in_any_folder)
+        if fit or file_path is None:
+            schema = SchemaInfo(
+                entry.name,
+                entry.url,
+                source,
+                implied=source == "schemastore",
+                named_by=named_by,
+                pattern=pattern,
+                description=entry.description,
+            )
+            found.append(KnownSchema(schema, fit, entry.fileMatch))
+    return found
 
 
 class SchemaManager:
@@ -515,42 +373,41 @@ class SchemaManager:
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
             _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-            self.catalog_problems[uri] = (
+            self.catalog_problems[shown_address(uri)] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
         else:
-            self.catalog_problems.pop(uri, None)
+            self.catalog_problems.pop(shown_address(uri), None)
         return catalog
 
-    def load_custom_catalogs(self) -> list[SchemaCatalog]:
-        """Load the custom catalogs at the same time, without the unavailable ones."""
+    def load_custom_catalogs(self) -> dict[str, SchemaCatalog]:
+        """Load the custom catalogs at the same time, without the unavailable ones.
+
+        Returns:
+            Each catalog by its URL as replies show it, or by its path if it is a file.
+        """
         config_uri = self.config_path.as_uri()
         try:
             config = load_config(self.config_path)
         except UnusableSchemaError as e:
             self.catalog_problems[config_uri] = str(e)
-            return []
+            return {}
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
-        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
-            self.catalog_problems.pop(uri, None)
+        in_use = {SCHEMA_STORE_CATALOG_URL, *map(shown_address, uris)}
+        for address in self.catalog_problems.keys() - in_use:
+            self.catalog_problems.pop(address, None)
         if not uris:
-            return []
+            return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
-            catalogs = executor.map(self.load_catalog, uris)
-            return [catalog for catalog in catalogs if catalog]
-
-    def catalog_entries(self) -> Iterator[SchemaEntry]:
-        """List the schemas in every catalog, the custom ones first.
-
-        Yields:
-            Each schema of the custom catalogs, then each schema of Schema Store.
-        """
-        for catalog in self.load_custom_catalogs():
-            yield from catalog.schemas
-        schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)
-        if schema_store:
-            yield from schema_store.schemas
+            catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
+            return {
+                shown_address(uri)
+                if is_web_address(uri)
+                else str(local_path(uri)): catalog
+                for uri, catalog in catalogs
+                if catalog
+            }
 
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
@@ -572,7 +429,7 @@ class SchemaManager:
             raise UnusableSchemaError(NAMES_A_PART)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source == "catalog" and not file_exists(path):
+            if schema.source in CATALOG_SOURCES and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
@@ -593,7 +450,7 @@ class SchemaManager:
                 "The user schema associations",
                 self.config_path.as_uri(),
                 "user",
-                guessed=False,
+                implied=False,
                 problem="this file holds the user schema associations and cannot be "
                 "read. Correct it, or delete it to start without them",
             )
@@ -601,7 +458,7 @@ class SchemaManager:
         if saved is None or not saved.schema_url:
             return None
         url = resolve_reference(saved.schema_url, file_path)
-        return SchemaInfo("User schema association", url, "user", guessed=False)
+        return SchemaInfo("User schema association", url, "user", implied=False)
 
     def find_schemas(
         self,
@@ -611,9 +468,9 @@ class SchemaManager:
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
-        A schema that somebody chose comes before any guess: in this call, in a user
-        schema association, in the file, in a project schema association, or in a
-        catalog that the user added.
+        An explicit schema comes before any implied one: in this call, in a user schema
+        association, in the file, in a project schema association, or in a catalog that
+        the user added.
 
         Args:
             file_path: File to find schemas for.
@@ -628,48 +485,73 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
+        found = git_lookup.at_commits(
+            decide(self.steps(file_path, schema_url, git_lookup))
+        )
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
         # Repositories that were asked together fail in any order
         return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
 
-    def search(
+    def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
-    ) -> list[SchemaInfo]:
-        """Find the schemas that a file could have, as they are named."""
+    ) -> Iterator[Step]:
+        """Search for the schemas of a file, starting with what counts first.
+
+        Yields:
+            What each place names, before the next place is read.
+        """
         if schema_url:
             url = resolve_reference(schema_url, file_path)
-            named = SchemaInfo("Chosen in this call", url, "call", guessed=False)
-        else:
-            named = self.user_association(file_path)
-        if not named and (in_file := extract_schema_url_from_content(file_path)):
-            if turns_schema_off(in_file):
-                return []
+            yield named_step(
+                SchemaInfo("Chosen in this call", url, "call", implied=False)
+            )
+        if saved := self.user_association(file_path):
+            yield named_step(saved)
+        in_file = extract_schema_url_from_content(file_path)
+        if turns_schema_off(in_file):
+            yield Step(turns_off=True)
+        elif in_file:
             url = resolve_reference(in_file, file_path)
-            named = SchemaInfo("In-file $schema", url, "content", guessed=False)
-        if named:
-            return [named]
+            yield named_step(
+                SchemaInfo(
+                    "In-file $schema",
+                    url,
+                    "content",
+                    implied=False,
+                    named_by=str(file_path),
+                )
+            )
 
-        in_project = match_project_associations(file_path, git_lookup)
-        if in_project:
-            return in_project
+        yield from project_steps(file_path, git_lookup)
+        yield from self.list_steps(file_path)
 
-        added = (
-            catalog_schemas(catalog, guessed=False)
-            for catalog in self.load_custom_catalogs()
-        )
-        chosen = best_matches(file_path, itertools.chain.from_iterable(added))
-        if chosen:
-            return chosen
+    def list_steps(self, file_path: Path | None) -> Iterator[Step]:
+        """Search the lists of schemas that belong to no project.
 
+        Args:
+            file_path: File to find schemas for. Without it, all schemas count.
+
+        Yields:
+            What the catalogs that the user added name, then what editor extensions and
+            Schema Store name.
+        """
+        yield Step([
+            known
+            for place, catalog in self.load_custom_catalogs().items()
+            for known in catalog_schemas(file_path, catalog, "added", place)
+        ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
-        return best_matches(
-            file_path,
-            itertools.chain(
-                self.ide_provider.schemas(), catalog_schemas(schema_store, guessed=True)
-            ),
+        extensions = []
+        for named, patterns in self.ide_provider.schemas():
+            fit, pattern = best_fit(file_path, patterns, match_in_any_folder)
+            if fit or file_path is None:
+                schema = replace(named, pattern=pattern)
+                extensions.append(KnownSchema(schema, fit, patterns))
+        public = catalog_schemas(
+            file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
         )
+        yield Step([*extensions, *public])
 
     def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
         """Get the schema of a file, or None if it has none or several fit equally."""
@@ -715,7 +597,7 @@ class SchemaManager:
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
         """
-        if not uri.startswith(("http://", "https://")):
+        if not is_web_address(uri):
             return try_load_local_schema(local_path(uri))
 
         catalog_path = self.catalog_cache_path(uri)

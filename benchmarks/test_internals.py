@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
-from mcp_json_yaml_toml.schemas.loading import best_matches
+from mcp_json_yaml_toml.schemas.lookup import Step, decide
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
 from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
-from mcp_json_yaml_toml.services.diff_operations import compute_diff
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
     build_validator,
@@ -89,12 +88,6 @@ def test_parse_json_lines(benchmark: BenchmarkFixture, workspace: Workspace) -> 
     assert len(lines.records) == len(workspace.log_records)
 
 
-def test_compute_diff(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
-    """Compute the structured difference of two configurations."""
-    diff = benchmark(compute_diff, workspace.config, workspace.changed_config)
-    assert diff
-
-
 def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
     """Find a file's schema in a catalog as large as Schema Store's in December 2026."""
     entries = [
@@ -114,8 +107,8 @@ def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
     path = Path("/home/user/project/.github/workflows/test.yml")
 
     def match() -> list[str]:
-        schemas = catalog_schemas(catalog, guessed=True)
-        return [schema.name for schema in best_matches(path, schemas)]
+        step = Step(catalog_schemas(path, catalog, "schemastore", named_by=""))
+        return [schema.name for schema in decide([step])]
 
     # The server compiles each glob once and then keeps it
     match()
