@@ -11,10 +11,11 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from benchmarks.conftest import build_catalog
+
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.schemas.loading import best_matches
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
-from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
     build_validator,
@@ -90,20 +91,7 @@ def test_parse_json_lines(benchmark: BenchmarkFixture, workspace: Workspace) -> 
 
 def test_match_file_in_catalog(benchmark: BenchmarkFixture) -> None:
     """Find a file's schema in a catalog as large as Schema Store's in December 2026."""
-    entries = [
-        SchemaEntry(
-            name=f"Tool {number}",
-            url=f"https://json.schemastore.org/tool-{number}.json",
-            fileMatch=[f"tool-{number}.json", f"**/.tool-{number}/*.yaml"],
-        )
-        for number in range(1700)
-    ]
-    workflow = SchemaEntry(
-        name="GitHub Workflow",
-        url="https://json.schemastore.org/github-workflow.json",
-        fileMatch=["**/.github/workflows/*.yml", "**/.github/workflows/*.yaml"],
-    )
-    catalog = SchemaCatalog(schemas=[*entries, workflow])
+    catalog = build_catalog()
     path = Path("/home/user/project/.github/workflows/test.yml")
 
     def match() -> list[str]:
