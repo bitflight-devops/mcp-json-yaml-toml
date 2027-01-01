@@ -59,6 +59,7 @@ priv fn choose(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     let fits: u64 = 0
     let unsure: u64 = 0
     let first = from
+    let dates = r.dates
     for i in from..until {
         match walk(mut r, s, t, .Ask, s.lists[i.to_u64()], at) {
             .Fits => {
@@ -70,6 +71,12 @@ priv fn choose(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
             .Unsure => { unsure += 1 },
             .Breaks => {},
         }
+    }
+    if one && fits > 1 && dates != r.dates {
+        // A date of TOML may not be the text that it was taken for
+        if r.mode is .Ask | .Weigh { return .Unsure }
+        for i in from..until { let _ = explain(mut r, s, t, s.lists[i.to_u64()], at) }
+        return undecided(mut r, t, at, place)
     }
     if one && fits > 1 {
         let forms: Vec<u32> = []

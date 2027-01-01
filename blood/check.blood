@@ -37,6 +37,8 @@ pub struct Run {
     priv here: u64
     /// How often one of them was needed for its own answer
     priv circles: u64
+    /// How often a date of TOML was taken for a text, because the schema asks for one with this `format`
+    priv dates: u64
     /// Answers that took many steps, by node and value. Few of them are about a value without parts
     priv known: Map<u64, Answer>
     priv known_simple: bool
@@ -66,7 +68,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [] }
+    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [] }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -180,15 +182,15 @@ priv fn node(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, start: u32, at: 
         for i in r.here..r.open.len() { if r.open[i] == n { r.circles += 1; return doubt(mut r, t, at, node.place, .Endless) } }
         r.open.push(n)
     }
-    let (left, circles, mark) = (r.left, r.circles, r.marks.len())
+    let (left, circles, dates, mark) = (r.left, r.circles, r.dates, r.marks.len())
     let answer = steps(mut r, s, t, node, at)
     if r.track == 0 || (answer is .Breaks && !(r.mode is .Tell)) { r.marks.truncate(mark) }
     else if answer is .Unsure { doubt_marks(mut r, mark) }
     if node.linked {
         r.open.truncate(r.open.len() - 1)
         // An answer that is open only because this one waited for itself is another one elsewhere, and with
-        // links by scope, the same node can ask for other things
-        if !s.by_scope && left - r.left >= WORTH && (!(answer is .Unsure) || circles == r.circles) {
+        // links by scope, the same node can ask for other things. The dates in a value are counted each time
+        if !s.by_scope && dates == r.dates && left - r.left >= WORTH && (!(answer is .Unsure) || circles == r.circles) {
             remember(mut r.known, key, answer)
             if t.after(at) == at + 1 { r.known_simple = true }
             if r.mode is .Tell | .Doubt && !(answer is .Fits) { remember(mut r.found.told, key, answer) }
@@ -215,7 +217,7 @@ priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
         let place = jyt.rules.Place { file: node.place.file, row: step.row }
-        worse(mut worst, if odd { odd_step(mut r, s, t, step.rule, place, at, mark) } else { one_step(mut r, s, t, step.rule, place, at, mark) })
+        worse(mut worst, if odd { odd_step(mut r, s, t, node, step.rule, place, at, mark) } else { one_step(mut r, s, t, step.rule, place, at, mark) })
         if worst is .Breaks && r.mode is .Ask { break }
     }
     if node.tracks { r.track -= 1 }
@@ -227,12 +229,17 @@ priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules
 
 /// A rule for a value whose type is open
 @inline(never)
-priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
+priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules.Node, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
     // These hold for any type, or only put other schemas to the value
     if rule is .Never | .Undecided(_) | .Link(_) | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } { return one_step(mut r, s, t, rule, place, at, mark) }
     let why: jyt.rules.Why = if t.odd.get_view(at) is .Some(.Tag(name)) { .Tag(name.clone()) } else { .Date }
     if why is .Tag(_) { return doubt(mut r, t, at, place, move why) }
     // A date is a text, or nothing that JSON knows
+    if has_format(s, node, t.value(at)) && ask_step(mut r, s, t, rule, place, at, mark) is .Fits {
+        r.dates += 1
+        // Who asks for doubts wants to know why the answer is open, and the date can be why
+        return if r.mode is .Doubt { doubt(mut r, t, at, place, .Date) } else { .Fits }
+    }
     match rule {
         .Type(types) => if types & jyt.rules.STRING == 0 { fault(mut r, s, t, at, place, .Type(types)) } else { doubt(mut r, t, at, place, .Date) },
         .Const => if s.files[place.file.to_u64()].tape.rows[place.row.to_u64()].type is .String { doubt(mut r, t, at, place, .Date) } else { fault(mut r, s, t, at, place, .Const) },
@@ -240,6 +247,43 @@ priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
         .MinLength(_) | .MaxLength(_) | .Pattern(_) => doubt(mut r, t, at, place, .Date),
         _ => .Fits,
     }
+}
+
+/// Whether a schema names the `format` that a date of TOML has
+priv fn has_format(s: jyt.rules.Schema, node: jyt.rules.Node, date: [u8]) -> bool {
+    let format = if date[2] == ':' { "time" } else if date.len == 10 { "date" } else { "date-time" }
+    let own = s.files[node.place.file.to_u64()].tape
+    let row = node.place.row.to_u64()
+    let i = row + 1
+    while i < own.after(row) {
+        if std.bytes.eq(own.key(i), "format") { return std.bytes.eq(own.value(i), format) }
+        i = own.after(i)
+    }
+    false
+}
+
+@inline(never)
+priv fn ask_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
+    let before = std.mem.replace(mut r.mode, .Ask)
+    let answer = one_step(mut r, s, t, rule, place, at, mark)
+    r.mode = before
+    answer
+}
+
+/// The answer for a value where a schema that fits leads to a fault. A date of TOML may not be the text that
+/// it was taken for, and nobody is blamed for that.
+@inline
+priv fn strict(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u64) -> Answer {
+    let dates = r.dates
+    let answer = walk(mut r, s, t, .Ask, n, at)
+    if answer is .Fits && dates != r.dates { .Unsure } else { answer }
+}
+
+@inline(never)
+priv fn strict_inside(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u64) -> Answer {
+    let dates = r.dates
+    let answer = ask_inside(mut r, s, t, n, at)
+    if answer is .Fits && dates != r.dates { .Unsure } else { answer }
 }
 
 /// Whether a value of a type is in a list.
@@ -429,7 +473,7 @@ priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.r
     let perhaps: u64 = 0
     let i = at + 1
     while i < t.after(at) {
-        let answer = ask_inside(mut r, s, t, n, i)
+        let answer = strict_inside(mut r, s, t, n, i)
         if answer is .Fits { sure += 1 } else if answer is .Unsure { perhaps += 1 }
         if r.track > 0 && !(answer is .Breaks) { r.marks.push(if answer is .Fits { i.to_u32() } else { i.to_u32() | PERHAPS }) }
         i = t.after(i)
@@ -440,7 +484,7 @@ priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.r
     if r.mode is .Ask | .Weigh { return .Unsure }
     i = at + 1
     while i < t.after(at) {
-        if ask_inside(mut r, s, t, n, i) is .Unsure { let _ = explain(mut r, s, t, n, i) }
+        if strict_inside(mut r, s, t, n, i) is .Unsure { let _ = explain(mut r, s, t, n, i) }
         i = t.after(i)
     }
     undecided(mut r, t, at, place)
@@ -459,7 +503,7 @@ priv fn explain(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32, at: u
 @inline(never)
 priv fn not(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
     let mark = r.marks.len()
-    let answer = walk(mut r, s, t, .Ask, n, at)
+    let answer = strict(mut r, s, t, n, at)
     r.marks.truncate(mark)
     match answer {
         .Fits => fault(mut r, s, t, at, place, .Not),
@@ -476,7 +520,7 @@ priv fn not(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.
 @inline(never)
 priv fn branch(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, condition: u32, then: u32, other: u32, at: u64) -> Answer {
     let mark = r.marks.len()
-    let answer = walk(mut r, s, t, .Ask, condition, at)
+    let answer = strict(mut r, s, t, condition, at)
     if !(answer is .Unsure) {
         let n = if answer is .Fits { then } else { other }
         return if n == NONE { .Fits } else { node(mut r, s, t, n, at) }

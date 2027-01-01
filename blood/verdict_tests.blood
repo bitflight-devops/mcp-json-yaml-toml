@@ -85,6 +85,28 @@ test "what the file names, and what is odd about it" {
     assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
 }
 
+test "a date in TOML is the text that a format for dates asks for" {
+    let asks = r#"{"type": "string", "format": "F", "pattern": "^\\S+( \\S+)?$"}"#
+    for (date, format) in [("2024-01-02", "date"), ("2024-01-02T03:04:05Z", "date-time"), ("2024-01-02 03:04:05", "date-time"), ("03:04:05", "time")] {
+        for other in ["date", "date-time", "time", "uri"] {
+            let a = checked("/a.toml", "v = $date\n", "{\"properties\": {\"v\": ${asks.replace("F", other)}}}")?
+            assert a.verdict == .Some(if format == other { "valid" } else { "not checked" })
+        }
+        // It may be something else to the program that the file is for, so nobody is blamed if the text is one too many
+        let d = asks.replace("F", format)
+        for (rule, verdict) in [("\"oneOf\": [$d, {\"type\": \"integer\"}]", "valid"), ("\"oneOf\": [$d, {\"minLength\": 1}]", "not checked"), ("\"oneOf\": [$d, $d]", "not checked"), ("\"not\": $d", "not checked"), ("\"if\": $d, \"then\": false", "not checked"), ("\"anyOf\": [false, $d]", "valid")] {
+            let a = checked("/a.toml", "v = $date\n", "{\"properties\": {\"v\": {$rule}}}")?
+            assert a.verdict == .Some(verdict.clone()) && a.undecided.len() == if verdict == "valid" { 0 } else { 1 }
+        }
+        for (most, verdict) in [(0u64, "not checked"), (1, "valid")] {
+            assert checked("/a.toml", "v = [$date]\n", "{\"properties\": {\"v\": {\"contains\": $d, \"minContains\": 0, \"maxContains\": $most}}}")?.verdict == .Some(verdict.clone())
+        }
+    }
+    // Also where the answer for a large value was found before
+    let twice = "{\"$$defs\": {\"d\": {\"items\": {\"type\": \"string\", \"format\": \"time\"}}}, \"properties\": {\"v\": {\"allOf\": [{\"$$ref\": \"#/$$defs/d\"}, {\"not\": {\"$$ref\": \"#/$$defs/d\"}}]}}}"
+    assert checked("/a.toml", "v = [${"03:04:05, ".repeat(40)}]\n", twice)?.verdict == .Some("not checked")
+}
+
 test "a YAML file with a key twice in one object cannot be read by every program" {
     for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", "Line 4 has a key, or a second <<, that its object has already.")] {
         let a = checked("/a.yaml", text, "{\"type\": \"object\"}")?
