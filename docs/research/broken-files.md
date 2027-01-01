@@ -84,7 +84,7 @@ The question is what to say when an edit leaves an error as it was. A check that
 We chose this rule:
 
 - Report in full when the error is new or changed.
-- On each later edit of the file that leaves it unchanged, send one reminder of at most 300 characters. It names the first error and the number of errors.
+- On each later edit of the file that leaves it unchanged, send one reminder of at most 300 characters. It names the first error.
 - When the schema is only implied, report once and then stay silent. Call it an "implied schema".
 
 The reminder names the error because the agent may never have seen the first report. Another agent may have received it, or it may have left the agent's memory. [One trial](#does-the-check-help-agents) could not show whether reminders help agents.

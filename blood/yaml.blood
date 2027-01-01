@@ -135,11 +135,18 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let file: [u8] = if outside.is_empty() { text } else { fixed }
     let lines = lines_of(doc, file)
     let own = doc.node_count()
+    // A merge key can hide a value with an alias, and that alias needs an anchor too
+    for i in 0..own {
+        let id = yaml.NodeId { idx: i.to_u32() }
+        if !(doc.kind(id) is .Alias) || doc.resolve(id) is .Some(_) { continue }
+        let name = doc.alias_name(id) ?? ""
+        let at = end_of(doc, file, id, name.len) - name.len - 1
+        let line = jyt.json.line_at(file, at, 1)
+        fail jyt.json.Broken { line, what: "the alias *${std.text.from_utf8_lossy(name)} has no anchor above it in its document, at column ${column(file, at, outside.contains(line))}" }
+    }
     outside.sort()
     outside.reverse()
     let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: jyt.remark.Remarks.new(), document: 0, outside: move outside, before: (0, 0) }
-    // A merge key can hide a value with an alias, and that alias needs an anchor too
-    for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
     let holds: Vec<bool> = []
     let base: u64 = 0
@@ -179,6 +186,13 @@ priv fn Walk.outside_before(mut w: Walk, line: u64) {
     }
 }
 
+/// The line of a key, or that of the first name in an object or a list
+priv fn Walk.line_of_key(w: Walk, key: yaml.NodeId) -> u64 {
+    let at = key
+    while w.lines[at.idx.to_u64()] == 0 { at = w.doc.first_child(at) ?? return 0 }
+    w.lines[at.idx.to_u64()].to_u64()
+}
+
 /// Look for what is odd in a value that the file holds, also if a merge key hides it. What is behind an alias
 /// is looked at where it stands. `id` is a number for the way without the positions in lists, and `place` for
 /// the way itself.
@@ -201,7 +215,7 @@ priv fn Walk.look(mut w: Walk, at: yaml.NodeId, id: u64, place: u64) fails { jyt
         let merges = w.is_merge(part)
         let key = if merges { 2 } else { w.content_of(part, 0) }
         let (id_here, place_here) = (jyt.tape.mix(id, key), jyt.tape.mix(place, key))
-        let line = w.lines[part.idx.to_u64()].to_u64()
+        let line = w.line_of_key(part)
         if line > 0 && !w.doc.is_flow(at) { w.outside_before(line); w.before = (id_here, place_here) }
         w.way.push(.Key(part))
         if !known.insert(key) { w.remark(.Twice, line, id_here, place_here) }
@@ -266,9 +280,8 @@ priv fn Walk.nothing(w: Walk, root: yaml.NodeId) -> bool {
 
 priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Broken } {
     if !(w.doc.kind(id) is .Alias) { return id }
-    let name = std.text.from_utf8_lossy(w.doc.alias_name(id) ?? "")
-    let .Some(to) = w.doc.resolve(id) else { fail jyt.json.Broken { line: 0, what: "the alias *$name has no anchor above it in its document" } }
-    if w.around.contains(to) { fail jyt.json.Broken { line: 0, what: "the alias *$name stands inside the value that it stands for" } }
+    let to = w.doc.resolve(id) ?? id
+    if w.around.contains(to) { fail jyt.json.Broken { line: 0, what: "the alias *${std.text.from_utf8_lossy(w.doc.alias_name(id) ?? "")} stands inside the value that it stands for" } }
     to
 }
 

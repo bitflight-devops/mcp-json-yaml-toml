@@ -147,7 +147,7 @@ On 1 January 2027, a script read each line of an outline and counted in the same
 | TOML   | 950   | 398                 | 552             |                                                                                                                                                   |
 | YAML   | 2,100 | 2,034               | 39              | 13 have a list or an object as a key, which JSON cannot name. 2 have a key twice. 8 have only comments. `yq` refuses 2, and the program refuses 2 |
 
-We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, a block of text that holds only empty lines, if a comment after it starts further left than one of them, or UTF-16.
+We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, a block of text that holds only empty lines, if a comment after it starts further left than one of them but further right than its key, or UTF-16.
 
 ### What differs from the Python outline
 
