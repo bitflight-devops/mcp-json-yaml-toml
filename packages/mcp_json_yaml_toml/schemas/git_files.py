@@ -611,11 +611,11 @@ def keep_file(base: Path, commit: str, blob: str, file: Path, deadline: float) -
     # Another commit can have the same content
     content = base / "contents" / blob
     if not file_exists(content):
+        repository = git_folder(base, commit)
         args = ("cat-file", "blob", blob)
-        with alone(content, deadline):
+        with alone(repository, deadline):
             if not file_exists(content):
-                fetched = git_output(git_folder(base, commit), *args, deadline=deadline)
-                add_file(content, fetched)
+                add_file(content, git_output(repository, *args, deadline=deadline))
     add_file(file, retry_while_in_use(content.read_bytes))
 
 
@@ -645,8 +645,8 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
         for start in range(0, len(missing), FILES_TOGETHER):
             together = missing[start : start + FILES_TOGETHER]
             git_output(repository, *fetch_more, *together, deadline=deadline)
-        for name, blob in blobs.items():
-            keep_file(base, new, blob, copies / name, deadline)
+    for name, blob in blobs.items():
+        keep_file(base, new, blob, copies / name, deadline)
 
 
 def digest(text: str) -> str:
@@ -730,14 +730,13 @@ def fetch_into_new(base: Path, address: GitAddress, deadline: float, *form: str)
 
 
 @contextlib.contextmanager
-def alone(place: Path, deadline: float) -> Generator[None]:
-    """Keep other processes from changing a place in the cache at the same time.
+def alone(repository: Path, deadline: float) -> Generator[None]:
+    """Keep other programs from changing a Git folder of the cache at the same time.
 
     On Windows, Git fails if it has to write a file that another Git is reading.
     """
-    place.parent.mkdir(parents=True, exist_ok=True)
     lock = portalocker.Lock(
-        place.with_suffix(".lock"),
+        repository.with_suffix(".lock"),
         timeout=deadline - time.monotonic(),
         check_interval=0.02,
     )
