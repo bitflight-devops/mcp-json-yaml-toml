@@ -148,7 +148,7 @@ def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
             url = retry_while_in_use(holder.read_bytes).decode()
         except FileNotFoundError:
             continue  # Somebody deleted the copy to end the requests for it
-        except OSError as e:
+        except (OSError, ValueError) as e:
             problem = f"this computer cannot read what it saved: {e}"
             yield Saved(str(holder), str(file), 0, partial(refuse, problem))
         else:

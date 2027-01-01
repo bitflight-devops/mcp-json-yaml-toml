@@ -547,7 +547,9 @@ class GitFiles:
             never leads to another one.
         """
         for file in self.cache.glob("*/*"):
-            pointer = Pointer() if file.suffix else read_pointer(file)
+            if file.suffix or not file.is_file():
+                continue
+            pointer = read_pointer(file)
             ref = split_address(pointer.source, "").ref
             if pointer.commit and not COMMIT_ID.fullmatch(ref):
                 yield file, pointer

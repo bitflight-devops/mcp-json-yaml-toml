@@ -20,6 +20,7 @@ import pytest
 
 from mcp_json_yaml_toml.refresh import refresh_schemas
 from mcp_json_yaml_toml.schemas import git_files
+from mcp_json_yaml_toml.schemas.config_file import IN_USE_SECONDS
 from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
@@ -360,14 +361,15 @@ def test_refresh_when_the_copy_of_a_dead_address_was_deleted_then_it_is_not_aske
     assert web.asked == []
 
 
-def test_refresh_when_a_saved_copy_cannot_be_read_then_it_is_named_and_others_are_new(
-    shop: Path, web: Web, manager: SchemaManager
+@pytest.mark.parametrize("ending", [".json", ADDRESS])
+def test_refresh_when_a_saved_file_cannot_be_read_then_it_is_named_and_others_are_new(
+    shop: Path, web: Web, manager: SchemaManager, ending: str
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     in_the_file(shop, ORDER)
     in_the_file(shop, RETURN)
     web.texts[ORDER] = id_is("boolean")
-    unreadable = download_path(manager.cache_dir, RETURN)
+    unreadable = download_path(manager.cache_dir, RETURN).with_suffix(ending)
     unreadable.unlink()
     unreadable.mkdir()
 
@@ -375,6 +377,22 @@ def test_refresh_when_a_saved_copy_cannot_be_read_then_it_is_named_and_others_ar
 
     assert list(reply["new"]) == [ORDER]
     assert str(unreadable) in str(reply["not_fetched"])
+
+
+def test_refresh_when_a_saved_address_is_damaged_then_it_is_named_and_others_are_new(
+    shop: Path, web: Web, manager: SchemaManager
+) -> None:
+    web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
+    in_the_file(shop, ORDER)
+    in_the_file(shop, RETURN)
+    web.texts[ORDER] = id_is("boolean")
+    damaged = download_path(manager.cache_dir, RETURN).with_suffix(ADDRESS)
+    damaged.write_bytes(b"\xff\xfe\x00")
+
+    reply = refresh()
+
+    assert list(reply["new"]) == [ORDER]
+    assert str(damaged) in str(reply["not_fetched"])
 
 
 def test_download_when_it_ends_halfway_then_no_schema_is_saved_without_its_address(
@@ -529,6 +547,20 @@ def test_refresh_when_an_address_has_a_commit_id_then_no_server_is_asked(
     assert asked
     assert host.was_asked_for("orders") == asked
     assert reply == {"success": True, "action": "refresh", "new": {}, "unchanged": 0}
+
+
+@pytest.mark.e2e
+def test_refresh_when_folders_are_beside_the_saved_addresses_then_it_waits_for_none(
+    host: GitHost, shop: Path
+) -> None:
+    commit = host.publish("orders", ORDERS)
+    in_the_call(shop, f"git+{HOST}/orders.git#{commit}:{SCHEMA}")
+    started = time.monotonic()
+
+    refresh()
+
+    # Windows refuses to read a folder with the error of a file that is in use
+    assert time.monotonic() - started < IN_USE_SECONDS
 
 
 def test_refresh_when_the_network_ends_after_it_then_a_check_has_all_files_of_the_new_commit(
