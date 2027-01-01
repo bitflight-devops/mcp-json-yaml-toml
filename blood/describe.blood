@@ -62,6 +62,8 @@ priv struct Level {
     counted: Option<u64> = .None
     /// How many items a list has, if the key path counts from its end
     length: u64 = 0
+    /// Whether this object is of a kind that is not described. `node` then has what all kinds share
+    shared: bool = false
 }
 
 pub struct Describe {
@@ -426,7 +428,8 @@ priv fn Describe.arrive(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
         if holder != NONE && d.nodes[holder.to_u64()].claim != NONE { d.claims[d.nodes[holder.to_u64()].claim.to_u64()].give_up() }
     }
     d.serial += 1
-    d.spine.push(Level { node: holder, step: d.steps.len(), object: row.type is .Object, serial: d.serial, index: 0, keys: Set.new() })
+    let shared = holder == NONE
+    d.spine.push(Level { node: if shared { node } else { holder }, step: d.steps.len(), object: row.type is .Object, serial: d.serial, index: 0, keys: Set.new(), shared })
     true
 }
 
@@ -461,13 +464,13 @@ pub fn Describe.feed(mut d: Describe, tape: jyt.tape.Tape) {
 /// An entry of an object or list that is in several pieces
 priv fn Describe.below(mut d: Describe, tape: jyt.tape.Tape, top: u64, at: u64) -> bool {
     let holder = d.spine[top].node
-    if holder == NONE { return d.lost(tape.rows[at]) }
     if d.depth() > MOST_DEPTH + 1 { d.deep = true; return d.lost(tape.rows[at]) }
     if !d.spine[top].object {
         let to = d.items_of(holder)
         return if to == NONE { d.lost(tape.rows[at]) } else { d.arrive(tape, to, at) }
     }
     let name = tape.key(at)
+    if d.spine[top].shared { return if d.nodes[holder.to_u64()].names.lookup_bytes(name) is .Some(to) { d.arrive(tape, to, at) } else { d.lost(tape.rows[at]) } }
     if d.is_data(holder) {
         let hash = std.hash.xxh64(name, 0)
         let repeated = d.spine[top].keys.len() < MOST_KEYS && !d.spine[top].keys.insert(hash)
