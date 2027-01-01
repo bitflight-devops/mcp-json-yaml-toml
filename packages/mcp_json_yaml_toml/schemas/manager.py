@@ -26,7 +26,7 @@ from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.catalog_files import (
     SIDE_FILE_SCHEMA,
     is_side_file,
-    unread_catalogs,
+    unusable_places,
 )
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
@@ -470,7 +470,7 @@ class SchemaManager:
         """
         if problem := known_problem(schema):
             raise UnusableSchemaError(problem)
-        if address := parse_git_address(schema.url):
+        if address := parse_git_address(schema.file or schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
             file = self.git_files.read(address, deadline).file
             if not file:
@@ -488,11 +488,9 @@ class SchemaManager:
         try:
             return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
         except UnusableSchemaError as e:
-            if schema.source != "project":
+            if not schema.looked_in:
                 raise
-            raise UnusableSchemaError(
-                f"{e}. No readable JSON file beside the catalog has this address as its $id"
-            ) from e
+            raise UnusableSchemaError(f"{e}. {schema.looked_in}") from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:
         """Get the schema that is saved for a file.
@@ -537,8 +535,8 @@ class SchemaManager:
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
                 asked any more. Without it, this search has FETCH_SECONDS.
-            looks_for_catalogs: Whether to find out which of the catalogs that the file
-                itself names cannot be read, if it is a side file.
+            looks_for_catalogs: Whether to find out which of the catalogs and folders
+                that the file itself names cannot be used, if it is a side file.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -549,11 +547,11 @@ class SchemaManager:
         git_lookup = GitLookup(self.git_files, git_deadline)
         catalogs = Catalogs(file_path, git_lookup)
         step = decide(self.steps(file_path, schema_url, catalogs))
-        found = git_lookup.at_commits(step.chosen())
-        schemas = [catalogs.locate(schema) for schema in each_once(found)]
+        located = [catalogs.locate(schema) for schema in step.chosen()]
+        schemas = each_once(git_lookup.at_commits(located))
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
-            unread = unread_catalogs(file_path, git_lookup)
+            unread = unusable_places(file_path, git_lookup)
         return FoundSchemas(
             schemas,
             step.candidates(),

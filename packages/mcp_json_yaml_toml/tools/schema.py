@@ -14,9 +14,9 @@ from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
-from mcp_json_yaml_toml.schemas.git_files import followed_url
+from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
-from mcp_json_yaml_toml.schemas.lookup import Fit
+from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit
 from mcp_json_yaml_toml.schemas.manager import (
     name_problems,
     needs_download,
@@ -156,7 +156,7 @@ def find_by_name(
         if known.schema.name == name:
             # The nearest one, because a file: address works only on its own computer
             address = normalize_schema_url(followed_url(known.schema))
-            named.setdefault(address, survey.located(known.schema))
+            named.setdefault(address, known.schema)
     missed = not_searched(file, survey)
     if not named:
         raise InputError(
@@ -165,17 +165,19 @@ def find_by_name(
         )
     if len(named) > 1:
         listed = "; ".join(
-            address_of(replace(schema, url=followed_url(schema)))
+            address_of(replace(survey.located(schema), url=followed_url(schema)))
             for schema in named.values()
         )
         raise InputError(
             f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
             f"schema_url of one: {listed}"
         )
-    [schema] = named.values()
-    url = followed_url(schema)
+    [known] = named.values()
+    url = followed_url(known)
     # As the saved association will lead to it
-    schema = replace(schema, url=resolve_reference(url, file))
+    schema = replace(known, url=resolve_reference(url, file))
+    git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
+    schema = Catalogs(file, git_lookup).locate(schema)
     try:
         # A download can fail now and work later
         if not needs_download(schema):

@@ -10,11 +10,12 @@ import os
 import posixpath
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
-from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
-from urllib.parse import unquote
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import quote, unquote
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError
+from jsonschema.validators import extend
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import load_json
@@ -28,6 +29,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
 from mcp_json_yaml_toml.schemas.loading import (
     local_path,
     match_from_top,
+    one_spelling,
     parse_catalog,
     try_load_local_schema,
 )
@@ -35,6 +37,10 @@ from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.shared_folders import is_repository
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from jsonschema.protocols import Validator
+
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
@@ -44,14 +50,15 @@ __all__ = [
     "SIDE_FILE_SCHEMA",
     "Catalog",
     "SideFile",
+    "can_extend",
     "extended_by",
     "holds_catalog",
     "is_side_file",
-    "local_catalogs",
     "read_catalog",
     "read_project_catalog",
     "read_side_file",
-    "unread_catalogs",
+    "side_file_validator",
+    "unusable_places",
     "written_in",
 ]
 
@@ -61,6 +68,10 @@ SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
 
 EVERY_FILE = ["**"]
+
+
+class LeavesRepositoryError(UnusableSchemaError):
+    """A path in a side file leads out of its repository."""
 
 
 class Extended(NamedTuple):
@@ -83,13 +94,43 @@ class SideFile:
         url: Where it is, with the full commit if it is in a Git repository.
         problem: Why it cannot be read. Then nobody knows what it says.
         extends: The other catalogs.
+        sources: The folder of all schemas whose addresses start alike, by that start in
+            its one spelling. Both end with a slash.
         unknown_keys: The paths of the keys that this server does not know.
     """
 
     url: str = ""
     problem: str = ""
     extends: list[Extended] = field(default_factory=list)
+    sources: dict[str, str] = field(default_factory=dict)
     unknown_keys: list[str] = field(default_factory=list)
+
+    def source_of(self, address: str) -> str:
+        """Get the URL of the file that the longest start of an address leads to.
+
+        Returns:
+            The URL, whether or not the file is there. Empty text if no start fits.
+
+        Raises:
+            UnusableSchemaError: If the file must not be used for the address.
+        """
+        whole = one_spelling(address).partition("#")[0]
+        path, _, query = whole.partition("?")
+        start = max(filter(path.startswith, self.sources), key=len, default="")
+        if not start:
+            return ""
+        if query:
+            raise UnusableSchemaError(
+                "what follows the ? can name a version, and a folder has only one"
+            )
+        folder = self.sources[start]
+        names = [unquote(name) for name in path.removeprefix(start).split("/")]
+        # Without its escape, a slash starts another name, and on Windows a backslash too
+        if any(name == ".." or set(name) & set("/\\\0") for name in names):
+            raise UnusableSchemaError(
+                f"after {start}, the address can lead out of the folder {folder}"
+            )
+        return source_beside(self.url, folder + quote("/".join(names)))
 
 
 @dataclass(frozen=True)
@@ -99,7 +140,7 @@ class Catalog:
     Attributes:
         place: Where it is, and its problem if it cannot be read.
         entries: Its associations.
-        is_there: Whether it or its side file was found.
+        is_there: Whether it or its side file was found. If not, nobody knows its folder.
     """
 
     place: SchemaInfo
@@ -110,26 +151,6 @@ class Catalog:
 def holds_catalog(folder: Path) -> bool:
     """Tell whether a project's folder has a catalog, a side file, or both."""
     return any(file_exists(folder / path) for path in (CATALOG_PATH, SIDE_FILE_PATH))
-
-
-def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
-    """Get a project's catalog and those on this computer that it extends."""
-    url = project_catalog.as_uri()
-    places = [SchemaInfo("The catalog", url, "project", implied=False)]
-    found: dict[str, Path] = {}
-    while places:
-        catalog = read_catalog(places.pop(0), git_lookup)
-        # The path of a missing one can be a mistake, so its folder does not count either
-        if catalog.place.url in found or not catalog.is_there:
-            continue
-        found[catalog.place.url] = local_path(catalog.place.url)
-        side = read_side_file(catalog.place, git_lookup)
-        places += [
-            place
-            for place in extended_by(catalog.place, side, None)
-            if place.url.startswith("file:") and not place.problem
-        ]
-    return list(found.values())
 
 
 def read_catalog(place: SchemaInfo, git_lookup: GitLookup) -> Catalog:
@@ -221,10 +242,11 @@ def is_side_file(path: Path) -> bool:
     return any(place.as_posix().endswith(f"/{SIDE_FILE_PATH}") for place in paths)
 
 
-def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
-    """Find the catalogs that a side file names and that cannot be read, with the reason.
+def unusable_places(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
+    """Find what a side file names and nobody can use, with the reason.
 
-    What is wrong with the side file itself is not told here.
+    That is a catalog that cannot be read, or a folder that is not there. What is wrong
+    with the side file itself is not told here.
     """
     url = side_file.absolute().as_uri()
     try:
@@ -234,20 +256,35 @@ def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
     place = SchemaInfo("The side file", url, "project", implied=False)
     named = [extended_place(text, place) for text, _ in side.extends]
     read = together(partial(read_catalog, git_lookup=git_lookup), named)
-    unread = {found.place.url: found.place for found in read if found.place.problem}
-    return list(unread.values())
+    unusable = {found.place.url: found.place for found in read if found.place.problem}
+    for folder in side.sources.values():
+        try:
+            path = local_path(source_beside(url, folder))
+            problem = "" if path.is_dir() else f"there is no folder {path}"
+        except (OSError, UnusableSchemaError) as e:
+            problem = str(e)
+        if problem:
+            unusable[folder] = replace(place, url=folder, problem=problem)
+    return list(unusable.values())
 
 
 def side_file_of(catalog: SchemaInfo) -> SchemaInfo | None:
     """Get the place of the side file of a catalog, if it can have one.
 
-    Only ``.schemas/catalog.json`` can. Another catalog in that folder shares its own
-    entries and nothing else, and in another folder a config.json can be any file.
+    Only a catalog in ``.schemas`` can. In another folder, a config.json can be any file.
     """
-    if not catalog.url.endswith((f"/{CATALOG_PATH}", f":{CATALOG_PATH}")):
+    folder = catalog.url.rpartition("/")[0]
+    if not folder.endswith(("/.schemas", ":.schemas")):
         return None
-    url = catalog.url.removesuffix(CATALOG_PATH) + SIDE_FILE_PATH
-    return replace(catalog, url=url)
+    return replace(catalog, url=f"{folder}/{PurePosixPath(SIDE_FILE_PATH).name}")
+
+
+def can_extend(catalog: SchemaInfo) -> bool:
+    """Tell whether the catalogs that the side file names count for a catalog.
+
+    Another one in the same folder shares its own entries and nothing else.
+    """
+    return catalog.url.endswith((f"/{CATALOG_PATH}", f":{CATALOG_PATH}"))
 
 
 def find_file(
@@ -260,10 +297,33 @@ def find_file(
     return place, file if file_exists(file) else None
 
 
+def start_of(key: str) -> str:
+    """Get the start of addresses that a key of ``sources`` means, which ends a part."""
+    return f"{one_spelling(key).rstrip('/')}/"
+
+
+def unique_starts(
+    _validator: Validator, _rule: bool, sources: Any, _schema: Any
+) -> Iterator[ValidationError]:
+    """Check the rule ``uniqueStarts`` of the schema of a side file, for jsonschema.
+
+    Yields:
+        An error for each key that means the same start as one before it.
+    """
+    first: dict[str, str] = {}
+    for key in sources:
+        other = first.setdefault(start_of(key), key)
+        if other != key:
+            yield ValidationError(
+                f"{other!r} and {key!r} are the same start of an address"
+            )
+
+
 @cache
-def side_file_validator() -> Draft202012Validator:
+def side_file_validator() -> Validator:
     """Get the validator for the form of a side file."""
-    return Draft202012Validator(load_json(SIDE_FILE_SCHEMA.read_bytes()))
+    dialect = extend(Draft202012Validator, {"uniqueStarts": unique_starts})
+    return dialect(load_json(SIDE_FILE_SCHEMA.read_bytes()))
 
 
 def parse_side_file(content: bytes, url: str) -> SideFile:
@@ -292,7 +352,13 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
         else Extended(named["catalog"], named.get("files", EVERY_FILE))
         for named in data.get("extends", [])
     ]
-    return SideFile(url, extends=extends, unknown_keys=sorted(unknown_keys))
+    sources = {
+        start_of(key): f"{folder.rstrip('/')}/"
+        for key, folder in data.get("sources", {}).items()
+    }
+    return SideFile(
+        url, extends=extends, sources=sources, unknown_keys=sorted(unknown_keys)
+    )
 
 
 def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
@@ -319,18 +385,56 @@ def extended_url(text: str, side_file: str) -> str:
     """
     if address := parse_git_address(text, CATALOG_PATH):
         return str(replace(address, path=catalog_at(address.path)))
-    if base := parse_git_address(side_file):
-        return base.beside(catalog_at(text))
-    folder = local_path(side_file).resolve().parent
-    path = Path(os.path.normpath(folder / unquote(catalog_at(text))))
-    top = next(filter(is_repository, folder.parents), None)
-    if top and not path.is_relative_to(top):
+    try:
+        return url_beside(side_file, catalog_at(text))
+    except LeavesRepositoryError as e:
         raise UnusableSchemaError(
-            f"it leads out of the repository {top}, to {path}. A catalog in another "
-            "repository has an address in the form "
+            f"{e}. A catalog in another repository has an address in the form "
             "git+https://host/team/repository.git#version"
+        ) from e
+
+
+def repository_of(side_file: str) -> Path | None:
+    """Get the top folder of the repository of a side file on this computer, if any."""
+    folder = local_path(side_file).resolve().parent
+    return next(filter(is_repository, folder.parents), None)
+
+
+def url_beside(side_file: str, path: str) -> str:
+    """Get the URL of the file or folder that a path in a side file means.
+
+    Raises:
+        LeavesRepositoryError: If it is outside the repository on this computer.
+    """
+    if base := parse_git_address(side_file):
+        return base.beside(path)
+    folder = local_path(side_file).resolve().parent
+    place = Path(os.path.normpath(folder / unquote(path)))
+    top = repository_of(side_file)
+    if top and not place.is_relative_to(top):
+        raise LeavesRepositoryError(f"it leads out of the repository {top}, to {place}")
+    return place.as_uri()
+
+
+def source_beside(side_file: str, path: str) -> str:
+    """Do what ``url_beside`` does for a source, where a link must not lead out either.
+
+    Git follows no link, so a file outside would only count on this computer.
+
+    Raises:
+        UnusableSchemaError: If it is outside the repository.
+    """
+    url = url_beside(side_file, path)
+    if address := parse_git_address(url):
+        return str(address)
+    place = local_path(url)
+    real = Path(os.path.realpath(place))
+    top = repository_of(side_file)
+    if top and not real.is_relative_to(top):
+        raise UnusableSchemaError(
+            f"through a link, {place} leads out of the repository {top}, to {real}"
         )
-    return path.as_uri()
+    return url
 
 
 def catalog_at(path: str) -> str:

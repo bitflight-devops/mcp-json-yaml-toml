@@ -62,7 +62,7 @@ class Survey:
     catalogs: Catalogs | None
 
     def located(self, schema: SchemaInfo) -> SchemaInfo:
-        """Get a schema with the file of the project that has its address, if any."""
+        """Get a schema with the file that has its address, as ``Catalogs.locate`` does."""
         return self.catalogs.locate(schema) if self.catalogs else schema
 
     @property
