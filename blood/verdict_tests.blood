@@ -41,7 +41,7 @@ test "without a schema, or without a value, there is no verdict" {
     for (name, text, empty, broken) in [
         ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value."),
         ("/a.jsonl", "\n", true, ""), ("/a.jsonl", "x\n", false, "Line 1 cannot be read: expected a value, at column 1."),
-        ("/a.yaml", "# why\n", true, ""), ("/a.yaml", "a: 1\n b: 2\n", false, "Line 2 cannot be read: "),
+        ("/a.yaml", "a: 1\n b: 2\n", false, "Line 2 cannot be read: "),
         ("/a.toml", "a = 1\na = 2\n", false, "Line 2 cannot be read: "),
     ] {
         let a = checked(name, text, PERSON)?
@@ -52,6 +52,12 @@ test "without a schema, or without a value, there is no verdict" {
     }
     let a = checked("/a.json", "{\"name\": 1}", "")?
     assert a.verdict == .None && a.faults.is_empty() && !a.empty
+    // To a program that reads YAML, nothing is null
+    for text in ["", "# why\n", "---\n---\n"] {
+        let a = checked("/a.yaml", text, PERSON)?
+        assert a.empty && a.verdict == .Some("invalid") && a.faults == ["The file is null, and the schema takes an object."]
+        assert checked("/a.yaml", text, "{\"type\": [\"object\", \"null\"]}")?.verdict == .Some("valid") && checked("/a.yaml", text, "")?.verdict == .None
+    }
     // A file of TOML is an object, also if nothing is in it
     let a = checked("/a.toml", "# why\n", PERSON)?
     assert a.empty && a.faults == ["The file does not have \"name\", which the schema requires."]

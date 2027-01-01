@@ -139,6 +139,13 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut seen: Seen, tells: bool
             at = s.tape.after(at)
         }
     }
+    if seen.yaml && !seen.holds && document is .None {
+        // To a program that reads YAML, a file without a value is null
+        let nothing = jyt.tape.Tape.new()
+        nothing.simple(.Null, "", "null", 0)
+        seen.parts = 1
+        if c.given { one(mut c, mut seen, nothing, 0, .File, tells) }
+    }
     seen.schema_named = s.schema_named.clone()
     seen.comment = s.comment
     seen.comma = s.trailing_comma
