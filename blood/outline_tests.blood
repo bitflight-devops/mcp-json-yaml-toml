@@ -867,6 +867,16 @@ test "with more than 1,000 text fields no links are looked for, because that wou
         assert told("/a.jsonl", log, Ask { file: "" })?.text.contains("\nTexts of one field that stand in another") == found
     }
 } }
+test "an object of a kind beyond the limit counts for what all kinds share, also if it is longer than a piece" { provide { std.tasks.PoolTasks } {
+    let records: Vec<str> = []
+    for i in 0..300u64 { records.push("{\"type\": \"t$i\", \"id\": $i, \"pad\": [${std.text.repeat("\"x\", ", if i > 297 { 300_000 } else { 1 })}0]}") }
+    let all = ""
+    for page in 1..3u64 { all.push(told("/a.json", "[${std.text.join(records, ", ")}]", Ask { file: "", by: ".type", page })?.text) }
+    assert line(all, ".[].type") == "string, 300x, all different, such as \"t0\""
+    assert line(all, ".[].id") == "number, 300x, all different, such as 0"
+    assert told("/a.jsonl", std.text.join(records, "\n"), Ask { file: "", by: ".type" })?.text.contains("\n  .id: rises with the lines from 0 to 299, and never goes back, all different\n")
+} }
+
 /// The same answer as `told`. It fails if the program takes too many steps, so the speed of the computer
 /// does not matter. The files of these tests need less than half of them
 @budget(max_steps: 1_000_000_000)
