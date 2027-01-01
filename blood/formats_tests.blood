@@ -316,7 +316,7 @@ test "a file names its schema with a key at its top level, or with a comment at 
     ] { assert named(name, text, Ask { file: "" })? == "./a b.json" }
     for (name, text) in [
         ("/a.toml", "\r\n# one\r\n  #:schema  none \r\nrows = 1\r\n"), ("/a.yaml", "\u{feff}# $$schema: none\na: 1\n"), ("/a.toml", "#:schema none\n\"$$schema\" = 'other'\n"), ("/a.yaml", "# one\n\n# yaml-language-server: $$schema=none # two\n$$schema: other\n")
-        ("/a.yml", "%YAML 1.2\n--- ## YAML-language-server : $$Schema: none\na: 1\n"), ("/a.yaml", "# $$schema: none"), ("/a.yaml", "#\t$$SCHEMA:none\n# $$schema: other\na: 1\n")
+        ("/a.yml", "%YAML 1.2\n--- # yaml-language-server : $$schema: none\na: 1\n"), ("/a.yaml", "# $$schema: none"), ("/a.yaml", "#\t$$schema:none\n# $$schema: other\na: 1\n")
         ("/a.yaml", "#\u{a0}$$schema:\u{a0}none\u{a0}\na: 1\n"), ("/a.toml", "#:schema\u{a0}none\u{3000}two\n")
     ] { assert named(name, text, Ask { file: "" })? == "none" }
 }
@@ -326,7 +326,7 @@ test "what stands elsewhere in a file names no schema for it" {
         ("/a.json", "{\"rows\": [{\"$$schema\": \"x\"}], \"$$schemas\": \"x\", \"a\": {\"$$schema\": \"x\"}}"), ("/a.json", "[{\"$$schema\": \"x\"}]"), ("/a.json", "{\"$$schema\": {\"$$schema\": \"x\"}}"), ("/a.json", "{\"$$schema\": 1}")
         ("/a.jsonl", "{\"$$schema\": \"x\"}\n"), ("/a.json", "{\"$$schema\": \"x\"}\n{\"$$schema\": \"x\"}\n")
         ("/a.toml", "[a]\n\"$$schema\" = 'x'\n"), ("/a.toml", "a = 1\n#:schema x\n"), ("/a.toml", "#:schemas x\n#:schema\n# $$schema: x\n"), ("/a.toml", "a = '''\n#:schema x\n'''\n"), ("/a.toml", "\"$$schema\" = 1979-05-27\n"), ("/a.toml", "##:schema x\n# #:schema x\n")
-        ("/a.yaml", "a: |\n  # yaml-language-server: $$schema=x\n"), ("/a.yaml", "a: 1\n# $$schema: x\n"), ("/a.yaml", "# see $$schema: x\n#$$schema: x\n# yaml-language-server $$schema=x\n# yaml-language-server: $$schema=\na: 1\n"), ("/a.yaml", "a: 1\n---\n$$schema: x\n"), ("/a.yaml", "[$$schema: x]\n"), ("/a.yaml", "---\nnull\n---\n$$schema: x\n"), ("/a.yaml", "--- \"\"\n---\n$$schema: x\n"), ("/a.yaml", "--- !!null\n---\n$$schema: x\n")
+        ("/a.yaml", "a: |\n  # yaml-language-server: $$schema=x\n"), ("/a.yaml", "a: 1\n# $$schema: x\n"), ("/a.yaml", "# see $$schema: x\n#$$schema: x\n# yaml-language-server $$schema=x\n# yaml-language-server: $$schema=\na: 1\n"), ("/a.yaml", "## yaml-language-server: $$schema=x\n## $$schema: x\n#yaml-language-server: $$schema=x\n# YAML-Language-Server: $$schema=x\n# yaml-language-server: $$Schema=x\n# $$Schema: x\na: 1\n"), ("/a.yaml", "a: 1\n---\n$$schema: x\n"), ("/a.yaml", "[$$schema: x]\n"), ("/a.yaml", "---\nnull\n---\n$$schema: x\n"), ("/a.yaml", "--- \"\"\n---\n$$schema: x\n"), ("/a.yaml", "--- !!null\n---\n$$schema: x\n")
     ] { assert named(name, text, Ask { file: "" })? == "nothing" }
 }
 
