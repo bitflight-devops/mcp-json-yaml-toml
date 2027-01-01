@@ -68,6 +68,10 @@ class Step:
     unread: list[SchemaInfo] = field(default_factory=list)
     turns_off: bool = False
 
+    def candidates(self) -> int:
+        """Count the schemas that fit the file, each once."""
+        return len({normalize_schema_url(known.schema.url) for known in self.known})
+
     def chosen(self) -> list[SchemaInfo]:
         """Get the schemas that fit the file best, each once.
 

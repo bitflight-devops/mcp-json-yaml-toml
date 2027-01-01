@@ -37,6 +37,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     cut_middle,
     describe_error,
     find_problems_and_gap,
+    implied_note,
     missed_schema,
     old_copies_note,
     read_validator,
@@ -317,7 +318,7 @@ def schemas_of(
     try:
         return schema_manager.find_schemas(path, git_deadline=git_deadline)
     except (OSError, UnicodeDecodeError):
-        return FoundSchemas([], {})
+        return FoundSchemas([], {}, 0)
 
 
 def check_schema(
@@ -343,31 +344,34 @@ def check_schema(
         why = f"was not checked. {several_schemas_message(schemas)}"
         return [unchecked(path, why, about_old_copies)]
     [schema] = schemas
-    kind = "implied schema" if schema.implied else "schema"
-    name = f"{schema.name} ({address_of(schema)})"
+    note = implied_note(path, found_schemas, schema_manager.catalog_problems)
+    # The note has the name and the address
+    kind = "implied schema" if note else "schema"
+    name = "" if note else f"{schema.name} ({address_of(schema)}): "
     try:
         schema_path = schema_manager.get_schema_path(schema)
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
-        state = f"was not checked. Its {kind} could not be used: {name}"
-        return [unchecked(path, f"{state}: {why}", about_old_copies)]
+        state = f"was not checked. Its {kind} could not be used: {name}{why}"
+        return [unchecked(path, state, about_old_copies, note)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
-        state = f"was not fully checked. Its {kind} could not check all of it: {name}"
-        found.append(unchecked(path, f"{state}: {why}", about_old_copies))
+        state = f"was not fully checked. Its {kind} could not check all of it: "
+        found.append(unchecked(path, f"{state}{name}{why}", about_old_copies, note))
     if problems:
         found.append(
             Finding(
                 path,
                 f"breaks its {kind}",
-                f" ({schema.url})",
+                "" if note else f" ({schema.url})",
                 problems,
-                # The finding about the gap has it already
+                # The finding about the gap has both already
                 about_old_copies="" if gap else about_old_copies,
+                about_schema="" if gap else note,
                 is_repeated=not schema.implied,
             )
         )
@@ -390,10 +394,16 @@ def report_missing_lists(
     return [unchecked(change.path, why, about_old_copies)]
 
 
-def unchecked(path: Path, state: str, about_old_copies: str = "") -> Finding:
+def unchecked(
+    path: Path, state: str, about_old_copies: str = "", about_schema: str = ""
+) -> Finding:
     """Say why a file was not checked, or not all of it."""
     return Finding(
-        path, state.rstrip("."), about_old_copies=about_old_copies, is_repeated=False
+        path,
+        state.rstrip("."),
+        about_old_copies=about_old_copies,
+        about_schema=about_schema,
+        is_repeated=False,
     )
 
 

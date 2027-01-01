@@ -65,10 +65,13 @@ class FoundSchemas:
             turns its schema off.
         old_copies: Why an old commit was used, for each Git repository that the search
             read and could not refresh. A newer one can name other schemas.
+        candidates: How many schemas fit the file in the step of the search that decided.
+            For an implied schema, these are all that fit, because that step is the last.
     """
 
     schemas: list[SchemaInfo]
     old_copies: dict[str, str]
+    candidates: int
 
 
 @dataclass

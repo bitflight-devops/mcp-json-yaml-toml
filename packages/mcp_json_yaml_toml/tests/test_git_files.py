@@ -844,6 +844,25 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
         assert f"{source}: commit " in text
 
 
+def test_refresh_when_it_fails_and_a_schema_is_implied_then_what_implies_it_is_first(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git", "**"))
+    public = Path(write(shop / "public.json", id_is("string"))).as_uri()
+    write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
+    path = write(shop / "data/returns/a.json", '{"id": 7}')
+    validate(shop, "data/returns/a.json")
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    first, *_, old_copy, errors = hook_report(shop, "data/returns/a.json").splitlines()
+
+    assert first.startswith(f"The file {path} associated schema Public is implied by")
+    assert old_copy.startswith("An old copy was used, because a refresh failed: ")
+    assert errors.startswith(f"{path} breaks its implied schema: ")
+
+
 @pytest.mark.parametrize(("names_tag", "wanted"), [(True, "null"), (False, "string")])
 def test_association_when_the_owner_moves_a_tag_then_only_one_with_its_name_follows(
     host: GitHost,

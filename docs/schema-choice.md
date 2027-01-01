@@ -15,7 +15,7 @@ The server uses the first of these that gives a schema:
 | 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                  | Explicit |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                               | Implied  |
 
-An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. The message of `validate` names an implied schema and says that it is implied. `schema_info.implied` is then `true`, also when the file fits the schema.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema.
 
 A comment in row 3 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
 
@@ -35,6 +35,20 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
 
 An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
+
+### What a message says about an implied schema
+
+The [check after each edit](after-edit-check.md), [`validate`](tools.md#validate), and the [command `check`](commit-hook.md) use the same lines:
+
+```text
+The file /work/shop/data/version.json associated schema version.json is implied by the pattern version.json. There are 0 other possible schema it matches.
+"A project version descriptor file used by Nerdbank.GitVersioning", from the public list https://www.schemastore.org/api/json/catalog.json: https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/master/src/NerdBank.GitVersioning/version.schema.json
+To list, view, search for, or assign a schema: data_schema action="find", file_path="/work/shop/data/version.json"
+```
+
+- The number counts the other schemas that [`find`](tools.md#find) lists for the file.
+- The second line has the description from the list, the place where the link is written, and the address of the schema. For an extension, it starts with `From the editor extension` and has no description.
+- If SchemaStore.org or a catalog that you added cannot be loaded, the number is a minimum, such as `at least 0`, and the file can have an explicit schema that was not found. The check after an edit then names the list and the reason in one more line, `validate` in `not_searched`, and `check` once for all files.
 
 ### Turn the schema of a YAML file off
 

@@ -490,7 +490,8 @@ class SchemaManager:
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
         # Repositories that were asked together fail in any order
-        return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
+        old_copies = dict(sorted(git_lookup.old_copies.items()))
+        return FoundSchemas(schemas, old_copies, step.candidates())
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup

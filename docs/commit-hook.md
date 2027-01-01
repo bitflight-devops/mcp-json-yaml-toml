@@ -53,6 +53,8 @@ config.yaml: breaks its schema (file:///home/me/shop/.schemas/config.json): $.po
 2 files: 1 invalid, 1 valid for an implied schema.
 ```
 
+If a file breaks an implied schema, indented lines below the problem say [what links the two, and how to find another schema](schema-choice.md#what-a-message-says-about-an-implied-schema).
+
 The exit code is `1` if a result in the next table stops a commit, `2` if the command does not know an argument, and `0` otherwise.
 
 ## What stops a commit

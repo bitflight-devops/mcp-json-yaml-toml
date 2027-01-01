@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     check_documents,
     check_lines,
     implied_note,
+    list_unread,
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
     from mcp_json_yaml_toml.schemas.survey import Survey
 
 MAX_FOUND_SCHEMAS = 10
@@ -101,7 +103,7 @@ def handle_schema_validate(
     else:
         found = schema_manager.find_schemas(path, schema_url)
         checked = check_with_found_schemas(
-            path, data, found.schemas, document_index, schema_manager
+            path, data, found, document_index, schema_manager
         )
         if found.old_copies:
             checked["old_copies_used"] = found.old_copies
@@ -159,13 +161,21 @@ def check_with_schema_paths(
 def check_with_found_schemas(
     path: Path,
     data: Any,
-    schemas: list[SchemaInfo],
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
     """Check data against the schema that was found for its file, if it is only one."""
+    schemas = found.schemas
     if len(schemas) == 1:
-        return check_with_found_schema(data, schemas[0], document_index, schema_manager)
+        unavailable = schema_manager.catalog_problems
+        note = implied_note(path, found, unavailable, names_unavailable=False)
+        fields = check_with_found_schema(
+            data, schemas[0], note, document_index, schema_manager
+        )
+        if note and unavailable:
+            fields["not_searched"] = list_unread(unavailable)
+        return fields
     message = (
         several_schemas_message(schemas)
         if schemas
@@ -178,10 +188,19 @@ def check_with_found_schemas(
 def check_with_found_schema(
     data: Any,
     schema: SchemaInfo,
+    note: str,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Check data against the schema that was found for its file."""
+    """Check data against the schema that was found for its file.
+
+    Args:
+        data: The content of the file.
+        schema: The schema.
+        note: What ``implied_note`` says about it.
+        document_index: The YAML document to check, or None for the whole file.
+        schema_manager: Reads the schema.
+    """
     found: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     try:
         file = schema_manager.get_schema_path(schema)
@@ -191,17 +210,13 @@ def check_with_found_schema(
         found["schema_file"] = str(file)
         check = check_data(data, file, document_index)
     if check.result == "not checked":
-        check.message = unchecked_schema_message(schema, check.message)
-    elif schema.implied and check.result == "invalid":
-        check.message += f".{implied_note(schema)}"
-    elif schema.implied and check.valid_part:
+        check.message = unchecked_schema_message(schema, check.message, note)
+    elif note and check.valid_part:
         # Part of the content was left out, so it does not fit the schema yet
-        check.message = implied_note(schema).strip()
-    elif schema.implied:
-        check.message = (
-            f"The content fits {schema.name}, but this schema is only implied by the "
-            "file's path, so it can be the wrong one"
-        )
+        check.message = note
+    elif note:
+        result = check.message or "The content fits its implied schema"
+        check.message = f"{result}.\n{note}"
     return check_fields(check) | found
 
 
@@ -216,7 +231,7 @@ def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaChe
 
 def check_fields(check: SchemaCheck) -> dict[str, Any]:
     """Describe a check of a file in the fields of the response."""
-    message = f"{check.valid_part} {check.message}".strip()
+    message = "\n".join(filter(None, (check.valid_part, check.message)))
     fields: dict[str, Any] = {"schema_check": check.whole_result}
     if message:
         fields["schema_message"] = message

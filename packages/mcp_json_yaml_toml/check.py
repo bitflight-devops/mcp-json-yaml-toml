@@ -60,7 +60,8 @@ def check_files(names: Sequence[str]) -> int:
             outcomes += [Outcome("not checked without yq", fails=True)] * rest
             break
         for problem in outcome.problems:
-            print(f"{name}: {problem}")
+            below = problem.replace("\n", "\n  ")
+            print(f"{name}: {below}")
         outcomes.append(outcome)
         old_copies |= outcome.old_copies
     for uri, why in schema_manager.catalog_problems.items():
@@ -124,9 +125,10 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
         return Outcome("valid for an implied schema" if schema["implied"] else check)
-    why = f"({schema['url']}): {result['schema_message']}"
+    message = result["schema_message"]
     if schema["implied"]:
         return Outcome(
-            "invalid for an implied schema", (f"breaks its implied schema {why}",)
+            "invalid for an implied schema", (f"breaks its implied schema: {message}",)
         )
-    return Outcome(check, (f"breaks its schema {why}",), fails=True)
+    why = f"breaks its schema ({schema['url']}): {message}"
+    return Outcome(check, (why,), fails=True)

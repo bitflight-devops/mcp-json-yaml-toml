@@ -29,6 +29,7 @@ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import MAX_CHARS, outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
+    implied_note,
     no_schema_message,
     old_copies_note,
     read_schema,
@@ -41,7 +42,8 @@ from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
 
@@ -83,16 +85,17 @@ def get_schema(
     """
     key = parsed_key_path(key_path or ".")
     found = schema_manager.find_schemas(path, schema_url)
-    response = read_found_schema(path, found.schemas, key, schema_manager)
+    response = read_found_schema(path, found, key, schema_manager)
     if note := old_copies_note(found.old_copies):
         response.message = f"{response.message.rstrip('.')}. {note}"
     return response
 
 
 def read_found_schema(
-    path: Path, schemas: list[SchemaInfo], key: KeyPath, schema_manager: SchemaManager
+    path: Path, found: FoundSchemas, key: KeyPath, schema_manager: SchemaManager
 ) -> SchemaResponse:
     """Read the schema that was found for a file, or say why there is not one."""
+    schemas = found.schemas
     if len(schemas) != 1:
         message = (
             several_schemas_message(schemas)
@@ -106,10 +109,11 @@ def read_found_schema(
         schema_file = schema_manager.get_schema_path(schema)
         content = read_schema(schema_file)
     except UnusableSchemaError as e:
+        note = implied_note(path, found, schema_manager.catalog_problems)
         message = (
             f"The schema {schema.url} cannot be shown: {e}"
             if schema.source == "call"
-            else unchecked_schema_message(schema, str(e))
+            else unchecked_schema_message(schema, str(e), note)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
     part = part_at(content, key)

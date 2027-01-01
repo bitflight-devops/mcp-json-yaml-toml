@@ -64,7 +64,7 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 | What the server knows about the schema                                                                                                                  | What the check reports                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | It is explicit                                                                                                                                          | The errors                                                                                               |
-| It is implied                                                                                                                                           | The errors, with the words "implied schema"                                                              |
+| It is implied                                                                                                                                           | The errors, below [lines about the schema](schema-choice.md#what-a-message-says-about-an-implied-schema) |
 | Several schemas fit equally                                                                                                                             | The list of schemas. The file is not checked.                                                            |
 | An explicit schema is a file on this machine that is missing or not a valid schema                                                                      | The reason. The file is not checked.                                                                     |
 | `.schemas/catalog.json` is broken                                                                                                                       | The reason. The file is not checked, unless it names its schema itself or has a user schema association. |
@@ -115,13 +115,13 @@ With this line, the check reports no real mistake in that folder either.
 
 The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
 
-| New result                                                  | What the check sends                                                                  |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Something is different, such as the line of a fault         | The full report again                                                                 |
-| The same faults, or the same errors from an explicit schema | A reminder of up to 300 characters, with the first error and the number of the others |
-| The same errors from an implied schema                      | Nothing                                                                               |
-| The same reason why the file was not checked                | Nothing                                                                               |
-| Nothing is wrong                                            | Nothing                                                                               |
+| New result                                                                          | What the check sends                                                                  |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Something is different, such as the line of a fault                                 | The full report again                                                                 |
+| The same faults, or the same errors from an explicit schema                         | A reminder of up to 300 characters, with the first error and the number of the others |
+| The same errors from an implied schema, also if the number of other schemas changed | Nothing                                                                               |
+| The same reason why the file was not checked                                        | Nothing                                                                               |
+| Nothing is wrong                                                                    | Nothing                                                                               |
 
 The server process keeps what the check reported. A session that starts a new process, also when you resume it, gets the full report again.
 
