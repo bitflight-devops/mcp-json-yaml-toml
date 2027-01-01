@@ -35,10 +35,16 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.git_files import GitFiles, Pointer
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
 
-__all__ = ["Answer", "refresh_saved"]
+__all__ = ["WAY_OUT", "Answer", "refresh_saved"]
 
 TOO_SLOW = "the server took too long"
 NOT_ASKED = "the time for this call ended before the server was asked"
+
+# For a reply that names an address that could not be fetched
+WAY_OUT = (
+    "To end the requests for an address until a check needs it again, delete the file that "
+    "stays, and the .url file beside it if there is one."
+)
 
 # A refresh replaces no file in the last part of its time. Its reply could otherwise call an
 # address not fetched, and the new version would take its place a moment later. On a busy

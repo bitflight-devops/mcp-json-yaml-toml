@@ -29,8 +29,8 @@ def main() -> None:  # pragma: no cover
     check.add_argument("files", nargs="*", metavar="FILE")
     commands.add_parser(
         "refresh",
-        help="fetch new versions of all schemas, lists, and shared repositories that are "
-        "saved on this computer",
+        help="fetch new versions of all schemas, schema catalogs, and shared catalogs that "
+        "are saved on this computer",
     )
     options = parser.parse_args()
     if options.command == "check":

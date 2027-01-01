@@ -65,6 +65,11 @@ SECRET = "hunter2"
 V2 = f"git+{HOST}/orders.git#v2"
 SCHEMA = "contracts/order.schema.json"
 
+WAY_OUT = (
+    "To end the requests for an address until a check needs it again, delete the file that "
+    "stays, and the .url file beside it if there is one."
+)
+
 
 @dataclass
 class Web:
@@ -246,6 +251,7 @@ def test_refresh_when_one_address_fails_then_its_copy_stays_and_the_others_are_n
     assert reply["not_fetched"] == {
         ORDER: f"the server answered HTTP 404. This one stays: {saved}"
     }
+    assert reply["message"] == WAY_OUT
     assert validate(shop)["schema_message"] == breaks("string")
 
 
@@ -1102,6 +1108,7 @@ def test_command_refresh_when_an_address_fails_then_the_exit_code_is_1(
             f"Could not be fetched: {ORDER}: the server answered HTTP 404. This one stays: "
             f"{saved[ORDER]}"
         ),
+        WAY_OUT,
         "2 saved addresses: 1 new, 1 not fetched.",
     ]
 
