@@ -8,11 +8,12 @@ paths:
 
 # yq Backend Guidelines
 
-- `backends/base.py`: `FormatType`, `YQResult`, and the exceptions
+- `backends/base.py`: `FormatType`, and the exceptions
 - `backends/binary_manager.py`: version pin, checksums, download, and discovery
 - `backends/shared_download.py`: one download of yq for servers that start at the same time
-- `backends/yq_process.py`: runs the yq binary, and reads its output and errors
-- `backends/yq.py`: `execute_yq()`, and what it does around yq's TOML faults
+- `backends/yq_process.py`: `run_yq()`, which runs an expression on YAML text, and reads the errors of yq
+
+Only the check after an edit runs yq, for a changed file in YAML and for a schema in YAML. `yaml_utils.py` has the expressions. The tools and `check` read files with `jyt-core`.
 
 ## Version Pinning
 
@@ -32,18 +33,14 @@ grep DEFAULT_YQ_VERSION packages/mcp_json_yaml_toml/backends/binary_manager.py
 
 # Test specific behavior
 uv run python -c "
-from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
-result = execute_yq('.section', input_file='test.toml', input_format=FormatType.TOML)
-print(result.stdout)
+from mcp_json_yaml_toml.backends.yq_process import run_yq
+print(run_yq('.section', 'section: {key: 010}'))
 "
 ```
 
 ## TOML Handling
 
-Do not trust yq to read TOML. Even in v4.55.1 it loses values of some valid files and refuses others. `docs/module-usage.md` lists the faults. So `execute_yq()` reads TOML with tomli, and yq gets the data as YAML from `toml_as_yaml()`.
-
-`execute_yq()` always returns JSON and the data parsed from it. No tool returns YAML or TOML.
+Do not trust yq to read TOML. Even in v4.55.1 it loses values of some valid files and refuses others. `docs/module-usage.md` lists the faults. So `run_yq()` takes only YAML.
 
 ## Binary Detection and Version Requirements
 

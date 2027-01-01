@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING, Any
 
 from tomlkit.exceptions import TOMLKitError
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import (
+    FormatType,
+    YQBinaryNotFoundError,
+    YQExecutionError,
+)
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
@@ -110,6 +114,8 @@ def read_documents(text: str, file_format: FormatType) -> Version:
     try:
         data, outside = parse_content_for_validation(text, file_format)
         return Version(text, data, outside_json=outside)
+    except YQBinaryNotFoundError as e:
+        return Version(text, unread=" ".join(str(e).split()))
     except InputError as e:
         cause = e.__cause__
     # A code that is not positive means that yq did not run to its end

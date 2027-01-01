@@ -1,4 +1,4 @@
-"""YAML loading shared by the tools, done by yq, and the YAML text that yq gets for TOML.
+"""YAML loading for the check after an edit, done by yq.
 
 yq reads the YAML. Its JSON output would fail on ``.inf`` and lose the tag of a value, so
 ``load_yaml_documents`` asks yq to mark those values.
@@ -6,24 +6,20 @@ yq reads the YAML. Its JSON output would fail on ``.inf`` and lose the tag of a 
 
 from __future__ import annotations
 
-import datetime
 import json
-import math
 import re
 import secrets
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.base import YQExecutionError
 from mcp_json_yaml_toml.backends.yq_process import run_yq
 from mcp_json_yaml_toml.json_text import decode_json_values
-from mcp_json_yaml_toml.uncertain_values import TaggedValue, UnquotedDate, WrittenFloat
+from mcp_json_yaml_toml.uncertain_values import TaggedValue
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-HAS_SECONDS = re.compile(r"\d\d:\d\d:\d\d")
 EXPLICIT_FLOAT_TAG = "!!explicit-float"
 UNKNOWN_TAG = "!!unknown"
 
@@ -44,9 +40,6 @@ ALIAS_NAME = r"([^ \t\r\n,\[\]{}][^ \t\r\n,\[\]{}:]*)"
 ANCHOR_RE = re.compile("&" + ALIAS_NAME)
 ALIAS_RE = re.compile(r"\*" + ALIAS_NAME)
 ANCHOR_NAME_RE = re.compile(r"[&*][^\s,\[\]{}]*[^\s,\[\]{}:]")
-
-# Characters that JSON allows in a string but YAML does not, or reads as a line break
-YAML_UNSAFE_RE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
 
 
 @dataclass(frozen=True)
@@ -72,21 +65,10 @@ def is_blank(text: str) -> bool:
 
 
 def query_json(
-    source: str | Path, expression: str, decoder: json.JSONDecoder | None = None
+    text: str, expression: str, decoder: json.JSONDecoder | None = None
 ) -> list[Any]:
-    """Evaluate an expression on YAML text or a YAML file, and decode the results.
-
-    yq reads a file itself, so that its error names the file and not ``-``.
-    """
-    from_file = isinstance(source, Path)
-    result = run_yq(
-        expression,
-        input_data=None if from_file else source,
-        input_file=source if from_file else None,
-        input_format=FormatType.YAML,
-        options=("-I0",),
-    )
-    return decode_json_values(result.stdout, decoder)
+    """Evaluate an expression on YAML text, and decode the results."""
+    return decode_json_values(run_yq(expression, text), decoder)
 
 
 def query_first_document(text: str, expression: str) -> Any:
@@ -108,25 +90,15 @@ def count_yaml_documents(text: str) -> int:
     return 0 if is_blank(text) else len(query_json(text, "documentIndex"))
 
 
-def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
+def find_anchor_uses(text: str) -> list[list[AnchorUse]]:
     """List the anchors and aliases of each YAML document, in file order.
 
     The list is empty if no anchor has an alias, because yq needs several times
     longer for the list than for a query.
 
-    Args:
-        source: YAML text, or a YAML file for yq to read.
-
     Raises:
         YQExecutionError: If the YAML is not valid.
     """
-    # A byte that is not UTF-8 is replaced, because this read only decides whether
-    # to look for anchors at all. yq's own error names the byte.
-    text = (
-        source.read_text(encoding="utf-8", errors="replace")
-        if isinstance(source, Path)
-        else source
-    )
     if set(ANCHOR_RE.findall(text)).isdisjoint(ALIAS_RE.findall(text)):
         return []
     # yq gives an alias used as a key the path of a key with the anchor's name, and
@@ -134,7 +106,7 @@ def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
     prefix = secrets.token_hex(8)
     is_alias_key = f'(is_key and (to_string | test("^{prefix}")))'
     documents = query_json(
-        source,
+        text,
         f'(... | select(is_key and kind == "alias")) |= ("{prefix}" + alias)'
         f' | [... | select(anchor != "" or kind == "alias" or {is_alias_key})'
         " | [(path | map(to_string)), anchor,"
@@ -156,15 +128,15 @@ def find_anchor_uses(source: str | Path) -> list[list[AnchorUse]]:
     ]
 
 
-def check_aliases(source: str | Path) -> None:
-    """Check that yq can expand every alias in YAML text or a YAML file.
+def check_aliases(text: str) -> None:
+    """Check that yq can expand every alias in YAML text.
 
     yq cuts off a value that contains itself, and runs out of memory on aliases
     that multiply.
     """
     total = 0
     earlier_names: set[str] = set()
-    for uses in find_anchor_uses(source):
+    for uses in find_anchor_uses(text):
         total += count_aliased_values(uses, earlier_names)
         earlier_names |= {use.name for use in uses if not use.is_alias}
     if total > MAX_ALIASED_VALUES:
@@ -396,61 +368,6 @@ def reject_collection_keys(text: str) -> None:
             )
 
 
-def quote_text(text: str) -> str:
-    return YAML_UNSAFE_RE.sub(
-        lambda match: f"\\u{ord(match[0]):04x}", json.dumps(text, ensure_ascii=False)
-    )
-
-
-def date_text(value: datetime.date | datetime.time | UnquotedDate) -> str:
-    """Write a date or time as text, with the digits and offset of a TOML file.
-
-    A time without seconds, which TOML 1.1 allows, gets them.
-    """
-    if isinstance(value, UnquotedDate):
-        if value.format == "date" or HAS_SECONDS.search(value.text):
-            return value.text.upper().replace(" ", "T")
-        value = value.value
-    return value.isoformat().replace("+00:00", "Z")
-
-
-def write_float(value: WrittenFloat) -> str:
-    if math.isnan(value):
-        return ".nan"
-    if math.isinf(value):
-        return ".inf" if value > 0 else "-.inf"
-    return value.text
-
-
-def write_scalar(value: Any) -> str:
-    """Write a value that ``load_toml`` can return."""
-    match value:
-        case bool():
-            return json.dumps(value)
-        case str():
-            return quote_text(value)
-        case int():
-            return str(value)
-        case WrittenFloat():
-            return write_float(value)
-        case datetime.date() | datetime.time() | UnquotedDate():
-            return quote_text(date_text(value))
-        case _:
-            raise TypeError(f"Cannot write {type(value).__name__} as YAML")
-
-
-def write_flow(value: Any) -> str:
-    """Write TOML data as YAML on one line, with quotes around all text and dates."""
-    if isinstance(value, dict):
-        items = [
-            f"{quote_text(key)}: {write_flow(item)}" for key, item in value.items()
-        ]
-        return "{" + ", ".join(items) + "}"
-    if isinstance(value, list):
-        return "[" + ", ".join(map(write_flow, value)) + "]"
-    return write_scalar(value)
-
-
 __all__ = [
     "AnchorUse",
     "check_aliases",
@@ -458,5 +375,4 @@ __all__ = [
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
-    "write_flow",
 ]

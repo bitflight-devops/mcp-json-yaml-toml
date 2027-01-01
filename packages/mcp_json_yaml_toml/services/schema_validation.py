@@ -25,9 +25,12 @@ from referencing.exceptions import (
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
-from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import detect_file_format
+from mcp_json_yaml_toml.formats.base import (
+    detect_file_format,
+    parse_content_for_validation,
+    text_to_check,
+)
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.catalog_files import (
     SIDE_FILE_SCHEMA,
@@ -43,7 +46,7 @@ from mcp_json_yaml_toml.services.first_check import (
 )
 from mcp_json_yaml_toml.services.uncertain_check import UncertainCheck, UndecidedError
 from mcp_json_yaml_toml.services.union_errors import Cause, short_message
-from mcp_json_yaml_toml.uncertain_values import uncertain_in
+from mcp_json_yaml_toml.uncertain_values import as_text, uncertain_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
@@ -121,7 +124,11 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
         schema_format = detect_file_format(schema_path)
     except InputError:
         schema_format = FormatType.JSON
-    schema = execute_yq(".", input_file=schema_path, input_format=schema_format).data
+    if schema_path.is_fifo():
+        raise InputError(f"{schema_path} is a pipe, and reading it could wait forever")
+    text = text_to_check(schema_path.read_bytes(), schema_format)
+    content, _ = parse_content_for_validation(text, schema_format)
+    schema = as_text(content)
     if isinstance(schema, bool):
         # true accepts everything and false nothing. These objects mean the same.
         return {} if schema else {"not": {}}
@@ -191,34 +198,20 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
     return cut_middle(problem, MAX_PROBLEM_CHARS)
 
 
-def read_schema(schema_path: Path) -> dict[str, Any]:
-    """Load a schema file, and say why if that is not possible.
-
-    Raises:
-        UnusableSchemaError: If the file cannot be read or does not hold a schema.
-        YQBinaryNotFoundError: If there is no yq to read the schema with.
-    """
-    try:
-        return load_schema(schema_path)
-    except YQBinaryNotFoundError:
-        raise
-    except SCHEMA_ERRORS as e:
-        raise UnusableSchemaError(schema_problem(e, schema_path)) from e
-
-
 def read_validator(schema_path: Path) -> SchemaValidator:
     """Load a schema file to check data with.
 
     Raises:
         UnusableSchemaError: If the file cannot be read or is not a valid schema.
-        YQBinaryNotFoundError: If there is no yq to read the schema with.
+        YQBinaryNotFoundError: If there is no yq to read a schema in YAML with.
     """
     if schema_path == SIDE_FILE_SCHEMA:
         # The check of a side file has to find what its reader refuses
         return SchemaValidator(side_file_validator())
-    schema = read_schema(schema_path)
     try:
-        return build_validator(schema)
+        return build_validator(load_schema(schema_path))
+    except YQBinaryNotFoundError:
+        raise  # It says nothing about the schema
     except SCHEMA_ERRORS as e:
         raise UnusableSchemaError(schema_problem(e, schema_path)) from e
 

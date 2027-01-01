@@ -18,8 +18,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
-from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services import get_operations
@@ -190,8 +189,8 @@ def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
         assert count, line
         # yq gives null where an object has not the field
         query = f"[{yq_path} | select(. != null)] | length"
-        found = execute_yq(query, input_file=path, input_format=FormatType.JSON)
-        assert found.data == int(count[1]), line
+        found = subprocess.check_output([get_yq_binary_path(), query, path], text=True)
+        assert int(found) == int(count[1]), line
 
 
 @pytest.mark.parametrize(

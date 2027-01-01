@@ -1,6 +1,6 @@
 # The yq program that the server runs
 
-The server runs [mikefarah/yq](https://github.com/mikefarah/yq), a single program without dependencies. This page says which version it uses, where it looks for it, and what it downloads. To install yq yourself, see [Run the server without downloading yq](install-yq.md). For the reasons to use yq, see [Why the server has each dependency](module-usage.md).
+The server runs [mikefarah/yq](https://github.com/mikefarah/yq), a single program without dependencies, to read YAML in [the check after an edit](after-edit-check.md). The tools and the command `check` do not need it. This page says which version it uses, where it looks for it, and what it downloads. To install yq yourself, see [Run the server without downloading yq](install-yq.md). For the reasons to use yq, see [Why the server has each dependency](module-usage.md).
 
 ## Version
 
@@ -27,15 +27,15 @@ A version on the `PATH` fits if it is `DEFAULT_YQ_VERSION` or newer. If `YQ_VERS
 
 ## Environment variables
 
-| Variable                     | Effect                                                                                                                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `YQ_BINARY_PATH`             | The path of a yq program. A leading `~` stands for the home folder. The server does not check the version, or that it is mikefarah/yq.                                                                              |
-| `YQ_VERSION`                 | The version to use, with or without the `v`, such as `v4.55.1`. If the server neither finds nor can download that version, every call that needs yq ends in an error. Remove the variable, or set `YQ_BINARY_PATH`. |
-| `GITHUB_TOKEN` or `GH_TOKEN` | A token that the server sends to `github.com` with the download. The download also works without one.                                                                                                               |
+| Variable                     | Effect                                                                                                                                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `YQ_BINARY_PATH`             | The path of a yq program. A leading `~` stands for the home folder. The server does not check the version, or that it is mikefarah/yq.                                                                           |
+| `YQ_VERSION`                 | The version to use, with or without the `v`, such as `v4.55.1`. If the server neither finds nor can download that version, the check after an edit checks no YAML. Remove the variable, or set `YQ_BINARY_PATH`. |
+| `GITHUB_TOKEN` or `GH_TOKEN` | A token that the server sends to `github.com` with the download. The download also works without one.                                                                                                            |
 
 ## Download
 
-The server downloads yq when a call first needs it. The file is about 15 MB and comes from `github.com`, which redirects to `release-assets.githubusercontent.com`. If a proxy signs the connections of your computer, [Certificates](environment-variables.md#certificates) says how to make the server trust it.
+The server downloads yq when a check first needs it. The file is about 15 MB and comes from `github.com`, which redirects to `release-assets.githubusercontent.com`. If a proxy signs the connections of your computer, [Certificates](environment-variables.md#certificates) says how to make the server trust it.
 
 The server checks the file against its SHA-256 checksum. The package holds the checksums of `DEFAULT_YQ_VERSION`. For another version, the server also downloads the list of checksums of that release.
 
@@ -58,7 +58,7 @@ The server never deletes an old version, because another server may still use it
 
 ## Time limit
 
-The server stops each run of yq after 30 seconds, and the call ends in the error `yq command timed out after 30 seconds`. yq reads the whole file each time, so a large file can reach the limit with a short `key_path` too. One call can run yq more than once.
+The server stops each run of yq after 30 seconds, and the check says that the file was not checked because `yq command timed out after 30 seconds`. One check can run yq more than once.
 
 ## Systems
 

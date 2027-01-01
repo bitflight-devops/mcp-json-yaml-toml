@@ -20,7 +20,6 @@ from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
 from mcp_json_yaml_toml.schemas.manager import download_path, name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
-from mcp_json_yaml_toml.services.schema_validation import read_validator
 from mcp_json_yaml_toml.tests.search import find_schemas
 
 if TYPE_CHECKING:
@@ -1513,21 +1512,6 @@ def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_val
     )
     assert bad["schema_check"] == "invalid"
     assert '.a is "x"' in bad["schema_message"]
-
-
-@pytest.mark.integration
-def test_read_validator_when_yq_is_missing_then_does_not_blame_the_schema(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    schema = tmp_path / "s.yaml"
-    schema.write_text("type: object\n", encoding="utf-8")
-    mocker.patch(
-        "mcp_json_yaml_toml.backends.yq_process.get_yq_binary_path",
-        side_effect=YQBinaryNotFoundError("yq binary not found"),
-    )
-
-    with pytest.raises(YQBinaryNotFoundError):
-        read_validator(schema)
 
 
 @pytest.mark.integration

@@ -2,16 +2,12 @@
 
 Defines the shared type foundation used across the MCP server:
 - FormatType enum for supported file formats
-- YQResult model for execution results
 - Error class hierarchy for execution failures
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
-
-from pydantic import BaseModel, Field
 
 
 class YQError(Exception):
@@ -44,15 +40,6 @@ class YQExecutionError(YQError):
         self.returncode = returncode
 
 
-class YQResult(BaseModel):
-    """Result of a yq execution."""
-
-    stdout: str = Field(description="Standard output from yq command")
-    stderr: str = Field(default="", description="Standard error from yq command")
-    returncode: int = Field(default=0, description="Exit code from yq process")
-    data: Any = Field(default=None, description="Parsed output data (if JSON output)")
-
-
 class FormatType(StrEnum):
     """Supported file format types for yq operations."""
 
@@ -63,10 +50,4 @@ class FormatType(StrEnum):
     XML = "xml"
 
 
-__all__ = [
-    "FormatType",
-    "YQBinaryNotFoundError",
-    "YQError",
-    "YQExecutionError",
-    "YQResult",
-]
+__all__ = ["FormatType", "YQBinaryNotFoundError", "YQError", "YQExecutionError"]

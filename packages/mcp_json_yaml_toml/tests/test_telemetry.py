@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import pytest
@@ -11,11 +10,9 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.base import YQExecutionError
+from mcp_json_yaml_toml.backends.yq_process import run_yq
 from mcp_json_yaml_toml.telemetry import TRACER_NAME
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def make_test_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
@@ -26,111 +23,24 @@ def make_test_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
     return provider, exporter
 
 
-class TestYqExecuteSpan:
-    """Tests for custom yq.execute span emission."""
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("text", "returncode"), [("name: test\nvalue: 42\n", 0), ("a: [", 1)]
+)
+def test_run_yq_when_it_ends_then_its_span_has_the_expression_and_the_result(
+    text: str, returncode: int
+) -> None:
+    provider, exporter = make_test_provider()
 
-    @pytest.fixture
-    def otel_capture(self) -> tuple[TracerProvider, InMemorySpanExporter]:
-        """Create a test provider and the exporter that captures its spans."""
-        return make_test_provider()
-
-    def test_execute_yq_when_json_query_then_emits_span(
-        self, otel_capture: tuple[TracerProvider, InMemorySpanExporter], tmp_path: Path
-    ) -> None:
-        """execute_yq emits a 'yq.execute' span with expected attributes."""
-        from mcp_json_yaml_toml.backends.yq import execute_yq
-
-        provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(TRACER_NAME)
-
-        test_file = tmp_path / "test.json"
-        test_file.write_text(json.dumps({"name": "test", "value": 42}))
-
-        with patch(
+    with (
+        patch(
             "mcp_json_yaml_toml.backends.yq_process.get_tracer",
-            return_value=test_tracer,
-        ):
-            result = execute_yq(
-                expression="keys",
-                input_file=str(test_file),
-                input_format=FormatType.JSON,
-            )
-        assert result.returncode == 0
+            return_value=provider.get_tracer(TRACER_NAME),
+        ),
+        pytest.raises(YQExecutionError) if returncode else nullcontext(),
+    ):
+        run_yq("keys", text)
 
-        spans = exporter.get_finished_spans()
-        yq_spans = [s for s in spans if s.name == "yq.execute"]
-        assert len(yq_spans) == 1
-
-        span = yq_spans[0]
-        attrs = span.attributes
-        assert attrs is not None
-        assert attrs["yq.expression"] == "keys"
-        assert attrs["yq.input_format"] == "json"
-        assert attrs["yq.returncode"] == 0
-        exporter.clear()
-
-    def test_execute_yq_when_yaml_input_then_records_correct_format(
-        self, otel_capture: tuple[TracerProvider, InMemorySpanExporter], tmp_path: Path
-    ) -> None:
-        """execute_yq records correct format attributes for YAML input."""
-        from mcp_json_yaml_toml.backends.yq import execute_yq
-
-        provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(TRACER_NAME)
-
-        test_file = tmp_path / "test.yaml"
-        test_file.write_text("name: hello\ncount: 5\n")
-
-        with patch(
-            "mcp_json_yaml_toml.backends.yq_process.get_tracer",
-            return_value=test_tracer,
-        ):
-            result = execute_yq(
-                expression=".name",
-                input_file=str(test_file),
-                input_format=FormatType.YAML,
-            )
-        assert result.returncode == 0
-
-        spans = exporter.get_finished_spans()
-        yq_spans = [s for s in spans if s.name == "yq.execute"]
-        assert len(yq_spans) == 1
-        attrs = yq_spans[0].attributes
-        assert attrs is not None
-        assert attrs["yq.input_format"] == "yaml"
-        exporter.clear()
-
-    def test_execute_yq_when_error_then_still_emits_span(
-        self, otel_capture: tuple[TracerProvider, InMemorySpanExporter], tmp_path: Path
-    ) -> None:
-        """execute_yq still emits span even when yq returns an error."""
-        from mcp_json_yaml_toml.backends.base import YQExecutionError
-        from mcp_json_yaml_toml.backends.yq import execute_yq
-
-        provider, exporter = otel_capture
-        test_tracer = provider.get_tracer(TRACER_NAME)
-
-        test_file = tmp_path / "bad.json"
-        test_file.write_text("not valid json {{{")
-
-        with (
-            patch(
-                "mcp_json_yaml_toml.backends.yq_process.get_tracer",
-                return_value=test_tracer,
-            ),
-            pytest.raises(YQExecutionError),
-        ):
-            execute_yq(
-                expression=".missing",
-                input_file=str(test_file),
-                input_format=FormatType.JSON,
-            )
-
-        # returncode is set before the error is raised
-        spans = exporter.get_finished_spans()
-        yq_spans = [s for s in spans if s.name == "yq.execute"]
-        assert len(yq_spans) == 1
-        attrs = yq_spans[0].attributes
-        assert attrs is not None
-        assert attrs["yq.expression"] == ".missing"
-        exporter.clear()
+    [span] = exporter.get_finished_spans()
+    assert span.name == "yq.execute"
+    assert span.attributes == {"yq.expression": "keys", "yq.returncode": returncode}

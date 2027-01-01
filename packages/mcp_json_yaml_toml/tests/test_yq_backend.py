@@ -10,17 +10,15 @@ import os
 import platform
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
 import pytest
 
 from mcp_json_yaml_toml.backends.base import (
-    FormatType,
     YQBinaryNotFoundError,
     YQError,
     YQExecutionError,
-    YQResult,
 )
 from mcp_json_yaml_toml.backends.binary_manager import (
     DEFAULT_YQ_CHECKSUMS,
@@ -29,7 +27,7 @@ from mcp_json_yaml_toml.backends.binary_manager import (
     get_yq_version,
     validate_yq_binary,
 )
-from mcp_json_yaml_toml.backends.yq import execute_yq, parse_yq_error
+from mcp_json_yaml_toml.backends.yq_process import parse_yq_error, run_yq
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -137,176 +135,45 @@ class TestParseYQError:
         assert result == "Unknown error (empty stderr)"
 
 
-class TestYQResult:
-    """Test YQResult model."""
-
-    def test_yqresult_when_minimal_fields_then_defaults_set(self) -> None:
-        """Test YQResult has correct default values.
-
-        Tests: Model defaults
-        How: Create YQResult with minimal fields
-        Why: Verify Pydantic defaults are correct
-        """
-        result = YQResult(stdout="test output")
-
-        assert result.stdout == "test output"
-        assert result.stderr == ""
-        assert result.returncode == 0
-        assert result.data is None
-
-    def test_yqresult_when_all_fields_then_accepts(self) -> None:
-        """Test YQResult accepts all fields.
-
-        Tests: Complete model construction
-        How: Create YQResult with all fields
-        Why: Verify all fields can be set
-        """
-        result = YQResult(
-            stdout="output", stderr="error", returncode=1, data={"key": "value"}
-        )
-
-        assert result.stdout == "output"
-        assert result.stderr == "error"
-        assert result.returncode == 1
-        assert result.data == {"key": "value"}
-
-
-class TestExecuteYQ:
-    """Test execute_yq function."""
+class TestRunYQ:
+    """Test run_yq function."""
 
     @pytest.mark.unit
-    def test_execute_yq_when_input_data_then_passes_to_subprocess(
-        self, mocker: MockerFixture
+    @pytest.mark.parametrize(
+        ("result", "message"),
+        [
+            (
+                {"return_value": Mock(returncode=1, stdout=b"", stderr=b"Error: bad")},
+                "yq command failed: bad",
+            ),
+            ({"side_effect": subprocess.TimeoutExpired("yq", 30)}, "timed out"),
+            ({"side_effect": OSError("not found")}, "Failed to execute yq binary"),
+        ],
+        ids=["fails", "timeout", "cannot-start"],
+    )
+    def test_run_yq_when_yq_does_not_finish_then_raises_execution_error(
+        self, mocker: MockerFixture, result: dict[str, Any], message: str
     ) -> None:
-        """Test execute_yq with input_data parameter.
+        mocker.patch("subprocess.run", **result)
 
-        Tests: Input data processing
-        How: Mock subprocess and call execute_yq with input_data
-        Why: Verify input data is passed correctly to subprocess
-        """
-        mock_result = Mock()
-        mock_result.returncode = 0
-        mock_result.stdout = b'{"name":"test"}'
-        mock_result.stderr = b""
-        mock_run = mocker.patch("subprocess.run", return_value=mock_result)
-
-        result = execute_yq(
-            "with_entries(.)",
-            input_data='{"name":"test"}',
-            input_format=FormatType.JSON,
-        )
-
-        assert mock_run.call_args.kwargs["input"] == b'{"name":"test"}'
-        assert result.stdout == '{"name":"test"}'
-        assert result.data == {"name": "test"}
-
-    @pytest.mark.unit
-    def test_execute_yq_when_both_inputs_then_raises_valueerror(self) -> None:
-        """Test execute_yq rejects both input_data and input_file.
-
-        Tests: Argument validation
-        How: Call execute_yq with both input parameters
-        Why: Ensure mutually exclusive parameters are enforced
-        """
-        with pytest.raises(
-            ValueError, match="Cannot specify both input_data and input_file"
-        ):
-            execute_yq(".", input_data="test", input_file=Path("test.json"))
-
-    @pytest.mark.unit
-    def test_execute_yq_when_execution_fails_then_raises_execution_error(
-        self, mocker: MockerFixture
-    ) -> None:
-        """Test execute_yq raises YQExecutionError on failure.
-
-        Tests: Error handling for failed execution
-        How: Mock subprocess to return error
-        Why: Verify errors are properly caught and wrapped
-        """
-        mock_result = Mock()
-        mock_result.returncode = 1
-        mock_result.stdout = b""
-        mock_result.stderr = b"Error: invalid expression"
-        mocker.patch("subprocess.run", return_value=mock_result)
-
-        with pytest.raises(YQExecutionError, match="yq command failed"):
-            execute_yq(".", input_data='{"test": "data"}')
-
-    @pytest.mark.unit
-    def test_execute_yq_when_timeout_then_raises_execution_error(
-        self, mocker: MockerFixture
-    ) -> None:
-        """Test execute_yq handles subprocess timeout.
-
-        Tests: Timeout error handling
-        How: Mock subprocess to raise TimeoutExpired
-        Why: Ensure timeout is properly handled
-        """
-        mocker.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("yq", 30))
-
-        with pytest.raises(YQExecutionError, match="timed out"):
-            execute_yq(".", input_data='{"test": "data"}')
-
-    @pytest.mark.unit
-    def test_execute_yq_when_oserror_then_raises_execution_error(
-        self, mocker: MockerFixture
-    ) -> None:
-        """Test execute_yq handles OSError.
-
-        Tests: OS-level error handling
-        How: Mock subprocess to raise OSError
-        Why: Verify OS errors are properly caught
-        """
-        mocker.patch("subprocess.run", side_effect=OSError("Binary not found"))
-
-        with pytest.raises(YQExecutionError, match="Failed to execute yq binary"):
-            execute_yq(".", input_data='{"test": "data"}')
-
-    @pytest.mark.unit
-    def test_execute_yq_when_invalid_json_output_then_raises(
-        self, mocker: MockerFixture
-    ) -> None:
-        """Unparseable output is an error, never an empty result."""
-        mock_result = Mock(returncode=0, stdout=b"invalid json {", stderr=b"")
-        mocker.patch("subprocess.run", return_value=mock_result)
-
-        with pytest.raises(YQExecutionError, match="not valid JSON"):
-            execute_yq(".", input_data='{"test": "data"}')
+        with pytest.raises(YQExecutionError, match=message):
+            run_yq(".", "test: data")
 
     @pytest.mark.integration
-    def test_execute_yq_when_real_binary_then_queries_successfully(
-        self, sample_json_config: Path
+    def test_run_yq_when_a_file_has_the_name_of_the_expression_then_ignores_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Test execute_yq with real yq binary.
+        (tmp_path / ".env").write_text("token: unrelated\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
 
-        Tests: Integration with real yq
-        How: Execute actual yq command against sample config
-        Why: Verify end-to-end execution works
-        """
-        result = execute_yq(
-            ".name", input_file=sample_json_config, input_format=FormatType.JSON
-        )
-
-        assert result.returncode == 0
-        assert result.data == "test-app"
+        assert run_yq(".env", "env: ok\n") == '"ok"\n'
 
     @pytest.mark.integration
-    def test_execute_yq_when_yaml_to_json_then_converts(
-        self, sample_yaml_config: Path
+    def test_run_yq_when_the_expression_is_invalid_then_raises_execution_error(
+        self,
     ) -> None:
-        """Test execute_yq converts YAML to JSON.
-
-        Tests: Format conversion
-        How: Read YAML file and output as JSON
-        Why: Verify format conversion capability
-        """
-        result = execute_yq(
-            ".", input_file=sample_yaml_config, input_format=FormatType.YAML
-        )
-
-        assert result.returncode == 0
-        assert isinstance(result.data, dict)
-        assert result.data["name"] == "test-app"
+        with pytest.raises(YQExecutionError):
+            run_yq("invalid[[[", "a: 1")
 
 
 class TestValidateYQBinary:
@@ -593,29 +460,3 @@ class TestEdgeCases:
         assert result == fake_binary
         assert result.exists()
         assert " " in str(result)
-
-    @pytest.mark.integration
-    def test_execute_yq_when_invalid_expression_then_raises_execution_error(
-        self, sample_json_config: Path
-    ) -> None:
-        """The real yq rejects an invalid expression."""
-        with pytest.raises(YQExecutionError):
-            execute_yq(
-                "invalid[[[",
-                input_file=sample_json_config,
-                input_format=FormatType.JSON,
-            )
-
-    @pytest.mark.unit
-    def test_execute_yq_when_expression_is_long_then_no_temp_files_remain(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """yq reads a long expression from a temporary file."""
-        # Other programs write to the shared folder at the same time
-        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-
-        execute_yq(
-            "." + " " * 40_000, input_data="key: value", input_format=FormatType.YAML
-        )
-
-        assert not list(tmp_path.iterdir())

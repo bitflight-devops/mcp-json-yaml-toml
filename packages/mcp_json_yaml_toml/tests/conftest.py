@@ -118,41 +118,6 @@ def sample_json_config(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def sample_yaml_config(tmp_path: Path) -> Path:
-    """Create sample YAML file for testing.
-
-    Tests: YAML format handling
-    How: Write sample YAML config to temp file
-    Why: Enable testing YAML-specific features
-
-    Args:
-        tmp_path: Pytest temporary directory
-
-    Returns:
-        Path to created YAML file
-    """
-    yaml_content = """name: test-app
-version: 1.0.0
-database:
-  host: localhost
-  port: 5432
-  credentials:
-    username: admin
-    password: secret
-features:
-  enabled: true
-  beta: false
-servers:
-  - server1.example.com
-  - server2.example.com
-"""
-
-    file_path = tmp_path / "config.yaml"
-    file_path.write_text(yaml_content, encoding="utf-8")
-    return file_path
-
-
-@pytest.fixture
 def sample_multi_document_yaml_config(tmp_path: Path) -> Path:
     """Create a multi-document YAML file for testing."""
     yaml_content = """name: app-one

@@ -12,7 +12,7 @@ from typing import Any
 
 import tomlkit
 
-from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
@@ -101,6 +101,7 @@ def parse_content_for_validation(
 
     Raises:
         InputError: If parsing fails
+        YQBinaryNotFoundError: If there is no yq to read YAML with
     """
     try:
         fmt = (
@@ -115,8 +116,10 @@ def parse_content_for_validation(
         if fmt == FormatType.TOML:
             check_toml(content)
         return parse_content(content, fmt)
+    except YQBinaryNotFoundError:
+        raise
     except Exception as e:
-        raise InputError(f"Failed to parse content for validation: {e}") from e
+        raise InputError(str(e)) from e
 
 
 def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:

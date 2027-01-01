@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import tomlkit
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
 
@@ -170,10 +169,9 @@ def build_catalog() -> SchemaCatalog:
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:
-    """Write a mapping as block YAML, without yq.
+    """Write a mapping as block YAML.
 
-    yq runs very slowly under CPU simulation, so the setup must not call it. Strings
-    are quoted as JSON, which YAML reads the same way.
+    Strings are quoted as JSON, which YAML reads the same way.
     """
     pad = " " * indent
     lines: list[str] = []
@@ -205,8 +203,6 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     root = tmp_path_factory.mktemp("bench")
     cache_dir = root / "schema-cache"
     cache_dir.mkdir()
-    # Download yq before any benchmark, so that no measurement includes it
-    get_yq_binary_path()
 
     config = build_config()
     schema = build_schema()

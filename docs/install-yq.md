@@ -1,6 +1,6 @@
 # Run the server without downloading yq
 
-By default, the server downloads yq from GitHub when a call first needs it. Install yq yourself if the computer cannot reach GitHub, or if you do not want the download.
+[The check after an edit](after-edit-check.md) reads YAML with yq. By default, the server downloads yq from GitHub when that check first needs it. Install yq yourself if the computer cannot reach GitHub, or if you do not want the download.
 
 1. Do not use `apt install yq` on Debian or Ubuntu. That package is another program with the same name, which the server cannot use. Install [mikefarah/yq](https://github.com/mikefarah/yq#install) with one of these commands:
 
