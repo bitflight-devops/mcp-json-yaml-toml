@@ -102,7 +102,7 @@ To give everyone this check, name the schema in the file or in a [project schema
 
 ### Copies of schemas
 
-If a schema has a web address, `validate` can use a [local copy](schema-choice.md#local-copies-of-schemas) of it. `check` leaves out the copies that only your computer has: those from `add_dir`, `scan`, and editor extensions. It uses the schema at the address, and keeps a download for 24 hours. So for up to a day after the schema there changes, two people can get different results. If the schema cannot be downloaded, the file is `not checked`, and the reason names the copy that was left out:
+If a schema has a web address, `validate` can use a [local copy](schema-choice.md#local-copies-of-schemas) of it. `check` leaves out the copies that only your computer has: those from `add_dir`, `scan`, and editor extensions, unless `MCP_SCHEMA_CACHE_DIRS` names their directory too. It uses the schema at the address, and keeps a download for 24 hours. So for up to a day after the schema there changes, two people can get different results. If the schema cannot be downloaded again, the last download counts. Without one, the file is `not checked`, and the reason names the copy that was left out:
 
 ```text
 The check leaves out /home/me/copies/person.json, a copy that only this computer has.

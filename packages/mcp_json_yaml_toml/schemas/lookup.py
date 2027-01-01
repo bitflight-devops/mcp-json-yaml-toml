@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from functools import cache, partial
-from itertools import count
+from itertools import tee
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
@@ -25,6 +25,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
     read_catalog,
     read_project_catalog,
     read_side_file,
+    source_of_named,
     written_in,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
@@ -43,14 +44,14 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, Stop, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_own_files
-from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
+from mcp_json_yaml_toml.schemas.shared_folders import distrust, top_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
 
     from mcp_json_yaml_toml.schemas.catalog_files import Catalog, SideFile
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry, Source
 
 
 class Fit(IntEnum):
@@ -80,14 +81,17 @@ class Step:
         unread: The places of schemas that cannot be read, each with its problem.
         stop: Why no later step counts, although this one has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
-        only_here: Whether the step is about what only this computer has.
     """
 
     known: list[KnownSchema] = field(default_factory=list)
     unread: list[SchemaInfo] = field(default_factory=list)
     stop: Stop | None = None
     missed: dict[str, str] = field(default_factory=dict)
-    only_here: bool = False
+
+    def is_assigned(self) -> bool:
+        """Tell whether somebody decided for the file, and not only a public pattern."""
+        by_file = self.stop is not None and self.stop.source == "content"
+        return by_file or any(not schema.implied for schema in self.chosen())
 
     def candidates(self) -> int:
         """Count the schemas that fit the file, each once."""
@@ -157,21 +161,72 @@ def best_fit(
     return found
 
 
-def catalogs_above(folder: Path) -> Iterator[tuple[Path, str]]:
-    """Find the catalogs above the files of a folder, the closest first.
+class Folder(NamedTuple):
+    """A folder with a catalog, a side file, or both, that can count for a file.
 
-    A catalog applies below its project's folder, up to the top of a Git repository.
-
-    Yields:
-        The path of each catalog that exists, or where it would be if only its side file
-        does, and why it must not be used. Empty text if it can be.
+    Attributes:
+        catalog: The path of its catalog, or where that would be.
+        start: The folder that the patterns start in.
+        source: "project", or "computer" if somebody else with the same project need not
+            have it.
+        problem: Why it must not count. Empty text if it can.
     """
-    for place in (folder, *folder.parents):
-        if holds_catalog(place):
-            catalog = place / CATALOG_PATH
-            yield catalog, distrust(catalog.parent)
-        if is_repository(place):
-            break
+
+    catalog: Path
+    start: Path
+    source: Source
+    problem: str
+
+    @property
+    def place(self) -> SchemaInfo:
+        """The place of its catalog."""
+        name = (
+            "The project schema associations"
+            if self.source == "project"
+            else "The schema associations outside the project"
+        )
+        return SchemaInfo(name, self.catalog.as_uri(), self.source, implied=False)
+
+
+def home_folder() -> Path:
+    """Get the home folder of this user."""
+    return Path.home().resolve()
+
+
+def folders_for(folder: Path | None) -> list[Folder]:
+    """Get the folders that can count for the files of a folder, the nearest first.
+
+    A project ends at the top of its Git repository. Somebody else can have the repository
+    in another place, so the folders above it belong to this computer. Without a
+    repository, nothing says where the project ends.
+
+    The home folder belongs to this computer and comes last, wherever it is. Only in the
+    repository itself, it is a folder like the others, because everyone has it there.
+
+    Args:
+        folder: The folder. Without one, only the home folder counts.
+    """
+    home = home_folder()
+    above = [folder, *folder.parents] if folder else []
+    top = top_of(folder) if folder else None
+    end = above.index(top) + 1 if top else len(above)
+    is_shared = top is not None and home.is_relative_to(top)
+    places: list[tuple[Path, Path, Source]] = [
+        (path, path, "project" if n < end else "computer")
+        for n, path in enumerate(above)
+        if is_shared or path != home
+    ]
+    if not is_shared:
+        # So one pattern there fits the same file in each repository
+        start = top or (above[-1] if above and home not in above else home)
+        places.append((home, start, "computer"))
+    return [
+        Folder(
+            path / CATALOG_PATH, start, source, distrust((path / CATALOG_PATH).parent)
+        )
+        for path, start, source in places
+        if holds_catalog(path)
+    ]
 
 
 def is_address(url: str) -> bool:
@@ -217,71 +272,99 @@ class Catalogs:
     asks no repository for the rest.
 
     Attributes:
-        place: The file, which need not exist, or a folder. For a folder, all catalogs
-            that others extend count, whatever files they are for.
-        folder: The folder whose project counts.
+        file: The file, which need not exist. None if the search is not about one. Then
+            all catalogs that others extend count, whatever files they are for.
+        folder: The folder whose project counts, if any.
+        for_everyone: Whether the search leaves out what only this computer has.
     """
 
-    def __init__(self, place: Path, git_lookup: GitLookup) -> None:
-        """Start a search. Nothing is read yet.
+    def __init__(
+        self, place: Path | None, git_lookup: GitLookup, *, for_everyone: bool = False
+    ) -> None:
+        """Start a search. No catalog is read yet.
 
         Args:
-            place: The file or folder.
+            place: The file or folder. Without one, only the home folder counts.
             git_lookup: Reads the catalogs in other repositories.
+            for_everyone: Whether to leave out what only this computer has.
         """
-        self.place = place.resolve()
-        self.is_folder = self.place.is_dir()
-        self.folder = self.place if self.is_folder else self.place.parent
+        place = place.resolve() if place else None
+        self.file = None if place is None or place.is_dir() else place
+        self.folder = self.file.parent if self.file else place
         self.git_lookup = git_lookup
+        self.for_everyone = for_everyone
         self.side_files: dict[str, SideFile] = {}
         self.own_files = cache(partial(read_own_files, git_lookup=git_lookup))
-        self.known: list[Level] = []
-        self.walk = self.find_levels()
+        self.read: set[str] = set()
+        self.walks = {
+            folder: self.read_levels(folder)
+            for folder in folders_for(self.folder)
+            if not (for_everyone and folder.source == "computer")
+        }
 
-    def levels(self) -> Iterator[Level]:
-        """Get the catalogs at each distance, the nearest first.
+    def levels(self, *sources: Source) -> Iterator[Level]:
+        """Get the catalogs at each distance, the nearest first, up to a root.
 
-        Yields:
-            What another reader has already asked for, and then the rest.
-        """
-        for at in count():
-            if at == len(self.known):
-                level = next(self.walk, None)
-                if level is None:
-                    return
-                self.known.append(level)
-            yield self.known[at]
-
-    def find_levels(self) -> Iterator[Level]:
-        """Read the catalogs of each folder above the file, and those that they extend.
+        Args:
+            sources: Which folders count: those of the "project", those of the
+                "computer", or both.
 
         Yields:
-            The levels of the closest folder first.
+            The levels of the closest folder first. Each is read once, when the first
+            reader gets there.
         """
-        seen: set[str] = set()
-        for catalog, problem in catalogs_above(self.folder):
-            if problem:
+        for folder in self.walks:
+            if folder.source == "computer" and "computer" not in sources:
+                # All that follow are too, and nobody asked for their side files
+                return
+            if folder.problem:
                 # A side file can name it, and then it counts
-                if catalog.as_uri() not in seen:
+                if folder.place.url not in self.read:
                     told = self.git_lookup.told["catalogs_not_trusted"]
-                    told[str(catalog)] = problem
+                    told[str(folder.catalog)] = folder.problem
                 continue
-            top = catalog.parents[1]
-            name = None if self.is_folder else self.place.relative_to(top)
-            for level in self.levels_of(catalog, name):
-                seen |= {found.place.url for found in level.catalogs}
-                yield level
+            if folder.source in sources:
+                walk, self.walks[folder] = tee(self.walks[folder])
+                yield from walk
+            # Nobody knows whether a side file that cannot be read is a root
+            if (side := self.side_of(folder)).root or side.problem:
+                return
 
-    def levels_of(self, project_catalog: Path, name: Path | None) -> Iterator[Level]:
-        """Read a project's catalog, and then those that it extends, the nearest first.
+    def side_of(self, folder: Folder) -> SideFile:
+        """Get the side file of a folder. Nothing that it extends is read."""
+        return self.sides([folder.place])[0]
+
+    def find_root(self, *sources: Source) -> Stop | None:
+        """Find the root that keeps another folder from the file, if one does.
+
+        Args:
+            sources: Which folders would count without it, as for ``levels``.
+        """
+        folders = iter([
+            folder
+            for folder in self.walks
+            if folder.source in sources and not folder.problem
+        ])
+        for folder in folders:
+            side = self.side_of(folder)
+            if side.problem:
+                break
+            if side.root and (passed := [str(f.catalog.parent) for f in folders]):
+                return Stop(
+                    folder.source,
+                    f"root in {written_in(side.url)} ends the search there, so what is "
+                    f"further away does not count: {', '.join(passed)}",
+                )
+        return None
+
+    def read_levels(self, folder: Folder) -> Iterator[Level]:
+        """Read the catalog of a folder, and then those that it extends, the nearest first.
 
         Yields:
             One level for each distance. A catalog counts only at its first one.
         """
-        url = project_catalog.as_uri()
-        places = [
-            SchemaInfo("The project schema associations", url, "project", implied=False)
-        ]
+        name = self.file.relative_to(folder.start) if self.file else None
+        places = [folder.place]
         known: set[tuple[str, str]] = set()
         while places:
             # Two refs at the same commit are two catalogs, because one can move on alone
@@ -293,6 +376,7 @@ class Catalogs:
             }
             level = Level(name, [read[key] for key in read if key not in known])
             known |= read.keys()
+            self.read |= {catalog.place.url for catalog in level.catalogs}
             yield level
             places = self.next_places(level)
 
@@ -311,12 +395,12 @@ class Catalogs:
             for catalog in level.catalogs
             if can_extend(catalog.place) and not catalog.place.problem
         ]
-        sides = self.sides(catalogs)
+        sides = self.sides([catalog.place for catalog in catalogs])
         return [(c.place, side) for c, side in zip(catalogs, sides, strict=True)]
 
     def find_stop(self) -> Stop | None:
         """Find the side file that lets no public schema count for the file, if any."""
-        for level in self.levels():
+        for level in self.levels("project", "computer"):
             for place, side in self.with_sides(level):
                 fit, pattern = best_fit(level.name, side.explicit_only, match_from_top)
                 if fit:
@@ -328,13 +412,13 @@ class Catalogs:
                     )
         return None
 
-    def sides(self, catalogs: list[Catalog]) -> list[SideFile]:
+    def sides(self, catalogs: list[SchemaInfo]) -> list[SideFile]:
         """Get the side files of catalogs. Each is read once in a search."""
-        new = [c.place for c in catalogs if c.place.url not in self.side_files]
+        new = [place for place in catalogs if place.url not in self.side_files]
         read = together(partial(read_side_file, git_lookup=self.git_lookup), new)
         for place, side in zip(new, read, strict=True):
             self.side_files[place.url] = side
-        return [self.side_files[catalog.place.url] for catalog in catalogs]
+        return [self.side_files[place.url] for place in catalogs]
 
     def locate(self, schema: SchemaInfo) -> SchemaInfo:
         """Name the file that has the address of a schema, or say why none is known.
@@ -343,11 +427,17 @@ class Catalogs:
         it. The nearest file counts. If a source leads to a file that is missing, and no
         catalog at the same distance has one, nothing further away takes its place, because
         that would hide a wrong path.
+
+        A folder outside the project is only asked for what it or this computer names, so
+        it never changes what an address in the project means.
         """
         if schema.problem or not is_address(schema.url):
             return schema
         missing: list[str] = []
-        for level in self.levels():
+        sources: tuple[Source, ...] = (
+            ("project", "computer") if schema.only_here else ("project",)
+        )
+        for level in self.levels(*sources):
             found = self.find_beside(level, schema.url)
             files = list(dict.fromkeys(one.file for one in found if one.file))
             if missing and files:
@@ -369,7 +459,7 @@ class Catalogs:
             missing = [one.missing for one in found if one.missing]
         if missing:
             return replace(schema, problem=". ".join(missing))
-        return replace(schema, looked_in=self.looked_in())
+        return replace(schema, looked_in=self.looked_in(*sources))
 
     def find_beside(self, level: Level, address: str) -> list[Beside]:
         """Find the schema with an address beside each catalog of a level.
@@ -383,7 +473,8 @@ class Catalogs:
             if not catalog.is_there:
                 told = self.git_lookup.told["catalogs_not_read"]
                 told[written_in(catalog.place.url)] = catalog.place.problem
-        in_sources = [self.find_in_source(side, address) for side in self.sides(there)]
+        sides = self.sides([catalog.place for catalog in there])
+        in_sources = [self.find_in_source(side, address) for side in sides]
         if any(one and one.file for one in in_sources):
             return [one for one in in_sources if one]
         found = list(zip([c.place.url for c in there], in_sources, strict=True))
@@ -437,18 +528,21 @@ class Catalogs:
             )
         return Beside(place)
 
-    def looked_in(self) -> str:
-        """Say in which folders no file has an address, after a search in all of them."""
+    def looked_in(self, *sources: Source) -> str:
+        """Say in which folders no file has an address, after a search in all of them.
+
+        If a root keeps others away, one of those can have the file, so that is said too.
+        """
         folders = {
             folder_of(catalog.place.url): None
-            for level in self.known
+            for level in self.levels(*sources)
             for catalog in level.catalogs
             if catalog.is_there and not self.own_files(catalog.place.url).unlisted
         }
-        if not folders:
-            return ""
         text = "No source and no readable JSON file has this address in"
-        return f"{text} {', '.join(folders)}"
+        looked_in = f"{text} {', '.join(folders)}" if folders else ""
+        root = self.find_root(*sources)
+        return ". ".join(filter(None, (looked_in, root.why if root else "")))
 
 
 def folder_of(catalog: str) -> str:
@@ -467,12 +561,14 @@ def catalog_to_edit(folder: Path) -> Path | None:
         The closest one, or the place for one at the top of the Git repository. None
         without any of the two.
     """
-    catalogs = dict(catalogs_above(folder))
-    if top := next(filter(is_repository, (folder, *folder.parents)), None):
-        place = top / CATALOG_PATH
-        problem = distrust(place.parent) if place.parent.exists() else ""
-        catalogs.setdefault(place, problem)
-    return next((catalog for catalog, problem in catalogs.items() if not problem), None)
+    for found in folders_for(folder):
+        if found.source == "project" and not found.problem:
+            return found.catalog
+    top = top_of(folder)
+    if not top:
+        return None
+    place = top / CATALOG_PATH
+    return None if place.parent.exists() and distrust(place.parent) else place
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
@@ -534,7 +630,7 @@ def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
         return SchemaInfo(
             entry.name,
             url,
-            "project",
+            source_of_named(catalog),
             implied=False,
             problem=problem,
             named_by=named_by,
@@ -545,7 +641,7 @@ def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
     return SchemaInfo(
         entry.name,
         url,
-        "shared",
+        source_of_named(catalog),
         implied=False,
         problem=ON_THIS_COMPUTER if url.lower().startswith("file:") else "",
         named_by=named_by,

@@ -35,7 +35,7 @@ push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: starts auto-publish.yml for the tested commit
       → build: next_version.py picks the version, by the rules in cliff.toml
-               git-cliff writes the notes from the commits
+               write_notes.py writes the notes from the commits, with git-cliff
                uv build
       → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
@@ -48,12 +48,12 @@ See the version and the notes that the next release would get:
 
 ```bash
 git fetch --tags
-uv run git-cliff --unreleased --tag "$(uv run .github/scripts/next_version.py)"
+uv run .github/scripts/write_notes.py "$(uv run .github/scripts/next_version.py)"
 ```
 
 `feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, puts the change under "Breaking Changes" in the notes and starts a minor release, for any type. The maintainer wants no major release for now, so `.github/scripts/next_version.py` turns the major version that git-cliff picks into the next minor one. Other commits start no release and are not in the notes.
 
-The notes give each change the `## Why` section of its commit. The section ends at the next line that starts with `##`, and hidden comments that start a line are left out. The squash commit gets its body from the pull request, so an edit of the pull request after the merge does not reach the notes. A commit without that section gets its whole body. The notes also print the `BREAKING CHANGE:` text of a commit, which runs to its next footer or its end. When GitHub joins the messages of several commits, that includes the messages after it.
+The notes give each change the `## Why` section of its commit. The section ends at the next line that starts with `##`, and hidden comments that start a line are left out. The squash commit gets its body from the pull request, so an edit of the pull request after the merge does not reach the notes. Some squash commits have no body all the same, such as those of #350 and #357, and the cause is not known. For those, `.github/scripts/write_notes.py` asks GitHub for the description of the pull request. A commit without the section gets its whole body. The notes also print the `BREAKING CHANGE:` text of a commit, which runs to its next footer or its end. When GitHub joins the messages of several commits, that includes the messages after it.
 
 The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
 

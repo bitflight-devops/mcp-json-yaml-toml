@@ -40,10 +40,14 @@ def read_section(body: str, name: str) -> str:
     return "" if start is None else "\n".join(lines[start:end]).strip()
 
 
-def run(program: str, *args: str) -> str:
+def run(program: str, *args: str, stdin: str | None = None) -> str:
     """Return what a program prints. Stop if the program fails."""
     result = subprocess.run(
-        [program, *args], check=False, stdout=subprocess.PIPE, encoding="utf-8"
+        [program, *args],
+        check=False,
+        input=stdin,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
     )
     if result.returncode:
         sys.exit(f"::error::{program} failed with exit code {result.returncode}.")

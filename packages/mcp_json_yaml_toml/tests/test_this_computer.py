@@ -137,7 +137,10 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
 
     exit_code, told = run_check(capsys, shop, other, NAME)
 
-    left_out = "Only this computer assigns a schema to this file, and the check leaves that out:"
+    left_out = (
+        "What assigns a schema to this file is not in its project, and the check leaves "
+        "that out:"
+    )
     url = address(shop, "boolean")
     assert told.splitlines() == [
         f"{left_out} {shop / other}: {url}",
@@ -261,8 +264,8 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
 ) -> None:
     url = address(shop, "boolean")
     words = (
-        "Only this computer assigns this schema to the file, and the commit check leaves "
-        "that out: "
+        "What assigns this schema to the file is not in its project, and the commit check "
+        "leaves that out: "
         f"{url}: "
     )
     added = add(shop)
@@ -564,6 +567,18 @@ def test_check_when_an_added_folder_has_another_copy_then_the_cache_dir_counts(
     assert shared in told
     assert added not in told
     assert validate(people)["schema_info"]["file"] == added
+
+
+def test_validate_when_the_downloaded_schema_is_only_false_then_no_copy_replaces_it(
+    people: Path, manager: SchemaManager
+) -> None:
+    write(download_path(manager.cache_dir, PERSON), "false")
+    copy_of_an_extension(people, age_is("string"))
+
+    checked = validate(people)
+
+    assert checked["schema_check"] == "invalid"
+    assert "copies_only_on_this_computer" not in checked
 
 
 def test_copy_when_its_folder_is_added_and_a_cache_dir_then_the_check_has_it_too(
