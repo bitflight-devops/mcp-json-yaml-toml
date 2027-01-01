@@ -571,6 +571,38 @@ def test_side_file_when_two_starts_are_equal_then_it_is_invalid_and_no_address_c
     assert why in about_data["schema_message"]
 
 
+@pytest.mark.parametrize("secret", ["me:hunter2@{}", "hunter2@{}", "{}?key=hunter2"])
+def test_side_file_when_equal_starts_hold_a_secret_then_no_message_repeats_it(
+    shop: Path, capsys: pytest.CaptureFixture[str], secret: str
+) -> None:
+    write(shop / "contracts/order.json", id_is("string"))
+    place = secret.format("schemas.example.com")
+    starts = f"https://{place}", f"http://{place}"
+    write(shop / SIDE_FILE, side_file(dict.fromkeys(starts, "../contracts")))
+    name_in_file(shop)
+
+    texts = all_checks(shop, capsys, SIDE_FILE)
+
+    assert validate(shop, SIDE_FILE)["schema_check"] == "invalid"
+    for text in (*texts, *all_checks(shop, capsys)):
+        assert "$.sources" in text
+        assert "hunter2" not in text
+
+
+def test_side_file_when_sources_is_a_list_then_only_its_form_is_reported(
+    shop: Path,
+) -> None:
+    starts = [START, START.replace("https", "http")]
+    write(shop / SIDE_FILE, json.dumps({"sources": starts}))
+
+    result = validate(shop, SIDE_FILE)
+
+    assert (
+        result["schema_message"]
+        == f"$.sources: {{{START!r}: '../contracts/'}} was expected"
+    )
+
+
 @pytest.mark.parametrize(
     ("folder", "why"),
     [

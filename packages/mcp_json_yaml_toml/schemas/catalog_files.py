@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import re
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -308,15 +309,19 @@ def start_of(key: str) -> str:
 
 
 def unique_starts(
-    _validator: Validator, _rule: bool, sources: Any, _schema: Any
+    validator: Validator, _rule: bool, sources: Any, schema: Any
 ) -> Iterator[ValidationError]:
     """Check the rule ``uniqueStarts`` of the schema of a side file, for jsonschema.
 
     Yields:
         An error for each key that means the same start as one before it.
     """
+    if not validator.is_type(sources, "object"):
+        return
+    # A key of another form can hold a login or a token, which no message may repeat
+    forms = re.compile("|".join(schema["patternProperties"]))
     first: dict[str, str] = {}
-    for key in sources:
+    for key in filter(forms.search, sources):
         other = first.setdefault(start_of(key), key)
         if other != key:
             yield ValidationError(
