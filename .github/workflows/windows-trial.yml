@@ -8,26 +8,50 @@ permissions:
   contents: read
 
 jobs:
-  keychain:
-    runs-on: macos-latest
-    timeout-minutes: 6
+  certificates:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, python: "3.15", broken: "no" }
+          - { os: windows-latest, python: "3.11", broken: "no" }
+          - { os: macos-latest, python: "3.15", broken: "no" }
+          - { os: macos-latest, python: "3.11", broken: "no" }
+          - { os: ubuntu-latest, python: "3.15", broken: "no" }
+          - { os: macos-latest, python: "3.15", broken: "without Python" }
+          - { os: macos-latest, python: "3.15", broken: "without macOS" }
+    runs-on: ${{ matrix.os }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: ${{ matrix.python }}
     steps:
-      - shell: bash
+      - uses: actions/checkout@v7
+        with:
+          ref: claude/certificates
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+      - if: matrix.broken != 'no'
+        shell: bash
         run: |
-          try() { echo "--- $*"; perl -e 'alarm 25; exec @ARGV' "$@" </dev/null; echo "exit $?"; }
-          sw_vers
-          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/O=trial" -keyout k.pem -out ca.pem -addext basicConstraints=critical,CA:true 2>/dev/null
-          K=/Library/Keychains/System.keychain
-          SHA=$(openssl x509 -in ca.pem -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
-          sudo security authorizationdb read com.apple.trust-settings.admin || true
-          try sudo security add-trusted-cert -d -k $K ca.pem
-          try security verify-cert -c ca.pem
-          try sudo security remove-trusted-cert -d ca.pem
-          try security verify-cert -c ca.pem
-          try sudo security delete-certificate -Z "$SHA" $K
-          try sudo security delete-certificate -t -Z "$SHA" $K
-          try security verify-cert -c ca.pem
-          try sudo security add-trusted-cert -d -r trustRoot -k $K ca.pem
-          try security verify-cert -c ca.pem
-          try sudo security delete-certificate -t -Z "$SHA" $K
-          try security verify-cert -c ca.pem
+          python3 - "${{ matrix.broken }}" <<'P'
+          import sys
+          path = "packages/mcp_json_yaml_toml/downloads.py"
+          text = open(path).read()
+          if sys.argv[1] == "without Python":
+              old, new = "    yield context\n    if sys", "    if sys"
+          else:
+              old, new = '    if sys.platform == "darwin":\n        # Only', "    if False:\n        # Only"
+          assert text.count(old) == 1
+          open(path, "w").write(text.replace(old, new))
+          P
+      - timeout-minutes: 3
+        run: uv run pytest --no-cov -k test_certificates -rA
+      - if: matrix.broken == 'no' && !cancelled()
+        shell: bash
+        run: |
+          uv build --wheel
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+      - if: matrix.broken == 'no' && !cancelled()
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
