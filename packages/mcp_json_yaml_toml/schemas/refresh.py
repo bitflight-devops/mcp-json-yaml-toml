@@ -40,8 +40,8 @@ __all__ = ["Answer", "refresh_saved"]
 TOO_SLOW = "the server took too long"
 NOT_ASKED = "the time for this call ended before the server was asked"
 
-# A refresh saves nothing in the last part of its time, so that its reply does not say of
-# a version that is being saved that it was not fetched
+# A refresh starts no save in the last part of its time. Its reply could otherwise call an
+# address not fetched while the new version is being saved
 SAVE_SECONDS = 0.5
 
 

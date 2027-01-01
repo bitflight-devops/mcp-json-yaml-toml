@@ -347,8 +347,9 @@ class GitFiles:
     A folder for each repository holds a Git folder for each commit, the files that were
     read from it, which files a folder of it has and which file is absent, the contents by
     the id that Git gives them, and a file for each tag or branch with its address and the
-    commit that it led to. Each of them appears in one step, with its content on the disk, so processes
-    that share the cache need a lock only to replace a Git folder that lost a part.
+    commit that it led to. Each of them appears in one step, with its content on the disk,
+    so processes that share the cache need a lock only to replace a Git folder that lost a
+    part.
     """
 
     def __init__(self, cache: Path) -> None:
