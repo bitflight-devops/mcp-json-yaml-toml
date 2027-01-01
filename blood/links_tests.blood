@@ -94,7 +94,11 @@ test "in draft 7, a name at `$$id` and an address beside a link are no address o
 }
 
 test "a version that is not known leaves everything open" {
-    assert says(r#"{"$schema": "http://json-schema.org/draft-03/schema#", "type": "string"}"#, r#"1, "a""#) == "unsure\nunsure\n? /0 version http://json-schema.org/draft-03/schema (#)\n? /1 version http://json-schema.org/draft-03/schema (#)"
+    let schema = r#"{"$schema": "http://x.org/own#", "type": "string"}"#
+    assert says(schema, "1") == "needs http://x.org/own"
+    for document in [jyt.rules.Document { address: "http://x.org/own", given: .Missing("no such file") }, given("http://x.org/own", r#"{"type": "object"}"#)] {
+        assert says_all([given("file:///a.json", schema), document.clone()], r#"1, "a""#) == "unsure\nunsure\n? /0 version http://x.org/own (#)\n? /1 version http://x.org/own (#)"
+    }
     // No version means the newest one
     assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]").starts_with("breaks")
 }

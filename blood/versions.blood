@@ -100,17 +100,22 @@ priv fn words(version: u8, groups: Option<Vec<str>>) -> Map<str, Word> {
     m
 }
 
-/// The version that a schema names, or what a schema for schemas makes of one
-priv struct Dialect { words: Map<str, Word>, problem: Option<Why> }
+/// The version that a schema names, or what a schema for schemas makes of one. Only the schema at `wants` can say
+/// what an unknown one is, and nobody gave it
+priv struct Dialect { words: Map<str, Word>, problem: Option<Why>, wants: Option<str> }
 
-/// The dialect that `$schema` names
-priv fn dialect(mut b: Builder, name: str) -> u32 {
-    let (address, _) = split(name)
+/// The dialect that `$schema` names, in a schema at `base`
+priv fn dialect(mut b: Builder, base: str, name: str) -> u32 {
+    let address = split(resolve(base, name)).0
     if b.dialect_of.lookup_str(address) is .Some(k) { return k }
-    let d = if version_at(address) is .Some(version) { Dialect { words: words(version, .None), problem: .None } } else { Dialect { words: words(DRAFT_2020, .None), problem: .Some(.Version(address.clone())) } }
-    if d.problem is .Some(_) {
-        let full = split(resolve(address, "")).0
-        if b.sources.get_cloned_str(full) is .Some(.File(file)) && entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) { d = vocabularies(b.schema.files[file.to_u64()].tape, list) }
+    let d = Dialect { words: words(version_at(address) ?? DRAFT_2020, .None), problem: .None, wants: .None }
+    if version_at(address) is .None {
+        d.problem = .Some(.Version(split(name).0))
+        match source_at(mut b, address) {
+            .Some(.File(file)) => { if entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) && b.schema.files[file.to_u64()].tape.rows[list].type is .Object { d = vocabularies(b.schema.files[file.to_u64()].tape, list) } },
+            .Some(.Missing(_)) => {},
+            .None => { d.wants = .Some(address.clone()) },
+        }
     }
     b.dialects.push(move d)
     b.dialect_of.insert(address, b.dialects.len().to_u32() - 1)
@@ -131,5 +136,5 @@ priv fn vocabularies(t: jyt.tape.Tape, list: u64) -> Dialect {
         if !known && t.rows[i].type is .Boolean && t.value(i)[0] == 't' { problem = .Some(.Vocabulary(move name)) }
         i = t.after(i)
     }
-    Dialect { words: words(if version == 0 { DRAFT_2020 } else { version }, .Some(move groups)), problem: move problem }
+    Dialect { words: words(if version == 0 { DRAFT_2020 } else { version }, .Some(move groups)), problem: move problem, wants: .None }
 }

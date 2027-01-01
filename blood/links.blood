@@ -54,7 +54,7 @@ priv fn load(mut b: Builder, file: u32) -> u32 {
     let node = b.schema.nodes.len().to_u32()
     b.bases.push(Base { address: address.clone(), node })
     // A schema that names no version has the one of the first file, or else the newest
-    if b.dialects.is_empty() { let _ = dialect(mut b, if entry(mut b, .{ file, row: 0 }, "$$schema") is .Some(row) { text_at(b, file, row) ?? NEWEST } else { NEWEST }) }
+    if b.dialects.is_empty() { let _ = dialect(mut b, address, if entry(mut b, .{ file, row: 0 }, "$$schema") is .Some(row) { text_at(b, file, row) ?? NEWEST } else { NEWEST }) }
     let _ = child(mut b, Node { from: 0, until: 0, place: .{ file, row: 0 }, to: node, base: b.bases.len().to_u32() - 1, dialect: 0, linked: false, tracks: false, shares: false }, 0)
     b.places.insert(move address, node)
     node
@@ -171,6 +171,7 @@ priv fn follow(mut b: Builder, root: u32) fails { Needed } {
     while i < r.nodes.len() {
         let n = b.schema.nodes[r.nodes[i].to_u64()]
         let link = b.links_from[r.nodes[i].to_u64()].to_u64()
+        if b.dialects[n.dialect.to_u64()].wants is .Some(address) { let _ = needed.insert(address.clone()) }
         i += 1
         for step in n.from.to_u64()..n.until.to_u64() {
             let rule = b.schema.steps[step].rule
@@ -243,14 +244,16 @@ priv fn bind(mut b: Builder, all: Vec<(u32, u32)>) -> Option<u32> {
     .Some(id)
 }
 
+/// What somebody gave for an address, or what this program has for it
+priv fn source_at(mut b: Builder, address: str) -> Option<Source> {
+    if !b.sources.contains_str(address) && jyt.metaschemas.text(address) is .Some(text) { add_source(mut b, Document { address: address.clone(), given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }) }
+    b.sources.get_cloned_str(address)
+}
+
 /// The root of the schema with an address
 priv fn root_at(mut b: Builder, address: str) -> u32 fails { Absent, Unusable } {
     if b.places.lookup_str(address) is .Some(node) { return node }
-    if !b.sources.contains_str(address) {
-        let .Some(text) = jyt.metaschemas.text(address) else { fail Absent {} }
-        add_source(mut b, Document { address: address.clone(), given: .Tape(jyt.json.read(std.bytes.of_str(text)) catch { jyt.json.Broken { .. } => { fail Absent {} } }) })
-    }
-    match b.sources.get_cloned_str(address) {
+    match source_at(mut b, address) {
         .Some(.File(file)) => load(mut b, file),
         .Some(.Missing(why)) => { fail Unusable { why: .Missing { address: address.clone(), why: why.clone() } } },
         .None => { fail Absent {} },

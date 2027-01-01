@@ -221,7 +221,7 @@ priv fn needs(schemas: str) -> str fails { Refused, std.sys.IoError, std.NotFoun
 
 test "every schema that the schema leads to is asked for, whatever is in the file" {
     for rule in [
-        "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
+        "\"$$schema\": \"x.json\"", "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
         "\"properties\": {\"z\": LINK}", "\"patternProperties\": {\"^z\": LINK}", "\"additionalProperties\": LINK", "\"properties\": {\"z\": true}, \"additionalProperties\": LINK", "\"propertyNames\": LINK", "\"dependentSchemas\": {\"z\": LINK}",
         "\"items\": LINK", "\"prefixItems\": [true, true, true, true, LINK]", "\"contains\": LINK", "\"unevaluatedItems\": LINK", "\"unevaluatedProperties\": LINK",
         "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": LINK}", "\"$$ref\": \"#a\", \"$$defs\": {\"b\": {\"$$anchor\": \"a\", \"not\": LINK}}", "\"$$ref\": \"#/x-parts/1\", \"x-parts\": [true, LINK]",

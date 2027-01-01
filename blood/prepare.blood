@@ -139,7 +139,7 @@ priv fn look_up_named(mut b: Builder, mut n: Node, is_root: bool) {
     let .Some(name) = text_of(b, n, .Version) else { return }
     let around = n.dialect
     let counts = is_root || has_address(b, n)
-    n.dialect = dialect(mut b, name)
+    n.dialect = dialect(mut b, b.bases[n.base.to_u64()].address.clone(), name)
     if n.dialect == around { return }
     look_up(mut b, n)
     if counts || has_address(b, n) { return }

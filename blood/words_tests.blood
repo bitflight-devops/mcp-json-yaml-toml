@@ -276,7 +276,7 @@ test "a value of the schema that cannot be compared is named, and not the value 
 
 test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
-        ("{\"$$schema\": \"http://json-schema.org/draft-03/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-03/schema, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
+        ("{\"$$schema\": \"z.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version z.json, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
         ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
         (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
