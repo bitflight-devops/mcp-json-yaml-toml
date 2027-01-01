@@ -11,30 +11,41 @@ from pathlib import Path
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.errors import InputError
 
+# The endings that the program reads too, in small or capital letters
+ENDINGS = {
+    ".json": FormatType.JSON,
+    ".jsonc": FormatType.JSON,
+    ".jsonl": FormatType.JSONL,
+    ".ndjson": FormatType.JSONL,
+    ".yaml": FormatType.YAML,
+    ".yml": FormatType.YAML,
+    ".toml": FormatType.TOML,
+}
+
 
 def file_to_read(path: Path) -> Path:
-    """Follow a link, unless only its own name has an ending, which says the format."""
+    """Follow a link, unless the name of the file that it leads to says no format."""
     real_path = path.resolve()
-    return real_path if real_path.suffix else path
+    return real_path if real_path.suffix.lower() in ENDINGS else path
 
 
-def detect_file_format(file_path: str | Path) -> FormatType:
-    """Detect format from file extension.
+def known_format(path: Path) -> FormatType | None:
+    """Get the format of a file, or None if neither its name nor that of a link says it."""
+    return ENDINGS.get(file_to_read(path).suffix.lower())
+
+
+def detect_file_format(path: Path) -> FormatType:
+    """Get the format of a file.
 
     Raises:
-        InputError: If format cannot be detected
+        InputError: If its name does not say it.
     """
-    suffix = file_to_read(Path(file_path)).suffix.lower().lstrip(".")
-    suffix = {"yml": "yaml", "jsonc": "json", "ndjson": "jsonl"}.get(suffix, suffix)
-
-    try:
-        return FormatType(suffix)
-    except ValueError:
-        valid_formats = [f.value for f in FormatType]
-        raise InputError(
-            f"Cannot detect format from extension '.{suffix}'. "
-            f"Supported formats: {', '.join(valid_formats)}"
-        ) from None
+    if found := known_format(path):
+        return found
+    raise InputError(
+        f"Cannot detect format from extension '{path.suffix}'. "
+        f"Supported formats: {', '.join(dict.fromkeys(ENDINGS.values()))}"
+    )
 
 
 def full_path(file_path: str, *, must_exist: bool = True) -> Path:
@@ -56,4 +67,4 @@ def full_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
-__all__ = ["detect_file_format", "file_to_read", "full_path"]
+__all__ = ["detect_file_format", "file_to_read", "full_path", "known_format"]

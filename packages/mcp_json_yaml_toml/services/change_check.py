@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.core import CoreError, RefusedError, check
-from mcp_json_yaml_toml.formats.base import file_to_read
+from mcp_json_yaml_toml.formats.base import file_to_read, known_format
 from mcp_json_yaml_toml.services.file_check import ask, check_data_file
 from mcp_json_yaml_toml.services.findings import Told, tell
 from mcp_json_yaml_toml.services.git_reads import committed_content
@@ -29,7 +29,6 @@ PATCHED = re.compile(
     r"""^[ \t]*(?:\*\*\* (?:Add File|Update File|Move to): |@@:open )[ \t]*"?(.+?)"?\s*$""",
     re.MULTILINE,
 )
-DATA_PATH = re.compile(r".+\.(?:json[cl]?|ndjson|ya?ml|toml)")
 
 # Covers the time between the end of the edit and this check
 MARGIN_SECONDS = 2.0
@@ -60,15 +59,12 @@ def changed_files(cwd: Path, file_path: str, patch: str, started: float) -> list
             names no file in this form.
         started: When the tool began.
     """
-    if file_path:
-        if not DATA_PATH.fullmatch(file_path):
-            return []
-        return [cwd / Path(file_path).expanduser()]
     changed = []
-    for name in filter(DATA_PATH.fullmatch, PATCHED.findall(patch)):
+    for name in [file_path] if file_path else PATCHED.findall(patch):
         with contextlib.suppress(OSError, RuntimeError):  # Such as ~old.json
             path = cwd / Path(name).expanduser()
-            if path.is_file() and path.stat().st_mtime >= started:
+            is_new = path.is_file() and path.stat().st_mtime >= started
+            if (file_path or is_new) and known_format(path):
                 changed.append(path)
     return list(dict.fromkeys(changed))
 

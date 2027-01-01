@@ -19,6 +19,8 @@ In OMP, the setting `edit.mode` has two gaps:
 - With `hashline` or `patch`, the check does not see the new file when an edit moves a file.
 - With `magic`, the check needs OMP 19.9.1 or newer. An older version does not say which files an edit changed.
 
+In OMP and Pi, the plugin starts the check only if a name in the edit has one of the [known endings](tools.md#formats) in small letters. So it skips `App.JSON`, and a link `notes` that leads to `notes.json`.
+
 A file that Git ignores, or that is outside a repository, is not part of a commit. If a shell command changes it, neither of the two checks reads it. The agent can still check it with [`validate`](tools.md#validate).
 
 The check uses the same program as `validate`, and says the same about a file. If that program does not run on the computer, the check says so once for each file.

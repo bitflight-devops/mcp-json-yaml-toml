@@ -119,7 +119,7 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("deleted.json", 1, "File not found", "could not be read"),
         ("chosen", 1, "Not a file but a folder", "could not be read"),
         ("notes.txt", 1, "Cannot detect format", "could not be read"),
-        ("feed.xml", 1, "has no extension", "could not be read"),
+        ("feed.xml", 1, "Cannot detect format", "could not be read"),
         (
             "table.csv",
             1,

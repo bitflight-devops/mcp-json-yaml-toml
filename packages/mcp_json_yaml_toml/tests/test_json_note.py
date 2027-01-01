@@ -653,6 +653,40 @@ def test_file_when_a_link_has_another_ending_then_each_check_goes_by_the_real_on
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("settings.json", "settings.json.local"),
+        ("notes.txt", "app.json"),
+        ("app.JSON", "App.Json"),
+    ],
+)
+@pytest.mark.parametrize(
+    "named", [("file_path", "{}"), ("command", "@@:open {}\n")], ids=["edit", "patch"]
+)
+def test_file_when_one_ending_of_a_link_is_known_then_each_check_goes_by_that_one(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    target: str,
+    named: tuple[str, str],
+) -> None:
+    link = tmp_path / name
+    link_to(link, write(tmp_path / "real", target, '{"mode": }'))
+    fault = "Line 1 cannot be read: expected a value, at column 10."
+    argument, form = named
+
+    told = report(check_changed_files(str(tmp_path), **{argument: form.format(name)}))
+    validated = validate(link)
+    status = check_files([str(link)])
+
+    assert told.startswith(f"{link}: {fault}")
+    assert validated["parse_error"] == fault
+    assert status == 1
+    assert fault in capsys.readouterr().out
+
+
+@pytest.mark.e2e
 def test_check_when_a_patch_names_a_file_and_a_link_to_it_then_reports_once(
     committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
