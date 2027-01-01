@@ -249,8 +249,8 @@ priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.ru
     }
     match rule {
         .Type(types) => if types & jyt.rules.STRING == 0 { fault(mut r, s, t, at, place, .Type(types)) } else { doubt(mut r, t, at, place, .Date) },
-        .Const => if s.files[place.file.to_u64()].tape.rows[place.row.to_u64()].type is .String { doubt(mut r, t, at, place, .Date) } else { fault(mut r, s, t, at, place, .Const) },
-        .Enum => if has_type(s.files[place.file.to_u64()].tape, place.row.to_u64(), .String) { doubt(mut r, t, at, place, .Date) } else { fault(mut r, s, t, at, place, .Enum) },
+        .Const => if s.tape_of(place).rows[place.row.to_u64()].type is .String { doubt(mut r, t, at, place, .Date) } else { fault(mut r, s, t, at, place, .Const) },
+        .Enum => if has_type(s.tape_of(place), place.row.to_u64(), .String) { doubt(mut r, t, at, place, .Date) } else { fault(mut r, s, t, at, place, .Enum) },
         .MinLength(_) | .MaxLength(_) | .Pattern(_) => doubt(mut r, t, at, place, .Date),
         _ => .Fits,
     }
@@ -259,7 +259,7 @@ priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.ru
 /// Whether a schema names the `format` that a date of TOML has
 priv fn has_format(s: jyt.rules.Schema, node: jyt.rules.Node, date: [u8]) -> bool {
     let format = if date[2] == ':' { "time" } else if date.len == 10 { "date" } else { "date-time" }
-    let own = s.files[node.place.file.to_u64()].tape
+    let own = s.tape_of(node.place)
     let row = node.place.row.to_u64()
     let i = row + 1
     while i < own.after(row) {
@@ -293,7 +293,6 @@ priv fn strict_inside(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, n: u32,
     if answer is .Fits && dates != r.dates { .Unsure } else { answer }
 }
 
-/// Whether a value of a type is in a list.
 priv fn has_type(t: jyt.tape.Tape, list: u64, type: jyt.tape.Type) -> bool {
     let i = list + 1
     while i < t.after(list) { if t.rows[i].type == type { return true }; i = t.after(i) }
@@ -305,7 +304,7 @@ priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
     match rule {
         .Members(m) => if type is .Object { members(mut r, s, t, place, s.members[m.to_u64()], at) } else { .Fits },
         .Names(n) => if type is .Object { names(mut r, s, t, place, n, at) } else { .Fits },
-        .When(n) => if type is .Object && find(t, at, s.files[place.file.to_u64()].tape.key(place.row.to_u64())) { node(mut r, s, t, n, at) } else { .Fits },
+        .When(n) => if type is .Object && find(t, at, s.tape_of(place).key(place.row.to_u64())) { node(mut r, s, t, n, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, s, t, from, until, rest, at) } else { .Fits },
         .Contains { node, least, most, marks } => if type is .List { contains(mut r, s, t, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, s, t, n, at),
@@ -335,7 +334,6 @@ priv fn find(t: jyt.tape.Tape, at: u64, name: [u8]) -> bool {
     false
 }
 
-/// Whether a text has a pattern.
 priv fn finds(mut r: Run, s: jyt.rules.Schema, pattern: u32, text: [u8]) -> bool fails { jyt.pattern.Problem } {
     let p = pattern.to_u64()
     if r.engines[p] is .None { r.engines[p] = .Some(jyt.pattern.prepare(std.bytes.of_str(s.patterns[p]))) }
@@ -392,7 +390,7 @@ priv fn row_or_none(row: u32) -> Option<u32> { if row == NONE { .None } else { .
 /// if it needs them because of another name.
 @inline(never)
 priv fn missing(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, of: u32, at: u64) -> Answer {
-    let own = s.files[place.file.to_u64()].tape
+    let own = s.tape_of(place)
     let list = place.row.to_u64()
     let there: Set<u64> = Set.new()
     let i = at + 1

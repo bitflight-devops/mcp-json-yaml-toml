@@ -176,10 +176,8 @@ priv fn Takes.text(k: Takes, is: str) -> str {
     listed(out, "or")
 }
 
-priv fn own_of(s: jyt.rules.Schema, p: jyt.rules.Place) -> view jyt.tape.Tape from { s } { s.files[p.file.to_u64()].tape }
-
 /// A name that stands in a list of the schema
-priv fn name_at(s: jyt.rules.Schema, p: jyt.rules.Place, row: u32) -> str { quoted(own_of(s, p).value(row.to_u64())) }
+priv fn name_at(s: jyt.rules.Schema, p: jyt.rules.Place, row: u32) -> str { quoted(s.tape_of(p).value(row.to_u64())) }
 
 priv fn key_at(t: jyt.tape.Tape, at: u64) -> str {
     let room = std.bytes.Bytes.new()
@@ -239,7 +237,7 @@ priv fn gather(s: jyt.rules.Schema, n: u32, inside: u64, mut h: Shape, what: str
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
         let place = jyt.rules.Place { file: node.place.file, row: step.row }
-        let own = own_of(s, place)
+        let own = s.tape_of(place)
         let row = step.row.to_u64()
         match step.rule {
             .Type(bits) => { h.takes.types = bits },
@@ -300,7 +298,7 @@ priv fn negated(s: jyt.rules.Schema, n: u32, inside: u64, what: str) -> str {
     let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
     if h.whole && node.until == node.from + 1 {
         let step = s.steps[node.from.to_u64()]
-        if step.rule is .Pattern(_) { return "a $what that does not match ${pattern(std.json.key_str(s.files[node.place.file.to_u64()].tape.value(step.row.to_u64())) ?? "")}" }
+        if step.rule is .Pattern(_) { return "a $what that does not match ${pattern(std.json.key_str(s.tape_of(node.place).value(step.row.to_u64())) ?? "")}" }
     }
     let but = if what == "name" { "any name but" } else { "anything but" }
     if h.whole { "$but ${h.text()}" } else { "another ${if what == "name" { "name" } else { "form" }}" }
@@ -359,7 +357,7 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
     let most: Option<u64> = .None
     let hidden = more
     for f in faults {
-        let own = own_of(s, f.place)
+        let own = s.tape_of(f.place)
         let row = f.place.row.to_u64()
         if f.broken is .NoForm { forms, .. } && (f.at == at || place_of(f) == at) { for g in forms { instead(s, t, at, g.faults, g.more, mut k, what) }; continue }
         if f.at != at {
@@ -382,8 +380,8 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
         match f.broken {
             .Type(bits) => { typed = .Some(if typed is .Some(b) { b & bits } else { bits }) },
             .Const | .Enum => { exact = true; k.value(own, row, f.broken is .Enum) },
-            .Values { values, missing: .None } => { exact = true; for v in values { k.value(own_of(s, v), v.row.to_u64(), false) } },
-            .Values { missing: .Some(name), .. } => { let _ = names.insert(key_at(own_of(s, name), name.row.to_u64())) },
+            .Values { values, missing: .None } => { exact = true; for v in values { k.value(s.tape_of(v), v.row.to_u64(), false) } },
+            .Values { missing: .Some(name), .. } => { let _ = names.insert(key_at(s.tape_of(name), name.row.to_u64())) },
             .Missing(name) | .Needs(name) => { let _ = names.insert(name_at(s, f.place, name)) },
             .Not => {
                 let .Some(.Not(n)) = rule_at(s, f.place) else { continue }
@@ -492,7 +490,7 @@ pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, f
 
 /// What is behind the subject. `at` is the value that the sentence is about.
 priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>) -> str {
-    let own = own_of(s, f.place)
+    let own = s.tape_of(f.place)
     let is = literal(t, at)
     if f.broken is .Never && beside(s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
     let others: Vec<(jyt.rules.Place, bool)> = []
@@ -506,7 +504,7 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
         },
         .Missing(_) => "does not have ${first_of(names, "and")}, which ${who.does("requires")}",
         .Needs(name) => "does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(own, f.place.row.to_u64())}",
-        .Values { values, missing: .Some(name) } => { let k = Takes.new(); for v in values { k.value(own_of(s, v), v.row.to_u64(), false) }; "does not have ${key_at(own_of(s, name), name.row.to_u64())}, which ${who.does("requires")} to be ${k.text("")}" },
+        .Values { values, missing: .Some(name) } => { let k = Takes.new(); for v in values { k.value(s.tape_of(v), v.row.to_u64(), false) }; "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${k.text("")}" },
         .Twice(first) => "is $is, the same as ${path_of(t, root, first)}, and ${who.does("takes")} each item once",
         .Contains { found, least, most } => {
             let item = if rule_at(s, f.place) is .Some(.Contains { node, .. }) { form(s, node, 0) } else { "" }
@@ -553,7 +551,7 @@ priv fn allowed(s: jyt.rules.Schema, name: str, others: Vec<(jyt.rules.Place, bo
     let all: Vec<str> = []
     let patterns: Vec<str> = []
     for (place, by_pattern) in others {
-        let own = own_of(s, place)
+        let own = s.tape_of(place)
         let i = place.row.to_u64() + 1
         while i < own.after(place.row.to_u64()) {
             let text = if by_pattern { "names that match ${pattern(std.text.from_utf8_lossy(own.key(i)))}" } else { key_at(own, i) }
@@ -590,7 +588,7 @@ priv fn forbidden(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: 
             .Members(m) => {
                 let members = s.members[m.to_u64()]
                 if members.required == jyt.rules.NONE || members.others != jyt.rules.NONE || members.patterns != members.until { return .None }
-                let own = own_of(s, place)
+                let own = s.tape_of(place)
                 let i = members.required.to_u64() + 1
                 while i < own.after(members.required.to_u64()) {
                     let name = name_at(s, place, i.to_u32())
@@ -610,7 +608,7 @@ priv fn forbidden(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: 
 
 /// Why a part of the value that starts at `root` was not checked
 pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d: jyt.check.Doubt) -> Said {
-    let own = own_of(s, d.place)
+    let own = s.tape_of(d.place)
     let schema = if d.place.file == 0 { "the schema" } else { "the schema at ${s.files[d.place.file.to_u64()].address}" }
     let why = match d.why {
         .Version(name) => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",

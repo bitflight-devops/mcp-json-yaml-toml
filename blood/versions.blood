@@ -45,7 +45,8 @@ priv const FROM_6: u8 = EACH ^ DRAFT_4
 priv const FROM_7: u8 = FROM_6 ^ DRAFT_6
 priv const TO_2019: u8 = EACH ^ DRAFT_2020
 
-priv const NEWEST: str = "https://json-schema.org/draft/2020-12/schema"
+/// A schema that names no version has this one
+pub const NEWEST: str = "https://json-schema.org/draft/2020-12/schema"
 
 /// The version with an address. Each is there with `http` and with `https`
 priv fn version_at(address: str) -> Option<u8> {

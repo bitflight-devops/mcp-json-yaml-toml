@@ -38,9 +38,9 @@ priv fn row_of(b: Builder, word: Word) -> Option<u64> { let row = b.found[word.i
 /// The row of a rule that is one word in some versions, and another one in the others
 priv fn row_of_either(b: Builder, one: Word, other: Word) -> Option<u64> { if row_of(b, one) is .Some(row) { .Some(row) } else { row_of(b, other) } }
 
-priv fn type_of(b: Builder, n: Node, row: u64) -> jyt.tape.Type { b.schema.files[n.place.file.to_u64()].tape.rows[row].type }
+priv fn type_of(b: Builder, n: Node, row: u64) -> jyt.tape.Type { b.schema.tape_of(n.place).rows[row].type }
 
-priv fn after(b: Builder, n: Node, row: u64) -> u64 { b.schema.files[n.place.file.to_u64()].tape.after(row) }
+priv fn after(b: Builder, n: Node, row: u64) -> u64 { b.schema.tape_of(n.place).after(row) }
 
 priv fn text_at(b: Builder, file: u32, row: u64) -> Option<str> {
     let t = b.schema.files[file.to_u64()].tape
@@ -52,9 +52,15 @@ priv fn text_of(b: Builder, n: Node, word: Word) -> Option<str> { if row_of(b, w
 
 priv fn push(mut b: Builder, rule: Rule, row: u64) { b.schema.steps.push(Step { rule, row: row.to_u32() }) }
 
-priv fn undecided(mut b: Builder, row: u64, move why: Why) {
+/// The rule that stands for what nobody can decide
+priv fn open(mut b: Builder, move why: Why) -> Rule {
     b.schema.whys.push(move why)
-    push(mut b, .Undecided(b.schema.whys.len().to_u32() - 1), row)
+    .Undecided(b.schema.whys.len().to_u32() - 1)
+}
+
+priv fn undecided(mut b: Builder, row: u64, move why: Why) {
+    let rule = open(mut b, move why)
+    push(mut b, rule, row)
 }
 
 /// The node of a row, new if it has none
@@ -90,7 +96,7 @@ priv fn build(mut b: Builder) {
         n.from = b.schema.steps.len().to_u32()
         b.links_from.push(b.links.len().to_u32())
         match type_of(b, n, row) {
-            .Boolean => { if b.schema.files[n.place.file.to_u64()].tape.value(row)[0] == 'f' { push(mut b, .Never, row) } },
+            .Boolean => { if b.schema.tape_of(n.place).value(row)[0] == 'f' { push(mut b, .Never, row) } },
             .Object => { read_object(mut b, at.to_u32(), mut n) },
             _ => { undecided(mut b, row, .Wants(.Schema)) },
         }
@@ -117,7 +123,7 @@ priv fn asks_of(s: Schema, rule: Rule) -> u32 {
 priv fn look_up(mut b: Builder, n: Node) {
     let row = n.place.row.to_u64()
     for w in 0..WORDS { b.found[w] = 0 }
-    let t = b.schema.files[n.place.file.to_u64()].tape
+    let t = b.schema.tape_of(n.place)
     let i = row + 1
     while i < t.after(row) {
         if b.dialects[n.dialect.to_u64()].words.lookup_bytes(t.key(i)) is .Some(word) { b.found[word.index()] = i.to_u32() }
@@ -171,7 +177,7 @@ priv fn read_object(mut b: Builder, at: u32, mut n: Node) {
     if row_of(b, .NoMoreMembers) is .Some(i) { n.tracks = true; let c = child(mut b, n, i); push(mut b, .NoMoreMembers(c), i) }
 }
 
-priv fn number_at(b: Builder, n: Node, row: u64) -> Option<jyt.number.Number> { if type_of(b, n, row) is .Number { jyt.number.read(b.schema.files[n.place.file.to_u64()].tape.value(row)) } else { .None } }
+priv fn number_at(b: Builder, n: Node, row: u64) -> Option<jyt.number.Number> { if type_of(b, n, row) is .Number { jyt.number.read(b.schema.tape_of(n.place).value(row)) } else { .None } }
 
 priv fn count_at(b: Builder, n: Node, row: u64) -> Option<u32> {
     let .Some(number) = number_at(b, n, row) else { return .None }
@@ -187,7 +193,7 @@ priv fn type_bit(name: [u8]) -> u8 {
 
 /// A set of types, or 0 if something else stands there
 priv fn types_at(b: Builder, n: Node, row: u64) -> u8 {
-    let t = b.schema.files[n.place.file.to_u64()].tape
+    let t = b.schema.tape_of(n.place)
     if t.rows[row].type is .String { return type_bit(t.value(row)) }
     if !(t.rows[row].type is .List) { return 0 }
     let bits: u8 = 0
@@ -203,7 +209,7 @@ priv fn types_at(b: Builder, n: Node, row: u64) -> u8 {
 priv fn has_flag(mut b: Builder, n: Node, word: Word) -> bool {
     let .Some(i) = row_of(b, word) else { return false }
     if !(type_of(b, n, i) is .Boolean) { undecided(mut b, i, .Wants(.Boolean)); return false }
-    b.schema.files[n.place.file.to_u64()].tape.value(i)[0] == 't'
+    b.schema.tape_of(n.place).value(i)[0] == 't'
 }
 
 /// The rules about a value itself
@@ -278,7 +284,7 @@ priv fn read_members(mut b: Builder, n: Node) {
         m.patterns = b.schema.by_pattern.len().to_u32()
         let i = list + 1
         while m.patterns_row != NONE && i < after(b, n, list) {
-            let k = pattern(mut b, std.text.from_utf8_lossy(b.schema.files[file.to_u64()].tape.key(i)))
+            let k = pattern(mut b, std.text.from_utf8_lossy(b.schema.tape_of(n.place).key(i)))
             let c = child(mut b, n, i)
             b.schema.by_pattern.push((k, c, i.to_u32()))
             i = after(b, n, i)
@@ -299,7 +305,7 @@ priv fn read_required(mut b: Builder, n: Node, mut m: Members, list: u64) {
     for i in list + 1..after(b, n, list) {
         if !(type_of(b, n, i) is .String) { undecided(mut b, i, .Wants(.Text)); continue }
         // A name with a backslash stands differently in a list, and few objects need more than 64 names
-        if bit == 0 || std.bytes.find_byte_opt(b.schema.files[n.place.file.to_u64()].tape.value(i), '\\').is_some() { m.many = true; continue }
+        if bit == 0 || std.bytes.find_byte_opt(b.schema.tape_of(n.place).value(i), '\\').is_some() { m.many = true; continue }
         if !add_member(mut b.schema, m.of, .{ file: n.place.file, row: i.to_u32() }, NONE, bit) { continue }
         m.bits |= bit
         bit = if bit == 0x8000_0000_0000_0000 { 0 } else { bit * 2 }

@@ -184,7 +184,7 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
 
 priv fn counted(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
-/// The first sentences, as far as they are short, and how many they are
+/// The first sentences, as far as they are short
 priv fn short(all: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let size: u64 = 0
@@ -239,7 +239,6 @@ priv struct Allowed { comment: bool, comma: bool }
 
 /// What the schema says about comments or commas, at its top or else in `allOf`. VS Code reads these names.
 priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
-    if !(t.rows[at].type is .Object) { return .None }
     for name in names { if t.find(at, [name.clone()]) is .Some(i) && t.rows[i].type is .Boolean { return .Some(t.value(i)[0] == 't') } }
     let .Some(list) = t.find(at, ["allOf"]) else { return .None }
     if !(t.rows[list].type is .List) { return .None }
@@ -250,7 +249,7 @@ priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
 
 /// Why the schema cannot be used: it breaks the rules for schemas of its own version
 priv fn misfits(t: jyt.tape.Tape) -> Vec<str> {
-    let version = if t.rows[0].type is .Object && t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { std.json.key_str(t.value(i)) ?? "" } else { "https://json-schema.org/draft/2020-12/schema" }
+    let version = if t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { std.json.key_str(t.value(i)) ?? "" } else { jyt.rules.NEWEST }
     let address = version.split("#")[0].clone()
     let .Some(text) = jyt.metaschemas.text(address) else { return [] }
     let rules = jyt.rules.prepare([jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }]) catch { jyt.rules.Needed { .. } => { return [] } }

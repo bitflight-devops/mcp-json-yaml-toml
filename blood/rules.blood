@@ -160,6 +160,10 @@ pub struct Schema {
     scopes: Map<u64, u32>
 }
 
+/// The file that a place is in
+@inline
+pub fn Schema.tape_of(s: Schema, p: Place) -> view jyt.tape.Tape from { s } { s.files[p.file.to_u64()].tape }
+
 /// Whether nothing fits a node.
 @inline
 pub fn Schema.forbids(s: Schema, n: u32) -> bool {
@@ -184,7 +188,7 @@ priv fn hash(of: u32, name: [u8]) -> u64 { std.hash.xxh64(name, of.to_u64()) }
 
 /// The name as it stands in the schema: as a key, or as a text in `required`
 priv fn name_of(s: Schema, m: Member) -> [u8] from { s } {
-    if m.node == NONE { s.files[m.place.file.to_u64()].tape.value(m.place.row.to_u64()) } else { s.files[m.place.file.to_u64()].tape.key(m.place.row.to_u64()) }
+    if m.node == NONE { s.tape_of(m.place).value(m.place.row.to_u64()) } else { s.tape_of(m.place).key(m.place.row.to_u64()) }
 }
 
 /// Where a name is in `named`, or the free place for it in the table
