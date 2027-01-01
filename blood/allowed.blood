@@ -11,13 +11,28 @@ priv const MOST_BELOW: u64 = 8
 
 pub const ALL_TYPES: u8 = 127
 
+/// A schema that holds for a place, and the ones with an address on the way to it, if a link asks for them
+@derive(Eq, Hash)
+pub struct Held { pub node: u32, scope: Vec<u32> }
+
+/// What a rule in it leads to
+pub fn Held.to(h: Held, s: jyt.rules.Schema, n: u32) -> Held {
+    let scope = h.scope.clone()
+    let base = s.nodes[h.node.to_u64()].base
+    if s.by_scope && !scope.contains(base) { scope.push(base) }
+    Held { node: s.nodes[n.to_u64()].to, scope }
+}
+
+/// The schema that the broken rule puts to the value
+pub fn Fault.held(f: Fault, n: u32) -> Held { Held { node: n, scope: f.scope.clone() } }
+
 pub struct Allowed {
     /// The row of the value
     at: u64
     /// All of these hold for it
-    nodes: Vec<u32>
+    nodes: Vec<Held>
     /// The same for the object around it, if this is a name. None of these may forbid what stands behind the name
-    around: Vec<u32>
+    around: Vec<Held>
     /// The types that they leave
     pub types: u8
     /// The first of their rules that names the only values, and whether these are a list
@@ -37,18 +52,18 @@ pub fn Allowed.has_type(a: Allowed, t: jyt.tape.Tape, at: u64) -> bool {
 pub fn Run.change_steps(mut r: Run) { std.mem.swap(mut r.left, mut r.to_say) }
 
 /// What fits these schemas, as the value at `at`. `types` are the ones that can be there without them
-priv fn fits(mut r: Run, s: jyt.rules.Schema, move nodes: Vec<u32>, at: u64, types: u8, move around: Vec<u32> = []) -> Allowed {
+priv fn fits(mut r: Run, s: jyt.rules.Schema, move nodes: Vec<Held>, at: u64, types: u8, move around: Vec<Held> = []) -> Allowed {
     let left = types
     let list: Option<(jyt.rules.Place, bool)> = .None
-    for n in nodes { narrow(mut r, s, n, mut left, mut list, 0) }
+    for h in nodes { narrow(mut r, s, h, mut left, mut list, 0) }
     Allowed { at, nodes, around, types: left, list }
 }
 
 /// What fits one schema. A name is always a text
-pub fn Run.allowed_by(mut r: Run, s: jyt.rules.Schema, n: u32, at: u64, name: bool = false) -> Allowed { fits(mut r, s, [n], at, if name { jyt.rules.STRING } else { ALL_TYPES }) }
+pub fn Run.allowed_by(mut r: Run, s: jyt.rules.Schema, h: Held, at: u64, name: bool = false) -> Allowed { fits(mut r, s, [h.clone()], at, if name { jyt.rules.STRING } else { ALL_TYPES }) }
 
 /// What may stand at `at`, which is the value that `a` is about or one in it. `forms` are as in `Fault`
-pub fn Run.allowed_at(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, at: u64, forms: [(u64, u32)]) -> Allowed {
+pub fn Run.allowed_at(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, at: u64, forms: [(u64, Held)]) -> Allowed {
     let way = jyt.way.Way.new(a.at)
     way.go(t, at)
     let stops = way.numbers()
@@ -59,16 +74,16 @@ pub fn Run.allowed_at(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allo
             let around = stops[i - 1].0
             nodes = below(mut r, s, together(mut r, s, t, nodes, around), t.rows[around].type is .Object, t.key(row), number)
         }
-        for (of, n) in forms { if of == row && !nodes.contains(n) { nodes.push(n) } }
+        for (of, h) in forms { if of == row && !nodes.contains(h) { nodes.push(h.clone()) } }
     }
     if at == a.at { fits(mut r, s, move nodes, at, a.types, a.around.clone()) } else { fits(mut r, s, move nodes, at, ALL_TYPES) }
 }
 
 /// What may be a name of the object that `a` is about
 pub fn Run.allowed_names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, at: u64) -> Allowed {
-    let nodes: Vec<u32> = []
+    let nodes: Vec<Held> = []
     let around = together(mut r, s, t, a.nodes, a.at)
-    for n in around { for step in s.steps_of(n) { if step.rule is .Names(names) { nodes.push(names) } } }
+    for h in around { for step in s.steps_of(h.node) { if step.rule is .Names(names) { nodes.push(h.to(s, names)) } } }
     fits(mut r, s, move nodes, at, jyt.rules.STRING, move around)
 }
 
@@ -112,31 +127,33 @@ priv fn takes_row(mut r: Run, s: jyt.rules.Schema, a: Allowed, t: jyt.tape.Tape,
     // Rows of another table would be taken for rows of this one
     let known = std.mem.take(mut r.known)
     let simple = std.mem.replace(mut r.known_simple, false)
-    if s.by_scope { r.scope.push(s.nodes[0].base) }
-    let out = for n in a.nodes { if walk(mut r, s, t, .Ask, n, row) is .Breaks { break false } } else { true }
-    if s.by_scope { r.scope.clear() }
+    let out = for h in a.nodes { r.scope = h.scope.clone(); if walk(mut r, s, t, .Ask, h.node, row) is .Breaks { break false } } else { true }
+    r.scope.clear()
     r.known = move known
     r.known_simple = simple
     out
 }
 
 /// These schemas, and all that hold with them for the value at `at`
-priv fn together(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, nodes: Vec<u32>, at: u64) -> Vec<u32> {
-    let out: Set<u32> = Set.new()
-    for n in nodes { let _ = out.insert(s.nodes[n.to_u64()].to) }
+priv fn together(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, nodes: Vec<Held>, at: u64) -> Vec<Held> {
+    let out: Set<Held> = Set.new()
+    for h in nodes { let _ = out.insert(h.clone()) }
     let i: u64 = 0
     while i < out.len() && out.len() < MOST_THERE && r.left > 0 {
-        let node = s.nodes[out.items_view()[i].to_u64()]
-        for j in node.from..node.until {
+        let h = out.items_view()[i].clone()
+        let node = s.nodes[s.nodes[h.node.to_u64()].to.to_u64()]
+        for step in s.steps_of(h.node) {
             work(mut r, 1)
-            let step = s.steps[j.to_u64()]
             match step.rule {
-                .Link(n) => { let _ = out.insert(s.nodes[n.to_u64()].to) },
-                .All { from, until } => { for k in from..until { let _ = out.insert(s.nodes[s.lists[k.to_u64()].to_u64()].to) } },
-                .When(n) => { if t.rows[at].type is .Object && find(mut r, t, at, s.tape_of(node.place).key(step.row.to_u64())) { let _ = out.insert(s.nodes[n.to_u64()].to) } },
+                .Link(n) => { let _ = out.insert(h.to(s, n)) },
+                .Dynamic { node: n, name } => { let _ = out.insert(h.to(s, s.in_scope(h.to(s, n).scope, name, n))) },
+                .All { from, until } => { for k in from..until { let _ = out.insert(h.to(s, s.lists[k.to_u64()])) } },
+                .When(n) => { if t.rows[at].type is .Object && find(mut r, t, at, s.tape_of(node.place).key(step.row.to_u64())) { let _ = out.insert(h.to(s, n)) } },
                 .If { condition, then, other } => {
+                    r.scope = h.to(s, condition).scope.clone()
                     let n = match walk(mut r, s, t, .Ask, condition, at) { .Fits => then, .Breaks => other, .Unsure => NONE }
-                    if n != NONE { let _ = out.insert(s.nodes[n.to_u64()].to) }
+                    r.scope.clear()
+                    if n != NONE { let _ = out.insert(h.to(s, n)) }
                 },
                 _ => {},
             }
@@ -147,23 +164,23 @@ priv fn together(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, nodes: Vec<u
 }
 
 /// The schemas for a name of an object, or for an item of a list, which count from 0
-priv fn below(mut r: Run, s: jyt.rules.Schema, nodes: Vec<u32>, object: bool, name: [u8], number: u64) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for n in nodes {
-        for step in s.steps_of(n) {
+priv fn below(mut r: Run, s: jyt.rules.Schema, nodes: Vec<Held>, object: bool, name: [u8], number: u64) -> Vec<Held> {
+    let out: Vec<Held> = []
+    for h in nodes {
+        for step in s.steps_of(h.node) {
             match step.rule {
                 .Members(i) if object => {
                     let m = s.members[i.to_u64()]
                     let named = false
-                    if s.member(m.of, name) is .Some(e) && e.node != NONE { named = true; out.push(e.node) }
+                    if s.member(m.of, name) is .Some(e) && e.node != NONE { named = true; out.push(h.to(s, e.node)) }
                     for k in m.patterns..m.until {
                         let (pattern, to, _) = s.by_pattern[k.to_u64()]
                         // Nobody knows which schema holds if a pattern cannot be looked for
-                        if finds(mut r, s, pattern, name) catch { jyt.pattern.Problem.Refused(_) | jyt.pattern.Problem.Escape(_) | jyt.pattern.Problem.TooLong => { named = true; false } } { named = true; out.push(to) }
+                        if finds(mut r, s, pattern, name) catch { jyt.pattern.Problem.Refused(_) | jyt.pattern.Problem.Escape(_) | jyt.pattern.Problem.TooLong => { named = true; false } } { named = true; out.push(h.to(s, to)) }
                     }
-                    if !named && m.others != NONE { out.push(m.others) }
+                    if !named && m.others != NONE { out.push(h.to(s, m.others)) }
                 },
-                .Items { from, until, rest } if !object => { let to = if number < (until - from).to_u64() { s.lists[from.to_u64() + number] } else { rest }; if to != NONE { out.push(to) } },
+                .Items { from, until, rest } if !object => { let to = if number < (until - from).to_u64() { s.lists[from.to_u64() + number] } else { rest }; if to != NONE { out.push(h.to(s, to)) } },
                 _ => {},
             }
         }
@@ -172,12 +189,11 @@ priv fn below(mut r: Run, s: jyt.rules.Schema, nodes: Vec<u32>, object: bool, na
 }
 
 /// Leave only the types that a schema takes, and note its values.
-priv fn narrow(mut r: Run, s: jyt.rules.Schema, n: u32, mut left: u8, mut values: Option<(jyt.rules.Place, bool)>, inside: u64) {
+priv fn narrow(mut r: Run, s: jyt.rules.Schema, h: Held, mut left: u8, mut values: Option<(jyt.rules.Place, bool)>, inside: u64) {
     if inside == MOST_BELOW || r.left == 0 { return }
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
-    for i in node.from..node.until {
+    let node = s.nodes[s.nodes[h.node.to_u64()].to.to_u64()]
+    for step in s.steps_of(h.node) {
         work(mut r, 1)
-        let step = s.steps[i.to_u64()]
         match step.rule {
             .Never => { left = 0 },
             .Type(bits) => { left = common(left, bits) },
@@ -194,11 +210,12 @@ priv fn narrow(mut r: Run, s: jyt.rules.Schema, n: u32, mut left: u8, mut values
                 work(mut r, (own.after(row) - row) / 16)
                 left = common(left, types)
             },
-            .Link(to) => { narrow(mut r, s, to, mut left, mut values, inside + 1) },
-            .All { from, until } => { for k in from..until { narrow(mut r, s, s.lists[k.to_u64()], mut left, mut values, inside + 1) } },
+            .Link(to) => { narrow(mut r, s, h.to(s, to), mut left, mut values, inside + 1) },
+            .Dynamic { node: to, name } => { narrow(mut r, s, h.to(s, s.in_scope(h.to(s, to).scope, name, to)), mut left, mut values, inside + 1) },
+            .All { from, until } => { for k in from..until { narrow(mut r, s, h.to(s, s.lists[k.to_u64()]), mut left, mut values, inside + 1) } },
             .Any { from, until } | .One { from, until } => {
                 let types: u8 = 0
-                for k in from..until { let (one, own) = (ALL_TYPES, Option<(jyt.rules.Place, bool)>.None); narrow(mut r, s, s.lists[k.to_u64()], mut one, mut own, inside + 1); types |= one }
+                for k in from..until { let (one, own) = (ALL_TYPES, Option<(jyt.rules.Place, bool)>.None); narrow(mut r, s, h.to(s, s.lists[k.to_u64()]), mut one, mut own, inside + 1); types |= one }
                 left = common(left, types)
             },
             .Not(to) => {

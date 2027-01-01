@@ -212,7 +212,7 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     let sure = if chosen is .Some(c) { c.only && (c.typed != .Some(at) || typed.is_some()) } else { true }
     if until - from > 1 && (sure || !only) { r.chosen = .Some(.{ of: until - from, only, typed }) }
     let form = s.lists[(from + best).to_u64()]
-    r.forms.push((at, form))
+    r.forms.push((at, Held { node: form, scope: r.scope.clone() }))
     let answer = walk(mut r, s, t, .Tell, form, at)
     r.forms.truncate(r.forms.len() - 1)
     r.chosen = chosen
@@ -229,7 +229,7 @@ priv fn forms_of(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, w
     for i in 0..which.len() {
         if forms.len() == room || r.left == 0 { return (forms, (which.len() - i).to_u32() + hidden) }
         let form = s.lists[(from + which[i]).to_u64()]
-        r.forms.push((at, form))
+        r.forms.push((at, Held { node: form, scope: r.scope.clone() }))
         let found = apart(mut r, s, t, .Tell, form, at)
         r.forms.truncate(r.forms.len() - 1)
         if found.faults.is_empty() { hidden += 1; continue }
@@ -292,7 +292,7 @@ priv fn no_value(r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules
                 row = own.after(row)
             }
         } }
-        return .Some(Fault { at: f.at ?? at, place, broken: .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } }, chosen: .None, forms: r.forms.clone(), times: 1 })
+        return .Some(Fault { at: f.at ?? at, place, broken: .Values { values: move values, missing: if f.at is .Some(_) { .None } else { .Some(f.entry) } }, chosen: .None, forms: r.forms.clone(), scope: r.scope.clone(), times: 1 })
     }
     .None
 }

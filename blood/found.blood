@@ -56,7 +56,9 @@ pub struct Fault {
     /// Nothing if the rule holds in any case
     pub chosen: Option<Chosen>
     /// The forms around the rule that were chosen or are listed: the row of the value that each was put to, and its node
-    pub forms: Vec<(u64, u32)>
+    pub forms: Vec<(u64, Held)>
+    /// The schemas with an address around the rule, as in `Run`
+    scope: Vec<u32>
     /// How many values break this rule in the same way, if this is the last one that is kept
     pub times: u64
     /// A number for what it is, which changes elsewhere in the file leave as it is. See `identity`

@@ -56,7 +56,7 @@ pub struct Run {
     /// For the faults that are found next
     priv chosen: Option<Chosen>
     /// As in `Fault`
-    priv forms: Vec<(u64, u32)>
+    priv forms: Vec<(u64, Held)>
     /// Forms that are listed inside each other
     priv listed: u64
     priv engines: Vec<Option<jyt.pattern.Engine>>
@@ -133,7 +133,7 @@ pub fn Run.whole(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64) -> 
     let answer = top(mut r, s, t, .Ask, at)
     if answer is .Fits { return .Fits }
     r.marks.clear()
-    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden { long: r.left == 0 }, chosen: .None, forms: [], times: 1 }) }
+    if !(top(mut r, s, t, .Tell, at) is .Breaks) && answer is .Breaks { add_fault(mut r.found, s, t, Fault { at, place: s.nodes[0].place, broken: .Hidden { long: r.left == 0 }, chosen: .None, forms: [], scope: [], times: 1 }) }
     if r.found.said > 0 { .Breaks } else { undecided(mut r, t, at, s.nodes[0].place) }
 }
 
@@ -160,7 +160,7 @@ priv fn fault(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, place:
         .Weigh => { if broken is .Type(_) { r.look.refuses = true } else if broken is .Never { r.look.never = true } },
         .Tell => {
             work(mut r, FAULT + if broken is .Const | .Enum | .Twice(_) | .Values { .. } { weight(t, at) } else { 0 })
-            add_fault(mut r.found, s, t, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), times: 1 })
+            add_fault(mut r.found, s, t, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), scope: r.scope.clone(), times: 1 })
         },
     }
     .Breaks
@@ -646,7 +646,7 @@ priv fn branch(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     if one is .Breaks && two is .Breaks {
         // Nobody knows which of the two is meant
         let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false }))
-        r.forms.push((at, then))
+        r.forms.push((at, Held { node: then, scope: r.scope.clone() }))
         let answer = node(mut r, s, t, then, at)
         r.forms.truncate(r.forms.len() - 1)
         r.chosen = chosen

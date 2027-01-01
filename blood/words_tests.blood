@@ -428,3 +428,23 @@ test "what is undecided is named with the reason" {
         assert all == [want.clone()]
     }
 }
+
+/// The only sentence about `v`. Its rule stands in a schema that another one leads to, and both have a schema `T`
+priv fn scoped(rule: str, outer: str, inner: str, value: str) -> str fails { jyt.verdict.Refused, std.sys.IoError } {
+    let all = said("{\"$$id\": \"http://x.y/s.json\", \"$$ref\": \"mid\", \"$$defs\": {\"m\": {\"$$id\": \"mid\", \"$$ref\": \"base\", \"$$defs\": {\"t\": {\"$$dynamicAnchor\": \"T\", $outer}}}, \"b\": {\"$$id\": \"base\", \"$$defs\": {\"t\": {\"$$dynamicAnchor\": \"T\", $inner}}, \"properties\": {\"v\": $rule}}}}", "{\"v\": $value}")?
+    assert all.len() == 1
+    all[0].replace("Line 1: .v", "")
+}
+
+test "what a link by scope takes is that of the first schema on the way that has the name" {
+    let (link, numbers, nine) = ("\"$$dynamicRef\": \"#T\"", "\"enum\": [1, 2]", "\"enum\": [9]")
+    for (rule, value, want) in [
+        ("{$link}", "5", " is 5, and the schema takes 1 or 2."),
+        ("{$link, \"enum\": [1, 2, 3, 9]}", "5", " is 5, and the schema takes 1 or 2."),
+        ("{\"anyOf\": [{\"type\": \"string\"}, {$link, \"enum\": [1, 2, 3, 9]}]}", "5", " is 5, and the schema takes 1, 2, or a string."),
+        ("{\"contains\": {$link, \"enum\": [1, 2, 3, 9]}}", "[5]", " has no item that is 1 or 2, and the schema requires one."),
+    ] { assert scoped(rule, numbers, nine, value)? == want }
+    assert scoped("{$link, \"type\": [\"string\", \"integer\"]}", "\"type\": \"integer\"", "\"type\": \"string\"", "[]")? == " is a list, and the schema takes a whole number."
+    assert scoped("{\"propertyNames\": {$link, \"enum\": [\"a\", \"b\", \"c\"]}}", "\"enum\": [\"a\", \"b\"]", "\"enum\": [\"c\"]", "{\"x\": 1}")? == ".x is not allowed by the schema, which takes only the name \"a\" or \"b\"."
+    assert scoped("{$link, \"properties\": {\"x\": {\"enum\": [1, 2]}}}", "\"properties\": {\"x\": {\"enum\": [2, 3]}}", "\"properties\": {}", "{\"x\": 5}")? == ".x is 5, and the schema takes 2."
+}
