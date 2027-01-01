@@ -27,8 +27,12 @@ class GitHub(BaseHTTPRequestHandler):
     """Answers for a file in the folder that the path names after the commit."""
 
     def do_HEAD(self) -> None:
-        status = {"gone": 404, "broken": 500}.get(self.path.split("/")[-2], 200)
-        self.send_response(status)
+        folder = self.path.split("/")[-2]
+        sign_in = {"private": "/users/sign_in", "hidden": "/login/page"}.get(folder)
+        status = {"gone": 404, "broken": 500, "users": 403}.get(folder, 200)
+        self.send_response(302 if sign_in else status)
+        if sign_in:
+            self.send_header("Location", sign_in)
         self.end_headers()
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
@@ -48,7 +52,7 @@ def check(tmp_path: Path, github: str, title: str, body: str | None) -> str:
     event.write_text(
         json.dumps({
             "pull_request": {"title": title, "body": body},
-            "repository": {"html_url": f"{github}/we/ours"},
+            "repository": {"full_name": "we/ours"},
         }),
         encoding="utf-8",
     )
@@ -67,26 +71,44 @@ def compared(text: str) -> str:
     return f"## Why\n\nA reason.\n\n## Compared with\n\n{text}\n\n## Scope\n\nAll."
 
 
-@pytest.mark.parametrize("title", ["feat(a): b", "feat(a)!: b", "feat: b", "feat!: b"])
+FEATURES = pytest.mark.parametrize(
+    "title", ["feat(a): b", "feat(a)!: b", "feat: b", "feat!: b"]
+)
+
+
+@FEATURES
 @pytest.mark.parametrize(
     "link",
     [
         f"[a](HOST/they/theirs/blob/{SHA}/src/a.rs#L1-L9)",
         f"[a](HOST/they/theirs/blob/{SHA}{'f' * 24}/src/a.rs)",
         f"- <HOST/they/theirs/-/blob/{SHA}/a.go>",
+        f"[a](HOST/they/theirs/tree/{SHA}#readme)",
+        f"[a][1]\n\n## Scope\n\nAll.\n\n[1]: HOST/they/theirs/blob/{SHA}/src/a.rs",
         f"[a](HOST/they/theirs/blob/{SHA}/broken/a.go)",
+        f"[a](http://127.0.0.1:1/they/theirs/blob/{SHA}/src/a.go)",
         f"[a](HOST/they/theirs/blob/main/gone/a.go) and [b](HOST/b/b/blob/{SHA}/src/b.go)",
     ],
-    ids=["github", "sha256", "gitlab", "server-fault", "branch-and-commit"],
+    ids=[
+        "github",
+        "sha256",
+        "gitlab",
+        "folder",
+        "address-below",
+        "server-fault",
+        "no-server",
+        "branch-and-commit",
+    ],
 )
 def test_check_when_a_feature_names_a_project_then_it_passes(
     tmp_path: Path, github: str, title: str, link: str
 ) -> None:
-    body = compared(f"{link}\n  It does this. We took that.").replace("HOST", github)
+    body = compared(f"We took this. {link}").replace("HOST", github)
 
     assert not check(tmp_path, github, title, body)
 
 
+@FEATURES
 @pytest.mark.parametrize(
     "body",
     [
@@ -94,31 +116,50 @@ def test_check_when_a_feature_names_a_project_then_it_passes(
         TEMPLATE,
         compared("None found."),
         compared("[a](HOST/they/theirs/blob/main/src/a.rs)"),
-        compared(f"[a](HOST/we/ours/blob/{SHA}/src/a.py)"),
+        compared(f"[a](blob/{SHA}/src/a.rs)"),
+        compared(f"[a](HOST/We/ours/blob/{SHA}/src/a.py)"),
         compared(f"<!-- [a](HOST/they/theirs/blob/{SHA}/src/a.rs) -->"),
         compared("None.") + f"\n\n[a](HOST/they/theirs/blob/{SHA}/src/a.rs)",
     ],
-    ids=["none", "template", "text", "branch", "ours", "hint", "other-section"],
+    ids=[
+        "none",
+        "template",
+        "text",
+        "branch",
+        "no-host",
+        "ours",
+        "hint",
+        "other-section",
+    ],
 )
 def test_check_when_a_feature_names_no_project_then_it_fails(
-    tmp_path: Path, github: str, body: str | None
+    tmp_path: Path, github: str, title: str, body: str | None
 ) -> None:
-    errors = check(
-        tmp_path, github, "feat(a): b", body and body.replace("HOST", github)
-    )
+    errors = check(tmp_path, github, title, body and body.replace("HOST", github))
 
     assert errors.startswith("::error::")
     assert NAMES_NONE in errors
 
 
+@pytest.mark.parametrize(
+    "gone",
+    [
+        f"HOST/they/theirs/blob/{SHA}/gone/a.rs",
+        f"HOST/they/theirs/blob/{SHA}/private/a.rs",
+        f"HOST/they/theirs/blob/{SHA}/hidden/a.rs",
+        f"https://a..com/they/theirs/blob/{SHA}/a.rs",
+        f"https://a.com:b/they/theirs/blob/{SHA}/a.rs",
+    ],
+    ids=["not-found", "refused-sign-in", "sign-in", "broken-host", "broken-port"],
+)
 def test_check_when_a_link_leads_nowhere_then_it_names_that_link(
-    tmp_path: Path, github: str
+    tmp_path: Path, github: str, gone: str
 ) -> None:
-    gone = f"{github}/they/theirs/blob/{SHA}/gone/a.rs"
+    gone = gone.replace("HOST", github)
     there = f"{github}/they/theirs/blob/{SHA}/src/a.rs"
 
     errors = check(
-        tmp_path, github, "feat(a): b", compared(f"[a]({gone}) [b]({there})")
+        tmp_path, github, "feat(a): b", compared(f"[a](<{gone}>) [b]({there})")
     )
 
     assert NO_PAGE in errors

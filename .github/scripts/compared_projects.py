@@ -6,45 +6,44 @@ import json
 import os
 import re
 import sys
+from http.client import HTTPException, InvalidURL
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from markdown_it import MarkdownIt
 from release_note import read_section
 
-COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+COMMIT_ID = re.compile(r"/([0-9a-f]{40}|[0-9a-f]{64})(?=[/?#]|$)")
 HOW = "docs/agents/compare-projects.md says how to find such projects."
 
 
-def read_links(text: str) -> list[str]:
-    """Return the address of each Markdown link."""
+def read_links(body: str) -> list[str]:
+    """Return the address of each Markdown link in the section "## Compared with"."""
+    # A link such as [a][1] has its address in another part of the description
+    addresses: dict[str, Any] = {}
+    MarkdownIt().parse(body, addresses)
     return [
         str(token.attrs["href"])
-        for block in MarkdownIt().parse(text)
+        for block in MarkdownIt().parse(read_section(body, "Compared with"), addresses)
         for token in block.children or ()
         if token.type == "link_open"
     ]
 
 
-def has_commit(link: str) -> bool:
-    """Say whether a link holds a full commit ID, so that it still leads to the same text later."""
-    url = urlsplit(link)
-    return url.scheme in {"http", "https"} and any(
-        COMMIT_ID.fullmatch(part) for part in url.path.split("/")
-    )
-
-
 def is_missing(link: str) -> bool:
-    """Say whether the server answers that it has no such page. Any other fault proves nothing."""
+    """Say whether the address is broken, or its server has no such page. Any other fault proves nothing."""
     try:
-        # has_commit lets only http and https through, which is what the rule asks for
-        with urlopen(Request(link, method="HEAD"), timeout=20):  # ruff: ignore[suspicious-url-open-usage]
-            return False
+        # find_problems lets only http and https through, which is what the rule asks for
+        with urlopen(Request(link, method="HEAD"), timeout=20) as answer:  # ruff: ignore[suspicious-url-open-usage]
+            # GitLab sends a reader to its sign-in page instead of saying that there is no such project
+            return not COMMIT_ID.search(answer.url)
     except HTTPError as e:
-        return e.code in {404, 410}
-    except OSError:
+        return e.code in {404, 410} or not COMMIT_ID.search(e.url)
+    except (InvalidURL, ValueError):
+        return True
+    except (HTTPException, OSError):
         return False
 
 
@@ -54,8 +53,10 @@ def find_problems(title: str, body: str, repository: str) -> list[str]:
         return []
     links = [
         link
-        for link in read_links(read_section(body, "Compared with"))
-        if has_commit(link) and not link.startswith(f"{repository}/")
+        for link in read_links(body)
+        if link.startswith(("http://", "https://"))
+        and COMMIT_ID.search(link)
+        and f"/{repository}/".lower() not in link.lower()
     ]
     if not links:
         return [
@@ -77,7 +78,7 @@ def main() -> int:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text("utf-8"))
     pull = event["pull_request"]
     problems = find_problems(
-        pull["title"], pull["body"] or "", event["repository"]["html_url"]
+        pull["title"], pull["body"] or "", event["repository"]["full_name"]
     )
     for problem in problems:
         print(f"::error::{problem}")
