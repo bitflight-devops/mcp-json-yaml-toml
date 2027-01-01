@@ -87,15 +87,6 @@ release = [
     "markdown-it-py>=4.4.0",
 ]
 
-[tool.hatch.build.targets.sdist]
-include = [
-    "packages/mcp_json_yaml_toml",
-    "README.md",
-    "LICENSE",
-    "PRIVACY.md",
-    "pyproject.toml",
-]
-
 [tool.hatch.build.targets.wheel]
 include = ["packages/mcp_json_yaml_toml"]
 
