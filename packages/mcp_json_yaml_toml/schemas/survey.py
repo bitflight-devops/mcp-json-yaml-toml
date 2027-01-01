@@ -20,11 +20,12 @@ from mcp_json_yaml_toml.schemas.loading import (
     words_of,
 )
 from mcp_json_yaml_toml.schemas.lookup import (
-    Catalogs,
     Fit,
-    catalog_step,
+    catalog_steps,
     decide,
     each_once,
+    project_catalogs,
+    with_own_files,
 )
 
 if TYPE_CHECKING:
@@ -49,7 +50,6 @@ class Survey:
         turned_off: Whether the file says that it has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
         notes: What a reader has to know about the search.
-        catalogs: Those that count for the file or folder, if the search was about one.
     """
 
     chosen: list[SchemaInfo]
@@ -59,11 +59,6 @@ class Survey:
     turned_off: bool
     missed: dict[str, str]
     notes: SearchNotes
-    catalogs: Catalogs | None
-
-    def located(self, schema: SchemaInfo) -> SchemaInfo:
-        """Get a schema with the file that has its address, as ``Catalogs.locate`` does."""
-        return self.catalogs.locate(schema) if self.catalogs else schema
 
     @property
     def blocked_by(self) -> SchemaInfo | None:
@@ -105,21 +100,31 @@ def take_survey(
     steps: list[Step] = []
     chosen: list[SchemaInfo] = []
     at_commits: list[SchemaInfo] = []
-    catalogs = Catalogs(place, git_lookup) if place else None
-    of_folder = catalogs
-    if place and catalogs and not catalogs.is_folder:
-        of_folder = Catalogs(catalogs.folder, git_lookup)
-        to_decide, all_steps = tee(schema_manager.steps(place, None, catalogs))
+    folder = place
+    if place and not place.is_dir():
+        folder = place.resolve().parent
+        to_decide, all_steps = tee(schema_manager.steps(place, None, git_lookup))
         chosen = decide(to_decide).chosen()
         # Before the other repositories can use up the time
-        at_commits = [catalogs.locate(s) for s in git_lookup.at_commits(chosen)]
+        at_commits = with_own_files(git_lookup.at_commits(chosen), folder, git_lookup)
         steps += all_steps
-    if everywhere or of_folder is catalogs:
-        steps += map(catalog_step, of_folder.levels()) if of_folder else ()
+    if everywhere or folder == place:
+        for catalog in project_catalogs(folder, git_lookup) if folder else ():
+            steps += catalog_steps(None, catalog, git_lookup)
         steps.append(schema_manager.added_step(None))
         if everywhere:
             steps.append(schema_manager.public_step(None))
-    return make_survey(steps, chosen, at_commits, git_lookup.notes, catalogs)
+    survey = make_survey(steps, chosen, at_commits, git_lookup.notes)
+    if not folder:
+        return survey
+    own = with_own_files([known.schema for known in survey.known], folder, git_lookup)
+    return replace(
+        survey,
+        known=[
+            replace(known, schema=schema)
+            for known, schema in zip(survey.known, own, strict=True)
+        ],
+    )
 
 
 def make_survey(
@@ -127,7 +132,6 @@ def make_survey(
     chosen: list[SchemaInfo],
     at_commits: list[SchemaInfo],
     notes: SearchNotes,
-    catalogs: Catalogs | None,
 ) -> Survey:
     """Collect what all steps found.
 
@@ -136,7 +140,6 @@ def make_survey(
         chosen: What ``decide`` got from them.
         at_commits: The same, with the full commit in each address of a Git repository.
         notes: As in the survey.
-        catalogs: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
     linked: dict[str, SchemaInfo] = {}
@@ -164,7 +167,6 @@ def make_survey(
         any(step.turns_off for step in steps),
         dict(chain.from_iterable(step.missed.items() for step in steps)),
         notes,
-        catalogs,
     )
 
 

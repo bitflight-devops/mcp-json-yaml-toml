@@ -71,7 +71,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | `.schemas/catalog.json` can be parsed, but is not a schema catalog                                         | No                                 | The reason               |
 | `.schemas/config.json` has a mistake, and the schema of the file depends on it                             | No                                 | The reason               |
 | A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be read | No                                 | The reason, once         |
-| `.schemas/config.json` names a catalog or a folder that cannot be read                                     | No                                 | The reason               |
+| `.schemas/config.json` names a catalog that cannot be read                                                 | No                                 | The reason               |
 | The server used an old copy of such a repository                                                           | Only if the file breaks the schema | The reason, once         |
 | `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once            |
 | A list of schemas cannot be downloaded, so the schema of a file may be unknown                             | No                                 | The reason, once         |

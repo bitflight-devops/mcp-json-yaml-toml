@@ -247,21 +247,11 @@ def resolve_reference(reference: str, file_path: Path) -> str:
     return reference
 
 
-def one_spelling(address: str) -> str:
-    """Write a web address so that two ways to write the same one are equal.
-
-    Only the scheme and the host are the same in capital letters. A path is not.
-    """
-    address = re.sub(r"^[^:/?#]+://[^/?#]*", lambda at: at[0].lower(), address)
-    address = address.removesuffix("#")
-    if address.startswith("http://"):
-        return f"https://{address.removeprefix('http://')}"
-    return address
-
-
 def normalize_schema_url(url: str) -> str:
     """Give the URLs that serve the same schema one form."""
-    url = one_spelling(url)
+    url = url.removesuffix("#")
+    if url.startswith("http://"):
+        url = f"https://{url.removeprefix('http://')}"
     for host in ("https://www.schemastore.org/", "https://json.schemastore.org/"):
         if url.startswith(host):
             return (

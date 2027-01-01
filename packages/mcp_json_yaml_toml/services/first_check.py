@@ -274,8 +274,7 @@ class SchemaWalk:
         """
         self.dialect = dialect
         self.root = schema
-        # Also a rule that this server added, which jsonschema-rs would pass over
-        self.different = DIFFERENT_RULES | (ALL_RULES ^ dialect.VALIDATORS.keys())
+        self.different = DIFFERENT_RULES | (ALL_RULES - dialect.VALIDATORS.keys())
         self.has_key_patterns = False
         self.targets: dict[str, Any] = {}
         self.steps: dict[int, int] = {}

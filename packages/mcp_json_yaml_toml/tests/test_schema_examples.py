@@ -144,13 +144,12 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
 def test_validate_when_the_side_file_is_broken_then_it_could_not_be_the_schema(
     tmp_path: Path, mocker: MockerFixture, folder: str
 ) -> None:
-    address = "urn:example:config"
-    serve({}, tmp_path, mocker)
+    address = "https://schemas.example.com/config.json"
+    serve({address: {"type": "object"}}, tmp_path, mocker)
     entries = [{"name": "Config", "url": address, "fileMatch": ["app.json"]}]
     files = {
         f"{folder}/catalog.json": {"schemas": entries},
         f"{folder}/config.json": "{",
-        f"{folder}/settings.json": {"$id": address, "type": "object"},
         "app.json": {},
     }
     repository = write_repository(tmp_path, files)
