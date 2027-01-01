@@ -39,4 +39,4 @@ A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memo
 
 ## A new version of Blood
 
-Change `toolchain` in `blood/package.blood`, and the lines in `blood/toolchain.sha256`. The digests are in `https://anoma.ly/release/blood/cli/stable.json`. Compare them with `.github/release/seed.json` on the main branch of `anomalyco/blood`, which comes from another host.
+Change `toolchain` in `blood/package.blood`, and the lines in `blood/toolchain.sha256`. The digests are in `https://anoma.ly/release/blood/cli/stable.json`. Compare them with `.github/release/seed.json` on the main branch of `anomalyco/blood`, which comes from another host. Then run `scripts/update_blood_skill.sh`. The skill `blood` in `.agents/skills/` is an unchanged copy from the repository of that version, and `.claude/skills/blood` is a link to it for Claude Code.
