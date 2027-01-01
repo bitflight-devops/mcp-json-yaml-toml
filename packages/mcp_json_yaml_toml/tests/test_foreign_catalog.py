@@ -42,10 +42,13 @@ def write_shared_folder(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
     mocker.patch("os.getuid", return_value=ME)
-    mocker.patch(
-        "mcp_json_yaml_toml.schemas.lookup.owner_of",
-        side_effect=lambda path: owners[path.name],
-    )
+
+    def find_owner(path: Path) -> int:
+        if path.name not in owners:
+            raise FileNotFoundError(path)
+        return owners[path.name]
+
+    mocker.patch("mcp_json_yaml_toml.schemas.lookup.owner_of", side_effect=find_owner)
     shared = tmp_path / "shared"
     for name in owners:
         (shared / name).mkdir(parents=True)
@@ -87,9 +90,16 @@ def test_validate_when_another_user_put_the_catalog_there_then_it_does_not_count
         ({".schemas": ME}, STICKY),
         ({".schemas": ADMINISTRATOR}, STICKY),
         ({".schemas": ANOTHER}, 0o777),
+        ({".schemas": ANOTHER}, 0o1775),
         ({".schemas": ANOTHER, ".git": ME}, 0o755),
     ],
-    ids=["mine", "of-an-administrator", "in-a-folder-of-a-team", "in-a-repository"],
+    ids=[
+        "mine",
+        "of-an-administrator",
+        "in-an-open-folder",
+        "in-a-folder-of-a-team",
+        "in-a-repository",
+    ],
 )
 def test_validate_when_the_catalog_can_be_trusted_then_it_counts(
     tmp_path: Path, mocker: MockerFixture, owners: dict[str, int], mode: int

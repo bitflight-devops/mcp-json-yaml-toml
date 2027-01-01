@@ -133,13 +133,18 @@ def is_planted(path: Path) -> bool:
     folder without it, whoever can add something can also replace the person's own files,
     so the owner proves nothing.
     """
-    is_for_all = path.parent.stat().st_mode & stat.S_ISVTX  # Never on Windows
-    return bool(is_for_all) and owner_of(path) not in {0, os.getuid()}
+    is_for_all = stat.S_ISVTX | stat.S_IWOTH
+    try:
+        if path.parent.stat().st_mode & is_for_all != is_for_all:  # So on Windows
+            return False
+        return owner_of(path) not in {0, os.getuid()}
+    except OSError:  # Not there, or its owner took it away just now
+        return True
 
 
 def is_repository(folder: Path) -> bool:
     """Tell whether a folder is the top of a Git repository."""
-    return (folder / ".git").exists() and not is_planted(folder / ".git")
+    return not is_planted(folder / ".git") and (folder / ".git").exists()
 
 
 def project_catalogs(folder: Path) -> Iterator[Path]:
