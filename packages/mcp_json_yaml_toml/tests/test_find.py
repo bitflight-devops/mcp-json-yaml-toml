@@ -353,6 +353,7 @@ def test_glob_when_a_name_has_marks_then_only_that_name_fits() -> None:
     assert not match_from_top(Path("a*b/c?[1]x.json"), glob)
 
 
+@pytest.mark.e2e
 @pytest.mark.skipif(os.name == "nt", reason="A backslash separates folders there")
 def test_glob_when_a_name_has_a_backslash_then_it_fits() -> None:
     name = Path("a/b\\c.json")

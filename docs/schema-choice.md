@@ -6,16 +6,18 @@
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                                                     | Kind     |
-| --------------------------------------------------------------------------------------------------------------- | -------- |
-| 1. `schema_url` in the call                                                                                     | Explicit |
-| 2. A user schema association, saved with [`associate`](tools.md#associate)                                      | Explicit |
-| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key | Explicit |
-| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json`                     | Explicit |
-| 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                  | Explicit |
-| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                               | Implied  |
+| Where the schema comes from                                                                                                                   | Kind     |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1. `schema_url` in the call                                                                                                                   | Explicit |
+| 2. A user schema association, saved with [`associate`](tools.md#associate)                                                                    | Explicit |
+| 3. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key                               | Explicit |
+| 4. A [project schema association](#project-schema-associations), in `.schemas/catalog.json` or in a catalog that `.schemas/config.json` names | Explicit |
+| 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                                                | Explicit |
+| 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                             | Implied  |
 
 An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. The message of `validate` names an implied schema and says that it is implied. `schema_info.implied` is then `true`, also when the file fits the schema.
+
+For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
 A comment in row 3 counts only at the top of the file, before the first value. Further down, it can be part of a text, such as another file in a Kubernetes ConfigMap.
 
@@ -23,16 +25,17 @@ A comment in row 3 counts only at the top of the file, before the first value. F
 
 Each reply that names a schema says in `source` what links the file to it, and in `named_by` where that is written:
 
-| `source`      | `named_by`                                                                       | To give the file another schema                                                                       |
-| ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `call`        | Nothing                                                                          | Leave `schema_url` out, or name another one                                                           |
-| `user`        | Nothing                                                                          | `associate` it again, or `disassociate` it. The association counts on this computer only              |
-| `content`     | The path of the data file                                                        | Edit the comment or the `$schema` key                                                                 |
-| `project`     | The path of the project's catalog                                                | Edit the entry                                                                                        |
-| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
-| `added`       | The path of the catalog, or its web address without a login or query             | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
-| `schemastore` | The web address of the list                                                      | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
-| `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
+| `source`      | `named_by`                                                                                                                     | To give the file another schema                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `call`        | Nothing                                                                                                                        | Leave `schema_url` out, or name another one                                                           |
+| `user`        | Nothing                                                                                                                        | `associate` it again, or `disassociate` it. The association counts on this computer only              |
+| `content`     | The path of the data file                                                                                                      | Edit the comment or the `$schema` key                                                                 |
+| `project`     | The path of the project's catalog                                                                                              | Edit the entry                                                                                        |
+| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit. `extended_by` is the side file that names it | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
+| `added`       | The path of the catalog, or its web address without a login or query                                                           | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
+| `schemastore` | The web address of the list                                                                                                    | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
+| `ide`         | The ID of the extension                                                                                                        | The same as for `schemastore`                                                                         |
+| `server`      | Nothing                                                                                                                        | The server has the schema of a [side file](#schemas-in-other-repositories), and no other one counts   |
 
 An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
 
@@ -54,7 +57,7 @@ For a schema in [another repository](#schemas-in-other-repositories), the URL ha
 
 ## Project schema associations
 
-A project can give its files schemas in `.schemas/catalog.json`, in the format of SchemaStore.org:
+A project can give its files schemas in `.schemas/catalog.json`, in the [format of SchemaStore.org](https://www.schemastore.org/schema-catalog.json):
 
 ```json
 {
@@ -72,12 +75,12 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 ```
 
 - `url` is the address of a schema, such as a web address or a URN. If a [file of the project](#schema-files-of-a-project) has it, the address need not exist on the web.
-- `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a file in another Git repository](#schemas-in-other-repositories). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
+- `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a schema in another Git repository](#one-schema-in-another-repository). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
-In a folder such as `/tmp`, where everyone can add files but not change those of others, the server uses only a `.schemas` folder that belongs to you or to an administrator. Otherwise, another user of the computer could choose the schemas for your files. On Windows, the server cannot tell such folders apart, and uses each one.
+In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you, to an administrator, or to the owner of the folder around it. `validate` names each catalog that it left out in `catalogs_not_used`. On Windows, the server cannot tell such folders apart, and uses each one.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
 
@@ -92,75 +95,78 @@ An address leads to a file beside the project's catalog if the schema in that fi
 
 ### Schemas in other repositories
 
-An entry can lead into another Git repository. That repository needs no setup of its own, only a `.schemas/catalog.json` like any other project. A schema and the patterns of its files are then written once, and a change reaches every project that refers to them.
+`.schemas/config.json` is the side file of the catalog. Its key `extends` names the catalogs of other repositories, the shared catalogs. A schema and the patterns of its files are then written once, and a change reaches every project that names the catalog. The other repository needs no setup of its own, only a `.schemas/catalog.json` like any other project.
 
-Here, a product has a component `shop`. Its catalog has a schema of its own, and leads to the repository `product` for everything else:
+Here, a product has a component `shop`. Its side file names the repository `product`:
 
 ```json
 {
-  "schemas": [
+  "extends": ["git+https://git.example.com/product.git#v4"]
+}
+```
+
+The side file of `product` says which component has the schemas for which files:
+
+```json
+{
+  "extends": [
     {
-      "name": "Shop settings",
-      "url": "settings.schema.json",
-      "fileMatch": ["settings/app.json"]
-    },
-    {
-      "name": "Product",
-      "url": "git+https://git.example.com/product.git#v4",
-      "fileMatch": ["**"]
+      "catalog": "git+https://git.example.com/orders.git#v2",
+      "files": ["data/orders/**"]
     }
   ]
 }
 ```
 
-The catalog of `product` says which component has the schemas for which files:
+For `data/orders/a.json` in `shop`, the server goes from `product` to `orders`, and uses the schema that fits in the catalog there. If another component joins the product, only the side file of `product` changes.
 
-```json
-{
-  "schemas": [
-    {
-      "name": "Orders",
-      "url": "git+https://git.example.com/orders.git#v2",
-      "fileMatch": ["data/orders/**"]
-    }
-  ]
-}
-```
+A project can have a catalog, a side file, or both.
 
-For `data/orders/a.json` in `shop`, the server reads the catalog of `product`, then the catalog of `orders`, and uses the schema that fits there. If another component joins the product, only the catalog of `product` changes.
+#### The address of a catalog
 
-#### The address
+| Text in `extends`                                                | The catalog                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `git+https://git.example.com/orders.git`                         | `.schemas/catalog.json` on the default branch                             |
+| `git+https://git.example.com/orders.git#v2`                      | `.schemas/catalog.json` at the tag or branch `v2`, or at a full commit ID |
+| `git+https://git.example.com/orders.git#v2:parts/returns`        | `parts/returns/.schemas/catalog.json` there                               |
+| `git+https://git.example.com/orders.git#v2:.schemas/public.json` | `.schemas/public.json` there                                              |
+| `git+ssh://git@git.example.com/orders.git#v2`                    | The same as in the second row, with SSH                                   |
+| `../contracts`                                                   | `contracts/.schemas/catalog.json` in the same repository                  |
 
-| Address                                                                 | Leads to                                           |
-| ----------------------------------------------------------------------- | -------------------------------------------------- |
-| `git+https://git.example.com/orders.git`                                | `.schemas/catalog.json` on the default branch      |
-| `git+https://git.example.com/orders.git#v2`                             | `.schemas/catalog.json` at the tag or branch `v2`  |
-| `git+https://git.example.com/orders.git#v2:contracts/catalog.json`      | Another catalog. Its name has to be `catalog.json` |
-| `git+https://git.example.com/orders.git#v2:contracts/order.schema.json` | One schema                                         |
-| `git+ssh://git@git.example.com/orders.git#v2`                           | The same with SSH                                  |
-
+- A path that ends in `.json` leads to a catalog, and any other path to the folder that holds `.schemas`.
+- A path without an address starts in the folder of the side file. In the side file of another repository, it leads to the same commit. It cannot lead out of the repository.
 - The server uses the Git program of the computer and the login that Git has there. It asks nobody for one. Only a program that the variable `GIT_ASKPASS` names still runs, because it can know the answer. An address that holds a password, or a user name with `https`, is refused, because messages repeat the address.
-- In a shared catalog, which is one that an entry leads to, `url` can be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address leads to the web or to a [file of the project](#schema-files-of-a-project), but not to a file beside the shared catalog that has the address as its `$id`. A `file://` address is refused, because it leads to a file on the computer of the reader.
-- An address that leads to one schema also works in a file, as `schema_url`, and with `associate`.
 
-#### Which files an entry is for
+If a side file is not valid JSON, or a value in it has another form, the files that no entry of the project's own catalog fits are `not checked`. `schema_message` says where the mistake is, and which forms the server takes. A key that the server does not know has no effect, and `validate` names it in `unknown_keys`.
 
-`fileMatch` says for which files the server looks into the other repository. An entry that leads to a catalog needs it. The patterns start in the folder that holds `.schemas` in the project whose file is checked, also for the patterns of a shared catalog.
+#### Which files a catalog is for
 
-All entries of the shared catalog count for these files, also those that its owner wrote for the settings of that repository. With `**` for each of several components, the `settings/app.json` of one component can get the schema of another one. A pattern such as `data/orders/**` prevents that.
+`files` says for which files the server looks into the other catalog. Without it, the server does so for all files. The patterns start in the folder that holds `.schemas` in the project whose file is checked. So do the patterns of a shared catalog and of its side file.
+
+All entries of the shared catalog count for these files, also those that its owner wrote for the settings of that repository. Without `files` for each of several components, the `settings/app.json` of one component can get the schema of another one. A pattern such as `data/orders/**` prevents that.
+
+To share only a part, a repository can keep a second catalog, such as `.schemas/public.json` above. Only `.schemas/catalog.json` has a side file, so the second catalog brings in no others.
 
 #### Which schema counts
 
-1. The nearest folder above the file that has a `.schemas/catalog.json`.
-2. In that catalog, the entries that lead to a schema come first.
-3. If none of them fits, the catalogs that it leads to count, then the catalogs that those lead to. Repositories can lead to each other.
+1. The nearest folder above the file that has a `.schemas/catalog.json` or a `.schemas/config.json`.
+2. There, the entries of the project's own catalog come first.
+3. If none of them fits, all catalogs that the side file names count, in any order, then the catalogs that their side files name. Repositories can name each other.
 4. If nothing fits there either, the next folder further up counts.
 
 If two schemas fit at the same step, the [rules for several schemas](#several-schemas-that-fit) apply. An example is a file for which two components name a schema.
 
-If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason. No catalog further away takes its place.
+Each check of the side file itself, such as the one after an edit, also looks for the catalogs that it names. If one cannot be read, for example because of a wrong tag, the side file is `not checked`, and the message names the catalog and the reason.
 
-If a catalog names a schema or catalog that cannot be used, or several schemas that fit, the message also names that catalog, so that somebody can correct the entry there. For a shared catalog, it has the commit too.
+If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason and the side file that names the catalog. No catalog further away takes its place.
+
+If a catalog names a schema that cannot be used, or several schemas that fit, the message also names that catalog, so that somebody can correct the entry there. For a shared catalog, it has the commit too.
+
+#### One schema in another repository
+
+An address can also lead to one schema, such as `git+https://git.example.com/orders.git#v2:contracts/order.schema.json`. It works as the `url` of an entry, in a file, as `schema_url`, and with `associate`. An entry names a schema and never a catalog.
+
+In a shared catalog, `url` can also be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address leads to the web or to a [file of the project](#schema-files-of-a-project), but not to a file beside the shared catalog that has the address as its `$id`. A `file://` address is refused, because it leads to a file on the computer of the reader.
 
 #### Versions
 
@@ -168,17 +174,19 @@ A project follows the tag or branch that it names. The server looks for a new co
 
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
-- **To pin a whole product**, tag the repository that leads to the components. Its catalog at `v4` names the versions of the components that belong to release 4.
+- **To pin a whole product**, tag the repository that names the components. Its side file at `v4` names the versions of the components that belong to release 4.
+
+A release can need something that the data of a project does not have yet. The check after an edit names only the errors that the edit brought in, so it leaves these out. To find them, run [`check`](ci-check.md) on all files of the project.
 
 If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so. The check after each edit says so if it reports that a file breaks its schema or was not checked. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
 For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits, unless an old copy was used.
 
-All repositories on the way to a schema share 8 seconds. So do those for all files that one edit changes. A `check` of several files can wait 8 seconds for each repository that does not answer. After a failure, a running server waits a minute before it tries again. Each `check`, such as the one in a commit hook, tries again. If a request had less than 4 seconds left, the next check tries again at once.
+All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If an old copy of a repository is here, the server waits at most 8 seconds for a new commit of it. After a failure, a running server waits a minute before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
 
 The server asks for only the files that it needs. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
-An older release of this server cannot read such an address. It says so, and does not check the files that the entry fits.
+An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits.
 
 ## Catalogs that you add
 

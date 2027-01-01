@@ -17,7 +17,7 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
-from mcp_json_yaml_toml.services.schema_validation import place_of
+from mcp_json_yaml_toml.services.schema_validation import SEARCH_NOTES, place_of
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ class Outcome:
     counted_as: str
     problems: tuple[str, ...] = ()
     fails: bool = False
-    old_copies: dict[str, str] = field(default_factory=dict)
+    notes: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -51,10 +51,11 @@ def check_files(names: Sequence[str]) -> int:
         print("No files to check.")
         return 0
     outcomes = []
-    old_copies: dict[str, str] = {}
+    notes: dict[str, str] = {}
+    told: dict[str, str] = {}
     for name in names:
         try:
-            outcome = check_file(name)
+            outcome = check_file(name, told)
         except YQBinaryNotFoundError as e:
             # Each more file could wait a minute for the same download
             print(f"{name}: {e}")
@@ -64,23 +65,27 @@ def check_files(names: Sequence[str]) -> int:
         for problem in outcome.problems:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
-        old_copies |= outcome.old_copies
+        notes |= outcome.notes
     for problem in name_problems(schema_manager.catalog_problems):
         print(
             f"A list of schemas could not be loaded, so some can be missing: {problem}"
         )
-    for uri, why in old_copies.items():
-        print(
-            f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
-        )
+    for about, text in notes.items():
+        print(f"{about}: {text}")
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
     return int(any(outcome.fails for outcome in outcomes))
 
 
-def check_file(name: str) -> Outcome:
-    """Check one file, unless a setting turns the check off for it."""
+def check_file(name: str, told: dict[str, str]) -> Outcome:
+    """Check one file, unless a setting turns the check off for it.
+
+    Args:
+        name: The file.
+        told: The first file for each schema or catalog that could not be read. Many
+            files can need the same one, and only the first says why it was not checked.
+    """
     try:
         # In full, because "~" at the start would stand for a home folder
         path = resolve_file_path(str(Path(name).absolute()))
@@ -94,7 +99,19 @@ def check_file(name: str) -> Outcome:
         )
     except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    return replace(judge(path, result), old_copies=result.get("old_copies_used", {}))
+    schema = result.get("schema_info", {})
+    if "problem" in schema:
+        first = told.setdefault(f"{schema['url']}: {schema['problem']}", name)
+        if first != name:
+            result["schema_message"] = f"not checked, for the same reason as {first}"
+    return replace(
+        judge(path, result),
+        notes={
+            f"{words}: {place}": text
+            for about, words in SEARCH_NOTES.items()
+            for place, text in result.get(about, {}).items()
+        },
+    )
 
 
 def is_turned_off(file_format: FormatType) -> bool:

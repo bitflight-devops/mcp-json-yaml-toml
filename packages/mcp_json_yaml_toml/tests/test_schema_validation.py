@@ -19,7 +19,7 @@ from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
 from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -405,12 +405,12 @@ def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
     )
 
     config = tmp_path / file
-    in_folder = manager.get_schema_info_for_file(config)
+    in_folder = manager.find_schemas(config).schemas
     monkeypatch.chdir(tmp_path)
-    relative = manager.get_schema_info_for_file(config.relative_to(tmp_path))
+    relative = manager.find_schemas(config.relative_to(tmp_path)).schemas
 
-    assert (in_folder is not None) is applies
-    assert (relative is not None) is applies
+    assert bool(in_folder) is applies
+    assert bool(relative) is applies
 
 
 @pytest.mark.integration
@@ -431,8 +431,7 @@ def test_custom_catalog_when_given_as_url_then_is_downloaded_once(
     manager.add_custom_catalog("acme", "https://acme.example/catalog.json")
 
     for _ in range(2):
-        info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
-        assert info is not None
+        [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
         assert info.name == "acme"
     assert requested == ["https://acme.example/catalog.json"]
 
@@ -451,9 +450,8 @@ def test_custom_catalog_when_unreadable_then_other_catalogs_still_apply(
         "acme", str(write_catalog(tmp_path, name="acme", file_match="acme.yaml"))
     )
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -637,6 +635,21 @@ def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
 
 
 @pytest.mark.integration
+def test_list_when_a_saved_address_has_one_slash_then_still_hides_the_login(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    with change_config(manager.config_path) as config:
+        address = "https:/user:hunter2@c.example/c.json?next=https://d.example"
+        config.custom_catalogs["team"] = address
+
+    shown = data_schema("list")["config"].custom_catalogs["team"]
+
+    assert shown == "https://..."
+
+
+@pytest.mark.integration
 def test_catalog_when_one_loads_then_still_says_that_a_similar_one_did_not(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
@@ -685,8 +698,13 @@ def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_
     ("uri", "problem"),
     [
         ("https://c.example/c.json?...", "stands for an address"),
+        ("https://c.example/c.json?...&path=b.json", "stands for an address"),
+        ("https://c.example/c.json?token=...", "stands for an address"),
+        ("https://c.example/c.json?... ", "stands for an address"),
+        ("https://user:...@c.example/c.json", "stands for an address"),
         ("https://...", "stands for an address"),
         ("https://new:hunter2@c.example/c.json?...", "stands for an address"),
+        ("https:/new:hunter2@c.example/c.json?next=https://d.example", "https://"),
         ("https:/new:hunter2@c.example/c.json", "starts with https://"),
     ],
 )
@@ -703,6 +721,20 @@ def test_add_catalog_when_the_address_cannot_be_one_then_keeps_the_saved_one(
 
     assert "hunter2" not in str(error.value)
     assert load_config(manager.config_path).custom_catalogs == {"team": saved}
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_add_catalog_when_a_path_looks_like_a_shown_address_then_loads_the_file(
+    tmp_path: Path,
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    named = catalog.rename(tmp_path / "catalog.json#...")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    saved = manager.add_custom_catalog("acme", str(named))
+
+    assert manager.load_catalog(saved) is not None
 
 
 @pytest.mark.integration
@@ -730,9 +762,8 @@ def test_custom_catalog_when_path_is_relative_then_works_from_another_folder(
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -1151,11 +1182,11 @@ def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_a
     manager.add_custom_catalog("mine", uri)
 
     for _ in range(3):
-        manager.get_schema_info_for_file(tmp_path / "app.yaml")
+        manager.find_schemas(tmp_path / "app.yaml")
     assert requested.count(uri) == 1
 
     manager.add_custom_catalog("mine", uri)
-    manager.get_schema_info_for_file(tmp_path / "app.yaml")
+    manager.find_schemas(tmp_path / "app.yaml")
     assert requested.count(uri) == 2
 
 
@@ -1171,9 +1202,8 @@ def test_catalog_when_its_version_is_any_number_then_applies(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", "https://acme.example/catalog.json")
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -1287,9 +1317,8 @@ def test_custom_catalogs_when_several_are_requested_then_they_do_not_wait_in_tur
     for number, uri in enumerate(hosts):
         manager.add_custom_catalog(f"catalog{number}", uri)
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 

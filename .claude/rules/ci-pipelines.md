@@ -71,6 +71,10 @@ The check fails when `cliff.toml` puts the title in the release and the `## Why`
 
 The repository allows only squash merges, and the squash commit gets the title and the body of the pull request. So the check reads those two, and not the commits. Do not change them in the merge dialog, because nothing checks that.
 
+## Compared Projects — `.github/workflows/pull-request.yml`
+
+For a title with the type `feat`, the same job fails when the section `## Compared with` has no Markdown link with a full commit ID to another repository, or when a server answers that such a page does not exist. It cannot tell whether the project solves the hard part. Review does that.
+
 ## Quality Gates — `.github/workflows/test.yml`
 
 Jobs run on push to main and pull requests to main, unless the table names one of them.
