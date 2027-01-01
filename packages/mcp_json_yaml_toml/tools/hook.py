@@ -30,10 +30,10 @@ MAX_REPORT_CHARS = 9000
 MAX_NAMES_CHARS = 500
 
 # No other file is begun after this time
-CHECK_SECONDS = 6
+START_SECONDS = 6
 
 # The hook of Codex, Pi, and OMP waits 25 seconds for its check
-ANSWER_SECONDS = 22
+CHECK_SECONDS = 22
 
 
 # When each file was edited and what was wrong with it, as a number, from its last check,
@@ -58,7 +58,7 @@ def check_changed_files(
     found: list[str] = []
     unread = []
     for path in changed_files(Path(cwd), file_path, command, started):
-        if time.monotonic() > called + CHECK_SECONDS:
+        if time.monotonic() > called + START_SECONDS:
             unread.append(path.name)
             continue
         real_path = os.path.realpath(path)
@@ -73,7 +73,7 @@ def check_changed_files(
             schema_manager,
             started,
             settled.get(real_path, Odd()),
-            called + ANSWER_SECONDS,
+            called + CHECK_SECONDS,
             called + QUICK_FETCH_SECONDS,
         )
         news = what_is_new(told, edited, last_checks.get(path))

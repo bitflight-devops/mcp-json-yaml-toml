@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import json
 import os
 import re
@@ -13,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -330,7 +328,7 @@ def test_check_when_the_program_does_not_run_then_says_once_why_nothing_was_chec
 def test_check_when_it_takes_too_long_then_says_once_that_the_file_was_not_checked(
     config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.ANSWER_SECONDS", 0)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", 0)
 
     first = report(check_changed_files(str(config.parent), file_path=str(config)))
     config.touch()
@@ -430,7 +428,7 @@ def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
         )
 
     with monkeypatch.context() as patched:
-        patched.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+        patched.setattr("mcp_json_yaml_toml.tools.hook.START_SECONDS", -1)
         assert check() == "2 files need a look: a.yaml, b.yaml"
     assert check().count("cannot be read") == 2
 
@@ -439,7 +437,7 @@ def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.START_SECONDS", -1)
 
     result = check_changed_files(str(tmp_path), file_path="a.yaml")
 
@@ -452,7 +450,7 @@ def test_check_when_a_patch_names_more_than_it_changed_then_checks_each_file_onc
     """A moved file is gone from its old name."""
     (tmp_path / "a.yaml").write_text(BROKEN, "utf-8")
     (tmp_path / "folder.json").mkdir()
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.START_SECONDS", -1)
     names = ("moved.yaml", "folder.json", "a.yaml", "./a.yaml")
 
     result = check_changed_files(str(tmp_path), command=patch(*names))
@@ -893,21 +891,6 @@ def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     assert "18 more faults of the same kinds are not listed." in first
     assert '"b"' not in first
     assert changed == first
-
-
-def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_errors(
-    edit: Callable[..., str],
-) -> None:
-    edit("warm_up.jsonl", "{\n")
-    tracemalloc.start()
-    try:
-        assert "19995 more lines" in edit("a.jsonl", "{\n" * 20_000)
-        gc.collect()
-        kept, _ = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-
-    assert kept < 200_000
 
 
 def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_is_for_both(

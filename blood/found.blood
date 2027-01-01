@@ -136,7 +136,7 @@ priv fn about(t: jyt.tape.Tape, at: u64) -> u64 { if t.rows[at].type.holds() { i
 /// an object can make another form the closest one, and the fault is still the same for the reader.
 @overflow(wrap)
 priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64) -> u64 {
-    let own = s.files[f.place.file.to_u64()].tape
+    let own = s.tape_of(f.place)
     let rule = f.place.row.to_u64()
     let at = f.at
     let detail = match f.broken {
@@ -144,7 +144,7 @@ priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64)
         .Unknown { .. } | .Name(_) => 0,
         .Never => if t.key(at).len > 0 { 0 } else { about(t, at) },
         .Missing(name) | .Needs(name) => own.hash(name.to_u64()),
-        .Values { missing: .Some(name), .. } => std.hash.xxh64(s.files[name.file.to_u64()].tape.key(name.row.to_u64()), 2),
+        .Values { missing: .Some(name), .. } => std.hash.xxh64(s.tape_of(name).key(name.row.to_u64()), 2),
         .Const | .Enum | .Twice(_) | .Values { .. } => t.hash(at),
         .Type(bits) => joined(bits.to_u64(), about(t, at)),
         .MinItems | .MaxItems | .MinMembers | .MaxMembers => joined(own.hash(rule), size(t, at)),

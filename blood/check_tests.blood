@@ -16,7 +16,7 @@ priv fn path(t: jyt.tape.Tape, at: u64) -> str {
 }
 
 /// A place in a schema. The number of its file is there if it is not the first one
-priv fn place_text(s: jyt.rules.Schema, p: jyt.rules.Place) -> str { "${if p.file == 0 { "" } else { "${p.file}" }}#${path(s.files[p.file.to_u64()].tape, p.row.to_u64())}" }
+priv fn place_text(s: jyt.rules.Schema, p: jyt.rules.Place) -> str { "${if p.file == 0 { "" } else { "${p.file}" }}#${path(s.tape_of(p), p.row.to_u64())}" }
 
 /// A value of the schema, if it is short
 priv fn own_text(s: jyt.rules.Schema, file: u32, row: u32) -> str {

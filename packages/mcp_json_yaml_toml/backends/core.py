@@ -191,9 +191,9 @@ def check(
         arguments += ["--document", str(document)]
     if before:
         arguments += ["--before", str(before)]
-    given = b""
     if schema:
         arguments += ["--schema", str(schema), "--address", address]
+    given = b""
     if linked:
         arguments.append("--links")
         links = {

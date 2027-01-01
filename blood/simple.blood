@@ -75,7 +75,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
         },
         .Const | .Enum => {
             let list = rule is .Enum
-            let .Some(kept) = is_one_of(s.files[place.file.to_u64()].tape, place.row.to_u64(), list, t, at) else {
+            let .Some(kept) = is_one_of(s.tape_of(place), place.row.to_u64(), list, t, at) else {
                 let (row, why) = unclear(t, at)
                 return doubt(mut r, t, row, place, move why)
             }
@@ -129,7 +129,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
             }
         },
         .Needs => {
-            if !(type is .Object) || !find(t, at, s.files[place.file.to_u64()].tape.key(place.row.to_u64())) { return .Fits }
+            if !(type is .Object) || !find(t, at, s.tape_of(place).key(place.row.to_u64())) { return .Fits }
             return missing(mut r, s, t, place, NONE, at)
         },
         _ => { return .Fits },

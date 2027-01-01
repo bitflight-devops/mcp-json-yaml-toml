@@ -55,7 +55,7 @@ priv fn load(mut b: Builder, file: u32) -> u32 {
 
 /// The row of a name in an object of a schema
 priv fn entry(mut b: Builder, place: Place, name: str) -> Option<u64> {
-    let t = b.schema.files[place.file.to_u64()].tape
+    let t = b.schema.tape_of(place)
     let row = place.row.to_u64()
     if row >= t.rows.len() || !(t.rows[row].type is .Object) { return .None }
     let object = (place.file.to_u64() << 32) | row
@@ -163,11 +163,7 @@ priv fn follow(mut b: Builder, root: u32) fails { Needed } {
                 let (file, part) = split(address)
                 node = target(mut b, file, part) catch {
                     Absent { .. } => { let _ = needed.insert(move file); continue },
-                    Unusable { why } => {
-                        b.schema.whys.push(move why)
-                        b.schema.steps[step].rule = .Undecided(b.schema.whys.len().to_u32() - 1)
-                        continue
-                    },
+                    Unusable { why } => { b.schema.steps[step].rule = open(mut b, move why); continue },
                 }
                 known.insert(move address, node)
             }
@@ -266,7 +262,7 @@ priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, U
 priv fn inside(mut b: Builder, place: Place, step: str) -> Option<u64> {
     let text = ""
     std.url.decode_segment(step, mut text) catch { std.Malformed { .. } => { text = step.clone() } }
-    let t = b.schema.files[place.file.to_u64()].tape
+    let t = b.schema.tape_of(place)
     let row = place.row.to_u64()
     if !(t.rows[row].type is .List) { return entry(mut b, place, text.replace("~1", "/").replace("~0", "~")) }
     let index = std.num.parse_u64(text) ?? std.u64.MAX

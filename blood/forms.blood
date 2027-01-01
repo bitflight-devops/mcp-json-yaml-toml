@@ -39,7 +39,7 @@ priv fn note_fixed(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, name: u64,
         if !(step.rule is .Const | .Enum) { continue }
         let rule = jyt.rules.Place { file: node.place.file, row: step.row }
         let list = step.rule is .Enum
-        let hit = if at is .Some(row) { is_one_of(s.files[rule.file.to_u64()].tape, rule.row.to_u64(), list, t, row) ?? true } else { false }
+        let hit = if at is .Some(row) { is_one_of(s.tape_of(rule), rule.row.to_u64(), list, t, row) ?? true } else { false }
         r.look.fixed.push(Fixed { name, at, hit, rule, list, entry })
         return
     }
@@ -48,7 +48,7 @@ priv fn note_fixed(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, name: u64,
 /// Note a fixed value of the value itself. A form whose values are all of another type does not take it.
 @inline(never)
 priv fn note_own(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Place, list: bool, at: u64, hit: bool) {
-    let own = s.files[rule.file.to_u64()].tape
+    let own = s.tape_of(rule)
     let type = t.rows[at].type
     if !hit && !(if list { has_type(own, rule.row.to_u64(), type) } else { own.rows[rule.row.to_u64()].type == type }) { r.look.refuses = true }
     r.look.fixed.push(Fixed { name: ITSELF, at: .Some(at), hit, rule, list, entry: rule })
@@ -187,7 +187,7 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     }
     let chosen = r.chosen
     // What is only the closest form around here stays that, also if this one is the only one that can be meant
-    let sure = !(chosen is .Some(c)) || (if chosen is .Some(c) { c.only } else { true })
+    let sure = if chosen is .Some(c) { c.only } else { true }
     if until - from > 1 && (sure || !only) { r.chosen = .Some(.{ of: until - from, only }) }
     let answer = walk(mut r, s, t, .Tell, s.lists[best.to_u64()], at)
     r.chosen = chosen
@@ -218,7 +218,7 @@ priv fn same_faults(s: jyt.rules.Schema, a: Vec<Fault>, b: Vec<Fault>) -> bool {
         if a[i].at != b[i].at { return false }
         let same = match (a[i].broken, b[i].broken) {
             (.Type(x), .Type(y)) => x == y,
-            (.Missing(x), .Missing(y)) => std.bytes.eq(s.files[a[i].place.file.to_u64()].tape.value(x.to_u64()), s.files[b[i].place.file.to_u64()].tape.value(y.to_u64())),
+            (.Missing(x), .Missing(y)) => std.bytes.eq(s.tape_of(a[i].place).value(x.to_u64()), s.tape_of(b[i].place).value(y.to_u64())),
             _ => a[i].place == b[i].place,
         }
         if !same { return false }
@@ -236,7 +236,7 @@ priv fn no_value(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.r
         let seen: Set<u64> = Set.new()
         for l in looks { for g in l.fixed {
             if g.name != f.name { continue }
-            let own = s.files[g.rule.file.to_u64()].tape
+            let own = s.tape_of(g.rule)
             let (row, end) = if g.list { (g.rule.row.to_u64() + 1, own.after(g.rule.row.to_u64())) } else { (g.rule.row.to_u64(), g.rule.row.to_u64() + 1) }
             while row < end {
                 if seen.insert(jyt.same.likeness(own, row) ?? row) { values.push(.{ file: g.rule.file, row: row.to_u32() }) }

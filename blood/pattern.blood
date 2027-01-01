@@ -158,7 +158,6 @@ pub fn prepare(text: [u8]) -> Engine {
     }
 }
 
-/// Whether the pattern is found in a text.
 pub fn Engine.finds(e: Engine, text: [u8]) -> bool fails { Problem } {
     match e {
         .Plain(m) => m.is_match_bytes_at(text, 0),
