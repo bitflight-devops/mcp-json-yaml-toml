@@ -16,7 +16,6 @@ from benchmarks.conftest import build_catalog
 from mcp_json_yaml_toml.formats.json_lines import parse_json_lines
 from mcp_json_yaml_toml.schemas.loading import best_matches
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
-from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.schema_validation import (
     build_validator,
     find_errors_with,
@@ -27,18 +26,6 @@ if TYPE_CHECKING:
     from benchmarks.conftest import Workspace
     from jsonschema import ValidationError
     from pytest_codspeed import BenchmarkFixture
-
-
-def test_outline_config(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
-    """Describe the parsed configuration with one line for each path."""
-    text, _ = benchmark(outline, [workspace.config])
-    assert "services" in text
-
-
-def test_outline_log(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
-    """Describe the records of a JSON Lines log, one document for each line."""
-    text, _ = benchmark(outline, workspace.log_records)
-    assert "level" in text
 
 
 def test_schema_check(benchmark: BenchmarkFixture, workspace: Workspace) -> None:

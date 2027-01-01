@@ -1,0 +1,525 @@
+/// How to describe a file: which field tells kinds apart where, which objects have data as names,
+/// and which numbers a kind seems to repeat.
+///
+/// A plan names fields and never values. So a kind that the sample does not hold is still found
+/// when the file is read by the plan.
+namespace jyt.plan
+
+/// One path of the outline that is described in a way of its own.
+pub struct Place {
+    pub path: str
+    /// The field that tells kinds apart, or nothing
+    pub by: Vec<str> = []
+    /// Names that are described once for all kinds
+    pub shared: Vec<str> = []
+    /// The names of the object are data, except those in `fields`
+    pub entries: bool = false
+    pub fields: Vec<str> = []
+    /// Records with the same value here seem to repeat the values in `same`. The file has to confirm it.
+    pub id: Vec<str> = []
+    pub same: Vec<Vec<str>> = []
+}
+
+pub struct Plan { pub places: Vec<Place> }
+
+/// A kind is a guess, so the limits are few and the same everywhere.
+pub const MOST_KINDS: u64 = 256
+priv const PRESENT: u64 = 90
+priv const SAVED: f64 = 0.15
+priv const APART: f64 = 0.25
+priv const DEEP: u64 = 3
+priv const MOST_FEATURES: u64 = 2000
+priv const MOST_DEPTH: u64 = 24
+priv const MOST_PATHS: u64 = 300
+priv const MOST_SAME: u64 = 8
+priv const NONE: u32 = 0xffff_ffff
+
+/// One line for each place, for people.
+pub fn Plan.show(p: Plan) -> str {
+    let out = ""
+    for place in p.places {
+        out.push(jyt.path.shown(place.path))
+        if !place.by.is_empty() {
+            out.push("  kinds by ${jyt.path.names(place.by)}")
+            if !place.shared.is_empty() { out.push(", with ${std.text.join(place.shared, " ")} for all") }
+        }
+        if place.entries { out.push("  names are data") }
+        if !place.fields.is_empty() { out.push(", except ${std.text.join(place.fields, " ")}") }
+        if !place.id.is_empty() { out.push("  ${jyt.path.names(place.id)} repeats"); for q in place.same { out.push(" ${jyt.path.names(q)}") } }
+        out.push("\n")
+    }
+    out
+}
+
+/// Whether reading the file by `old` left out something that `new` asks for.
+pub fn Plan.misses(old: Plan, new: Plan) -> bool {
+    let known: Map<str, u64> = Map.new()
+    for i in 0..old.places.len() { known.insert(old.places[i].path.clone(), i) }
+    for place in new.places {
+        let .Some(at) = known.lookup_str(place.path) else { return true }
+        let was = old.places[at]
+        if jyt.path.names(was.by) != jyt.path.names(place.by) || was.entries != place.entries { return true }
+        if jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
+    }
+    old.special() != new.special()
+}
+
+/// How many places have kinds, or names that are data.
+priv fn Plan.special(p: Plan) -> u64 {
+    let n: u64 = 0
+    for x in p.places { if !x.by.is_empty() || x.entries { n += 1 } }
+    n
+}
+
+priv struct Work { tape: jyt.tape.Tape, plan: Plan, logs: Vec<f64>, returning: Set<str> }
+
+/// The objects of one place. `above` is the path of all kinds if this is one of them, and `skip`
+/// the names that are described there. `records` is false for an object that is one field of
+/// another: what it repeats is said there.
+priv struct Spot { path: str, above: str, skip: Vec<str>, depth: u64, records: bool }
+
+/// The plan for the values of a sample. `root` is their path, and `by` a field that the caller
+/// names for the objects at `root`, or nothing. `returning` has what a sample cannot show: the
+/// paths of texts that the whole file has more than once.
+pub fn from(move s: jyt.sample.Sample, root: str, by: Vec<str>, move returning: Set<str>) -> (Plan, jyt.sample.Sample) {
+    let w = Work { tape: std.mem.replace(mut s.tape, jyt.tape.Tape.new()), plan: Plan { places: [] }, logs: [0.0], returning }
+    let values: Vec<u32> = []
+    let at: u64 = 0
+    while at < w.tape.rows.len() { values.push(at.to_u32()); at = w.tape.after(at) }
+    place(mut w, values, root, by, 0, true)
+    let Work { tape, plan, .. } = move w
+    s.tape = move tape
+    (move plan, move s)
+}
+
+priv fn place(mut w: Work, values: Vec<u32>, path: str, by: Vec<str>, depth: u64, records: bool) {
+    if depth > MOST_DEPTH { return }
+    let objects: Vec<u32> = []
+    let items: Vec<u32> = []
+    for v in values {
+        let at = v.to_u64()
+        if w.tape.rows[at].kind is .Object { objects.push(v) }
+        if w.tape.rows[at].kind is .List {
+            let end = w.tape.after(at)
+            let child = at + 1
+            while child < end { items.push(child.to_u32()); child = w.tape.after(child) }
+        }
+    }
+    // The caller's field counts for the objects, or for the items if there are only lists
+    let mine: Vec<str> = if objects.is_empty() { by.clone() } else { [] }
+    if !items.is_empty() { place(mut w, items, jyt.path.below(path, .Items), mine, depth + 1, true) }
+    if !objects.is_empty() { of_objects(mut w, objects, by, Spot { path: path.clone(), above: path.clone(), skip: [], depth, records }) }
+}
+
+/// What stands below the objects of one place, by name, in the order of the file.
+priv struct Names { at: Map<str, u64>, rows: Vec<Vec<u32>>, types: Vec<u8> }
+
+priv fn type_bit(k: jyt.tape.Kind) -> u8 {
+    match k { .Object => 1, .List => 2, .String => 4, .Number => 8, .Boolean => 16, .Null | .Leave => 0 }
+}
+
+priv fn by_name(t: jyt.tape.Tape, objects: Vec<u32>) -> Names {
+    let n = Names { at: Map.new(), rows: [], types: [] }
+    for o in objects {
+        let end = t.after(o.to_u64())
+        let child = o.to_u64() + 1
+        while child < end {
+            let key = t.key(child)
+            let i = if n.at.lookup_bytes(key) is .Some(found) { found } else {
+                n.at.insert(std.bytes.to_str(key) ?? "", n.rows.len())
+                n.rows.push([])
+                n.types.push(0)
+                n.rows.len() - 1
+            }
+            n.rows[i].push(child.to_u32())
+            n.types[i] = n.types[i] | type_bit(t.rows[child].kind)
+            child = t.after(child)
+        }
+    }
+    n
+}
+
+priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
+    let depth = spot.depth
+    if depth > MOST_DEPTH { return }
+    let path = spot.path
+    let skip = spot.skip
+    // A kind is not split again by a guess. It has a path that ends in select(...)
+    let field: Vec<str> = if !by.is_empty() { by.clone() } else if path.ends_with(")") { [] } else { choose(mut w, objects) }
+    let names = by_name(w.tape, objects)
+    if !field.is_empty() {
+        let shared: Vec<str> = []
+        for i in 0..names.rows.len() {
+            let simple = names.types[i] & 3 == 0
+            let name = names.at.keys_view()[i]
+            if names.rows[i].len() == objects.len() && simple && !skip.contains(name) { shared.push(name.clone()) }
+        }
+        let groups: Map<str, u64> = Map.new()
+        let rows: Vec<Vec<u32>> = []
+        for o in objects {
+            let value = value_of(w.tape, o.to_u64(), field)
+            let g = if groups.lookup_str(value) is .Some(found) { found } else {
+                if rows.len() == MOST_KINDS { continue }
+                groups.insert(value.clone(), rows.len())
+                rows.push([])
+                rows.len() - 1
+            }
+            rows[g].push(o)
+        }
+        let out = shared.clone()
+        for s in skip { out.push(s.clone()) }
+        w.plan.places.push(Place { path: path.clone(), by: field.clone(), shared: move shared })
+        for g in 0..rows.len() {
+            let text = groups.keys_view()[g].clone()
+            let kind = jyt.path.below(path, .Kind { by: field.clone(), text: move text })
+            of_objects(mut w, rows[g], [], Spot { path: move kind, above: path.clone(), skip: out.clone(), depth: depth + 1, records: spot.records })
+        }
+        return
+    }
+    if data_names(names, objects.len()) is .Some(fields) {
+        let values: Vec<u32> = []
+        for i in 0..names.rows.len() {
+            if !fields.contains(names.at.keys_view()[i]) { for v in names.rows[i] { values.push(v) } }
+        }
+        w.plan.places.push(Place { path: path.clone(), entries: true, fields: fields.clone() })
+        place(mut w, values, jyt.path.below(path, .Items), [], depth + 1, true)
+        for name in fields {
+            if names.at.lookup_str(name) is .Some(i) { place(mut w, names.rows[i], jyt.path.below(path, .Name(name.clone())), [], depth + 1, false) }
+        }
+        return
+    }
+    let same: Option<(Vec<str>, Vec<Vec<str>>)> = if spot.records { repeats(w.tape, objects, w.returning, spot) } else { .None }
+    if same is .Some(found) {
+        w.plan.places.push(Place { path: path.clone(), id: found.0.clone(), same: found.1.clone() })
+    }
+    for i in 0..names.rows.len() {
+        let name = names.at.keys_view()[i]
+        if names.types[i] & 3 == 0 || skip.contains(name) { continue }
+        place(mut w, names.rows[i], jyt.path.below(path, .Name(name.clone())), [], depth + 1, false)
+    }
+}
+
+/// The value of a field as JSON, or `null`. Two kinds differ if these texts do.
+pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
+    let .Some(at) = t.find(object, field) else { return "null" }
+    let row = t.rows[at]
+    if row.kind.holds() { return "null" }
+    let text = std.text.from_utf8_lossy(t.slice(row.text))
+    if row.kind is .String { "\"$text\"" } else { text }
+}
+
+/// Which names are fields, if the other names are data. Nothing if all are fields.
+priv fn data_names(names: Names, objects: u64) -> Option<Vec<str>> {
+    let count = names.rows.len()
+    let all: u8 = 0
+    let digits = count >= 2
+    for i in 0..count {
+        all = all | names.types[i]
+        for c in std.bytes.of_str(names.at.keys_view()[i]) { if !std.text.is_ascii_digit(c) { digits = false } }
+    }
+    if digits { return .Some([]) }
+    let one_type = all & (all - std.num.min(all, 1)) == 0
+    if one_type && (count >= 100 || (objects == 1 && count >= 20)) { return .Some([]) }
+    let fields: Vec<str> = []
+    if objects == 1 {
+        // Many objects, and next to them a `$schema` or a `version`
+        for i in 0..count { if names.types[i] != 1 { fields.push(names.at.keys_view()[i].clone()) } }
+        if count >= 20 && fields.len() * 20 <= count { return .Some(move fields) }
+        return if count > 500 { .Some([]) } else { .None }
+    }
+    let rest: u64 = 0
+    let uses: u64 = 0
+    all = 0
+    for i in 0..count {
+        if names.rows[i].len() * 2 > objects { fields.push(names.at.keys_view()[i].clone()); continue }
+        rest += 1
+        uses += names.rows[i].len()
+        all = all | names.types[i]
+    }
+    let alike = all & (all - std.num.min(all, 1)) == 0
+    if rest > 500 || (rest >= 20 && alike && uses * 3 <= objects * rest) { return .Some(move fields) }
+    .None
+}
+
+// ---- The field that tells kinds apart
+
+/// What the objects of one place have: names with a type, down to three names deep.
+priv struct Features { id: Map<u64, u32>, top: Vec<u32>, count: Vec<u32>, sets: Vec<u32>, ends: Vec<u32> }
+
+priv fn add_features(t: jyt.tape.Tape, object: u64, above: u64, top: u32, depth: u64, tops: Map<str, u64>, mut f: Features) {
+    let end = t.after(object)
+    let child = object + 1
+    while child < end {
+        let row = t.rows[child]
+        // No value says as little as no name
+        if !(row.kind is .Null) {
+            let here = jyt.tape.mix(above, std.hash.xxh64(t.slice(row.key), 1))
+            let first = if depth == 0 { (tops.lookup_bytes(t.slice(row.key)) ?? 0).to_u32() } else { top }
+            let name = jyt.tape.mix(here, type_bit(row.kind).to_u64())
+            let id = if f.id.lookup(name) is .Some(found) { found } else {
+                let new = f.count.len().to_u32()
+                f.id.insert(name, new)
+                f.count.push(0)
+                f.top.push(first)
+                new
+            }
+            // A name that is twice in one object counts once
+            let from = if f.ends.is_empty() { 0 } else { f.ends[f.ends.len() - 1].to_u64() }
+            let twice = false
+            if f.sets.len() - from < 64 { for i in from..f.sets.len() { if f.sets[i] == id { twice = true } } }
+            if !twice { f.sets.push(id); f.count[id.to_u64()] += 1 }
+            if row.kind is .Object && depth + 1 < DEEP { add_features(t, child, here, first, depth + 1, tops, mut f) }
+        }
+        child = t.after(child)
+    }
+}
+
+/// The bits that say which of `n` objects have a feature that `a` of them have. To say that none
+/// or all have it is cheap, and a mixture costs as much as its order needs.
+priv fn bits(logs: Vec<f64>, n: u64, a: u64) -> f64 {
+    if a == 0 { return 0.5 }
+    if a >= n { return 2.0 }
+    2.0 + (n + 1).to_f64().log2() + logs[n] - logs[a] - logs[n - a]
+}
+
+priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
+    if objects.len() < 4 { return [] }
+    // Copies of the same object are no more evidence than one
+    let seen: Set<u64> = Set.new()
+    let all: Vec<u64> = []
+    for o in objects { if seen.insert(w.tape.hash(o.to_u64())) { all.push(o.to_u64()) } }
+    let n = all.len()
+    if n < 4 { return [] }
+    while w.logs.len() <= n { w.logs.push(w.logs[w.logs.len() - 1] + w.logs.len().to_f64().log2()) }
+
+    let tops: Map<str, u64> = Map.new()
+    let fields: Map<str, u64> = Map.new()
+    let candidates: Vec<Candidate> = []
+    for o in all {
+        let end = w.tape.after(o)
+        let child = o + 1
+        while child < end {
+            let key = w.tape.key(child)
+            if tops.lookup_bytes(key) is .None { tops.insert(std.bytes.to_str(key) ?? "", tops.len()) }
+            add_candidate(w.tape, child, [], mut fields, mut candidates)
+            child = w.tape.after(child)
+        }
+    }
+    let f = Features { id: Map.new(), top: [], count: [], sets: [], ends: [] }
+    for o in all {
+        add_features(w.tape, o, 0, 0, 0, tops, mut f)
+        f.ends.push(f.sets.len().to_u32())
+    }
+    // Only what some objects have and others do not can speak for a field
+    let least = std.num.max(2, n / 100)
+    let dense: Vec<u32> = []
+    let some: Vec<u32> = []
+    for i in 0..f.count.len() {
+        let c = f.count[i].to_u64()
+        if c < n && c >= least && some.len() < MOST_FEATURES { dense.push(some.len().to_u32()); some.push(i.to_u32()) } else { dense.push(NONE) }
+    }
+    if some.is_empty() { return [] }
+
+    // A text says most surely what an object is, and then what stands in the object itself
+    for turn in [(1u64, true), (1, false), (2, true)] {
+        let of_turn: Vec<Candidate> = []
+        for c in candidates { if c.path.len() == turn.0 { of_turn.push(Candidate { path: c.path.clone(), fits: if turn.1 { c.texts } else { c.fits }, texts: c.texts }) } }
+        let found = best_of(w, all, of_turn, turn.1, f, dense, some, tops)
+        if !found.is_empty() { return found }
+    }
+    []
+}
+
+/// A field that could tell kinds apart: how many objects have a short value there, and how many a text.
+priv struct Candidate { path: Vec<str>, fits: u64, texts: u64 }
+
+priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
+    let row = t.rows[at]
+    if row.kind is .List | .Null | .Leave { return }
+    let path = above.clone()
+    path.push(std.bytes.to_str(t.key(at)) ?? "")
+    if row.kind is .Object {
+        if path.len() > 1 { return }
+        let end = t.after(at)
+        let child = at + 1
+        while child < end { add_candidate(t, child, path, mut fields, mut candidates); child = t.after(child) }
+        return
+    }
+    if t.value(at).len > jyt.sample.SHORT { return }
+    let name = jyt.path.names(path)
+    let i = fields.lookup_str(name) ?? candidates.len()
+    if i == candidates.len() { fields.insert(move name, i); candidates.push(Candidate { path: move path, fits: 0, texts: 0 }) }
+    candidates[i].fits += 1
+    if row.kind is .String { candidates[i].texts += 1 }
+}
+
+/// The field that says most about the others, or nothing if none says enough.
+priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, dense: Vec<u32>, some: Vec<u32>, tops: Map<str, u64>) -> Vec<str> {
+    let n = all.len()
+    let best: Vec<str> = []
+    let best_saved: f64 = 0.0
+    let best_groups: u64 = 0
+    let best_whole = false
+    for c in candidates {
+        // Some objects may lack a text that speaks for itself, such as `type`. Another field has to be in all
+        if c.fits * 100 < n * PRESENT || (!(texts && c.path.len() == 1) && c.fits < n) { continue }
+        let groups: Map<u64, u32> = Map.new()
+        let of: Vec<u32> = []
+        let most = std.num.min(MOST_KINDS, n / 2)
+        for o in all {
+            let h: u64 = 0
+            if w.tape.find(o, c.path) is .Some(at) {
+                let kind = w.tape.rows[at].kind
+                if kind is .String || (!texts && kind is .Number | .Boolean) { h = w.tape.hash(at) }
+            }
+            let g = groups.lookup(h) ?? groups.len().to_u32()
+            if g.to_u64() == groups.len() { if groups.len() == most { break }; groups.insert(h, g) }
+            of.push(g)
+        }
+        if of.len() < n || groups.len() < 2 { continue }
+        // The names beside a field that stands deeper count: they can differ with it
+        let own = if c.path.len() > 1 { NONE } else { (tops.lookup_str(c.path[0]) ?? 0).to_u32() }
+        let (saved, apart) = weigh(w.logs, f, of, groups.len(), dense, some, own)
+        // A field that stands in every object goes before one that some lack
+        let whole = c.fits == n
+        let better = best.is_empty() || (whole && !best_whole) || (whole == best_whole && (saved > best_saved || (saved == best_saved && groups.len() < best_groups)))
+        if saved >= SAVED && apart >= APART && better {
+            best = c.path.clone()
+            best_saved = saved
+            best_groups = groups.len()
+            best_whole = whole
+        }
+    }
+    best
+}
+
+/// How many of the bits a field saves, and the share of pairs of its kinds that differ for sure:
+/// one always has a feature that the other never has.
+priv fn weigh(logs: Vec<f64>, f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some: Vec<u32>, field: u32) -> (f64, f64) {
+    let wide = some.len()
+    let sizes = Vec.filled<u64>(groups, 0)
+    let table = Vec.filled<u32>(groups * wide, 0)
+    let from: u64 = 0
+    for i in 0..of.len() {
+        let g = of[i].to_u64()
+        sizes[g] += 1
+        let end = f.ends[i].to_u64()
+        for j in from..end {
+            let s = dense[f.sets[j].to_u64()]
+            if s != NONE { table[g * wide + s.to_u64()] += 1 }
+        }
+        from = end
+    }
+    let before: f64 = 0.0
+    let after: f64 = 0.0
+    for s in 0..wide {
+        if f.top[some[s].to_u64()] == field { continue }
+        let plain = bits(logs, of.len(), f.count[some[s].to_u64()].to_u64())
+        let split: f64 = 0.0
+        for g in 0..groups { split = split + bits(logs, sizes[g], table[g * wide + s].to_u64()) }
+        before = before + plain
+        after = after + (if split < plain { split } else { plain })
+    }
+    if before <= 0.0 { return (0.0, 0.0) }
+    let apart: u64 = 0
+    for a in 1..groups {
+        for b in 0..a {
+            for s in 0..wide {
+                let x = table[a * wide + s].to_u64()
+                let y = table[b * wide + s].to_u64()
+                if (x == 0 && y == sizes[b]) || (y == 0 && x == sizes[a]) { apart += 1; break }
+            }
+        }
+    }
+    ((before - after) / before, (2 * apart).to_f64() / (groups * (groups - 1)).to_f64())
+}
+
+// ---- The numbers that several records repeat
+
+priv struct Flat { at: Map<str, u64>, path: Vec<Vec<str>>, hash: Vec<Vec<u64>>, text: Vec<u64>, numbers: Vec<bool> }
+
+priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut f: Flat) {
+    let end = t.after(object)
+    let child = object + 1
+    while child < end {
+        let row = t.rows[child]
+        let path = above.clone()
+        path.push(std.bytes.to_str(t.slice(row.key)) ?? "")
+        let name = jyt.path.names(path)
+        let known = f.at.lookup_str(name)
+        if known is .Some(_) || f.path.len() < MOST_PATHS {
+            let i = known ?? f.path.len()
+            if i == f.path.len() {
+                f.at.insert(move name, i)
+                f.path.push(path.clone())
+                f.hash.push([])
+                f.text.push(0)
+                f.numbers.push(false)
+            }
+            while f.hash[i].len() < record { f.hash[i].push(0) }
+            if f.hash[i].len() == record {
+                f.hash[i].push(t.hash(child))
+                if row.kind is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
+                if row.kind is .Number { f.numbers[i] = true }
+                if row.kind is .Object { let r = child + 1; while r < t.after(child) { if t.rows[r].kind is .Number { f.numbers[i] = true; break }; r = t.after(r) } }
+            }
+        }
+        if row.kind is .Object && path.len() < DEEP { flatten(t, child, path, record, mut f) }
+        child = t.after(child)
+    }
+}
+
+priv fn starts(path: Vec<str>, with: Vec<str>) -> bool {
+    if path.len() <= with.len() { return false }
+    for i in 0..with.len() { if path[i] != with[i] { return false } }
+    true
+}
+
+/// A text that some records share, and the numbers that are then the same. In the sample only, so
+/// this is a question to the file and not an answer. If no two records of the sample share a text
+/// that the file has more than once, all numbers are asked for.
+priv fn repeats(t: jyt.tape.Tape, objects: Vec<u32>, returning: Set<str>, spot: Spot) -> Option<(Vec<str>, Vec<Vec<str>>)> {
+    let n = objects.len()
+    if n < 20 { return .None }
+    let f = Flat { at: Map.new(), path: [], hash: [], text: [], numbers: [] }
+    for i in 0..n { flatten(t, objects[i].to_u64(), [], i, mut f) }
+    let distinct: Vec<u64> = []
+    for h in mut f.hash {
+        while h.len() < n { h.push(0) }
+        let s: Set<u64> = Set.new()
+        for x in h { let _ = s.insert(x) }
+        distinct.push(s.len())
+    }
+    let best: Option<(Vec<str>, Vec<Vec<str>>)> = .None
+    let best_count: u64 = 0
+    let best_distinct: u64 = 0
+    for p in 0..f.path.len() {
+        if f.text[p] < n || distinct[p] < 5 { continue }
+        let seen_twice = distinct[p] * 10 <= n * 9
+        if !seen_twice && !returning.contains_str(jyt.path.under(spot.path, f.path[p])) && !returning.contains_str(jyt.path.under(spot.above, f.path[p])) { continue }
+        let first: Map<u64, u32> = Map.new()
+        let of: Vec<u32> = []
+        for i in 0..n {
+            if first.lookup(f.hash[p][i]) is .Some(at) { of.push(at) } else { first.insert(f.hash[p][i], i.to_u32()); of.push(i.to_u32()) }
+        }
+        let same: Vec<Vec<str>> = []
+        for q in 0..f.path.len() {
+            if q == p || !f.numbers[q] || distinct[q] * 5 < distinct[p] || same.len() == MOST_SAME { continue }
+            let covered = false
+            for s in same { if starts(f.path[q], s) { covered = true } }
+            if covered { continue }
+            let holds = true
+            for i in 0..n { if f.hash[q][i] != f.hash[q][of[i].to_u64()] { holds = false; break } }
+            if holds { same.push(f.path[q].clone()) }
+        }
+        if same.is_empty() { continue }
+        // What the sample has seen twice goes before what it has not
+        let count = if seen_twice { same.len() + MOST_SAME } else { same.len() }
+        if count > best_count || (count == best_count && distinct[p] > best_distinct) {
+            best_count = count
+            best_distinct = distinct[p]
+            best = .Some((f.path[p].clone(), move same))
+        }
+    }
+    best
+}

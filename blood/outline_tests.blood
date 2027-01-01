@@ -1,36 +1,177 @@
 namespace jyt.outline
 
-priv fn outline_of(text: str) -> Outline fails { jyt.table.Unreadable } {
-    outline(jyt.table.read(std.bytes.Bytes.from_vec(std.bytes.of_str(text)))?)
+/// The answer about a file that holds `text`
+priv fn told(name: str, text: str, move ask: Ask) -> Answer fails { Refused, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write(name, std.bytes.of_str(text))?
+        ask.file = name.clone()
+        outline(ask)?
+    }
 }
 
-test "each path is described once" {
-    let found = outline_of(r#"[[{"items":[{"id":1,"on":true},{"id":2,"on":true}]}],[]]"#)?
-    assert found.text == std.text.join([
-        ".  object, 1x, 49 chars"
-        ".items  list, 1x, 39 chars"
-        ".items[]  object, 2x, 36 chars"
-        ".items[].id  number, 2x, 2 chars"
-        ".items[].on  boolean, 2x, 8 chars, values: true (2x)"
-    ], "\n")
-    assert found.deeper is .None
+priv fn refused(name: str, text: str, move ask: Ask) -> str fails { std.sys.IoError } {
+    try { told(name, text, move ask)?.text } catch { Refused { text, .. } => "refused: $text", _ => ? }
 }
 
-test "a path starts with the keys that lead to the data" {
-    let found = outline_of(r#"[[{"x":1}],["a","b c",-1,"é"]]"#)?
-    assert found.text.starts_with(r#".a["b c"][-1]["é"]  object"#)
+priv fn line(text: str, path: str) -> str {
+    for l in text.split("\n") { if l.starts_with("$path  ") { return l[path.len() + 2..l.len()].clone() } }
+    "no line"
 }
 
-test "a name is cut between characters, and an escape is one" {
-    let long = std.text.join(Vec.filled(61, "\\n"), "")
-    let entries = ["\"$long$i\":{\"n\":$i}" for i in 0..9]
-    let found = outline_of("[[{${std.text.join(entries, ",")}}],[]]")?
-    let shown = std.text.join(Vec.filled(60, "\\n"), "")
-    assert found.text.contains(", keys: $shown..., $shown..., ")
+/// Records of two kinds, `most` in number. At each place in `rare` stands one of a third kind, and only
+/// that kind has a list with kinds of its own.
+priv fn log(most: u64, rare: Vec<u64>) -> str {
+    let out = ""
+    for i in 0..most {
+        if rare.contains(i) { out.push("{\"type\":\"audit\",\"id\":$i,\"steps\":[{\"op\":\"set\",\"path\":\"/a$i\",\"value\":$i},{\"op\":\"move\",\"from\":\"/b$i\",\"to\":\"/c\"}]}\n"); continue }
+        if i % 3 == 0 { out.push("{\"type\":\"order\",\"id\":$i,\"price\":1.50}\n") } else { out.push("{\"type\":\"click\",\"id\":$i,\"x\":1,\"page\":\"/p\"}\n") }
+    }
+    out
 }
 
-test "what is left out can be reached" {
-    let wide = std.text.join(["\"key_${i}_of_a_wide_record\":[$i]" for i in 0..200], ",")
-    let found = outline_of("[[{\"a\":1,\"b\":[{$wide}]}],[]]")?
-    assert found.deeper == .Some(".b[0]")
+test "eight records of a rare kind are found, with the kinds that only they hold" {
+    let a = told("/a.jsonl", log(200_000, [151_001, 151_002, 151_003, 151_007, 151_011, 151_013, 151_017, 199_999]), Ask { file: "" })?
+    assert line(a.text, "select(.type == \"audit\")") == "8x; holds: .steps"
+    assert line(a.text, "select(.type == \"audit\").steps[]") == "object, 16x; 2 kinds by .op, which is a guess"
+    assert line(a.text, "select(.type == \"audit\").steps[] | select(.op == \"move\")") == "8x; holds: .from .to"
+    assert a.reads > 1
+}
+
+test "a plan written by hand decides, and the file is read once" {
+    let plan = jyt.plan.Plan { places: [jyt.plan.Place { path: "", by: ["page"] }] }
+    let a = told("/a.jsonl", log(30, []), Ask { file: "", plan: .Some(move plan) })?
+    assert line(a.text, "select(.page == \"/p\")").starts_with("20x")
+    assert line(a.text, "select(.page == null)").starts_with("10x")
+    assert a.reads == 1
+}
+
+test "the caller's field counts, and is no guess" {
+    let a = told("/a.jsonl", log(30, []), Ask { file: "", by: ".page" })?
+    assert line(a.text, ".") == "object, 30x; 2 kinds by .page, as asked; described for all kinds together: .type .id"
+}
+
+/// Three records for each of `ids` messages, far apart. The last one has other numbers if `odd`.
+priv fn answers(ids: u64, odd: bool) -> str {
+    let out = ""
+    for part in 0..3u64 { for i in 0..ids { out.push("{\"part\":$part,\"msg\":{\"id\":\"m$i\",\"cost\":{\"in\":${i * 7},\"out\":${if odd && part == 2 && i == ids / 2 { 1 } else { i * 3 }}}}}\n") } }
+    out
+}
+
+test "ids that come again far apart are found" {
+    assert line(told("/a.jsonl", answers(20_000, false), Ask { file: "" })?.text, ".") == "object, 60000x, which share 20000 different .msg.id. All with the same .msg.id repeat the same .msg.cost, so a sum over these records counts them more than once; holds: .part .msg"
+}
+
+test "one record with other numbers, and nothing is said of repeated ones" {
+    for odd in [false, true] {
+        let asked = jyt.plan.Plan { places: [jyt.plan.Place { path: "", id: ["msg", "id"], same: [["msg", "cost"]] }] }
+        assert told("/a.jsonl", answers(40, odd), Ask { file: "", plan: .Some(move asked) })?.text.contains("repeat the same") == !odd
+    }
+}
+
+priv const RICH: str = r#"{
+  // a comment
+  "a.b": {"c d": [1.0, 1e5, 2.50, -0], "e": null},
+  "events": [{"kind": "x\n\"y", "at": [1, [2, {"deep": "é"}]]}, {"kind": "z", "user": {"name": "n"}}, {"kind": "z", "user": {"name": "m"}}, {"kind": "x\n\"y", "at": []},
+             {"kind": "z", "user": {"name": "o"}}, {"kind": "z", "user": {"name": "p"}}, {"kind": "z", "user": {"name": "q"}}, {"kind": "x\n\"y", "at": [3, 4]}],
+  "": {"1": true, "2": false, "3": true},
+  "long": "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
+}"#
+
+/// The first number with an x behind it
+priv fn how_often(text: str) -> str {
+    for word in text.split(" ") { if word.len() > 1 && std.text.is_ascii_digit(word.byte(0)) && word.contains("x") { return word.clone() } }
+    "none"
+}
+
+test "each path of an outline is a key path that finds the same" {
+    let whole = told("/a.jsonc", RICH, Ask { file: "" })?
+    assert whole.pages == 1
+    let count: u64 = 0
+    for l in whole.text.split("\n") {
+        let end = try { l.find("  ")? } catch { std.NotFound { .. } => 0 }
+        if end < 2 { continue }
+        let path = l[0..end].clone()
+        let part = told("/a.jsonc", RICH, Ask { file: "", key_path: path.clone() })?
+        assert how_often(line(part.text, path)) == how_often(line(whole.text, path))
+        count += 1
+    }
+    assert count > 15
+}
+
+test "numbers stand as in the file" {
+    assert line(told("/a.jsonc", RICH, Ask { file: "" })?.text, ".[\"a.b\"][\"c d\"][]") == "number, 4x: 1.0 1x, 1e5 1x, 2.50 1x, -0 1x"
+}
+
+/// What the second pass says if it reads pieces of `piece` bytes
+priv fn in_pieces(text: str, piece: u64) -> str fails { std.sys.IoError, jyt.json.Broken } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a.json", std.bytes.of_str(text))?
+        let fd = std.sys.Fs.open("/a.json", std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let parts = jyt.sample.Parts { file: text.len(), count: 1, size: text.len() }
+        let plan = jyt.plan.Plan { places: [jyt.plan.Place { path: ".events[]", by: ["kind"] }] }
+        let d = jyt.describe.Describe.new(move plan, [], 1, parts)
+        let r = jyt.json.Reader.new(false, jyt.json.Sizes { piece, longest: 10_000 })
+        let tape = jyt.tape.Tape.new()
+        while r.next(fd, mut tape)? { d.feed(tape) }
+        jyt.lines.page(jyt.lines.of(d, true, false), 1).0
+    }
+}
+
+test "the size of the pieces changes nothing" {
+    let whole = in_pieces(RICH, 1_000_000)?
+    for piece in [200u64, 256, 333, 512, 700] { assert in_pieces(RICH, piece)? == whole }
+}
+
+test "what is wrong in a file is named with its line" {
+    let twice = told("/a.json", "{\"a\": 1,\n \"b\": {\"c\": 1,\n \"c\": 2},\n\"a\": 3}", Ask { file: "" })?
+    assert twice.notes[0] == ".b.c is there twice in one object: see line 3."
+    assert twice.notes[1] == ".a is there twice in one object: see line 4."
+    let broken = told("/a.jsonl", "{\"a\":1}\n{\"a\":\n{\"a\":2}\n", Ask { file: "" })?
+    assert line(broken.text, ".a") == "number, 2x: 1 1x, 2 1x"
+    assert broken.notes[0].starts_with("Line 2 is left out")
+    assert refused("/a.json", "{\"a\": 1,\n\"b\": tru}", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
+    assert refused("/a.json", "", Ask { file: "" })?.starts_with("refused: ")
+}
+
+test "a page is never too long, and no name is lost" {
+    let text = "{"
+    for i in 0..900 { text.push("\"name $i\": {\"first $i\": $i, \"second\": \"$i\"}, ") }
+    text.push("\"end\": 1}")
+    let first = told("/a.json", text, Ask { file: "", plan: .Some(jyt.plan.Plan { places: [] }) })?
+    let all = ""
+    for p in 1..first.pages + 1 {
+        let t = told("/a.json", text, Ask { file: "", page: p, plan: .Some(jyt.plan.Plan { places: [] }) })?.text
+        assert t.len() <= 9_500
+        all.push(t)
+    }
+    assert line(all, ".end") == "number, 1x: 1"
+    for i in 0..900 { assert line(all, ".[\"name $i\"][\"first $i\"]") == "number, 1x: $i" }
+    assert refused("/a.json", text, Ask { file: "", page: first.pages + 1, plan: .Some(jyt.plan.Plan { places: [] }) })?.starts_with("refused: There is no page")
+}
+
+test "deep and wide files end well" {
+    let deep = ""
+    for _ in 0..300_000 { deep.push("[") }
+    for _ in 0..300_000 { deep.push("]") }
+    let a = told("/a.json", deep, Ask { file: "" })?
+    assert a.notes.len() == 1 && a.notes[0].starts_with("What is nested more than 64 levels deep")
+    let wide = "{\"k0\":0"
+    for i in 1..100_000 { wide.push(",\"k$i\":$i") }
+    wide.push("}")
+    assert line(told("/a.json", wide, Ask { file: "" })?.text, ".") == "object, 1x; its names are data: 100000 different, such as .k0 .k1 .k2"
+}
+
+test "a byte order mark and line ends of Windows are no fault" {
+    for name in ["/a.jsonl", "/a.jsonc"] {
+        let a = told(name, "\u{feff}{\"a\": 1.0}\r\n", Ask { file: "" })?
+        assert line(a.text, ".a") == "number, 1x: 1.0"
+        assert a.notes.is_empty()
+    }
+}
+
+test "a path that gives more in jq than is counted says so" {
+    let a = told("/a.json", "{\"a\": [{\"x\": [1, 2]}, {\"x\": {\"p\": 3}}], \"b\": [[4]]}", Ask { file: "" })?
+    assert line(a.text, ".a[].x[]") == "number, 2x: 1 1x, 2 1x. In jq, this path also gives the named fields of .a[].x, which are not counted here"
+    assert line(a.text, ".b[][]") == "number, 1x: 4"
 }

@@ -9,7 +9,7 @@ import pytest
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.server import data_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -66,7 +66,6 @@ def test_execute_yq_when_a_path_leads_to_long_integers_then_result_is_exact(
     response = query(content, expression)
 
     assert response.data == expected
-    assert response.rounded is None
 
 
 def test_execute_yq_when_long_digits_are_no_integer_then_they_do_not_change(
@@ -80,34 +79,6 @@ def test_execute_yq_when_long_digits_are_no_integer_then_they_do_not_change(
     assert query(content, ".").data == json.loads(content)
 
 
-@pytest.mark.parametrize(
-    ("content", "expression", "rounded", "result"),
-    [
-        # Any expression but a path runs on the file as yq reads it
-        (f'{{"a": {ID}}}', ".a + 0", ID, float(ID)),
-        (f'{{"a": {ID}}}', ".a | tostring | [.]", ID, [str(ID - 1)]),
-        (f'{{"a": {ID}}}', "[.a] | max", ID, float(ID)),
-        (f'{{"a": {ID}}}', ".a # the one", ID, float(ID)),
-        (f'{{"a": {ID}}}', ".a | select(. > 0)", ID, float(ID)),
-        (f'{{"a": {ID}}}', "to_entries | .[0].value", ID, float(ID)),
-        (f'{{"a": {ID}, "b": 5}}', ".a, .b", ID, [float(ID), 5]),
-        (f'{{"a": {MAX_64_BIT}}}', ".a + 1", MAX_64_BIT, float(2**63)),
-        (f'{{"a": {ABOVE_64_BIT}}}', ".a + 0", ABOVE_64_BIT, float(ABOVE_64_BIT)),
-        # A path on a file that no mapping can hold also goes to yq
-        (f'{{"a": {ID}, "a": 5}}', ".a", ID, 5),
-        (f'{{\n  // {OTHER_ID}\n  "a": {ID}, "a": 5,\n}}', ".a", ID, 5),
-        (rf'{{"\ud83d": {ID}, "b": 5}}', ".b", ID, 5),
-    ],
-)
-def test_execute_yq_when_yq_has_to_round_then_result_names_the_integer(
-    query: Any, content: str, expression: str, rounded: int, result: float
-) -> None:
-    response = query(content, expression)
-
-    assert response.data == result
-    assert response.rounded == str(rounded)
-
-
 @pytest.mark.parametrize("expression", ["max + 1", f"min == {ID}", ".[0]) | (."])
 def test_execute_yq_when_yq_refuses_the_expression_then_long_integers_do_not_hide_it(
     query: Any, expression: str
@@ -116,73 +87,9 @@ def test_execute_yq_when_yq_refuses_the_expression_then_long_integers_do_not_hid
         query(f"[{ID}, {OTHER_ID}]", expression)
 
 
-def test_outline_when_rounded_integer_is_very_long_then_advisory_shows_its_start(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "a.json", f'{{"a": {"7" * 200}, "a": 1}}')
-
-    assert f"{'7' * 40}... here" in data(path)["advisory"]
-
-
 def test_execute_yq_when_number_is_a_key_then_file_is_still_refused(query: Any) -> None:
     with pytest.raises(YQExecutionError, match="looking for beginning of object key"):
         query(f"{{{ID} /* a key */ : 1}}", ".")
-
-
-def test_outline_when_file_is_not_utf8_then_long_integer_is_exact(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "a.json"
-    path.write_bytes(b'{"id": %d, "name": "caf\xe9"}' % ID)
-
-    assert data(str(path), "id")["result"].endswith(f"values: {ID}")
-
-
-@pytest.mark.parametrize("bad_line", ["", '{"id": 11'])
-def test_outline_when_json_lines_have_long_integers_then_values_are_exact(
-    tmp_path: Path, bad_line: str
-) -> None:
-    records = "".join(f'{{"id": {n}}}\n' for n in (ID, ID, OTHER_ID))
-    path = write(tmp_path / "log.jsonl", records + bad_line)
-
-    outline = data(path, "id")["result"]
-
-    assert outline == (f".id  number, 3x, 57 chars, values: {ID} (2x), {OTHER_ID} (1x)")
-
-
-@pytest.mark.parametrize("key", ['a"b', "a\\b"])
-def test_data_when_key_is_escaped_then_more_than_64_bits_are_exact(
-    tmp_path: Path, key: str
-) -> None:
-    path = write(tmp_path / "a.json", json.dumps({key: ABOVE_64_BIT}))
-
-    response = data(path, key_path=json.dumps(key))
-
-    assert response["result"].endswith(f"values: {ABOVE_64_BIT}")
-    assert response["advisory"] is None
-
-
-def test_data_when_key_has_a_wildcard_then_response_names_the_integer(
-    tmp_path: Path,
-) -> None:
-    content = f'{{"a*": {{"id": {ID}}}}}'
-    path = write(tmp_path / "a.json", content)
-
-    response = data(path, key_path='"a*".id')
-
-    assert response["result"].endswith(f"values: {ID - 1}")
-    assert f"rounded the integer {ID} here" in response["advisory"]
-
-
-def test_outline_when_json_has_long_integers_then_values_are_exact(
-    tmp_path: Path,
-) -> None:
-    path = write(tmp_path / "a.json", f'{{"id": {ID}, "big": {ABOVE_64_BIT}}}')
-
-    outline = data(path)["result"]
-
-    assert f".id  number, 1x, 19 chars, values: {ID}" in outline
-    assert f".big  number, 1x, 30 chars, values: {ABOVE_64_BIT}" in outline
 
 
 @pytest.mark.parametrize(

@@ -75,11 +75,11 @@ class ToolResponse(DictAccessMixin, BaseModel):
 class DataResponse(ToolResponse):
     """The outline that ``data`` returns."""
 
-    result: Any = None
-    format: str = ""
+    result: str
+    page: int
+    pages: int
     advisory: str | None = None
     schema_info: SchemaInfo | None = None
-    structure_summary: str | None = None
 
 
 class ServerInfoResponse(ToolResponse):

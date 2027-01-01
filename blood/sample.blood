@@ -1,0 +1,68 @@
+/// A part of a file's values, to plan from. It keeps which names and types there are, and short texts.
+namespace jyt.sample
+
+/// A longer text is kept as its first bytes, one more than this.
+pub const SHORT: u64 = 64
+priv const ITEMS: u64 = 64
+priv const DEPTH: u64 = 48
+
+/// Values that it holds at most, which is 11 MB
+priv const MOST: u64 = 400_000
+
+/// The parts of a file that every sample of it holds: `count` parts of `size` bytes, at equal distances.
+@derive(Copy)
+pub struct Parts { pub file: u64, pub count: u64, pub size: u64 }
+
+pub fn Parts.start(p: Parts, i: u64) -> u64 { p.file / p.count * i }
+
+pub fn Parts.hold(p: Parts, at: u64) -> bool {
+    let gap = std.num.max(p.file / p.count, 1)
+    at / gap < p.count && at % gap < p.size
+}
+
+pub struct Sample { pub tape: jyt.tape.Tape, priv open: Vec<u32> }
+
+pub fn Sample.new() -> Sample { Sample { tape: jyt.tape.Tape.new(), open: [] } }
+
+priv fn put(mut text: std.bytes.Bytes, part: [u8]) -> jyt.tape.Span {
+    let start = text.len().to_u32()
+    text.push_bytes(part)
+    jyt.tape.Span { start, end: text.len().to_u32() }
+}
+
+priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64) {
+    let row = from.rows[at]
+    let key = put(mut s.tape.text, from.slice(row.key))
+    let place = s.tape.rows.len()
+    if !row.kind.holds() {
+        let text = from.slice(row.text)
+        let span = put(mut s.tape.text, text[0..std.num.min(text.len, SHORT + 1)])
+        s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: span, next: place.to_u32() + 1 })
+        return
+    }
+    s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: .{ start: 0, end: 0 }, next: place.to_u32() + 1 })
+    let end = from.after(at)
+    let child = at + 1
+    let items: u64 = 0
+    while depth < DEPTH && child < end && (row.kind is .Object || items < ITEMS) {
+        s.write(from, child, depth + 1)
+        child = from.after(child)
+        items += 1
+    }
+    s.tape.rows[place].next = s.tape.rows.len().to_u32()
+}
+
+/// Keep a value that is whole in its piece.
+pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64) { if s.tape.rows.len() < MOST { s.write(from, at, 0) } }
+
+/// An object or list that goes on behind its piece.
+pub fn Sample.enter(mut s: Sample, from: jyt.tape.Tape, at: u64) {
+    let key = put(mut s.tape.text, from.key(at))
+    s.open.push(s.tape.rows.len().to_u32())
+    s.tape.rows.push(jyt.tape.Row { kind: from.rows[at].kind, key, text: .{ start: 0, end: 0 }, next: jyt.tape.OPEN })
+}
+
+pub fn Sample.leave(mut s: Sample) {
+    let at = s.open.pop() ?? jyt.tape.OPEN
+    if at != jyt.tape.OPEN { s.tape.rows[at.to_u64()].next = s.tape.rows.len().to_u32() }
+}

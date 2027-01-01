@@ -1,51 +1,99 @@
-"""Running ``jyt-core``, the program in Blood that comes with the package.
-
-Only the packages for some systems have it. The others do the same work in Python.
-"""
+"""Running ``jyt-core``, the program in Blood that comes with the package."""
 
 from __future__ import annotations
 
 import json
-import logging
 import os
+import platform
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from mcp_json_yaml_toml.json_utils import dump_json
-
-__all__ = ["CORE_PATH", "run_core"]
-
-logger = logging.getLogger(__name__)
+__all__ = ["CORE_PATH", "CORE_SECONDS", "CoreError", "Outline", "outline"]
 
 CORE_NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
 CORE_PATH = Path(__file__).parent.parent / "binaries" / CORE_NAME
 
-CORE_SECONDS = 30
+# Measured: 6 s for a log of 1 GB
+CORE_SECONDS = 290
+
+REFUSED = 1
 
 
-def run_core(command: str, data: Any) -> dict[str, Any] | None:
-    """Give JSON data to a command of the program, and read its answer.
+class CoreError(Exception):
+    """Why the program gave no answer, as a text for the caller of a tool."""
+
+
+@dataclass(frozen=True)
+class Outline:
+    """One page of the outline of a file."""
+
+    text: str
+    page: int
+    pages: int
+    notes: list[str]
+
+
+def no_program() -> str:
+    """Say what the caller can do on a system that the program was not built for."""
+    return (
+        f"This package has no outline program for {platform.system()} on "
+        f"{platform.machine()}: {CORE_PATH} does not exist. The packages for Linux, "
+        "Windows, and macOS 15 or newer have it. In a checkout of the repository, "
+        "scripts/build_core.sh builds it. The tool data_schema works without it."
+    )
+
+
+def run_core(arguments: list[str]) -> bytes:
+    """Run the program.
 
     Returns:
-        The answer, or None if this package has no such program or it failed.
+        What it writes
 
     Raises:
-        ValueError: If JSON cannot hold the data.
+        CoreError: If it does not exist, or refuses, or fails.
     """
     if not CORE_PATH.is_file():
-        return None
-    text = dump_json(data)
+        raise CoreError(no_program())
     try:
         result = subprocess.run(
-            [CORE_PATH, command],
-            input=text.encode(),
+            [CORE_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
-            check=True,
+            check=False,
             timeout=CORE_SECONDS,
         )
-        return json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as e:
-        logger.warning("jyt-core %s failed, so Python does the work: %s", command, e)
-        return None
+    except subprocess.TimeoutExpired as e:
+        raise CoreError(f"jyt-core took longer than {CORE_SECONDS} seconds.") from e
+    except (OSError, ValueError) as e:
+        raise CoreError(f"jyt-core could not be run: {e}") from e
+    said = result.stderr.decode(errors="replace").strip()
+    if result.returncode == REFUSED and said:
+        raise CoreError(said)
+    if result.returncode:
+        raise CoreError(f"jyt-core failed with exit code {result.returncode}: {said}")
+    return result.stdout
+
+
+def outline(
+    path: Path,
+    *,
+    key_path: str | None = None,
+    page: int = 1,
+    document_index: int | None = None,
+    kinds_by: str | None = None,
+) -> Outline:
+    """Outline a file, or the part of it at a key path.
+
+    Raises:
+        CoreError: If there is no outline
+    """
+    arguments = ["outline", str(path), "--page", str(page)]
+    if key_path:
+        arguments += ["--key", key_path]
+    if document_index is not None:
+        arguments += ["--document", str(document_index)]
+    if kinds_by:
+        arguments += ["--by", kinds_by]
+    return Outline(**json.loads(run_core(arguments)))

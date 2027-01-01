@@ -1,0 +1,84 @@
+/// Whether records that share an id repeat the same values. The answer counts for the whole file,
+/// because every record is compared. If there are too many ids to hold, there is no answer.
+namespace jyt.repeats
+
+pub struct Check {
+    pub id: Vec<str>
+    pub same: Vec<Vec<str>>
+    /// Which of `same` no record has denied
+    pub holds: Vec<bool>
+    pub records: u64
+    pub given_up: bool
+    /// Places in `ids`, plus one
+    priv table: Vec<u32>
+    priv ids: Vec<u64>
+    /// For each of `same`, its hash for each id
+    priv sums: Vec<Vec<u64>>
+}
+
+/// What a check found
+pub struct Found { pub ids: u64, pub same: Vec<Vec<str>> }
+
+pub fn Check.new(move id: Vec<str>, move same: Vec<Vec<str>>) -> Check {
+    let n = same.len()
+    let sums: Vec<Vec<u64>> = []
+    for _ in 0..n { sums.push([]) }
+    Check { id, same, holds: Vec.filled<bool>(n, true), records: 0, given_up: false, table: [], ids: [], sums }
+}
+
+pub fn Check.give_up(mut c: Check) {
+    c.given_up = true
+    c.table = []
+    c.ids = []
+    c.sums = []
+}
+
+/// `spare` is the room that all counts share, in numbers of 64 bits.
+pub fn Check.add(mut c: Check, tape: jyt.tape.Tape, object: u64, mut spare: u64) {
+    if c.given_up { return }
+    c.records += 1
+    let id = tape.find(object, c.id) ?? std.u64.MAX
+    if id == std.u64.MAX || !(tape.rows[id].kind is .String) { c.give_up(); return }
+    if c.ids.len() * 2 >= c.table.len() {
+        let size = std.num.max(1024, c.table.len() * 2)
+        // The table, and the lists, which double when they are full
+        let more = size / 2 + (1 + c.same.len()) * size / 2
+        if more > spare { c.give_up(); return }
+        spare -= more / 2
+        c.table = Vec.filled<u32>(size, 0)
+        for i in 0..c.ids.len() {
+            let at = c.ids[i] & (size - 1)
+            while c.table[at] != 0 { at = (at + 1) & (size - 1) }
+            c.table[at] = i.to_u32() + 1
+        }
+    }
+    let hash = tape.hash(id)
+    let mask = c.table.len() - 1
+    let at = hash & mask
+    while c.table[at] != 0 && c.ids[c.table[at].to_u64() - 1] != hash { at = (at + 1) & mask }
+    let new = c.table[at] == 0
+    if new { c.ids.push(hash); c.table[at] = c.ids.len().to_u32() }
+    let place = c.table[at].to_u64() - 1
+    let left = false
+    for q in 0..c.same.len() {
+        if !c.holds[q] { continue }
+        let sum: u64 = if tape.find(object, c.same[q]) is .Some(v) { tape.hash(v) } else { 0 }
+        if new { c.sums[q].push(sum) } else if c.sums[q][place] != sum { c.holds[q] = false; c.sums[q] = []; continue }
+        left = true
+    }
+    if !left { c.give_up() }
+}
+
+/// What holds for every record, if it is worth a line: at least 20 ids, a fifth of the records
+/// repeats one, and the values differ between the ids.
+pub fn Check.found(c: Check) -> Option<Found> {
+    if c.given_up || c.ids.len() <= 20 || c.ids.len() * 5 > c.records * 4 { return .None }
+    let same: Vec<Vec<str>> = []
+    for q in 0..c.same.len() {
+        if !c.holds[q] { continue }
+        let seen: Set<u64> = Set.new()
+        for s in c.sums[q] { if seen.len() * 5 < c.ids.len() { let _ = seen.insert(s) } }
+        if seen.len() * 5 >= c.ids.len() { same.push(c.same[q].clone()) }
+    }
+    if same.is_empty() { .None } else { .Some(Found { ids: c.ids.len(), same: move same }) }
+}
