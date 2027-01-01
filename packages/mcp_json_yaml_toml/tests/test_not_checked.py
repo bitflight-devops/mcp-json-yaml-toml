@@ -330,9 +330,13 @@ def test_check_when_the_search_worked_and_no_schema_fits_then_says_nothing(
     assert not edit("other.json", a=1)
 
 
-@pytest.mark.parametrize("text", ["# $schema: none\na: 1\n", ""], ids=["off", "empty"])
+@pytest.mark.parametrize(
+    ("text", "more"),
+    [("# $schema: none\na: 1\n", "# changed\n"), ("", "\n")],
+    ids=["off", "empty"],
+)
 def test_check_when_a_list_would_not_help_the_file_then_says_nothing(
-    tmp_path: Path, web: Web, edit: Callable[..., str], text: str
+    tmp_path: Path, web: Web, edit: Callable[..., str], text: str, more: str
 ) -> None:
     path = tmp_path / "a.yaml"
     path.write_text(text, "utf-8")
@@ -341,6 +345,6 @@ def test_check_when_a_list_would_not_help_the_file_then_says_nothing(
 
     assert "The file was not checked" in edit("app.json", mode="turbo")
 
-    path.write_text(f"{text}# changed\n", "utf-8")
+    path.write_text(f"{text}{more}", "utf-8")
 
     assert hook.check_changed_files(str(tmp_path), "a.yaml") == "{}"
