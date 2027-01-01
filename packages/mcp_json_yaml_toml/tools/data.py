@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastmcp.exceptions import ToolError
-from fastmcp.tools import tool
 from pydantic import Field
 
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
@@ -20,9 +19,10 @@ from mcp_json_yaml_toml.services.get_operations import (
     get_server_info,
     get_structure,
 )
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 
-@tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=60.0)
+@agent_tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=60.0)
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     key_path: Annotated[
@@ -73,7 +73,7 @@ def data(
         return get_server_info()
 
     if schema_url and data_type != "schema":
-        raise ToolError("schema_url needs data_type 'schema'")
+        raise InputError("schema_url needs data_type 'schema'")
     path = resolve_file_path(file_path, must_exist=not schema_url)
     if data_type == "schema":
         return get_schema(path, schema_manager, schema_url, key_path)

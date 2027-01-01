@@ -32,6 +32,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     try_load_local_schema,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.shared_folders import is_repository
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -231,8 +232,9 @@ def read_extends(
 
 
 def is_side_file(path: Path) -> bool:
-    """Tell whether a path leads to the side file of a project."""
-    return path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}")
+    """Tell whether a path leads to the side file of a project, also through a link."""
+    paths = (path.absolute(), path.resolve())
+    return any(place.as_posix().endswith(f"/{SIDE_FILE_PATH}") for place in paths)
 
 
 def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
@@ -337,7 +339,7 @@ def extended_url(text: str, side_file: str) -> str:
         return base.beside(catalog_at(text))
     folder = local_path(side_file).resolve().parent
     path = Path(os.path.normpath(folder / unquote(catalog_at(text))))
-    top = next((p for p in folder.parents if (p / ".git").exists()), None)
+    top = next(filter(is_repository, folder.parents), None)
     if top and not path.is_relative_to(top):
         raise UnusableSchemaError(
             f"it leads out of the repository {top}, to {path}. A catalog in another "

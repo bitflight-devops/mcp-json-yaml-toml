@@ -9,10 +9,9 @@ import datetime
 import time
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
-
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -33,6 +32,7 @@ from mcp_json_yaml_toml.services.outline import MAX_CHARS, outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
 from mcp_json_yaml_toml.services.schema_validation import (
     address_of,
+    implied_note,
     no_schema_message,
     read_schema,
     search_note,
@@ -47,7 +47,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from mcp_json_yaml_toml.backends.base import YQResult
-    from mcp_json_yaml_toml.schemas import SchemaInfo, SchemaManager
+    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
 
@@ -88,25 +89,26 @@ def get_schema(
         key_path: The part of the schema to show.
 
     Raises:
-        ToolError: If the key path is invalid, or leads to nothing in the schema.
+        InputError: If the key path is invalid, or leads to nothing in the schema.
     """
     key = parsed_key_path(key_path or ".")
     found = schema_manager.find_schemas(path, schema_url)
-    response = read_found_schema(path, found.schemas, key, schema_manager)
+    response = read_found_schema(path, found, key, schema_manager)
     if note := search_note(found.notes):
-        response.message = f"{response.message.rstrip('.')}. {note}"
+        response.message = f"{response.message}\n{note}"
     return response
 
 
 def read_found_schema(
-    path: Path, schemas: list[SchemaInfo], key: KeyPath, schema_manager: SchemaManager
+    path: Path, found: FoundSchemas, key: KeyPath, schema_manager: SchemaManager
 ) -> SchemaResponse:
     """Read the schema that was found for a file, or say why there is not one."""
+    schemas = found.schemas
     if len(schemas) != 1:
         message = (
-            several_schemas_message(schemas)
+            several_schemas_message(path, schemas)
             if schemas
-            else no_schema_message(path, schema_manager.catalog_problems)
+            else no_schema_message(path, found.unavailable)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
 
@@ -115,10 +117,11 @@ def read_found_schema(
         schema_file = schema_manager.get_schema_path(schema)
         content = read_schema(schema_file)
     except UnusableSchemaError as e:
+        note = implied_note(path, found)
         message = (
             f"The schema {address_of(schema)} cannot be shown: {e}"
             if schema.source == "call"
-            else unchecked_schema_message(schema, str(e))
+            else unchecked_schema_message(path, schema, str(e), note)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
     part = part_at(content, key)
@@ -158,7 +161,7 @@ def part_at(schema: Any, key: KeyPath) -> Any:
     """Get the part of a schema at a key path.
 
     Raises:
-        ToolError: If there is nothing.
+        InputError: If there is nothing.
     """
     part = schema
     for name in key.parts:
@@ -167,7 +170,7 @@ def part_at(schema: Any, key: KeyPath) -> Any:
             children = part if isinstance(part, dict | list) else {}
             part = children[int(name) if isinstance(children, list) else name]
         except (LookupError, ValueError) as e:
-            raise ToolError(f"The schema has nothing at '{key.text}'") from e
+            raise InputError(f"The schema has nothing at '{key.text}'") from e
     return part
 
 
@@ -175,12 +178,12 @@ def parsed_key_path(key_path: str) -> KeyPath:
     """Split a key path into its parts.
 
     Raises:
-        ToolError: If the text is not a key path.
+        InputError: If the text is not a key path.
     """
     try:
         return parse_key_path(key_path)
     except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise InputError(str(e)) from e
 
 
 UNAPPLIED_MERGE_KEY = (
@@ -224,7 +227,7 @@ def read_documents(
         The values, and a note on what they leave out or show in another place, if any.
 
     Raises:
-        ToolError: If the file cannot be read
+        InputError: If the file cannot be read
     """
     input_format, document_index = check_input_file(path, document_index)
     if input_format == FormatType.JSONL and not key.parts:
@@ -237,7 +240,7 @@ def read_documents(
     try:
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
-        raise ToolError(f"Cannot outline the file: {e}") from e
+        raise InputError(f"Cannot outline the file: {e}") from e
     if input_format == FormatType.YAML and '"<<":' in result.stdout:
         if merged := read_with_merge_keys(path, key, document_index):
             result, left_out = merged
@@ -274,7 +277,7 @@ def get_structure(
     """Outline a file, or the part of it at a key path, and name the schema of the file.
 
     Raises:
-        ToolError: If the file cannot be read, or the key path is invalid.
+        InputError: If the file cannot be read, or the key path is invalid.
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)

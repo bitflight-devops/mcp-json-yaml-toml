@@ -83,6 +83,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     last_change,
     schema_cache_dir,
 )
+from mcp_json_yaml_toml.schemas.shared_folders import distrust_found
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -546,16 +547,21 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        found = git_lookup.at_commits(
-            decide(self.steps(file_path, schema_url, git_lookup))
-        )
+        step = decide(self.steps(file_path, schema_url, git_lookup))
+        found = git_lookup.at_commits(step.chosen())
         schemas = with_own_files(
             each_once(found), file_path.resolve().parent, git_lookup
         )
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
-        return FoundSchemas(schemas, git_lookup.notes, unread)
+        return FoundSchemas(
+            schemas,
+            step.candidates(),
+            dict(self.catalog_problems),
+            git_lookup.notes,
+            unread,
+        )
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
@@ -565,6 +571,10 @@ class SchemaManager:
         Yields:
             What each place names, before the next place is read.
         """
+        file_path = file_path.absolute()
+        if ".." in file_path.parts:
+            # A pattern for a folder fits no path with '..', but it can fit a link's name
+            file_path = file_path.parent.resolve() / file_path.name
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             yield named_step(
@@ -789,7 +799,7 @@ class SchemaManager:
 
     def scan_for_schema_dirs(
         self, search_paths: list[Path], max_depth: int = 5
-    ) -> list[Path]:
+    ) -> tuple[list[Path], dict[str, str]]:
         """Recursively scan directories for schema caches.
 
         Args:
@@ -797,9 +807,10 @@ class SchemaManager:
             max_depth: Maximum directory depth to search.
 
         Returns:
-            List of discovered schema directories.
+            The directories that it saved, and why it did not save each other one.
         """
-        discovered = []
+        discovered: list[Path] = []
+        not_trusted: dict[str, str] = {}
 
         for search_path in search_paths:
             if not search_path.exists() or not search_path.is_dir():
@@ -823,14 +834,19 @@ class SchemaManager:
                 if any(f.endswith(".schema.json") for f in files):
                     is_schema_dir = True
 
-                if is_schema_dir and dir_path not in discovered:
+                if not is_schema_dir or dir_path in discovered:
+                    continue
+                if problem := distrust_found(dir_path, search_path):
+                    not_trusted[str(dir_path)] = problem
+                else:
                     discovered.append(dir_path)
+                    not_trusted.pop(str(dir_path), None)
 
         with change_config(self.config_path) as config:
             config.discovered_dirs = [str(p) for p in discovered]
             config.last_scan = datetime.datetime.now(datetime.UTC).isoformat()
 
-        return discovered
+        return discovered, not_trusted
 
     def add_custom_dir(self, directory: Path) -> None:
         """Add a custom schema cache directory.

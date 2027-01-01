@@ -15,7 +15,7 @@ The server uses the first of these that gives a schema:
 | 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                                                | Explicit |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                             | Implied  |
 
-An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. The message of `validate` names an implied schema and says that it is implied. `schema_info.implied` is then `true`, also when the file fits the schema.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
@@ -38,6 +38,20 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `server`      | Nothing                                                                                                                        | The server has the schema of a [side file](#schemas-in-other-repositories), and no other one counts   |
 
 An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
+
+### What a message says about an implied schema
+
+The [check after each edit](after-edit-check.md), [`validate`](tools.md#validate), and the [command `check`](commit-hook.md) use the same lines:
+
+```text
+The file /work/shop/data/version.json associated schema version.json is implied by the pattern version.json. There are 0 other possible schema it matches.
+"A project version descriptor file used by Nerdbank.GitVersioning", from the public list https://www.schemastore.org/api/json/catalog.json: https://raw.githubusercontent.com/dotnet/Nerdbank.GitVersioning/master/src/NerdBank.GitVersioning/version.schema.json
+To list, view, search for, or assign a schema: data_schema action="find", file_path="/work/shop/data/version.json"
+```
+
+- The number counts the other schemas that [`find`](tools.md#find) lists for the file.
+- The second line has the description from the list, the place where the link is written, and the address of the schema. For an extension, it starts with `From the editor extension` and has no description.
+- If SchemaStore.org or a catalog that you added cannot be loaded, the number is a minimum, such as `at least 0`, and the file can have an explicit schema that was not found. The check after an edit then names the list and the reason in one more line, `validate` in `not_searched`, and `check` once for all files.
 
 ### Turn the schema of a YAML file off
 
@@ -79,6 +93,8 @@ A project can give its files schemas in `.schemas/catalog.json`, in the [format 
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
+
+In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you or to an administrator. `validate` names each of the others in `catalogs_not_trusted`. To use one of them, name it in `extends` of your own [side file](#schemas-in-other-repositories). If that leads to a catalog in the shared folder itself, schema files that other users added beside it do not count. On Windows, the server cannot tell such folders apart, and uses each one.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
 

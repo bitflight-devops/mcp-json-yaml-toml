@@ -6,10 +6,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
 from tomlkit.exceptions import TOMLKitError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     detect_file_format,
     parse_content_for_validation,
@@ -100,7 +100,7 @@ def read_version(path: Path, content: bytes) -> Version:
         return read_lines(content)
     try:
         text = text_to_check(content, file_format)
-    except ToolError as e:
+    except InputError as e:
         return Version(None, faults=(Fault(str(e), known_by="encoding"),))
     return read_documents(text, file_format)
 
@@ -110,7 +110,7 @@ def read_documents(text: str, file_format: FormatType) -> Version:
     try:
         data, outside = parse_content_for_validation(text, file_format)
         return Version(text, data, outside_json=outside)
-    except ToolError as e:
+    except InputError as e:
         cause = e.__cause__
     # A code that is not positive means that yq did not run to its end
     is_fault = (
@@ -143,7 +143,7 @@ def utf8_text(content: bytes) -> str | None:
     """The text of the content, or None if it is not UTF-8."""
     try:
         return text_to_check(content, FormatType.JSONL)
-    except ToolError:
+    except InputError:
         return None
 
 

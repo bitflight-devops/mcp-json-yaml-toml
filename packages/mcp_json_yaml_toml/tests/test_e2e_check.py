@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,37 @@ def test_check_when_the_output_cannot_show_a_name_then_still_reports_the_file(
     assert "\\xf6\\xdfe.json: cannot be parsed" in result.stdout
 
 
+def test_check_when_it_runs_then_does_not_load_the_mcp_libraries(
+    home: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "port.json").write_text('{"required": ["port"]}', encoding="utf-8")
+    (tmp_path / "app.json").write_text(
+        '{"$schema": "./port.json", "port": 80}', encoding="utf-8"
+    )
+
+    folders = {"HOME": str(home), "USERPROFILE": str(home)}
+    command = [*server_command(), "check", "app.json"]
+    result = run(tmp_path, *command, PYTHONPROFILEIMPORTTIME="1", **folders)
+
+    assert result.stdout == "1 file: 1 valid.\n"
+    # Python writes one line for each module that it loads
+    loaded = {line.split("|")[-1].strip() for line in result.stderr.splitlines()}
+    assert "json" in loaded
+    assert not loaded & {"fastmcp", "mcp"}
+
+
+def test_server_module_when_it_is_run_as_a_program_then_takes_the_same_commands(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "broken.json").write_text("{", encoding="utf-8")
+
+    module = "mcp_json_yaml_toml.server"
+    result = run(tmp_path, sys.executable, "-m", module, "check", "broken.json")
+
+    assert result.returncode == 1
+    assert "broken.json: cannot be parsed" in result.stdout
+
+
 def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
     home: Path, tmp_path: Path
 ) -> None:
@@ -101,7 +133,7 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
 
     implied = run_hook("implied.YML")
     assert implied.returncode == 0, implied.stderr
-    assert "implied.YML: breaks its implied schema (" in implied.stdout
+    assert "implied.YML: breaks its implied schema: " in implied.stdout
 
     chosen = run_hook("-chosen.yaml")
     assert chosen.returncode == 1

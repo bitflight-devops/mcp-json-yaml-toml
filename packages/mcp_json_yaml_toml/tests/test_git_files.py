@@ -399,7 +399,7 @@ def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named
     assert both["schema_check"] == "not checked"
     for text in (both["schema_message"], hook_report(shop)):
         assert "2 schemas fit this file equally" in text
-        assert "To follow a tag or a branch, write its name in place of the ID." in text
+        assert f'action="find", file_path="{shop / "data/orders/a.json"}"' in text
         for version in (old, new):
             assert f"{HOST}/orders.git#{version}:contracts/order.schema.json" in text
 
@@ -888,6 +888,25 @@ def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
     for text in (asked["message"], printed, told):
         assert "old copy was used" in text
         assert f"{source}: commit " in text
+
+
+def test_refresh_when_it_fails_and_a_schema_is_implied_then_what_implies_it_is_first(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    public = Path(write(shop / "public.json", id_is("string"))).as_uri()
+    write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
+    path = write(shop / "data/returns/a.json", '{"id": 7}')
+    validate(shop, "data/returns/a.json")
+    host.rename("orders", "gone")
+    wait(HOUR)
+
+    first, *_, old_copy, errors = hook_report(shop, "data/returns/a.json").splitlines()
+
+    assert first.startswith(f"The file {path} associated schema Public is implied by")
+    assert old_copy.startswith("An old copy was used, because a refresh failed: ")
+    assert errors.startswith(f"{path} breaks its implied schema: ")
 
 
 def test_refresh_when_it_fails_and_the_old_commit_lacks_the_file_then_the_old_copy_is_named(
@@ -1822,8 +1841,9 @@ def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choos
     text = hook_report(shop)
 
     assert "20 schemas fit this file equally" in text
-    assert 'action="associate"' in text
-    assert "write its name in place of the ID" in text
+    assert (
+        f'data_schema action="find", file_path="{shop / "data/orders/a.json"}"' in text
+    )
 
 
 @pytest.mark.usefixtures("offline")

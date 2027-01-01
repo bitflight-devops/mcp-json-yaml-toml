@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastmcp.exceptions import ToolError
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
@@ -29,6 +28,7 @@ from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     detect_file_format,
@@ -36,7 +36,6 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.git_files import PREFIX
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
@@ -70,15 +69,14 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
-    from mcp_json_yaml_toml.schemas.models import SearchNotes
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas, SearchNotes
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters, and two lists of
-# places can come before the errors
+MAX_DESCRIPTION_CHARS = 200
 MAX_PLACES = 3
 MAX_PLACE_CHARS = 300
 
@@ -94,11 +92,11 @@ CHECK_SECONDS = 40
 SCHEMA_ERRORS = (
     ArithmeticError,
     AttributeError,
+    InputError,
     LookupError,
     OSError,
     RecursionError,
     SchemaError,
-    ToolError,
     TypeError,
     UnknownType,
     Unresolvable,
@@ -119,29 +117,41 @@ def place_of(url: str, file: str) -> str:
     return f"{url}, in {file}" if file else url
 
 
-def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
-    """Say why a file's schema was not used, and how to give the file another one."""
+def way_to_choose(path: Path) -> str:
+    """Say how to get from a file to its schemas. The reply there has the steps."""
     return (
-        f"A schema for this file could not be used or looked up: {schema.name} "
-        f"({address_of(schema)}): {problem.rstrip('.')}. The file is not checked until "
-        f"that is corrected, or until it has another schema. {CHOOSE_SCHEMA}"
+        "To list, view, search for, or assign a schema: data_schema "
+        f'action="find", file_path="{path}"'
     )
 
 
-CHOOSE_SCHEMA = (
-    "To choose a schema, pass its URL as schema_url to data_schema with "
-    'action="validate", or save a user schema association for this file with '
-    'action="associate"'
-)
+def unchecked_schema_message(
+    path: Path, schema: SchemaInfo, problem: str, note: str
+) -> str:
+    """Say why a file's schema was not used, and how to give the file another one.
+
+    Args:
+        path: The file.
+        schema: The schema.
+        problem: Why it was not used.
+        note: What ``implied_note`` says about it.
+    """
+    why = (
+        f"{problem.rstrip('.')}. The file is not checked until that is corrected, or "
+        "until it has another schema."
+    )
+    if note:
+        return (
+            "The implied schema for this file could not be used or looked up: "
+            f"{why}\n{note}"
+        )
+    return (
+        f"A schema for this file could not be used or looked up: {schema.name} "
+        f"({address_of(schema)}): {why}\n{way_to_choose(path)}"
+    )
 
 
-STAYS_AT_COMMIT = (
-    " An address with a commit ID stays at that commit. To follow a tag or a branch, "
-    "write its name in place of the ID."
-)
-
-
-def several_schemas_message(schemas: list[SchemaInfo]) -> str:
+def several_schemas_message(path: Path, schemas: list[SchemaInfo]) -> str:
     """Say how to choose one of the schemas that fit a file equally, and list them."""
     shown = [
         f"{schema.name} ({address_of(schema)})" for schema in schemas[:MAX_SCHEMAS]
@@ -149,11 +159,10 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     if len(schemas) > MAX_SCHEMAS:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
-    stays = any(schema.url.startswith(PREFIX) for schema in schemas)
     # The list is at the end, because the check after an edit cuts a long text there
     return (
-        f"{len(schemas)} schemas fit this file equally, so none was used. "
-        f"{CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''} They are: {listed}."
+        f"{len(schemas)} schemas fit this file equally, so none was used.\n"
+        f"{way_to_choose(path)}\nThey are: {listed}."
     )
 
 
@@ -172,11 +181,11 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
     if not unavailable:
         return (
             "No schema matches this file's name, so its keys and values were not "
-            'checked. Search the public schemas: data_schema with action="find" and the '
-            f"tool or format as schema_name. {CHOOSE_SCHEMA}"
+            f"checked.\n{way_to_choose(path)}"
         )
     return (
-        f"The file was not checked, and {missed_schema(unavailable)}. {CHOOSE_SCHEMA}"
+        f"The file was not checked, and {missed_schema(unavailable)}.\n"
+        f"{way_to_choose(path)}"
     )
 
 
@@ -189,45 +198,69 @@ def missed_schema(unavailable: dict[str, str]) -> str:
     )
 
 
-def implied_note(schema: SchemaInfo) -> str:
-    """Say that a schema is implied and how to choose one. Empty if it is explicit."""
-    if not schema.implied:
+def implied_note(
+    path: Path, found: FoundSchemas, *, names_unavailable: bool = True
+) -> str:
+    """Say what links a file to its implied schema, and how to get to other schemas.
+
+    Args:
+        path: The file.
+        found: What the search for its schema found. Without an implied schema, the note
+            is empty.
+        names_unavailable: Whether the note names the lists of schemas that could not be
+            loaded. A reply can have them elsewhere.
+    """
+    if len(found.schemas) != 1 or not found.schemas[0].implied:
         return ""
-    return (
-        f" This schema, {schema.name}, is only implied by the file's path, so it can "
-        f"be the wrong one. {CHOOSE_SCHEMA}."
-    )
+    [schema] = found.schemas
+    others = f"{'at least ' if found.unavailable else ''}{found.candidates - 1}"
+    description = cut_middle(schema.description, MAX_DESCRIPTION_CHARS)
+    start = f'"{description}", from' if description else "From"
+    place = "the editor extension" if schema.source == "ide" else "the public list"
+    lines = [
+        (
+            f"The file {path} associated schema {schema.name} is implied by the pattern "
+            f"{schema.pattern}. There are {others} other possible schema it matches."
+        ),
+        f"{start} {place} {schema.named_by}: {place_of(schema.url, schema.file)}",
+        way_to_choose(path),
+    ]
+    if found.unavailable and names_unavailable:
+        lines.append(
+            "A list of schemas could not be loaded, so the file can have another schema: "
+            f"{list_places(name_problems(found.unavailable))}"
+        )
+    return "\n".join(lines)
 
 
 SEARCH_NOTES = {
     "old_copies_used": "An old copy was used, because a refresh failed",
     "unknown_keys": "Keys that this server does not know have no effect",
+    "catalogs_not_trusted": "Catalogs that are not trusted",
 }
 
 
 def search_note(notes: SearchNotes) -> str:
     """Say what a reader has to know about a search. Empty if there is nothing."""
-    return " ".join(
-        f"{SEARCH_NOTES[about]}: {list_places(places)}."
+    listed = {
+        about: list_places([f"{place}: {text}" for place, text in places.items()])
         for about, places in notes.items()
-    )
+    }
+    return " ".join(f"{SEARCH_NOTES[about]}: {text}." for about, text in listed.items())
 
 
 def unread_state(catalogs: list[SchemaInfo]) -> str:
     """Say of a side file that it names catalogs that could not be read."""
-    listed = list_places({catalog.url: catalog.problem for catalog in catalogs})
+    listed = list_places([f"{catalog.url}: {catalog.problem}" for catalog in catalogs])
     return (
         "names catalogs that could not be read, and a file that needs one of them is "
         f"not checked: {listed.rstrip('.')}"
     )
 
 
-def list_places(places: dict[str, str]) -> str:
-    """List the first places, each with what to say about it, and count the others."""
-    listed = [
-        cut_middle(f"{place}: {text}", MAX_PLACE_CHARS)
-        for place, text in list(places.items())[:MAX_PLACES]
-    ]
+def list_places(places: list[str]) -> str:
+    """List the first places, each with what is said about it, and count the others."""
+    listed = [cut_middle(place, MAX_PLACE_CHARS) for place in places[:MAX_PLACES]]
     if len(places) > MAX_PLACES:
         listed.append(f"and {len(places) - MAX_PLACES} more")
     return "; ".join(listed)
@@ -493,7 +526,7 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
     """
     try:
         schema_format = detect_file_format(schema_path)
-    except ToolError:
+    except InputError:
         schema_format = FormatType.JSON
     schema = execute_yq(".", input_file=schema_path, input_format=schema_format).data
     if isinstance(schema, bool):
@@ -579,7 +612,7 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
             problem = f"Cannot resolve schema reference: {error}"
         case RecursionError():
             problem = f"Schema references itself without end: {schema_path}"
-        case YQError() | ToolError() | OSError():
+        case YQError() | InputError() | OSError():
             problem = f"Failed to load schema: {error}"
         case _:
             problem = f"Schema validation error: {error}"
@@ -700,6 +733,7 @@ __all__ = [
     "find_problems_and_gap",
     "format_errors",
     "implied_note",
+    "list_places",
     "missed_schema",
     "no_schema_message",
     "parse_content_for_validation",
