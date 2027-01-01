@@ -303,3 +303,52 @@ test "what no format allows is refused with its line" {
         ("/a.jsonl", "x\ny\n", "Line 1 cannot be read: expected a value")
     ] { assert refused(name, text, Ask { file: "" })?.starts_with("refused: $why") }
 }
+/// The schema that a file names itself
+priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.names ?? "nothing" }
+
+test "a file names its schema with a key at its top level, or with a comment at its top" {
+    for (name, text) in [
+        ("/a.json", "{\"rows\": [1, 2], \"$$schema\": \"./a b.json\"}"), ("/a.jsonc", "// one\n{\"$$schema\": \"./a b.json\",}"), ("/a.json", "\u{feff}{\"\\u0024s\\u0063hema\": \"./a\\u0020b.json\"}")
+        ("/a.toml", "rows = [1, 2]\n\"$$schema\" = \"./a b.json\"\n"), ("/a.toml", "\"$$schem\\U00000061\" = './a b.json'\n")
+        ("/a.yaml", "rows: [1, 2]\n$$schema: \"./a b.json\"\n"), ("/a.yaml", "\"\\x24schema\": ./a b.json\n---\n$$schema: other\n"), ("/a.yaml", "? \"$$sch\\\n  ema\"\n: ./a b.json\n")
+        ("/a.yaml", "one: &x {$$schema: ./a b.json}\n<<: *x\n"), ("/a.yml", "{\"$$schema\": \"./a b.json\"}")
+    ] { assert named(name, text, Ask { file: "" })? == "./a b.json" }
+    for (name, text) in [
+        ("/a.toml", "\r\n# one\r\n  #:schema  none \r\nrows = 1\r\n"), ("/a.yaml", "\u{feff}# $$schema: none\na: 1\n"), ("/a.toml", "#:schema none\n\"$$schema\" = 'other'\n"), ("/a.yaml", "# one\n\n# yaml-language-server: $$schema=none # two\n$$schema: other\n")
+        ("/a.yml", "%YAML 1.2\n--- ## YAML-language-server : $$Schema: none\na: 1\n"), ("/a.yaml", "# $$schema: none"), ("/a.yaml", "#\t$$SCHEMA:none\n# $$schema: other\na: 1\n")
+    ] { assert named(name, text, Ask { file: "" })? == "none" }
+}
+
+test "what stands elsewhere in a file names no schema for it" {
+    for (name, text) in [
+        ("/a.json", "{\"rows\": [{\"$$schema\": \"x\"}], \"$$schemas\": \"x\", \"a\": {\"$$schema\": \"x\"}}"), ("/a.json", "[{\"$$schema\": \"x\"}]"), ("/a.json", "{\"$$schema\": {\"$$schema\": \"x\"}}"), ("/a.json", "{\"$$schema\": 1}")
+        ("/a.jsonl", "{\"$$schema\": \"x\"}\n"), ("/a.json", "{\"$$schema\": \"x\"}\n{\"$$schema\": \"x\"}\n")
+        ("/a.toml", "[a]\n\"$$schema\" = 'x'\n"), ("/a.toml", "a = 1\n#:schema x\n"), ("/a.toml", "#:schemas x\n#:schema\n# $$schema: x\n"), ("/a.toml", "a = '''\n#:schema x\n'''\n")
+        ("/a.yaml", "a: |\n  # yaml-language-server: $$schema=x\n"), ("/a.yaml", "a: 1\n# $$schema: x\n"), ("/a.yaml", "# see $$schema: x\n#$$schema: x\n# yaml-language-server $$schema=x\n# yaml-language-server: $$schema=\na: 1\n"), ("/a.yaml", "a: 1\n---\n$$schema: x\n"), ("/a.yaml", "[$$schema: x]\n")
+    ] { assert named(name, text, Ask { file: "" })? == "nothing" }
+}
+
+test "a text that is too long for the address of a schema names none" {
+    let long = "x".repeat(70_000)
+    for (name, text) in [("/a.json", "{\"$$schema\": \"$long\"}"), ("/a.yaml", "$$schema: $long\n"), ("/a.yaml", "# $$schema: $long\na: 1\n"), ("/a.toml", "#:schema $long\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
+}
+
+test "of several keys that name a schema, the last one counts" {
+    for (name, text) in [("/a.json", "{\"$$schema\": \"a\", \"$$schema\": \"b\"}"), ("/a.yaml", "$$schema: a\n$$schema: b\n")] { assert named(name, text, Ask { file: "" })? == "b" }
+    for (name, text) in [("/a.json", "{\"$$schema\": \"a\", \"$$schema\": 1}"), ("/a.yaml", "$$schema: a\n$$schema: 1\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
+}
+
+test "a part of a file, a later page, and another document name the schema of the whole file" {
+    let long = ""
+    for i in 0..300 { long.push("\"a long name of a key $i\": ${if i % 2 == 0 { "1" } else { "[true]" }}, ") }
+    assert named("/a.json", "{$long\"$$schema\": \"x\"}", Ask { file: "", page: 2 })? == "x"
+    for (name, text) in [("/a.json", "{\"$$schema\": \"x\", \"a\": 1}"), ("/a.yaml", "$$schema: x\na: 1\n"), ("/a.toml", "'$$schema' = 'x'\na = 1\n")] { assert named(name, text, Ask { file: "", key_path: "a" })? == "x" }
+    assert named("/a.yaml", "$$schema: x\n---\na: 1\n", Ask { file: "", document: .Some(1) })? == "x"
+}
+
+test "a name is found wherever it stands in a file of several pieces" {
+    assert named("/a.json", "${long_list("{\"$$schema\": \"x\", \"a\": ", "{\"$$schema\": \"y\"}")}}", Ask { file: "" })? == "x"
+    assert named("/a.json", "${long_list("{\"a\": ", "{\"$$schema\": \"y\"}")}, \"$$schema\": \"x\"}", Ask { file: "" })? == "x"
+    // The second value shows only after the first pieces that this is JSON Lines
+    assert named("/a.json", "${long_list("{\"$$schema\": \"x\", \"a\": ", "0")}}\n{\"b\": 1}\n", Ask { file: "" })? == "nothing"
+}

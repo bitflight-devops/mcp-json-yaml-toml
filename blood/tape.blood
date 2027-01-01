@@ -56,6 +56,9 @@ pub fn Side.clear(mut s: Side) {
     s.starts.clear()
 }
 
+@inline
+pub fn Side.slice(s: Side, span: Span) -> [u8] from { s } { s.text.view_of()[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
+
 /// Keep a text that stands in the file at `place`.
 pub fn Side.put(mut s: Side, text: [u8], place: u64) -> Span {
     let start = s.text.len().to_u32()
@@ -85,7 +88,7 @@ pub fn Tape.new() -> Tape {
 
 @inline
 pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } {
-    if span.start >= SIDE { return t.side.text.view_of()[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
+    if span.start >= SIDE { return t.side.slice(span) }
     t.text.view_of()[span.start.to_u64()..span.end.to_u64()]
 }
 

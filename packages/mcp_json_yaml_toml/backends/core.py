@@ -47,12 +47,17 @@ REFUSALS = {1: RefusedError, 3: UnusableFileError}
 
 @dataclass(frozen=True)
 class Outline:
-    """One page of the outline of a file."""
+    """One page of the outline of a file.
+
+    Attributes:
+        names: The schema that the whole file names itself, as it stands there.
+    """
 
     text: str
     page: int
     pages: int
     notes: list[str]
+    names: str | None = None
 
 
 @dataclass(frozen=True)

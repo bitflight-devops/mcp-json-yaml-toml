@@ -1,6 +1,6 @@
 /// `jyt-core outline FILE` writes the outline of a file as JSON:
-/// `{"text": ..., "page": 1, "pages": 1, "notes": [...]}`. If there is none, it says why on standard
-/// error and ends with 1.
+/// `{"text": ..., "page": 1, "pages": 1, "notes": [...], "names": ...}`, where `names` is the schema that
+/// the file names itself, or null. If there is no outline, it says why on standard error and ends with 1.
 ///
 /// `jyt-core schema FILE` writes a schema, or the part at the key path: `{"value": ...}` if it is short,
 /// or else `{"title": ..., "description": ...}` with the same names as an outline. It ends with 3 if the
@@ -11,7 +11,7 @@ priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N
        jyt-core schema FILE [--key KEY_PATH] [--page N]"
 
 @derive(std.Json)
-priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str> }
+priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, names: Option<str> }
 
 @derive(std.Json)
 priv struct LongSchema { title: str, description: str, text: str, page: u64, pages: u64, notes: Vec<str> }
@@ -38,7 +38,7 @@ priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
 
 priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
     let a = jyt.outline.outline(ask)?
-    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
+    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), names: a.names.clone() })
 }
 
 priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {

@@ -37,6 +37,10 @@ pub linear struct Source {
     /// list. 0 if there is none up to the end of the last piece
     pub comment: u64
     pub trailing_comma: u64
+    /// The schema that the file names itself, as it stands there, such as `./a.json` or `none`. A YAML or
+    /// TOML file names it in a comment at its top, or else any file with a key at its top level. JSON Lines
+    /// has no place for it. In JSON it is known at the end, because the key can come last
+    pub names: Option<str>
     priv reader: jyt.json.Reader
     /// The line of a second value in JSON that should have only one, or 0
     priv second: u64
@@ -80,7 +84,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
         errdefer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
-        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -114,21 +118,36 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     if s.size > MOST_WHOLE { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_WHOLE bytes, and a file of this format is read as a whole" } }
     let text = std.bytes.Bytes.new()
     while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
+    s.names = jyt.header.schema_in(text, s.format is .Toml)
     if s.format is .Toml { s.whole.push(jyt.toml.read(text)?) } else {
         let read = jyt.yaml.read(text)?
         s.twice = read.twice
         s.outside = std.mem.take(mut read.outside)
         s.odd_keys = read.odd_keys
         s.whole = std.mem.take(mut read.tapes)
-        if s.file.document is .Some(n) {
-            if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
-            let only = std.mem.replace(mut s.whole[n], jyt.tape.Tape.new())
-            only.base = 0
-            s.whole = []
-            s.whole.push(move only)
-        }
+    }
+    // In a YAML file, this is the key of the first document
+    if s.names is .None && !s.whole.is_empty() { s.names = schema_key(s.whole[0]) }
+    if s.file.document is .Some(n) {
+        if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
+        let only = std.mem.replace(mut s.whole[n], jyt.tape.Tape.new())
+        only.base = 0
+        s.whole = []
+        s.whole.push(move only)
     }
     s.loaded = true
+}
+
+/// The text behind a key `$schema` at the top level. The last of several counts, as in `yq`.
+priv fn schema_key(t: jyt.tape.Tape) -> Option<str> {
+    let found: Option<str> = .None
+    if !(t.rows[0].type is .Object) { return found }
+    let at: u64 = 1
+    while at < t.after(0) {
+        if std.bytes.eq(t.key(at), jyt.header.KEY) { found = if t.rows[at].type is .String && t.value(at).len <= jyt.header.MOST_NAME { .Some(std.json.key_str(t.value(at)) ?? "") } else { .None } }
+        at = t.after(at)
+    }
+    found
 }
 
 /// Begin again at the start of the file.
@@ -150,6 +169,7 @@ pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs
             let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
             s.comment = s.reader.comment
             s.trailing_comma = s.reader.trailing_comma
+            s.names = s.reader.names.clone()
             return more
         }
         if !s.loaded { s.load()? }
