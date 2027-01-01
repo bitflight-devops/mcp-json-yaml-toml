@@ -354,7 +354,7 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64, ho
         let value = jyt.plan.value_of(tape, at, by)
         if !jyt.path.same(value, text) {
             if late { d.unclear += 1 }
-            if jyt.path.alike(value, text) { d.others_at[step] = true }
+            if jyt.path.alike(text, value) { d.others_at[step] = true }
             return d.pass(row)
         }
         if late { d.unsure += 1 }

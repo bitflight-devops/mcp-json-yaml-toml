@@ -231,11 +231,14 @@ pub fn same(a: [u8], b: [u8]) -> bool {
     (std.json.key_str(a[1..a.len - 1]) ?? "") == (std.json.key_str(b[1..b.len - 1]) ?? "")
 }
 
-/// Whether one value is the text of the other, such as `"1"` of 1. yq takes them for the same in a
-/// select(...), because it compares how a value is written.
-pub fn alike(a: [u8], b: [u8]) -> bool {
-    let (long, short) = if a.len > b.len { (a, b) } else { (b, a) }
-    long.len == short.len + 2 && long[0] == '"' && std.bytes.eq(long[1..long.len - 1], short)
+/// Whether yq finds `value` too where a select(...) asks for `asked`, because it compares how a value is
+/// written: the text `"1"` for 1, and 1 for the text. It finds a null only for null, and `object` and
+/// `array` stand for a type here.
+pub fn alike(asked: [u8], value: [u8]) -> bool {
+    let (long, short) = if asked.len > value.len { (asked, value) } else { (value, asked) }
+    if long.len != short.len + 2 || long[0] != '"' || !std.bytes.eq(long[1..long.len - 1], short) { return false }
+    if std.bytes.eq(short, std.bytes.of_str("null")) { return asked.len < value.len }
+    !std.bytes.eq(short, std.bytes.of_str("object")) && !std.bytes.eq(short, std.bytes.of_str("array"))
 }
 
 /// The names of a field, such as `.type` or `.meta["the type"]`.

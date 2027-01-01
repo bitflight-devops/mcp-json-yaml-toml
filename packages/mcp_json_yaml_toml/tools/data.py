@@ -72,8 +72,8 @@ def data(
     yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,
     for long integers in JSON, and without that flag for some merge keys. Each path
     is also a key_path, and nearly all work in jq and yq as they stand. yq reads * and ? in
-    a key as wildcards, even in quotes, and needs "!!map" for "object" and "!!seq" for
-    "array" in select(...). Check the file with data_schema.
+    a key as wildcards, even in quotes, and needs "!!map" or "!!seq" where a path compares
+    a type, as in select(.a | type == "object"). Check the file with data_schema.
 
     Output contract: Returns {"success": bool, "result": str, "page": int, "pages": int, ...}.
     Side effects: None (read-only).

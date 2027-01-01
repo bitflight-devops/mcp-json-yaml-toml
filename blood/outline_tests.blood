@@ -252,6 +252,26 @@ test "a step behind a select(...) carries a ? if yq lets other records through t
     assert text_of("/a.yaml", "- {\"2\": a, v: 1}\n- [0, 0, a]\n", ".[] | select(.[\"2\"] == \"a\").v")? == ".[] | select(.[\"2\"]? == \"a\").v?  number, 1x: 1\n"
 }
 
+test "a step behind a select(...) for the text null carries no ?, because yq finds no null there" {
+    assert text_of("/a.yaml", "- {c: null, v: [2]}\n- {c: \"null\", v: {p: 1}}\n", ".[] | select(.c == \"null\").v.p")? == ".[] | select(.c == \"null\").v.p  number, 1x: 1\n"
+}
+
+test "a step behind a select(...) for the text of a type carries no ?, because yq finds no value of that type there" {
+    for (type, value) in [("array", "[1]"), ("object", "{z: 1}")] {
+        let file = "- {c: $type, v: {p: 1}}\n- {c: $value, v: [2]}\n"
+        assert text_of("/a.yaml", file, ".[] | select(.c == \"$type\").v.p")? == ".[] | select(.c == \"$type\").v.p  number, 1x: 1\n"
+    }
+}
+
+test "a step behind a select(...) carries a ? if there are more kinds than the outline describes, because yq can let one of them through" {
+    let many = ""
+    for i in 1..300u64 { many.push("{\"c\": $i, \"v\": {\"p\": 1}}\n") }
+    many.push("{\"c\": \"1\", \"v\": [2]}\n")
+    let pages = ""
+    for page in 1..4u64 { pages.push(told("/a.jsonl", many, Ask { file: "", by: ".c", page })?.text) }
+    assert line(pages, "select(.c == 1).v?.p?") == "number, 1x: 1"
+}
+
 test "a step out of the items of a list beside objects carries a ?, because the fields come too" {
     let a = told("/a.json", "{\"r\": [[{\"p\": 1}], {\"q\": [2]}]}", Ask { file: "" })?
     assert line(a.text, ".r[][].p?") == "number, 1x: 1"

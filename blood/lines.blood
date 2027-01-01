@@ -228,7 +228,7 @@ priv fn mark(mut d: jyt.describe.Describe, at: u32, given: Option<[u64; 6]>) {
         if to == jyt.describe.NONE { continue }
         let part = to.to_u64()
         d.nodes[part].path = jyt.path.below(path, step, needs(step, given))
-        let others = match step { .Items => fields, .Kind { text, .. } => kinds.any({ (kind: str) -> bool => jyt.path.alike(kind, text) }), _ => false }
+        let others = match step { .Items => fields, .Kind { text, .. } => d.nodes[node].more_kinds > 0 || kinds.any({ (kind: str) -> bool => jyt.path.alike(text, kind) }), _ => false }
         mark(mut d, to, if others { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects || d.repeated_count > 0) })
     }
 }
