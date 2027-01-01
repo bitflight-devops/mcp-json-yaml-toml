@@ -23,6 +23,8 @@ from mcp_json_yaml_toml.schemas.models import SchemaCatalog
 from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
@@ -130,7 +132,8 @@ def extract_from_toml(content: str) -> str | None:
 
 def extract_schema_url_from_content(file_path: Path) -> str | None:
     """Get the schema URL that a file names, or None if it names none."""
-    if not file_path.exists():
+    # A log can have hundreds of megabytes, and JSON Lines has no place for a URL
+    if not schema_url_reader(file_path.name) or not file_path.exists():
         return None
 
     try:
@@ -143,17 +146,25 @@ def extract_schema_url_from_content(file_path: Path) -> str | None:
 def schema_url_in(content: str, filename: str) -> str | None:
     """Get the schema URL that JSON, YAML, or TOML text names.
 
-    It is the value of a top-level "$schema" key, or stands in a YAML comment.
+    It is the value of a top-level "$schema" key, or stands in a comment.
     """
+    read = schema_url_reader(filename)
+    return read(content) if read else None
+
+
+def schema_url_reader(filename: str) -> Callable[[str], str | None] | None:
+    """Get what reads the schema URL in a file, or None if its format has no place for one."""
     # Path.suffix is empty for a dotfile such as ".jsonc"
     match filename.lower().rpartition(".")[2]:
         case "json" | "jsonc":
-            return extract_from_json(content)
+            return extract_from_json
         case "yaml" | "yml":
             # YAML files might contain JSON, so fall back to JSON extraction
-            return extract_from_yaml(content) or extract_from_json(content)
+            return lambda content: (
+                extract_from_yaml(content) or extract_from_json(content)
+            )
         case "toml":
-            return extract_from_toml(content)
+            return extract_from_toml
         case _:
             return None
 
