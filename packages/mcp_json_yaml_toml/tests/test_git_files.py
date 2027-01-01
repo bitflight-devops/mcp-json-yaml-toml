@@ -576,19 +576,39 @@ def test_address_when_it_holds_a_login_then_no_message_repeats_it(
     assert not [text for text in texts if SECRET in text]
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        (f"/orders.git?private_token={SECRET}", "git.example.com/orders.git?..."),
+        (f"/orders.git?private_token=a@{SECRET}", "git.example.com/orders.git?..."),
+        (f":8443/orders.git?private_token=a@{SECRET}", "...@..."),
+        (f"/orders.git?private_token=a:b@{SECRET}", "...@..."),
+    ],
+)
 @pytest.mark.parametrize("name", [extend, name_in_entries])
 def test_address_when_it_has_a_query_then_it_is_refused_and_hidden(
-    shop: Path, name: Callable[[Path, str], None]
+    shop: Path, name: Callable[[Path, str], None], address: str, shown: str
 ) -> None:
-    name(shop, f"git+{HOST}/orders.git?private_token={SECRET}#v1")
+    name(shop, f"git+{HOST}{address}#v1")
 
     validated = validate(shop)
     texts = (str(validated), hook_report(shop), str(data_schema("list")))
 
     assert validated["schema_check"] == "not checked"
-    assert f"(git+{HOST}/orders.git?...#v1" in validated["schema_message"]
+    assert f"(git+https://{shown}" in validated["schema_message"]
     assert "a part that starts with a question mark" in validated["schema_message"]
     assert not [text for text in texts if SECRET in text]
+
+
+def test_address_when_a_token_in_its_query_has_a_hash_mark_then_all_of_it_is_hidden(
+    shop: Path,
+) -> None:
+    extend(shop, f"git+{HOST}/orders.git?private_token=a#{SECRET}#v1")
+
+    validated = validate(shop)
+
+    assert f"(git+{HOST}/orders.git?..., named by" in validated["schema_message"]
+    assert SECRET not in str(validated)
 
 
 def test_address_when_it_holds_a_token_and_its_tag_has_the_same_mark_then_it_is_hidden(
@@ -1019,6 +1039,73 @@ def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetc
     assert time.monotonic() - started < 4
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["old_copies_used"]
+
+
+def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    validate(shop)
+    new = host.publish("orders", {"README.md": "A new commit"})
+    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")}, "v5")
+    extend(shop, f"git+{HOST}/product.git#v5")
+    wait(HOUR)
+    slow = 'packObjectsHook = "case $PWD in *product*) sleep 1.2;; esac;"'
+    write(host.settings, f"{SETTINGS}{slow}")
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 2)
+
+    result = validate(shop)
+
+    assert "old_copies_used" not in result
+    assert f"orders.git#{new}:" in result["schema_info"]["url"]
+
+
+def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", ORDERS)
+    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
+    extend(shop, f"git+{HOST}/product.git")
+    validate(shop)
+    wait(HOUR)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    host.publish("product", {"README.md": "A new commit, so that the server sends one"})
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 1)
+
+    old = validate(shop)["old_copies_used"]
+
+    assert "others took too long" in old[f"git+{HOST}/orders.git#HEAD"]
+
+
+def test_lines_when_the_schema_came_slowly_then_only_the_tool_has_less_time_for_them(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A client of the tool stops to wait, and nobody does that for a command."""
+    host.publish("orders", ORDERS)
+    name_in_entries(shop, f"git+{HOST}/orders.git#main")
+    file = write(shop / "data/orders/all.jsonl", '{"id": "7"}\n' * 3)
+    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 1)
+
+    first = validate(shop, "data/orders/all.jsonl")
+    second = validate(shop, "data/orders/all.jsonl")
+    host.publish("orders", ORDERS | {"README.md": "Another commit"}, "v2")
+    name_in_entries(shop, f"git+{HOST}/orders.git#v2")
+    check_files([file])
+
+    assert "Only the first 1 lines, out of 3," in first["schema_message"]
+    assert second["schema_check"] == "valid"
+    assert "1 file: 1 valid." in capsys.readouterr().out
 
 
 def test_outline_when_the_server_hangs_then_it_comes_soon_and_names_the_old_copy(
@@ -2184,6 +2271,18 @@ def test_side_file_when_a_catalog_in_it_cannot_be_read_then_each_check_of_it_say
         assert shown in text
         assert reason in text
         assert "#v4:.schemas" not in text
+
+
+def test_side_file_when_it_is_only_read_then_no_repository_is_asked(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS)
+    file = write(shop / SIDE_FILE, extends(f"git+{HOST}/orders.git"))
+
+    data(file)
+    data(file, data_type="schema")
+
+    assert host.was_asked_for("orders") == 0
 
 
 def test_side_file_when_it_has_two_mistakes_then_both_are_named(shop: Path) -> None:

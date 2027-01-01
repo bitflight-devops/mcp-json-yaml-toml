@@ -315,7 +315,7 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 - It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
 - It counts lines from 1, and it counts blank lines.
 - If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
-- After 40 seconds, it stops and says how many lines it checked.
+- After 40 seconds, or earlier if the schema took long to arrive, it stops and says how many lines it checked. The command `check` always takes the 40 seconds.
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.

@@ -78,8 +78,11 @@ One way is a token that can read these repositories, saved as a secret of the CI
 To stop the job when the login is missing or has expired, ask for one of the repositories in the next step:
 
 ```yaml
-- run: git ls-remote --exit-code https://github.com/team/product.git
+- working-directory: ${{ runner.temp }}
+  run: git ls-remote --exit-code https://github.com/team/product.git
 ```
+
+It has to run outside the checkout, where `actions/checkout` keeps the login of the job, which Git would send in place of yours.
 
 GitHub gives no secrets to a job for a pull request from a fork, so this step fails there too.
 

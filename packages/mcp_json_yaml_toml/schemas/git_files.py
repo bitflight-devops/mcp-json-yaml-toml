@@ -299,11 +299,13 @@ def without_login(url: str) -> str:
         scheme, login = "", before
     host = url.partition("://")[2].partition("/")[0]
     has_name = "@" in host and not scheme.endswith("ssh")
+    if "?" in before:
+        # The last "@" can be in a query, and then what follows it is a part of it too
+        place = "..."
     # A password can hold the marks that end a host, so all before the last "@" goes
     shown = f"{scheme}{mark}...@{place}" if ":" in login or has_name else url
-    repository, hash_mark, version = shown.partition("#")
-    start, question_mark, _ = repository.partition("?")
-    return f"{start}?...{hash_mark}{version}" if question_mark else shown
+    start, question_mark, _ = shown.partition("?")
+    return f"{start}?..." if question_mark else shown
 
 
 @dataclass(frozen=True)
@@ -531,10 +533,15 @@ class GitLookup:
         Raises:
             UnusableSchemaError: If its repository cannot be read.
         """
-        copy = self.files.read(address, self.deadline, self.refresh_deadline)
+        started, soon = time.monotonic(), self.refresh_deadline
+        copy = self.files.read(address, self.deadline, soon)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
+        else:
+            # A server that answers slowly does not use up the time of the next ones
+            soon += time.monotonic() - started
+            self.refresh_deadline = max(self.refresh_deadline, soon)
         return replace(place, url=str(copy.address)), copy.file
 
     def at_commit(self, schema: SchemaInfo) -> SchemaInfo:

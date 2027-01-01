@@ -562,6 +562,8 @@ class SchemaManager:
         file_path: Path,
         schema_url: str | None = None,
         git_deadline: float | None = None,
+        *,
+        looks_for_catalogs: bool = False,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -574,6 +576,8 @@ class SchemaManager:
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
                 asked any more. Without it, this search has FETCH_SECONDS.
+            looks_for_catalogs: Whether to find out which of the catalogs that the file
+                itself names cannot be read, if it is a side file.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -585,9 +589,9 @@ class SchemaManager:
         found = git_lookup.at_commits(self.search(file_path, schema_url, git_lookup))
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
-        unread = (
-            unread_catalogs(file_path, git_lookup) if is_side_file(file_path) else []
-        )
+        unread = []
+        if looks_for_catalogs and is_side_file(file_path):
+            unread = unread_catalogs(file_path, git_lookup)
         # Repositories that were asked together answer in any order
         return FoundSchemas(
             schemas,

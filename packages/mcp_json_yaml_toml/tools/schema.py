@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -50,6 +52,8 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
+# A client that waits 60 seconds gets an error, and learns nothing about the file
+CALL_SECONDS = 50
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
 SCHEMA_REPLY = TypeAdapter(SchemaInfo)
@@ -67,11 +71,13 @@ def handle_schema_validate(
     schema_url: str | None,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float = math.inf,
 ) -> dict[str, Any]:
     """Handle validate action.
 
     That a file parses and that it fits a schema are two results, and only a schema
-    check can say "valid".
+    check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
+    JSON lines stops.
     """
     if not file_path:
         raise ToolError("file_path required for validate action")
@@ -97,12 +103,12 @@ def handle_schema_validate(
         checked = check_with_schema_paths(data, schema_paths, document_index)
     elif schema_path:
         file = resolve_file_path(schema_path)
-        check = check_data(data, file, document_index)
+        check = check_data(data, file, document_index, deadline)
         checked = check_fields(check) | {"schema_file": str(file)}
     else:
-        found = schema_manager.find_schemas(path, schema_url)
+        found = schema_manager.find_schemas(path, schema_url, looks_for_catalogs=True)
         checked = check_with_found_schemas(
-            path, data, found, document_index, schema_manager
+            path, data, found, document_index, schema_manager, deadline
         )
         if found.old_copies:
             checked["old_copies_used"] = found.old_copies
@@ -165,11 +171,14 @@ def check_with_found_schemas(
     found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float,
 ) -> dict[str, Any]:
     """Check data against the schema that was found for its file, if it is only one."""
     schemas = found.schemas
     if len(schemas) == 1:
-        return check_with_found_schema(data, found, document_index, schema_manager)
+        return check_with_found_schema(
+            data, found, document_index, schema_manager, deadline
+        )
     message = (
         several_schemas_message(schemas)
         if schemas
@@ -184,6 +193,7 @@ def check_with_found_schema(
     found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float,
 ) -> dict[str, Any]:
     """Check data against the only schema that was found for its file."""
     [schema] = found.schemas
@@ -194,7 +204,7 @@ def check_with_found_schema(
         check = SchemaCheck("not checked", str(e))
     else:
         fields["schema_file"] = str(file)
-        check = check_data(data, file, document_index)
+        check = check_data(data, file, document_index, deadline)
     if found.unread and check.result == "valid":
         check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
     elif found.unread:
@@ -214,10 +224,12 @@ def check_with_found_schema(
     return check_fields(check) | fields
 
 
-def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:
+def check_data(
+    data: Any, schema: Path, document_index: int | None, deadline: float
+) -> SchemaCheck:
     """Check all documents of a file, or one of them, against the same schema."""
     if isinstance(data, JsonLines):
-        return check_lines(data, schema)
+        return check_lines(data, schema, deadline)
     if isinstance(data, MultiDocumentYaml):
         return check_documents(data, [schema] * len(data), document_index)
     return check_document(data, schema)
@@ -489,6 +501,7 @@ def data_schema(
             schema_url,
             document_index,
             schema_manager,
+            time.monotonic() + CALL_SECONDS,
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),
