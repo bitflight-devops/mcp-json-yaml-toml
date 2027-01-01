@@ -1,5 +1,4 @@
-/// Which of two numbers is larger, as they stand in a file. Only numbers with an exponent are parsed, so a
-/// long ID stays exact.
+/// Which of two numbers is larger, as they stand in a file. Every digit counts, so a long ID stays exact.
 namespace jyt.numbers
 
 /// Where the whole part of a number ends, or `EXPONENT` if it has an exponent
@@ -20,17 +19,50 @@ priv fn fraction(t: [u8], point: u64) -> [u8] from { t } {
     t[std.num.min(point + 1, end)..end]
 }
 
+/// The digits of a number from its first to its last that is not 0, and the power of ten that the first
+/// one stands for. YAML and TOML also have numbers that are not written like this, such as 0x1F or .inf.
+priv struct Digits { all: Vec<u8>, power: i64 }
+
+priv fn digits(t: [u8]) -> Option<Digits> {
+    let end = std.bytes.find_byte(t, 0, std.bytes.find_byte(t, 0, t.len, 'e'), 'E')
+    let power: i64 = 0
+    if end < t.len {
+        let written: Option<i32> = try std.num.parse_i32(std.text.from_utf8_lossy(t[end + 1..]))
+        if written is .Some(n) { power = n.to_i64() } else { return .None }
+    }
+    let all: Vec<u8> = []
+    let point = false
+    for c in t[0..end] {
+        if c == '.' { point = true; continue }
+        if !std.text.is_ascii_digit(c) { return .None }
+        if !all.is_empty() && !point { power += 1 }
+        if all.is_empty() && point { power -= 1 }
+        if !all.is_empty() || c != '0' { all.push(c) }
+    }
+    let last = all.len()
+    while last > 0 && all[last - 1] == '0' { last -= 1 }
+    all.truncate(last)
+    .Some(Digits { all, power: if all.is_empty() { std.i64.MIN } else { power } })
+}
+
+/// Like `compare`, for two numbers without a minus of which one has an exponent
+priv fn against_exponent(a: [u8], b: [u8]) -> std.Ordering {
+    if digits(a) is .Some(x) { if digits(b) is .Some(y) {
+        if x.power != y.power { return if x.power < y.power { .Less } else { .Greater } }
+        return std.bytes.cmp(x.all, y.all)
+    } }
+    let p = std.num.parse_f64(std.text.from_utf8_lossy(a)) ?? 0.0
+    let q = std.num.parse_f64(std.text.from_utf8_lossy(b)) ?? 0.0
+    if p < q { .Less } else if p > q { .Greater } else { .Equal }
+}
+
 pub fn compare(a: [u8], b: [u8]) -> std.Ordering {
     let below = a[0] == '-'
     if below != (b[0] == '-') { return if below { .Less } else { .Greater } }
     if below { return compare(b[1..], a[1..]) }
     let x = whole(a)
     let y = whole(b)
-    if x == EXPONENT || y == EXPONENT {
-        let p = std.num.parse_f64(std.text.from_utf8_lossy(a)) ?? 0.0
-        let q = std.num.parse_f64(std.text.from_utf8_lossy(b)) ?? 0.0
-        return if p < q { .Less } else if p > q { .Greater } else { .Equal }
-    }
+    if x == EXPONENT || y == EXPONENT { return against_exponent(a, b) }
     if x != y { return if x < y { .Less } else { .Greater } }
     let first = std.bytes.cmp(a[0..x], b[0..x])
     if first is .Equal { std.bytes.cmp(fraction(a, x), fraction(b, y)) } else { first }

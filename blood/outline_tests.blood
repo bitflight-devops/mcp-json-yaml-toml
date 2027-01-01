@@ -718,3 +718,10 @@ test "that a number never repeats within another field is not said if this can b
         assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("all different per .host") == said
     }
 } }
+
+test "a number with an exponent is compared by every digit, and not as a float" { provide { std.tasks.PoolTasks } {
+    let log = ""
+    for i in 0..60u64 { log.push("{\"v\":${9_007_199_254_740_992 - i * 3},\"w\":${i % 20 + 1}e400,\"z\":0.${i + 10}e-3}\n") }
+    let a = told("/a.jsonl", "$log{\"v\":9007199254740993e0,\"w\":12.5e402,\"z\":0e9}\n", Ask { file: "" })?
+    assert block(a.text, ".") == ".  61x\n  61x in lines 1 to 61: {\"v\":9007199254740992,\"w\":1e400,\"z\":0.10e-3}\n  values: .v 9007199254740815 to 9007199254740993e0; .w 1e400 to 12.5e402"
+} }
