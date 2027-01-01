@@ -168,16 +168,11 @@ def check_with_found_schemas(
     """Check data against the schema that was found for its file, if it is only one."""
     schemas = found.schemas
     if len(schemas) == 1:
-        unavailable = schema_manager.catalog_problems
-        note = implied_note(path, found, unavailable, names_unavailable=False)
-        fields = check_with_found_schema(
-            data, schemas[0], note, document_index, schema_manager
+        return check_with_found_schema(
+            path, data, found, document_index, schema_manager
         )
-        if note and unavailable:
-            fields["not_searched"] = list_unread(unavailable)
-        return fields
     message = (
-        several_schemas_message(schemas)
+        several_schemas_message(path, schemas)
         if schemas
         else no_schema_message(path, schema_manager.catalog_problems)
     )
@@ -186,38 +181,35 @@ def check_with_found_schemas(
 
 
 def check_with_found_schema(
+    path: Path,
     data: Any,
-    schema: SchemaInfo,
-    note: str,
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Check data against the schema that was found for its file.
-
-    Args:
-        data: The content of the file.
-        schema: The schema.
-        note: What ``implied_note`` says about it.
-        document_index: The YAML document to check, or None for the whole file.
-        schema_manager: Reads the schema.
-    """
-    found: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
+    """Check data against the only schema that was found for its file."""
+    [schema] = found.schemas
+    unavailable = schema_manager.catalog_problems
+    note = implied_note(path, found, unavailable, names_unavailable=False)
+    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
+    if note and unavailable:
+        fields["not_searched"] = list_unread(unavailable)
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         check = SchemaCheck("not checked", str(e))
     else:
-        found["schema_file"] = str(file)
+        fields["schema_file"] = str(file)
         check = check_data(data, file, document_index)
     if check.result == "not checked":
-        check.message = unchecked_schema_message(schema, check.message, note)
+        check.message = unchecked_schema_message(path, schema, check.message, note)
     elif note and check.valid_part:
         # Part of the content was left out, so it does not fit the schema yet
         check.message = note
     elif note:
         result = check.message or "The content fits its implied schema"
         check.message = f"{result}.\n{note}"
-    return check_fields(check) | found
+    return check_fields(check) | fields
 
 
 def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:

@@ -36,7 +36,6 @@ from mcp_json_yaml_toml.formats.base import (
 )
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, Record
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.git_files import PREFIX
 from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
@@ -116,10 +115,21 @@ def address_of(schema: SchemaInfo) -> str:
     return f"{schema.url}, named by {schema.named_by}"
 
 
-def unchecked_schema_message(schema: SchemaInfo, problem: str, note: str) -> str:
+def way_to_choose(path: Path) -> str:
+    """Say how to get from a file to its schemas. The reply there has the steps."""
+    return (
+        "To list, view, search for, or assign a schema: data_schema "
+        f'action="find", file_path="{path}"'
+    )
+
+
+def unchecked_schema_message(
+    path: Path, schema: SchemaInfo, problem: str, note: str
+) -> str:
     """Say why a file's schema was not used, and how to give the file another one.
 
     Args:
+        path: The file.
         schema: The schema.
         problem: Why it was not used.
         note: What ``implied_note`` says about it.
@@ -128,25 +138,12 @@ def unchecked_schema_message(schema: SchemaInfo, problem: str, note: str) -> str
     if note:
         return f"The implied schema for this file could not be used: {why}\n{note}"
     return (
-        f"The schema for this file could not be used ({address_of(schema)}): {why} "
-        f"{CHOOSE_SCHEMA}"
+        f"The schema for this file could not be used ({address_of(schema)}): {why}\n"
+        f"{way_to_choose(path)}"
     )
 
 
-CHOOSE_SCHEMA = (
-    "To choose a schema, pass its URL as schema_url to data_schema with "
-    'action="validate", or save a user schema association for this file with '
-    'action="associate"'
-)
-
-
-STAYS_AT_COMMIT = (
-    " An address with a commit ID stays at that commit. To follow a tag or a branch, "
-    "write its name in place of the ID."
-)
-
-
-def several_schemas_message(schemas: list[SchemaInfo]) -> str:
+def several_schemas_message(path: Path, schemas: list[SchemaInfo]) -> str:
     """Say how to choose one of the schemas that fit a file equally, and list them."""
     shown = [
         f"{schema.name} ({address_of(schema)})" for schema in schemas[:MAX_SCHEMAS]
@@ -154,11 +151,10 @@ def several_schemas_message(schemas: list[SchemaInfo]) -> str:
     if len(schemas) > MAX_SCHEMAS:
         shown.append(f"and {len(schemas) - MAX_SCHEMAS} more")
     listed = "; ".join(shown)
-    stays = any(schema.url.startswith(PREFIX) for schema in schemas)
     # The list is at the end, because the check after an edit cuts a long text there
     return (
-        f"{len(schemas)} schemas fit this file equally, so none was used. "
-        f"{CHOOSE_SCHEMA}.{STAYS_AT_COMMIT if stays else ''} They are: {listed}."
+        f"{len(schemas)} schemas fit this file equally, so none was used.\n"
+        f"{way_to_choose(path)}\nThey are: {listed}."
     )
 
 
@@ -177,11 +173,11 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
     if not unavailable:
         return (
             "No schema matches this file's name, so its keys and values were not "
-            'checked. Search the public schemas: data_schema with action="find" and the '
-            f"tool or format as schema_name. {CHOOSE_SCHEMA}"
+            f"checked.\n{way_to_choose(path)}"
         )
     return (
-        f"The file was not checked, and {missed_schema(unavailable)}. {CHOOSE_SCHEMA}"
+        f"The file was not checked, and {missed_schema(unavailable)}.\n"
+        f"{way_to_choose(path)}"
     )
 
 
@@ -223,10 +219,7 @@ def implied_note(
             f"{schema.pattern}. There are {others} other possible schema it matches."
         ),
         f"{start} {place} {schema.named_by}: {schema.url}",
-        (
-            "To list, view, search for, or assign a schema: data_schema "
-            f'action="find", file_path="{path}"'
-        ),
+        way_to_choose(path),
     ]
     if unavailable and names_unavailable:
         lines.append(

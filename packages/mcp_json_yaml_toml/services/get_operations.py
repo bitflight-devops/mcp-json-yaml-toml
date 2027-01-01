@@ -98,7 +98,7 @@ def read_found_schema(
     schemas = found.schemas
     if len(schemas) != 1:
         message = (
-            several_schemas_message(schemas)
+            several_schemas_message(path, schemas)
             if schemas
             else no_schema_message(path, schema_manager.catalog_problems)
         )
@@ -113,7 +113,7 @@ def read_found_schema(
         message = (
             f"The schema {schema.url} cannot be shown: {e}"
             if schema.source == "call"
-            else unchecked_schema_message(schema, str(e), note)
+            else unchecked_schema_message(path, schema, str(e), note)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
     part = part_at(content, key)

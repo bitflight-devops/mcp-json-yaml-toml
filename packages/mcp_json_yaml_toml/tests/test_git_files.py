@@ -389,7 +389,7 @@ def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named
     assert both["schema_check"] == "not checked"
     for text in (both["schema_message"], hook_report(shop)):
         assert "2 schemas fit this file equally" in text
-        assert "To follow a tag or a branch, write its name in place of the ID." in text
+        assert f'action="find", file_path="{shop / "data/orders/a.json"}"' in text
         for version in (old, new):
             assert f"{HOST}/orders.git#{version}:contracts/order.schema.json" in text
 
@@ -1556,8 +1556,9 @@ def test_file_when_many_shared_schemas_fit_then_the_hook_still_says_how_to_choos
     text = hook_report(shop)
 
     assert "20 schemas fit this file equally" in text
-    assert 'action="associate"' in text
-    assert "write its name in place of the ID" in text
+    assert (
+        f'data_schema action="find", file_path="{shop / "data/orders/a.json"}"' in text
+    )
 
 
 @pytest.mark.usefixtures("offline")

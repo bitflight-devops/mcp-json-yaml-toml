@@ -277,8 +277,7 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
         for name in ("text", "number"):
             address = (store / f"{name}.schema.json").as_uri()
             assert f"{name} ({address}, named by {SCHEMA_STORE_CATALOG_URL})" in text
-        assert "schema_url" in text
-        assert 'action="associate"' in text
+        assert f'data_schema action="find", file_path="{path}"' in text
 
 
 def test_file_when_a_pattern_also_names_its_folder_then_that_schema_wins(

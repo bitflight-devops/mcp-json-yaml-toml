@@ -821,11 +821,13 @@ def test_validate_when_schema_was_replaced_as_the_warning_says_then_is_checked(
     result = check_with_schema(
         tmp_path, mocker, "https://a.example/s.json", "port: a\n"
     )
-    assert 'action="associate"' in result["schema_message"]
     replacement = tmp_path / "replacement.json"
     replacement.write_text('{"properties": {"port": {"type": "integer"}}}', "utf-8")
 
     config = str(tmp_path / "app.yaml")
+    assert f'action="find", file_path="{config}"' in result["schema_message"]
+    step = data_schema("find", config)["next"]["assign_on_this_computer"]
+    assert 'action="associate"' in step
     data_schema("associate", config, schema_url=replacement.as_uri())
 
     assert "$.port" in data_schema("validate", config)["schema_message"]
@@ -845,7 +847,7 @@ def test_validate_when_the_found_schema_cannot_be_used_then_says_what_to_do(
 
     assert result["schema_check"] == "not checked"
     assert "missing.json" in result["schema_message"]
-    assert 'action="associate"' in result["schema_message"]
+    assert f'action="find", file_path="{config}"' in result["schema_message"]
 
 
 @pytest.mark.integration

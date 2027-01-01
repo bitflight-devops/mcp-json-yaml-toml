@@ -341,7 +341,7 @@ def check_schema(
             change, schema_manager.catalog_problems, about_old_copies
         )
     if len(schemas) > 1:
-        why = f"was not checked. {several_schemas_message(schemas)}"
+        why = f"was not checked. {several_schemas_message(path, schemas)}"
         return [unchecked(path, why, about_old_copies)]
     [schema] = schemas
     note = implied_note(path, found_schemas, schema_manager.catalog_problems)
