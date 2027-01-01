@@ -12,6 +12,7 @@ import pytest
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.shared_folders import owner_of
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.search import find_schemas
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -111,8 +112,8 @@ def test_validate_when_another_user_put_it_above_my_repository_then_it_does_not_
     (app.parent / ".git").mkdir()
 
     checked = data_schema("validate", str(app))
-    for_everyone = SchemaManager(tmp_path / "cache").find_schemas(
-        app, for_everyone=True
+    for_everyone = find_schemas(
+        SchemaManager(tmp_path / "cache"), app, for_everyone=True
     )
 
     assert checked["schema_check"] == "not checked"

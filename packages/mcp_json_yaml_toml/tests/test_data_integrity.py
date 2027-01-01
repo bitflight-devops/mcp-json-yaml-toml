@@ -188,7 +188,7 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_reads_the_f
 
     assert validation["parses"] is True
     assert validation["schema_check"] == "not checked"
-    assert "1 value with a tag was not checked" in validation["schema_message"]
+    assert "has the tag !If" in validation["schema_message"]
     assert selected["result"] == '.args[1]  string, 1x: "part"\n'
 
 
@@ -210,12 +210,12 @@ def test_execute_yq_when_the_file_is_over_the_limit_then_the_aliases_are_not_che
     assert execute_yq(".ok", input_file=large).data == 9
 
 
-ALIAS_BOMB_NAMES = "abcdefg"
+ALIAS_BOMB_NAMES = "abcdefghijkl"
 MEMORY_LIMIT = 1 << 30
 
 
 def alias_bomb() -> str:
-    """Write YAML of 254 bytes whose aliases stand for 9 ** 7 values."""
+    """Write a few hundred bytes of YAML whose aliases stand for 9 ** 12 values."""
     first = ALIAS_BOMB_NAMES[0]
     lines: list[str] = [f"{first}: &{first} [" + ",".join(['"x"'] * 9) + "]"]
     lines += [
@@ -226,13 +226,10 @@ def alias_bomb() -> str:
 
 
 @pytest.mark.e2e
-def test_validate_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
+def test_validate_when_aliases_multiply_then_refuses_before_they_fill_the_memory(
     tmp_path: Path,
 ) -> None:
-    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte.
-
-    The limit is set only on Linux. Elsewhere, the answer alone shows the refusal.
-    """
+    """The limit is set only on Linux. Elsewhere, the answer alone shows the refusal."""
     source = tmp_path / "bomb.yaml"
     source.write_text(alias_bomb(), encoding="utf-8")
     limit = (
@@ -253,7 +250,7 @@ def test_validate_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
         timeout=300,
     )
 
-    assert "The aliases expand to too many values" in done.stdout, done.stderr
+    assert "its aliases stand for more than" in done.stdout, done.stderr
 
 
 def test_dump_json_when_data_is_too_deep_then_raises_value_error() -> None:

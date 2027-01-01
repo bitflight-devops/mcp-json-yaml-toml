@@ -15,6 +15,7 @@ from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import git_files, lookup
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.search import breaks
 from mcp_json_yaml_toml.tests.test_change_check import git
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
@@ -89,10 +90,6 @@ def add(folder: Path, value_type: str, pattern: str = "**/a.json") -> str:
 
 def side_file(folder: Path, **keys: Any) -> str:
     return write(folder / SIDE_FILE, json.dumps(keys))
-
-
-def breaks(value_type: str) -> str:
-    return f"$.id: 7 is not of type '{value_type}'"
 
 
 def run_check(capsys: pytest.CaptureFixture[str], file: Path) -> tuple[int, str]:

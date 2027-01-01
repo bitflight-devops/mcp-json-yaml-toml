@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 
@@ -44,8 +45,6 @@ FILES = {
     "feed.xml": "<a/>",
     "table.csv": "a,b\n",
     "nx.json": '{"$schema": "./node_modules/nx/schemas/nx-schema.json"}',
-    ".schemas/javascript.json": '{"pattern": "^(?<major>0)$"}',
-    "javascript.json": '{"$schema": "./.schemas/javascript.json"}',
     "url.json": '{"$schema": "file:///no/schema.json"}',
     "named.json": '{"$schema": "urn:acme:config"}',
     ".schemas/dead_link.json": '{"$ref": "#/$defs/x", "$defs": {"port": {}}}',
@@ -53,6 +52,7 @@ FILES = {
     "part.json": '{"$schema": "./.schemas/whole.json#/$defs/port"}',
     "plain.toml": "port = 1\n",
     "comment.json": "{ // why\n}\n",
+    "nothing.jsonl": "\n",
     "implied.json": '{"port": 1}',
     "implied.yaml": 'port: "1"\n',
     "chosen/right.json": '{"port": "1"}',
@@ -105,18 +105,18 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
     ("name", "exit_code", "shown", "counted_as"),
     [
         ("broken.yaml", 1, "/broken.yaml -check-data` to", "cannot be parsed"),
-        ("~broken.json", 1, "cannot be parsed: ", "cannot be parsed"),
+        ("~broken.json", 1, "Line 1 cannot be read: ", "cannot be parsed"),
         ("lines.jsonl", 1, "Line 2", "cannot be parsed"),
         ("chosen/wrong.json", 1, "breaks its schema (", "invalid"),
         ("chosen/broken_and_wrong.jsonl", 1, "breaks its schema", "cannot be parsed"),
         ("gone/a.json", 0, "there is no such file", "not checked"),
-        ("empty/a.json", 0, "could not be used", "not checked"),
-        ("nested/.schemas/catalog.json", 1, "cannot be parsed", "cannot be parsed"),
+        ("empty/a.json", 0, "The schema is empty", "not checked"),
+        ("nested/.schemas/catalog.json", 1, "cannot be read", "cannot be parsed"),
         ("nested/a.json", 0, "could not be used", "not checked"),
         ("deleted.json", 1, "File not found", "could not be read"),
         ("chosen", 1, "Not a file but a folder", "could not be read"),
         ("notes.txt", 1, "Cannot detect format", "could not be read"),
-        ("feed.xml", 1, "Format 'xml' is not enabled", "could not be read"),
+        ("feed.xml", 1, "has no extension", "could not be read"),
         (
             "table.csv",
             1,
@@ -133,18 +133,13 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("comment.json", 0, "has comments", "without a schema"),
         ("far/a.json", 0, "could not be used", "not checked"),
         ("nx.json", 0, "there is no such file", "not checked"),
-        ("javascript.json", 0, "is not a 'regex'", "not checked"),
         ("url.json", 0, "file:///no/schema.json", "not checked"),
         ("named.json", 0, "there is no such file", "not checked"),
-        (
-            "dead_link.json",
-            0,
-            "/$defs/x' does not exist in the schema that",
-            "not checked",
-        ),
+        ("dead_link.json", 0, "links to #/$defs/x", "not checked"),
         ("part.json", 0, "names a part of a schema", "not checked"),
-        ("chosen/part.toml", 0, "was not checked", "not checked"),
+        ("chosen/part.toml", 0, "was not fully checked", "not checked"),
         ("plain.toml", 0, "", "without a schema"),
+        ("nothing.jsonl", 0, "", "without a value"),
         ("off.json", 0, "", "turned off in .gitattributes"),
         ("chosen/right.json", 0, "", "valid"),
         ("implied.yaml", 0, "", "valid for an implied schema"),
@@ -175,15 +170,17 @@ def test_check_when_a_format_is_turned_off_then_passes(
     assert capsys.readouterr().out == "1 file: 1 turned off by MCP_CONFIG_FORMATS.\n"
 
 
-def test_check_when_there_is_no_yq_then_fails_without_trying_the_other_files(
+def test_check_when_the_program_is_missing_then_says_so_once_and_fails(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("YQ_BINARY_PATH", "/no/yq")
+    monkeypatch.setattr(core, "CORE_PATH", Path("no program"))
 
-    assert check_files(["chosen/right.json", "implied.yaml", "broken.yaml"]) == 1
+    assert check_files(["off.json", "chosen/right.json", "plain.toml"]) == 1
     problem, count = capsys.readouterr().out.splitlines()
-    assert problem.startswith("implied.yaml: YQ_BINARY_PATH set to '/no/yq'")
-    assert count == "3 files: 1 valid, 2 not checked without yq."
+    assert problem.startswith("This package has no program that reads files for")
+    assert count == (
+        "3 files: 1 turned off in .gitattributes, 2 not checked without jyt-core."
+    )
 
 
 def test_check_when_one_of_several_files_is_wrong_then_fails_and_counts_all(

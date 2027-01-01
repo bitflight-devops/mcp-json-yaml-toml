@@ -21,6 +21,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
     load_default_ide_patterns,
 )
 from mcp_json_yaml_toml.services.get_operations import get_schema
+from mcp_json_yaml_toml.tests.search import find_schemas
 
 
 class TestLoadDefaultIdePatterns:
@@ -345,7 +346,7 @@ class TestIdeSchemaIntegration:
         monkeypatch.setattr(SchemaManager, "load_catalog", lambda *_: None)
 
         manager = SchemaManager(cache_dir=tmp_path / "cache")
-        [result] = manager.find_schemas(test_file).schemas
+        [result] = find_schemas(manager, test_file).schemas
 
         assert result.source == "ide"
         assert result.name == "test.ext"

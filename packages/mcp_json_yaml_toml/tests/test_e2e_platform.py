@@ -130,10 +130,10 @@ def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
     assert checked["schema_check"] == "invalid"
 
 
-def test_first_check_when_two_servers_have_no_yq_then_home_holds_one(
+def test_first_edit_when_two_servers_have_no_yq_then_home_holds_one(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
+    (home / "app.yaml").write_text("port: [80\n", encoding="utf-8")
     path_without_yq = os.pathsep.join(
         directory
         for directory in os.environ["PATH"].split(os.pathsep)
@@ -141,6 +141,7 @@ def test_first_check_when_two_servers_have_no_yq_then_home_holds_one(
     )
     servers = [
         start_server(
+            "--hook",
             PATH=path_without_yq,
             YQ_BINARY_PATH="",
             YQ_VERSION="",
@@ -150,12 +151,13 @@ def test_first_check_when_two_servers_have_no_yq_then_home_holds_one(
         for _ in range(2)
     ]
 
-    def parses(server: MCPClient) -> bool:
-        file = {"file_path": str(home / "app.yaml")}
-        return server.call_tool("data_schema", {"action": "validate", **file})["parses"]
+    def report(server: MCPClient) -> str:
+        edited = {"cwd": str(home), "file_path": "app.yaml"}
+        return str(server.call_tool("check_changed_files", edited))
 
     with ThreadPoolExecutor() as pool:
-        assert list(pool.map(parses, servers)) == [True, True]
+        for said in pool.map(report, servers):
+            assert "cannot be parsed as YAML" in said
 
     # Windows cannot delete the lock file while the other server has it open
     ignored = ".lock" if os.name == "nt" else None
@@ -223,7 +225,7 @@ def test_validate_when_editor_extension_has_schema_then_applies_it(
     )
 
     assert result["schema_check"] == "invalid"
-    assert "$.port" in result["schema_message"]
+    assert ".port is 80" in result["schema_message"]
 
 
 def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
@@ -243,7 +245,7 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     ).call_tool("data_schema", {"action": "validate", "file_path": str(widget)})
 
     assert result["schema_check"] == "invalid"
-    assert "$.port" in result["schema_message"]
+    assert ".port is 80" in result["schema_message"]
 
 
 def test_data_when_path_starts_with_tilde_then_reads_from_home(
@@ -295,7 +297,7 @@ def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
         return result["schema_message"]
 
     for whole in ("./schemas/my%20c%23.json", schema.as_uri(), f"file://{schema}"):
-        assert "80 is not of type 'string'" in errors(whole)
+        assert ".port is 80" in errors(whole)
     for whole in ("./schemas/my%20c%23.json", schema.as_uri()):
         assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
 

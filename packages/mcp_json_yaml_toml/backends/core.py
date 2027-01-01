@@ -8,18 +8,25 @@ import platform
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 __all__ = [
     "CORE_PATH",
-    "CORE_SECONDS",
     "CoreError",
     "FileOutline",
+    "FileReport",
+    "MissingProgramError",
     "Outline",
     "RefusedError",
     "Schema",
+    "TooSlowError",
     "UnusableFileError",
+    "check",
     "outline",
+    "schema_named_in",
     "show_schema",
 ]
 
@@ -27,12 +34,17 @@ CORE_NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
 CORE_PATH = Path(__file__).parent.parent / "binaries" / CORE_NAME
 
-# Measured: 6 s for a log of 1 GB
-CORE_SECONDS = 290
-
 
 class CoreError(Exception):
     """Why the program gave no answer, as a text for the caller of a tool."""
+
+
+class MissingProgramError(CoreError):
+    """The program does not run on this computer, whatever file it is for."""
+
+
+class TooSlowError(CoreError):
+    """The program did not answer in time, and was stopped."""
 
 
 class RefusedError(CoreError):
@@ -68,6 +80,24 @@ class FileOutline(Outline):
 
 
 @dataclass(frozen=True)
+class FileReport:
+    """What is known about a file. ``jyt.verdict.Answer`` says what each field means."""
+
+    schema_named: str | None
+    empty: bool
+    broken: list[str]
+    verdict: Literal["valid", "invalid", "not checked"] | None
+    summary: str
+    faults: list[str]
+    undecided: list[str]
+    needs: list[str]
+    comment: int | None
+    comma: int | None
+    notes: list[str]
+    print: str
+
+
+@dataclass(frozen=True)
 class Schema:
     """A schema, or a part of one: as it is if it is short, or else its outline."""
 
@@ -83,32 +113,41 @@ def no_program() -> str:
         f"This package has no program that reads files for {platform.system()} on "
         f"{platform.machine()}: {CORE_PATH} does not exist. The packages for Linux, "
         "Windows, and macOS 15 or newer have it. In a checkout of the repository, "
-        "scripts/build_core.sh builds it. The tool data_schema works without it."
+        "scripts/build_core.sh builds it."
     )
 
 
-def run_core(arguments: list[str]) -> bytes:
+def run_core(arguments: list[str], seconds: float, given: bytes = b"") -> bytes:
     """Run the program.
+
+    Args:
+        arguments: What it is asked for.
+        seconds: How long it may take.
+        given: What it can read on standard input.
 
     Returns:
         What it writes
 
     Raises:
-        CoreError: If it does not exist, or refuses, or fails.
+        MissingProgramError: If it does not exist, or the system cannot run it.
+        TooSlowError: If it takes longer.
+        CoreError: If it refuses, or fails.
     """
     if not CORE_PATH.is_file():
-        raise CoreError(no_program())
+        raise MissingProgramError(no_program())
     try:
         result = subprocess.run(
             [CORE_PATH, *arguments],
-            stdin=subprocess.DEVNULL,
+            input=given,
             capture_output=True,
             check=False,
-            timeout=CORE_SECONDS,
+            timeout=max(seconds, 0),
         )
     except subprocess.TimeoutExpired as e:
-        raise CoreError(f"jyt-core took longer than {CORE_SECONDS} seconds.") from e
-    except (OSError, ValueError) as e:
+        raise TooSlowError(f"jyt-core took longer than {seconds:.0f} seconds.") from e
+    except OSError as e:
+        raise MissingProgramError(f"jyt-core could not be run: {e}") from e
+    except ValueError as e:  # An argument with a NUL character
         raise CoreError(f"jyt-core could not be run: {e}") from e
     said = result.stderr.decode(errors="replace").strip()
     if said and (refusal := REFUSALS.get(result.returncode)):
@@ -118,9 +157,63 @@ def run_core(arguments: list[str]) -> bytes:
     return result.stdout
 
 
+def check(
+    path: Path,
+    *,
+    seconds: float,
+    schema: Path | None = None,
+    address: str = "",
+    linked: Mapping[str, Path | str] | None = None,
+    document: int | None = None,
+) -> FileReport:
+    """Ask what is known about a file, and whether it fits a schema.
+
+    Args:
+        path: The file.
+        seconds: How long the program may take.
+        schema: The file with the schema.
+        address: The web address of the schema, which its links start from.
+        linked: The schemas that it links to, by address: each file, or the reason why
+            there is none.
+        document: The only document of a YAML file to check, from 0.
+
+    Raises:
+        RefusedError: If the file cannot be opened, is of no known format, or does not
+            have the document.
+        CoreError: If the program gives no answer.
+    """
+    arguments = ["check", str(path)]
+    if document is not None:
+        arguments += ["--document", str(document)]
+    given = b""
+    if schema:
+        arguments += ["--schema", str(schema), "--address", address]
+    if linked:
+        arguments.append("--links")
+        links = {
+            url: {"missing": place} if isinstance(place, str) else {"file": str(place)}
+            for url, place in linked.items()
+        }
+        given = json.dumps(links).encode()
+    return FileReport(**json.loads(run_core(arguments, seconds, given)))
+
+
+def schema_named_in(path: Path, seconds: float) -> str | None:
+    """Get the schema that a file names itself. One that cannot be read names none.
+
+    Raises:
+        CoreError: If the program gives no answer.
+    """
+    try:
+        return check(path, seconds=seconds).schema_named
+    except RefusedError:
+        return None
+
+
 def outline(
     path: Path,
     *,
+    seconds: float,
     key_path: str | None = None,
     page: int = 1,
     document_index: int | None = None,
@@ -138,10 +231,12 @@ def outline(
         arguments += ["--document", str(document_index)]
     if kinds_by:
         arguments += ["--by", kinds_by]
-    return FileOutline(**json.loads(run_core(arguments)))
+    return FileOutline(**json.loads(run_core(arguments, seconds)))
 
 
-def show_schema(path: Path, *, key_path: str | None = None, page: int = 1) -> Schema:
+def show_schema(
+    path: Path, *, seconds: float, key_path: str | None = None, page: int = 1
+) -> Schema:
     """Show a schema, or the part of it at a key path.
 
     Raises:
@@ -151,7 +246,7 @@ def show_schema(path: Path, *, key_path: str | None = None, page: int = 1) -> Sc
     arguments = ["schema", str(path), "--page", str(page)]
     if key_path:
         arguments += ["--key", key_path]
-    shown = json.loads(run_core(arguments))
+    shown = json.loads(run_core(arguments, seconds))
     if "value" in shown:
         return Schema(value=shown["value"])
     texts = {name: shown.pop(name) for name in ("title", "description")}

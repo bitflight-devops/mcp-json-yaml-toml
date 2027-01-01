@@ -61,7 +61,7 @@ def test_check_when_the_output_cannot_show_a_name_then_still_reports_the_file(
     result = run(tmp_path, *command, PYTHONIOENCODING="ascii")
 
     assert result.returncode == 1
-    assert "\\xf6\\xdfe.json: cannot be parsed" in result.stdout
+    assert "\\xf6\\xdfe.json: Line 1 cannot be read" in result.stdout
 
 
 def test_check_when_it_runs_then_does_not_load_the_mcp_libraries(
@@ -92,7 +92,7 @@ def test_server_module_when_it_is_run_as_a_program_then_takes_the_same_commands(
     result = run(tmp_path, sys.executable, "-m", module, "check", "broken.json")
 
     assert result.returncode == 1
-    assert "broken.json: cannot be parsed" in result.stdout
+    assert "broken.json: Line 1 cannot be read" in result.stdout
 
 
 def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(

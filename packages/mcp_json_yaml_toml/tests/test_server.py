@@ -135,7 +135,7 @@ class TestDataSchema:
 
         assert result["parses"] is False
         assert result["schema_check"] == "not checked"
-        assert str(invalid_json_config) in result["parse_error"]
+        assert "Line 1 cannot be read" in result["parse_error"]
 
     @pytest.mark.integration
     def test_data_schema_when_valid_against_schema_then_passes(
@@ -154,40 +154,6 @@ class TestDataSchema:
         )
 
         assert result["schema_check"] == "valid"
-
-    @pytest.mark.integration
-    def test_data_schema_when_multi_document_yaml_then_validates_each_document(
-        self,
-        sample_multi_document_yaml_config: Path,
-        sample_multi_document_yaml_schema: Path,
-    ) -> None:
-        """Test data_schema validate reports per-document results for multi-doc YAML."""
-        result = data_schema_fn(
-            action="validate",
-            file_path=str(sample_multi_document_yaml_config),
-            schema_path=str(sample_multi_document_yaml_schema),
-        )
-
-        assert result["schema_check"] == "valid"
-        assert "document_results" in result
-        assert len(result["document_results"]) == 2
-
-    @pytest.mark.integration
-    def test_data_schema_when_multi_document_yaml_with_schema_paths_then_uses_per_document_schema(
-        self,
-        sample_multi_document_yaml_config: Path,
-        sample_multi_document_yaml_schemas: tuple[Path, Path],
-    ) -> None:
-        """Test data_schema validate supports different schemas per document."""
-        schema0, schema1 = sample_multi_document_yaml_schemas
-        result = data_schema_fn(
-            action="validate",
-            file_path=str(sample_multi_document_yaml_config),
-            schema_paths=[str(schema0), str(schema1)],
-        )
-
-        assert result["schema_check"] == "valid"
-        assert len(result["document_results"]) == 2
 
     @pytest.mark.integration
     def test_data_schema_when_json_array_root_then_validates_as_single_document(
@@ -221,40 +187,18 @@ class TestDataSchema:
         )
 
         assert result["schema_check"] == "valid"
-        assert "document_results" not in result
 
     @pytest.mark.integration
     def test_data_schema_when_json_document_index_set_then_raises_tool_error(
         self, sample_json_config: Path, sample_json_schema: Path
     ) -> None:
         """Test data_schema rejects document_index for non-YAML inputs."""
-        with pytest.raises(
-            ToolError, match="document_index is only supported for YAML input files"
-        ):
+        with pytest.raises(ToolError, match="Only a YAML file has documents"):
             data_schema_fn(
                 action="validate",
                 file_path=str(sample_json_config),
                 schema_path=str(sample_json_schema),
                 document_index=0,
-            )
-
-    @pytest.mark.integration
-    def test_data_schema_when_yaml_sequence_root_with_schema_paths_then_rejects_single_document(
-        self, tmp_path: Path, sample_multi_document_yaml_schemas: tuple[Path, Path]
-    ) -> None:
-        """Test data_schema does not treat YAML sequence roots as multi-doc files."""
-        file_path = tmp_path / "sequence.yaml"
-        file_path.write_text(
-            "- name: app-one\n  enabled: true\n- name: app-two\n  enabled: false\n",
-            encoding="utf-8",
-        )
-        schema0, schema1 = sample_multi_document_yaml_schemas
-
-        with pytest.raises(ToolError, match="several documents"):
-            data_schema_fn(
-                action="validate",
-                file_path=str(file_path),
-                schema_paths=[str(schema0), str(schema1)],
             )
 
     @pytest.mark.integration

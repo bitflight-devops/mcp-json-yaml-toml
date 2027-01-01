@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.prompts import prompt
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
+from mcp_json_yaml_toml.backends.core import CoreError, schema_named_in
+from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import resolve_file_path
+from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, followed_url
@@ -22,10 +24,15 @@ from mcp_json_yaml_toml.schemas.manager import (
     needs_download,
     shown_address,
 )
-from mcp_json_yaml_toml.schemas.messages import address_of, several_schemas_message
+from mcp_json_yaml_toml.schemas.messages import (
+    address_of,
+    implied_note,
+    list_places,
+    several_schemas_message,
+)
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
-from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
+from mcp_json_yaml_toml.services.file_check import check_data_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
@@ -35,13 +42,71 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.survey import Survey
+    from mcp_json_yaml_toml.services.file_check import FileCheck
 
-# A client that waits 60 seconds gets an error, and learns nothing about the file
-CALL_SECONDS = 50
+# The tool gives up after 60 seconds, and Git servers can have 30 of them
+NAME_SECONDS = 20
+
+SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
 MAX_FOUND_NAMES = 100
 SKILLS = Path(__file__).parents[1] / "skills"
+
+
+def handle_schema_validate(
+    file_path: str | None,
+    schema_path: str | None,
+    schema_url: str | None,
+    document_index: int | None,
+    schema_manager: SchemaManager,
+) -> dict[str, Any]:
+    """Handle validate action.
+
+    That a file parses and that it fits a schema are two results, and only a schema check
+    can say "valid".
+    """
+    if not file_path:
+        raise InputError("file_path required for validate action")
+    if schema_url and schema_path:
+        raise InputError("Use schema_url or schema_path, not both")
+    path = resolve_file_path(file_path)
+    file_format = detect_file_format(path)
+    require_format_enabled(file_format)
+    checked = check_data_file(
+        path,
+        schema_manager,
+        schema_url=schema_url,
+        schema_file=resolve_file_path(schema_path) if schema_path else None,
+        document=document_index,
+    )
+    reply: dict[str, Any] = {"file": str(path), "format": file_format}
+    if checked.report:
+        reply["parses"] = not checked.report.broken
+        if checked.report.broken:
+            reply["parse_error"] = "\n".join(checked.report.broken)
+    reply["schema_check"] = checked.result
+    if checked.message:
+        reply["schema_message"] = checked.message
+    reply |= schema_fields(checked)
+    if notes := checked.notes():
+        reply["note"] = "\n".join(notes)
+    return reply
+
+
+def schema_fields(checked: FileCheck) -> dict[str, Any]:
+    """Describe the schema that a file was checked with, and the search for it."""
+    found = checked.found
+    fields: dict[str, Any] = {}
+    if checked.schema:
+        fields["schema_info"] = SCHEMA_REPLY.dump_python(checked.schema)
+    if checked.schema_file:
+        fields["schema_file"] = str(checked.schema_file)
+    elif checked.report and checked.report.verdict and not checked.schema:
+        fields["schemas_found"] = len(found.schemas)
+    if found.unavailable and implied_note(checked.path, found):
+        fields["not_searched"] = list_places(name_problems(found.unavailable))
+    return fields | found.notes
 
 
 def handle_schema_scan(
@@ -125,9 +190,11 @@ def handle_schema_associate(
     if not url:
         raise InputError("Either schema_url or schema_name must be provided")
 
+    # Before it saves, because there is no answer without the program
+    schema_named = schema_named_in(file_path_obj, NAME_SECONDS)
     schema_manager.add_file_association(file_path_obj, url, schema_name)
     message = "User schema association saved"
-    if first := what_counts_first(file_path_obj, schema_manager):
+    if first := what_counts_first(file_path_obj, schema_named, schema_manager):
         message += f", but it has no effect, because this counts first: {first}"
     return {
         "success": True,
@@ -139,11 +206,13 @@ def handle_schema_associate(
     } | ({"not_searched": missed} if missed else {})
 
 
-def what_counts_first(file: Path, schema_manager: SchemaManager) -> str:
+def what_counts_first(
+    file: Path, schema_named: str | None, schema_manager: SchemaManager
+) -> str:
     """Name what counts for a file before the schema that is saved for it, if anything."""
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     catalogs = Catalogs(file, git_lookup)
-    step = decide(schema_manager.steps(file, None, catalogs))
+    step = decide(schema_manager.steps(file, schema_named, None, catalogs))
     if any(schema.is_outside for schema in step.chosen()):
         return ""
     if step.stop:
@@ -170,7 +239,7 @@ def find_by_name(
     """
     # Of the folder, because the file can name the same schema at another version
     folder = file.resolve().parent
-    survey = take_survey(schema_manager, folder, everywhere=True)
+    survey = take_survey(schema_manager, folder, None, everywhere=True)
     named: dict[str, SchemaInfo] = {}
     for known in survey.known:
         if known.schema.name == name:
@@ -243,7 +312,8 @@ def handle_schema_find(
     file = None if place is None or place.is_dir() else place
     # A public pattern fits the name of a link, as in the check after an edit
     named = Path(file_path).expanduser() if file and file_path else place
-    survey = take_survey(schema_manager, named, everywhere=bool(words))
+    schema_named = schema_named_in(file, NAME_SECONDS) if file else None
+    survey = take_survey(schema_manager, named, schema_named, everywhere=bool(words))
     found = survey.listed(words)
     shown, others = first_of_each_kind(found)
     listed = [
@@ -373,16 +443,12 @@ def data_schema(
     schema_path: Annotated[
         str | None, Field(description="Path to schema file (for validate action)")
     ] = None,
-    schema_paths: Annotated[
-        list[str] | None,
-        Field(
-            description="Optional per-document schema file paths for multi-document YAML (for validate action)"
-        ),
-    ] = None,
     document_index: Annotated[
         int | None,
         Field(
-            description="Optional YAML document index for validate action in multi-document files (0-based)"
+            description="For validate: check only this document of a YAML file that has "
+            "several, from 0. With schema_path, each can have a schema of its own",
+            ge=0,
         ),
     ] = None,
     schema_url: Annotated[
@@ -435,14 +501,8 @@ def data_schema(
       - action="list"
     """
     handlers: dict[str, Callable[[], dict[str, Any]]] = {
-        "validate": lambda: validate_file(
-            file_path,
-            schema_path,
-            schema_paths,
-            schema_url,
-            document_index,
-            schema_manager,
-            time.monotonic() + CALL_SECONDS,
+        "validate": lambda: handle_schema_validate(
+            file_path, schema_path, schema_url, document_index, schema_manager
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),
@@ -454,7 +514,10 @@ def data_schema(
         "list": lambda: handle_schema_list(schema_manager),
         "find": lambda: handle_schema_find(file_path, schema_name, schema_manager),
     }
-    return handlers[action]()
+    try:
+        return handlers[action]()
+    except CoreError as e:
+        raise InputError(str(e)) from e
 
 
 def skill_text(name: str) -> str:

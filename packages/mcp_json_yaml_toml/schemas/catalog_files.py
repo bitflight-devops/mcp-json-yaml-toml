@@ -58,6 +58,7 @@ __all__ = [
     "read_catalog",
     "read_project_catalog",
     "read_side_file",
+    "side_file_faults",
     "side_file_validator",
     "source_of_named",
     "unusable_places",
@@ -68,6 +69,9 @@ __all__ = [
 CATALOG_PATH = ".schemas/catalog.json"
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
+
+# Each can have a mistake in every entry
+MAX_FAULTS = 10
 
 EVERY_FILE = ["**"]
 
@@ -339,6 +343,18 @@ def side_file_validator() -> Validator:
     """Get the validator for the form of a side file."""
     dialect = extend(Draft202012Validator, {"uniqueStarts": unique_starts})
     return dialect(load_json(SIDE_FILE_SCHEMA.read_bytes()))
+
+
+def side_file_faults(content: bytes) -> list[str]:
+    """Say what is wrong with the form of a side file.
+
+    The same words tell why its reader does not use it, and none of them repeats a login.
+    """
+    errors = side_file_validator().iter_errors(load_json_with_comments(content))
+    faults = [f"{error.json_path}: {error.message}" for error in errors]
+    if len(faults) > MAX_FAULTS:
+        faults[MAX_FAULTS:] = [f"and {len(faults) - MAX_FAULTS:,} more"]
+    return faults
 
 
 def parse_side_file(content: bytes, url: str) -> SideFile:

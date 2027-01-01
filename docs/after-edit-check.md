@@ -53,7 +53,8 @@ These rules complete the table:
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
 - A JSON, YAML, or TOML file with text that is not UTF-8 is broken too. The check reports it only if the last commit had UTF-8 text or no such file.
 
-Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines. For TOML, the same rules apply as for [`validate`](tools.md#validate).
+Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines.
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
 
 If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note.
 

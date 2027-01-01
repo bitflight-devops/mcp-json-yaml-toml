@@ -4,23 +4,30 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.backends.core import (
+    CoreError,
+    MissingProgramError,
+    RefusedError,
+)
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.messages import SEARCH_NOTES, place_of
 from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
-from mcp_json_yaml_toml.services.file_check import validate_file
+from mcp_json_yaml_toml.services.file_check import check_data_file
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from mcp_json_yaml_toml.services.file_check import FileCheck
 
 __all__ = ["check_files"]
 
@@ -55,11 +62,11 @@ def check_files(names: Sequence[str]) -> int:
     for name in names:
         try:
             outcome = check_file(name, told)
-        except YQBinaryNotFoundError as e:
-            # Each more file could wait a minute for the same download
-            print(f"{name}: {e}")
+        except MissingProgramError as e:
+            # The same for every file
+            print(e)
             rest = len(names) - len(outcomes)
-            outcomes += [Outcome("not checked without yq", fails=True)] * rest
+            outcomes += [Outcome("not checked without jyt-core", fails=True)] * rest
             break
         for problem in outcome.problems:
             below = problem.replace("\n", "\n  ")
@@ -96,24 +103,14 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
         file_format = detect_file_format(path)
         if is_turned_off(file_format):
             return Outcome("turned off by MCP_CONFIG_FORMATS")
-        result = validate_file(
-            str(path), None, None, None, None, schema_manager, for_everyone=True
-        )
-    except (InputError, OSError) as e:
+        checked = check_data_file(path, schema_manager, for_everyone=True)
+    except (InputError, OSError, RefusedError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    schema = result.get("schema_info", {})
-    if "problem" in schema:
-        first = told.setdefault(f"{schema['url']}: {schema['problem']}", name)
-        if first != name:
-            result["schema_message"] = f"not checked, for the same reason as {first}"
-    return replace(
-        judge(path, result),
-        notes={
-            f"{words}: {place}": text
-            for about, words in SEARCH_NOTES.items()
-            for place, text in result.get(about, {}).items()
-        },
-    )
+    except MissingProgramError:
+        raise
+    except CoreError as e:
+        return Outcome("could not be checked", (str(e),), fails=True)
+    return judge(checked, name, told)
 
 
 def is_turned_off(file_format: FormatType) -> bool:
@@ -122,33 +119,39 @@ def is_turned_off(file_format: FormatType) -> bool:
     return default and not is_format_enabled(file_format)
 
 
-def judge(path: Path, result: dict[str, Any]) -> Outcome:
-    """Judge the reply of ``validate``."""
-    judged = judge_schema(result)
-    problems = judged.problems
-    if "note" in result:
-        problems += (result["note"],)
-    if result["parses"]:
-        return Outcome(judged.counted_as, problems, judged.fails)
-    why = result["parse_error"].rstrip(".")
-    broken = f"cannot be parsed: {why}.{way_to_ignore(path)}"
-    return Outcome("cannot be parsed", (broken, *problems), fails=True)
+def judge(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome:
+    """Judge what is known about a file. The other arguments are as in ``check_file``."""
+    about_schema = judge_schema(checked, name, told)
+    problems = (*about_schema.problems, *checked.notes())
+    counted_as, fails = about_schema.counted_as, about_schema.fails
+    if checked.report and checked.report.broken:
+        why = "\n".join(checked.report.broken)
+        problems = (f"{why}{way_to_ignore(checked.path)}", *problems)
+        counted_as, fails = "cannot be parsed", True
+    notes = {
+        f"{words}: {place}": text
+        for about, words in SEARCH_NOTES.items()
+        for place, text in checked.found.notes.get(about, {}).items()
+    }
+    return Outcome(counted_as, problems, fails, notes)
 
 
-def judge_schema(result: dict[str, Any]) -> Outcome:
+def judge_schema(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome:
     """Judge only the check against a schema, not whether the file can be parsed."""
-    schema: dict[str, Any] | None = result.get("schema_info")
-    if not schema and not result.get("schemas_found"):
+    if checked.report and not checked.report.verdict:
+        return Outcome("without a value")
+    if not checked.found.schemas and not checked.timed_out:
         return Outcome("without a schema")
-    check: str = result["schema_check"]
-    if not schema or check == "not checked":
-        return Outcome(check, (result["schema_message"],))
-    if check == "valid":
-        return Outcome("valid for an implied schema" if schema["implied"] else check)
-    message = result["schema_message"]
-    if schema["implied"]:
-        return Outcome(
-            "invalid for an implied schema", (f"breaks its implied schema: {message}",)
-        )
-    place = place_of(schema["url"], schema.get("file", ""))
-    return Outcome(check, (f"breaks its schema ({place}): {message}",), fails=True)
+    schema, result, message = checked.schema, checked.result, checked.message
+    if schema and schema.problem:
+        first = told.setdefault(f"{schema.url}: {schema.problem}", name)
+        if first != name:
+            message = f"not checked, for the same reason as {first}"
+    if not schema or result == "not checked":
+        return Outcome(result, (message,))
+    counted_as = f"{result} for an implied schema" if schema.implied else result
+    if result == "valid":
+        return Outcome(counted_as)
+    place = f"schema ({place_of(schema.url, schema.file)})"
+    breaks = f"breaks its {'implied schema' if schema.implied else place}: {message}"
+    return Outcome(counted_as, (breaks,), fails=not schema.implied)

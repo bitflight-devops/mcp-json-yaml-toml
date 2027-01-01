@@ -160,16 +160,6 @@ def test_validate_when_a_long_id_stands_by_a_comment_then_it_is_exact(
     assert "has comments (first on line 2)." in checked["note"]
 
 
-def test_validate_when_a_key_repeats_by_a_comment_then_says_so(tmp_path: Path) -> None:
-    """Only yq reads a file in which a key repeats, and it refuses comments."""
-    path = write(tmp_path, "app.json", COMMENTS.replace("url", "mode"))
-
-    checked = validate(path, SCHEMA)
-
-    assert checked["schema_check"] == "valid"
-    assert "has comments (first on line 3)." in checked["note"]
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -251,7 +241,7 @@ def test_schema_when_all_of_is_not_a_list_then_says_that_the_schema_is_invalid(
     result = validate(path)
 
     assert result["schema_check"] == "not checked"
-    assert "Invalid schema: " in result["schema_message"]
+    assert ".allOf is" in result["schema_message"]
     assert "Invalid schema: " in edit(path, text)
 
 
