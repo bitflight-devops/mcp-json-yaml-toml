@@ -13,7 +13,7 @@
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
 8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
 9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We ran the program on real files that we collected, to find faults. [A list](#what-differs-from-the-python-outline) has the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
-10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. A log of 1 GB takes 6.3 seconds and 14 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
+10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. A log of 1 GB takes 7 seconds and 14 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
 
 ## What the outline of a log has to show
 
@@ -133,7 +133,7 @@ The program alone needs these, without Python:
 | ---------------- | ------ | ------ |
 | 12.9 MB, JSON    | 0.11 s | 14 MB  |
 | 9.7 MB, YAML     | 0.27 s | 89 MB  |
-| 1 GB, JSON Lines | 6.3 s  | 14 MB  |
+| 1 GB, JSON Lines | 7.0 s  | 14 MB  |
 
 ### How we know that the outlines are right
 
@@ -153,22 +153,23 @@ Then we broke the program in 16 places on purpose. Its tests noticed each one.
 
 Each of these is on purpose:
 
-| What                                          | Python                                       | The program                                                                         | Why                                            |
-| --------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------- |
-| A key path that matches nothing               | `null`                                       | An error that says how to see what is there                                         | An agent took `null` for a value               |
-| A long outline                                | Left out the deepest paths                   | Has pages                                                                           | Nothing is lost                                |
-| Values                                        | At most six, if there are no more            | The most frequent ones, with counts, or the number of different ones and an example | The kinds of a log were not named              |
-| A number                                      | As Python or `yq` wrote it                   | As it is in the file                                                                | An ID with 19 digits was rounded in some files |
-| A key that is twice in one object             | Showed the last value                        | Shows both, and names the line, in every format                                     | The file is ambiguous                          |
-| A list or an object as a key in YAML          | Named `""`                                   | Named `{...}` or `[...]`                                                            | `""` can be a real key                         |
-| A `.json` file with a value on each line      | Read as several documents                    | Read as JSON Lines, and says so                                                     | Exports of databases and logs have this form   |
-| A `.json` file that is not UTF-8              | `U+FFFD` for each wrong byte                 | An error with the line                                                              | The data is not what the outline would show    |
-| An empty `.json` file                         | `null`                                       | An error                                                                            | It is not JSON                                 |
-| TOML with `inf` or `nan`                      | An error                                     | Shown                                                                               | TOML allows both                               |
-| YAML that is not indented enough              | Read, without a word                         | Read, with the lines                                                                | Other programs refuse it                       |
-| An alias inside its own value                 | Refused up to 1 MB, cut off in a larger file | Refused                                                                             | The size does not change what it means         |
-| YAML with a key of more than 1,024 characters | Read                                         | Refused                                                                             | YAML does not allow it without a `?`           |
-| A system without the program                  | The same outline                             | A message that says so                                                              | The code exists once                           |
+| What                                                       | Python                                       | The program                                                                          | Why                                            |
+| ---------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| A key path that matches nothing                            | `null`                                       | An error that says how to see what is there                                          | An agent took `null` for a value               |
+| A long outline                                             | Left out the deepest paths                   | Has pages                                                                            | Nothing is lost                                |
+| Values                                                     | At most six, if there are no more            | The most frequent ones, with counts, or the number of different ones and an example  | The kinds of a log were not named              |
+| A number                                                   | As Python or `yq` wrote it                   | As it is in the file                                                                 | An ID with 19 digits was rounded in some files |
+| A key that is twice in one object                          | Showed the last value                        | Shows both, and names the line, in every format                                      | The file is ambiguous                          |
+| A list or an object as a key in YAML                       | Named `""`                                   | Named `{...}` or `[...]`                                                             | `""` can be a real key                         |
+| A `.json` file with a value on each line                   | Read as several documents                    | Read as JSON Lines, and says so                                                      | Exports of databases and logs have this form   |
+| A `.json` file that is not UTF-8                           | `U+FFFD` for each wrong byte                 | An error with the line                                                               | The data is not what the outline would show    |
+| An empty `.json` file                                      | `null`                                       | An error                                                                             | It is not JSON                                 |
+| TOML with `inf` or `nan`                                   | An error                                     | Shown                                                                                | TOML allows both                               |
+| YAML that is not indented enough                           | Read, without a word                         | Read, with the lines                                                                 | Other programs refuse it                       |
+| A text that JSON can write in two ways, such as `"\u00e9"` | As Python or `yq` wrote it                   | As JSON with the character itself, `"é"`. Above 256 characters, as it is in the file | Two spellings are one value                    |
+| An alias inside its own value                              | Refused up to 1 MB, cut off in a larger file | Refused                                                                              | The size does not change what it means         |
+| YAML with a key of more than 1,024 characters              | Read                                         | Refused                                                                              | YAML does not allow it without a `?`           |
+| A system without the program                               | The same outline                             | A message that says so                                                               | The code exists once                           |
 
 ## What `uv` does to build its wheels, and what we take from it
 

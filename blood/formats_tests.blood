@@ -154,6 +154,27 @@ test "a value in select(...) fits however the file writes it" {
     assert refused("/a.jsonl", "{\"t\": \"1\", \"k\": 1}\n", Ask { file: "", key_path: "select(.t == 1).k" })?.contains("has nothing at")
 }
 
+test "every path of a kind is a key path, also for numbers and types that JSON does not write that way" {
+    let text = ""
+    for i in 0..30 { text.push("- {mode: 0o644, a$i: 1, b: 1}\n- {mode: 0o755, c: 1}\n- {mode: +.inf, d: 1}\n- {mode: {x: 1}, e: 1}\n- {mode: [1], f: 1}\n") }
+    let whole = told("/a.yaml", text, Ask { file: "", by: ".mode" })?.text
+    for fits in [".mode == 0o644", ".mode == 0o755", ".mode == +.inf", ".mode | type == \"object\"", ".mode | type == \"array\""] {
+        let path = ".[] | select($fits)"
+        assert line(whole, path).starts_with("30x; holds: .")
+        assert line(text_of("/a.yaml", text, path)?, path).starts_with("object, 30x")
+    }
+}
+
+test "a text that is written in two ways is one value" {
+    let text = ""
+    for _ in 0..30 { text.push("{\"type\": \"a/\u{e9}\", \"x\": 1}\n{\"type\": \"a\\/\\u00e9\", \"y\": 1}\n{\"type\": \"b\\n\", \"z\": 1}\n") }
+    let whole = told("/a.jsonl", text, Ask { file: "", by: ".type" })?.text
+    assert line(whole, ".type") == "string, 90x: \"a/\u{e9}\" 60x, \"b\\n\" 30x"
+    assert line(whole, "select(.type == \"a/\u{e9}\")").starts_with("60x")
+    // Half a character is none, so it stays as the file has it
+    assert line(text_of("/a.json", "{\"a\": \"x\\ud800\"}")?, ".a") == "string, 1x: \"x\\ud800\""
+}
+
 test "the line of a repeated key is given only for the whole file, because it may stand in another part" {
     let text = "a:\n  c: 1\n  c: 2\nb:\n  d: 1\n  d: 2\n"
     assert told("/a.yaml", text, Ask { file: "", key_path: "b" })?.notes == [".b.d is there twice in one object."]
@@ -172,6 +193,10 @@ test "the first lines without JSON are named, and the others counted" {
     assert notes.len() == 6
     assert notes[4].starts_with("Line 5 is left out")
     assert notes[5] == "995 further lines are left out for such reasons."
+}
+
+test "a key path that escapes a point with a backslash is refused, and not read as a name" {
+    assert refused("/a.json", "{\"a.b\": 1}", Ask { file: "", key_path: "a\\.b" })?.contains("at character 2")
 }
 
 test "a part that is not found says which lines could not be read" {

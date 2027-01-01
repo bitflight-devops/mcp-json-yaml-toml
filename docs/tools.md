@@ -91,19 +91,20 @@ select(.type == "answer").message.model  string, 450x: "small" 234x, "large" 216
 select(.type == "answer").message.tokens  number, 450x, all different, such as 6
 ```
 
-The outline covers the whole file and not a sample. A log of 1 GB takes about 6 seconds and 14 MB of memory. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB.
+The outline covers the whole file and not a sample. A log of 1 GB takes about 7 seconds and 14 MB of memory. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
 
-Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`.
+Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Three things differ there:
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Four things differ there:
 
 - In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
 - yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
+- yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
 - If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
 
 #### Kinds
 
-Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. Records without the field are the kind `null`. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
 
 If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once.
 

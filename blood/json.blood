@@ -133,6 +133,25 @@ priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -
     jyt.tape.Span { start: from + jyt.tape.SIDE, end: side.len().to_u32() + jyt.tape.SIDE }
 }
 
+/// A longer text is neither shown whole nor the name of a kind, and looking into each costs a sixth of
+/// the time for a log.
+priv const SPELLED: u64 = 256
+
+/// A text without its quotes. Most escapes have one spelling, but `\u00e9` and `\/` are `é` and `/`.
+priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
+    let as_it_is = jyt.tape.Span { start: start.to_u32(), end: end.to_u32() }
+    if end - start > SPELLED { return as_it_is }
+    let at = std.bytes.find_byte(bytes, start, end, '\\')
+    while at < end && std.bytes.find_byte("\"\\nrt", 0, 5, bytes[at + 1]) < 5 { at = std.bytes.find_byte(bytes, at + 2, end, '\\') }
+    if at >= end { return as_it_is }
+    let text = std.json.key_str(bytes[start..end]) ?? ""
+    // Half of a pair such as \ud800 is no character, so it stays as it is
+    if text.contains("\u{fffd}") { return as_it_is }
+    let from = side.len().to_u32()
+    std.json.push_str_bytes(mut side, text)
+    jyt.tape.Span { start: from + 1 + jyt.tape.SIDE, end: side.len().to_u32() - 1 + jyt.tape.SIDE }
+}
+
 /// Write rows until the bytes end. `whole` says that nothing comes behind them.
 /// Otherwise an entry that could go on behind them is left, and `at` is where it starts.
 priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, mut rows: Vec<jyt.tape.Row>) fails { Expected } {
@@ -198,7 +217,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
                 r.comma = false
                 continue
             }
-            .Str => { rows.push(jyt.tape.Row { kind: .String, key, text: .{ start: text.start + 1, end: text.end - 1 }, next }) }
+            .Str => { rows.push(jyt.tape.Row { kind: .String, key, text: text_span(bytes, start + 1, at - 1, mut side), next }) }
             .Number => { rows.push(jyt.tape.Row { kind: .Number, key, text, next }) }
             .True | .False => { rows.push(jyt.tape.Row { kind: .Boolean, key, text, next }) }
             .Null => { rows.push(jyt.tape.Row { kind: .Null, key, text, next }) }

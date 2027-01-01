@@ -1,8 +1,10 @@
 /// Reads YAML, with several documents, aliases, and merge keys. The whole file is in memory.
 namespace jyt.yaml
 
-/// An alias stands for a copy, so a small file can hold very much.
-pub const MOST_VALUES: u64 = 8_000_000
+/// Keys and values of a file
+priv const MOST_NODES: u64 = 40_000_000
+/// An alias stands for a copy, so a small file can hold very much. This many may come in that way.
+priv const MOST_COPIED: u64 = 8_000_000
 /// Deeper than an outline goes, so it loses nothing by it and says itself that the file goes on
 priv const MOST_DEPTH: u64 = 80
 /// How many mappings can merge into each other in a chain. Each one needs room on the stack.
@@ -48,8 +50,9 @@ priv fn tree(text: [u8], mut twice: u64, mut outside: Vec<u64>) -> yaml.Doc fail
     let strict = true
     loop {
         let now: [u8] = if outside.is_empty() { text } else { fixed }
-        let options = yaml.Options { documents: .Stream, allow_duplicate_keys: !strict, max_input_bytes: now.len, max_nodes: MOST_VALUES, max_decoded_bytes: std.num.max(now.len * 2, 1024) }
+        let options = yaml.Options { documents: .Stream, allow_duplicate_keys: !strict, max_input_bytes: now.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(now.len * 2, 1024) }
         let fault = try { return yaml.Doc.parse(now, options)? } catch { yaml.Error { kind, line, msg, .. } => (kind, line, msg) }
+        if fault.0 is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
         let line = fault.1
         if fault.0 is .DuplicateKey && strict { twice = line; strict = false; continue }
         let left = fault.2.ends_with("continuation not indented enough") || fault.2 == "flow continuation line not indented enough"
@@ -68,7 +71,8 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let twice: u64 = 0
     let outside: Vec<u64> = []
     let doc = tree(text, mut twice, mut outside)?
-    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: MOST_VALUES, around: [], odd_keys: false }
+    let own = doc.node_count()
+    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, around: [], odd_keys: false }
     let tapes: Vec<jyt.tape.Tape> = []
     let base: u64 = 0
     for i in 0..w.doc.doc_count() {
@@ -92,7 +96,7 @@ priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Br
 }
 
 priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
-    if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_VALUES values" } }
+    if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
     w.left -= 1
     let id = w.target(at)?
     match w.doc.kind(id) {

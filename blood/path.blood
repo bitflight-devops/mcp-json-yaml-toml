@@ -13,16 +13,18 @@ pub enum Step {
     /// A number behind a point: an item of a list, or a name of an object. What is there decides.
     Number(str),
     /// The objects in which a field has this value. `text` is the value as JSON, and `null` also fits
-    /// an object without the field.
+    /// an object without the field. `object` and `array` fit any value of that type.
     Kind { by: Vec<str>, text: str },
 }
 
 /// Why a key path cannot be read.
 pub struct Unclear { pub at: u64, pub what: str }
 
+priv fn in_name(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
 priv fn plain(name: [u8]) -> bool {
     if name.len == 0 || std.text.is_ascii_digit(name[0]) { return false }
-    for c in name { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return false } }
+    for c in name { if !in_name(c) { return false } }
     true
 }
 
@@ -47,7 +49,10 @@ pub fn below(parent: str, step: Step) -> str {
         .Items => "$parent$joint[]",
         .Item(n) => "$parent$joint[$n]",
         .Number(name) => below(parent, .Name(name.clone())),
-        .Kind { by, text } => "$parent${if parent.is_empty() { "" } else { " | " }}select(${names(by)} == $text)",
+        .Kind { by, text } => {
+            let fits = if text == "object" || text == "array" { "${names(by)} | type == \"$text\"" } else { "${names(by)} == $text" }
+            "$parent${if parent.is_empty() { "" } else { " | " }}select($fits)"
+        },
     }
 }
 
@@ -83,7 +88,9 @@ priv fn text_at(t: [u8], mut at: u64) -> str fails { Unclear } {
 }
 
 /// Whether a name without quotes can hold a character. The others mean something in a path.
-priv fn bare(c: u8) -> bool { c > ' ' && std.bytes.find_byte(".[]{}()|,;=!*?\"'\\", 0, 16, c) == 16 }
+priv const SIGNS: [u8] = ".[]{}()|,;=!*?\"'\\"
+
+priv fn bare(c: u8) -> bool { c > ' ' && std.bytes.find_byte(SIGNS, 0, SIGNS.len, c) == SIGNS.len }
 
 /// One step. `fresh` says that it is the first of a path, which needs no point.
 priv fn step(t: [u8], mut at: u64, fresh: bool) -> Step fails { Unclear } {
@@ -145,22 +152,44 @@ priv fn kind(t: [u8], mut at: u64) -> Step fails { Unclear } {
         if step(t, mut at, false)? is .Name(name) | .Number(name) { by.push(name.clone()) } else { fail Unclear { at, what: "a field, such as .type" } }
     }
     spaces(t, mut at)
+    let of_type = false
+    if at < t.len && t[at] == '|' && !by.is_empty() {
+        at += 1
+        spaces(t, mut at)
+        if !std.bytes.starts_with(t[at..], "type") { fail Unclear { at, what: "type" } }
+        at += 4
+        spaces(t, mut at)
+        of_type = true
+    }
     if at + 2 > t.len || t[at] != '=' || t[at + 1] != '=' || by.is_empty() { fail Unclear { at, what: "a comparison, such as .type == \"order\"" } }
     at += 2
     spaces(t, mut at)
     let start = at
-    // The scanner wants a list to end behind a value, so the bracket becomes one
-    let value = std.bytes.of_str(std.text.from_utf8_lossy(t[start..]))
-    for i in 0..value.len() { if value[i] == ')' && !inside_text(value, i) { value[i] = ']'; break } }
     let end: u64 = 0
-    let token = std.json.lex(value, mut end)
-    if !(token is .Str | .Number | .True | .False | .Null) { fail Unclear { at, what: "a text in double quotes, a number, true, false, or null" } }
+    if number_at(t[start..]) is .Some(n) { end = n } else {
+        // The scanner wants a list to end behind a value, so the bracket becomes one
+        let value = std.bytes.of_str(std.text.from_utf8_lossy(t[start..]))
+        for i in 0..value.len() { if value[i] == ')' && !inside_text(value, i) { value[i] = ']'; break } }
+        let token = std.json.lex(value, mut end)
+        if !(token is .Str | .True | .False | .Null) { fail Unclear { at, what: "a text in double quotes, a number, true, false, or null" } }
+    }
     at = start + end
     let text = std.text.from_utf8_lossy(t[start..at])
     spaces(t, mut at)
     if at >= t.len || t[at] != ')' { fail Unclear { at, what: ")" } }
     at += 1
+    if of_type {
+        text = if text == "\"object\"" { "object" } else if text == "\"array\"" { "array" } else { fail Unclear { at: start, what: "\"object\" or \"array\"" } }
+    }
     .Kind { by: move by, text: move text }
+}
+
+/// How long the number at the start is, or nothing if there is none. YAML and TOML also have
+/// numbers such as 0o644, 1_000, and +.inf.
+priv fn number_at(t: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    while n < t.len && (in_name(t[n]) || std.bytes.find_byte(".+-:", 0, 4, t[n]) < 4) { n += 1 }
+    if n > 0 && (std.text.is_ascii_digit(t[0]) || t[0] == '+' || t[0] == '-' || t[0] == '.') { .Some(n) } else { .None }
 }
 
 priv fn inside_text(t: [u8], at: u64) -> bool {

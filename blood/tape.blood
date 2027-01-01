@@ -14,13 +14,14 @@ pub enum Kind { Object, List, String, Number, Boolean, Null, Leave }
 @derive(Copy)
 pub struct Span { pub start: u32, pub end: u32 }
 
-/// `text` is a string without its quotes, and any other value as it stands in the file.
+/// `text` is a string as JSON, without its quotes, and any other value as it stands in the file.
 @derive(Copy)
 pub struct Row { pub kind: Kind, pub key: Span, pub text: Span, pub next: u32 }
 
 pub struct Tape {
     pub text: std.bytes.Bytes
-    /// Keys whose spelling in the file has a backslash, with that resolved
+    /// Keys whose spelling in the file has a backslash, with that resolved. And texts that JSON can
+    /// spell in several ways, in the way of `std.json`.
     pub side: std.bytes.Bytes
     pub rows: Vec<Row>
     /// Where `text` starts in the file
@@ -52,6 +53,12 @@ pub fn Kind.holds(k: Kind) -> bool { k is .Object | .List }
 pub fn Tape.after(t: Tape, at: u64) -> u64 {
     let next = t.rows[at].next
     if next == OPEN { t.rows.len() } else { next.to_u64() }
+}
+
+/// Where a value stands in the piece. A value of which nothing stands there has the start of the piece.
+pub fn Tape.place(t: Tape, at: u64) -> u64 {
+    let row = t.rows[at]
+    if row.text.start < SIDE { row.text.start.to_u64() } else if row.key.start < SIDE { row.key.start.to_u64() } else { 0 }
 }
 
 /// The line of the file in which a key stands, or 0 if the reader does not know it. A key with a

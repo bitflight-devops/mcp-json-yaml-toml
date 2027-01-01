@@ -342,7 +342,7 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64) ->
     if row.next == jyt.tape.OPEN {
         let level = Level { node: NONE, step, object: row.kind is .Object, serial: 0, index: 0, keys: Set.new() }
         if d.steps[step] is .Item(n) && n < 0 && row.kind is .List {
-            let start = tape.base + row.text.start.to_u64()
+            let start = tape.base + tape.place(at)
             if d.lengths.lookup(start) is .Some(length) { level.length = length } else { level.counted = .Some(start); d.counts = true }
         }
         d.spine.push(move level)
@@ -397,7 +397,7 @@ priv fn Describe.arrive(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
     if row.next != jyt.tape.OPEN {
         d.rare = false
         d.value(tape, node, at, d.spine.len())
-        if d.rare || d.parts.hold(tape.base + row.text.start.to_u64()) { d.sample.keep(tape, at, d.field) }
+        if d.rare || d.parts.hold(tape.base + tape.place(at)) { d.sample.keep(tape, at, d.field) }
         return false
     }
     d.count(node, row.kind)

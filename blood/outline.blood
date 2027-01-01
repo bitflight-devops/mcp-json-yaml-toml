@@ -160,6 +160,9 @@ priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Ve
     if d.repeated_count > 1 && twice > 0 { out.push("The first of these keys is in line $twice.") }
     if d.repeated_count > 5 { out.push("${d.repeated_count - 5} further keys are twice in one object.") }
     if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
+    // Behind the limit of names, a name that is new looks like any other
+    let known = d.nodes[0].keys.count()
+    if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
     if d.full { out.push("There are more paths than the 20000 that are described.") }
     if d.deep { out.push("What is nested more than 64 levels deep is not described.") }
     if d.unsure > 0 { out.push("$LATE: ${d.unsure}. They count as the kind null.") }

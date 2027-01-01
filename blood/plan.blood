@@ -201,11 +201,11 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
     }
 }
 
-/// The value of a field as JSON, or `null`. Two kinds differ if these texts do.
+/// The value of a field as JSON, or `null`, `object`, or `array`. Two kinds differ if these texts do.
 pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
     let .Some(at) = t.find(object, field) else { return "null" }
     let row = t.rows[at]
-    if row.kind.holds() { return "null" }
+    if row.kind.holds() { return if row.kind is .Object { "object" } else { "array" } }
     let text = std.text.from_utf8_lossy(t.slice(row.text))
     if row.kind is .String { "\"$text\"" } else { text }
 }

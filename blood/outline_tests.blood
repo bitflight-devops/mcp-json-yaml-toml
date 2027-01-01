@@ -224,3 +224,11 @@ test "no page is longer than 10,000 characters, however long the names are" {
         for page in 1..=pages { assert std.text.char_count(told("/a.json", content, Ask { file: "", key_path: key.clone(), page })?.text) < 10_000 }
     }
 }
+
+test "the list of names says where it ends if there are too many to know" {
+    let text = "{\"m\": {"
+    for i in 0..5_300_000u64 { text.push("\"${(i * 7919) % 5_300_000}\":1,") }
+    text.push("\"last\": 0}}")
+    let a = told("/a.json", text, Ask { file: "", key_path: "m", page: 2 })?
+    assert a.notes.len() == 1 && a.notes[0].starts_with("Only the first ") && a.notes[0].ends_with(" names are listed.")
+}
