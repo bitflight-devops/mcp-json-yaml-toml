@@ -14,6 +14,7 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
@@ -62,9 +63,9 @@ def check_files(names: Sequence[str]) -> int:
         for problem in outcome.problems:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
-    for uri, why in schema_manager.catalog_problems.items():
+    for problem in name_problems(schema_manager.catalog_problems):
         print(
-            f"A list of schemas could not be loaded, so some can be missing: {uri}: {why}"
+            f"A list of schemas could not be loaded, so some can be missing: {problem}"
         )
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
