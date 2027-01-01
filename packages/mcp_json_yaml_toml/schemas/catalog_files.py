@@ -132,10 +132,15 @@ def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
     found: dict[str, Path] = {}
     while places:
         catalog = places.pop(0)
-        if catalog.url in found:
+        file = local_path(catalog.url)
+        side_file = side_file_of(catalog)
+        is_there = file_exists(file) or (
+            side_file is not None and file_exists(local_path(side_file.url))
+        )
+        # The path of a missing one can be a mistake, so its folder does not count either
+        if catalog.url in found or not is_there:
             continue
-        # Without the catalog, its folder can still have schemas
-        found[catalog.url] = local_path(catalog.url)
+        found[catalog.url] = file
         places += [
             place
             for place, _ in read_extends(catalog, git_lookup)
