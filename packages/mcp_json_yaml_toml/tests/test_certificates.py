@@ -12,7 +12,8 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
 from typing import TYPE_CHECKING
 
 import certifi
@@ -108,10 +109,14 @@ def start_proxy(
                 self.end_headers()
                 self.wfile.write(body)
 
-        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Connection))
+        # Not an HTTPServer, which asks for the name of 127.0.0.1. On macOS in GitHub
+        # Actions the answer takes 35 seconds
+        server = stack.enter_context(ThreadingTCPServer(("127.0.0.1", 0), Connection))
         threading.Thread(target=server.serve_forever, args=[0.01]).start()
         stack.callback(server.shutdown)
-        monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv(
+            "https_proxy", f"http://127.0.0.1:{server.server_address[1]}"
+        )
         monkeypatch.setenv("no_proxy", "")
 
     with contextlib.ExitStack() as stack:
