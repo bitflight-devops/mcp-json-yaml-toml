@@ -503,6 +503,25 @@ def test_added_catalog_when_its_address_has_a_secret_then_replies_do_not_show_it
     assert "hunter2" not in str([found, checked, missed])
 
 
+def test_added_catalogs_when_only_their_query_differs_then_each_one_counts(
+    project: Path, manager: SchemaManager
+) -> None:
+    copies = []
+    for team in ("orders", "billing"):
+        address = f"https://c.example/c.json?team={team}"
+        data_schema("add_catalog", name=team, uri=address)
+        own = catalog(entry(team, f"{STORE}/{team}.json", "x.json"))
+        copies.append(Path(write(manager.catalog_cache_path(address), own)))
+
+    both = find(project)
+    copies[0].unlink()
+    one = find(project)
+
+    assert names(both) == ["orders", "billing"]
+    assert names(one) == ["billing"]
+    assert one["not_searched"] == "https://c.example/c.json?...: offline"
+
+
 def test_associate_when_a_name_is_unknown_then_names_what_was_not_searched(
     project: Path,
 ) -> None:

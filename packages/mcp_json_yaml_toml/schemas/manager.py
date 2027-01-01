@@ -176,6 +176,11 @@ def local_path(uri: str) -> Path:
     return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
 
 
+def named_place(uri: str) -> str:
+    """Get what ``named_by`` says for an added catalog: its path, or its shown address."""
+    return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
+
+
 def names_part(url: str) -> bool:
     """Check whether a URL or path names a part of a schema, such as "s.json#/$defs/port"."""
     text = url.removesuffix("#")
@@ -401,7 +406,7 @@ class SchemaManager:
         """Load the custom catalogs at the same time, without the unavailable ones.
 
         Returns:
-            Each catalog by its URL as replies show it, or by its path if it is a file.
+            Each catalog by its whole URI, which can hold a secret.
         """
         config_uri = self.config_path.as_uri()
         try:
@@ -417,13 +422,7 @@ class SchemaManager:
             return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
-            return {
-                shown_address(uri)
-                if is_web_address(uri)
-                else str(local_path(uri)): catalog
-                for uri, catalog in catalogs
-                if catalog
-            }
+            return {uri: catalog for uri, catalog in catalogs if catalog}
 
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
@@ -554,8 +553,8 @@ class SchemaManager:
         """
         yield Step([
             known
-            for place, catalog in self.load_custom_catalogs().items()
-            for known in catalog_schemas(file_path, catalog, "added", place)
+            for uri, catalog in self.load_custom_catalogs().items()
+            for known in catalog_schemas(file_path, catalog, "added", named_place(uri))
         ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         extensions = []
