@@ -144,10 +144,11 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
     assert exit_code == 0
 
 
-def test_check_when_the_address_of_an_added_catalog_has_a_secret_then_does_not_show_it(
+def test_check_when_an_address_of_this_computer_has_a_secret_then_does_not_show_it(
     shop: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    content = catalog(entry("Mine", address(shop, "boolean"), "a.json"))
+    schema = "https://user:hunter2@c.example/s.json?token=hunter2"
+    content = catalog(entry("Mine", schema, "a.json"))
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
         return_value=httpx.Response(200, text=content),
@@ -157,7 +158,10 @@ def test_check_when_the_address_of_an_added_catalog_has_a_secret_then_does_not_s
 
     _, told = run_check(capsys, shop)
 
-    assert "named by https://...@c.example/c.json?...\n" in told
+    place = (
+        "https://...@c.example/s.json?..., named by https://...@c.example/c.json?..."
+    )
+    assert f"{shop / NAME}: {place}\n" in told
     assert "hunter2" not in told
 
 

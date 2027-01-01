@@ -204,6 +204,12 @@ def named_place(uri: str) -> str:
     return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
 
 
+def shown_place(schema: SchemaInfo) -> str:
+    """Say which schema is meant, without a secret: a log can keep what ``check`` prints."""
+    url = shown_address(schema.url) if is_web_address(schema.url) else schema.url
+    return f"{url}, named by {schema.named_by}" if schema.named_by else url
+
+
 def known_problem(schema: SchemaInfo) -> str:
     """Say why a schema cannot be used, if its address already shows that."""
     if schema.problem or schema.url.startswith(PREFIX):
@@ -615,10 +621,7 @@ class SchemaManager:
             yield from here
         elif (left_out := decide(here)).known:
             catalogs.git_lookup.told["left_out"][str(file_path)] = "; ".join(
-                f"{schema.url}, named by {schema.named_by}"
-                if schema.named_by
-                else schema.url
-                for schema in left_out.chosen()
+                map(shown_place, left_out.chosen())
             )
         if stop := catalogs.find_stop():
             yield Step(stop=stop)

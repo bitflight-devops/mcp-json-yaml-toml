@@ -99,7 +99,8 @@ class Step:
         Returns:
             Several schemas if they fit equally. If a place of schemas that counts before
             all others cannot be read, that place, so that no schema further away takes
-            over. Each is as ``checked_address`` returns it, so a text can name it.
+            over. Each is as ``checked_address`` returns it, which hides the login of a
+            Git address that must not be used.
         """
         if self.unread:
             return self.unread[:1]
