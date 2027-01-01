@@ -112,10 +112,10 @@ def catalog_entry(
             if equal:
                 notes.append(
                     "Entries here that already fit the file as closely as a new one: "
-                    f"{', '.join(equal)}. While two do, the file has no schema. An entry "
-                    "can leave the file out: !(a|b).json in a pattern stands for all "
-                    ".json files but a.json and b.json. If the entry goes, its other "
-                    "files lose their schema"
+                    f"{', '.join(equal)}. While two do that name different schemas, the "
+                    "file has no schema. An entry can leave the file out: !(a|b).json in "
+                    "a pattern stands for all .json files but a.json and b.json. If the "
+                    "entry goes, its other files lose their schema"
                 )
     if "content" in survey.sources or survey.turned_off:
         notes.append(
@@ -126,6 +126,11 @@ def catalog_entry(
         notes.append(
             "The user schema association of the file counts before any entry on this "
             'computer, until data_schema with action="disassociate" removes it'
+        )
+    if "\\" in name.as_posix():
+        notes.append(
+            "No pattern can write the backslash in the name. The ? in its place also "
+            "fits every other character there"
         )
     if any(schema.url.startswith("file:") for schema in schemas):
         notes.append(

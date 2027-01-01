@@ -3019,3 +3019,30 @@ def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
         data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
 
     assert validate(shop)["schemas_found"] == 0
+
+
+def test_associate_when_a_shared_catalog_has_the_same_file_then_the_projects_counts(
+    host: GitHost, shop: Path
+) -> None:
+    own = Path(write(shop / "own.schema.json", id_is("string"))).as_uri()
+    host.publish(
+        "orders", {".schemas/catalog.json": catalog(entry("O", own, "x.json"))}
+    )
+    extend(shop, f"git+{HOST}/orders.git")
+    associate(shop, entry("O", own, "x.json"))
+
+    saved = data_schema("associate", str(shop / "data/orders/a.json"), schema_name="O")
+
+    assert saved["schema_url"] == own
+
+
+def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_count(
+    shop: Path,
+) -> None:
+    missing = Path(shop.anchor) / "no-such-catalog.json"
+    extend(shop, os.path.relpath(missing, shop / ".schemas").replace(os.sep, "/"))
+    associate(shop, entry("Own", "https://example.com/own.json", "**"))
+
+    [found] = find(shop)["schemas"]
+
+    assert (found["name"], found["used"]) == ("Own", True)

@@ -103,7 +103,7 @@ DOWNLOAD_SECONDS = 10.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
-CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
+LISTED_SOURCES = frozenset({"project", "shared", "added", "ide", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -463,8 +463,8 @@ class SchemaManager:
 
         Raises:
             UnusableSchemaError: If the schema has a problem, it cannot be downloaded, a
-                catalog names a file that is missing, or the URL names only a part of a
-                schema.
+                catalog or an extension names a file that is missing, or the URL names
+                only a part of a schema.
         """
         if problem := known_problem(schema):
             raise UnusableSchemaError(problem)
@@ -478,7 +478,7 @@ class SchemaManager:
             return Path(schema.file)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source in CATALOG_SOURCES and not file_exists(path):
+            if schema.source in LISTED_SOURCES and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
