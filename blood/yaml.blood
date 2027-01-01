@@ -90,6 +90,7 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let first: Option<u64> = .None
     for i in 0..w.doc.doc_count() {
         w.tape.base = base
+        w.tape.yaml = true
         // The tree does not say in which line a value stands
         w.tape.line = 0
         if w.doc.doc_root(i) is .Some(root) {

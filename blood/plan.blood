@@ -210,7 +210,7 @@ pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
     let .Some(at) = t.find(object, field) else { return "null" }
     let row = t.rows[at]
     if row.type.holds() { return if row.type is .Object { "object" } else { "array" } }
-    if row.type is .Number { return jyt.path.number(t.slice(row.text)) }
+    if row.type is .Number { return jyt.path.number(t.slice(row.text), t.yaml) }
     let text = std.text.from_utf8_lossy(t.slice(row.text))
     if row.type is .String { "\"$text\"" } else { text }
 }
