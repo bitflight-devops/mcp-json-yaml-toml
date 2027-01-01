@@ -112,7 +112,9 @@ async def test_tools_when_listed_then_manifest_and_reference_have_the_same_ones(
     client: Client[Any],
 ) -> None:
     repository = Path(__file__).parents[3]
-    manifest = json.loads((repository / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads(
+        (repository / "bundle" / "manifest.json").read_text(encoding="utf-8")
+    )
     reference = (repository / "docs" / "tools.md").read_text(encoding="utf-8")
 
     offered = sorted(tool.name for tool in await client.list_tools())

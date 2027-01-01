@@ -184,19 +184,15 @@ jobs:
           ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
 
-      - name: Set up Node.js for mcpb CLI
-        uses: actions/setup-node@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          node-version: "26"
+          enable-cache: false
 
-      - name: Build and validate MCPB bundle
+      - name: Pack the bundle
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          npm install -g @anthropic-ai/mcpb
-          jq --arg version "${TAG#v}" '.version = $version' manifest.json > "$RUNNER_TEMP/manifest.json"
-          mv "$RUNNER_TEMP/manifest.json" manifest.json
-          mcpb pack . "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
+        run: scripts/pack_bundle.sh "${TAG#v}" "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
 
       - name: Keep the bundle
         uses: actions/upload-artifact@v7

@@ -1,4 +1,0 @@
-# uv 0.13.0 is the first release that installs the final Python 3.15, not a pre-release.
-# This is not in pyproject.toml because the MCPB bundle ships that file, and an
-# older uv can still run the server for users.
-required-version = ">=0.13.0"

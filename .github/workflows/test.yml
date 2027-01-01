@@ -113,15 +113,32 @@ jobs:
       - name: Check Formatting (shfmt)
         run: uv run prek run shell-fmt-go --all-files --show-diff-on-failure
 
-  validate-manifest:
-    name: Validate MCPB Manifest
+  bundle:
+    name: Start the Server from the MCPB Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Validate manifest
-        run: npx -y @anthropic-ai/mcpb validate manifest.json
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Pack the bundle with the package of this commit
+        run: |
+          uv build --wheel
+          scripts/pack_bundle.sh "$(basename dist/*.whl | cut -d- -f2)" "$RUNNER_TEMP/server.mcpb"
+          unzip "$RUNNER_TEMP/server.mcpb" -d "$RUNNER_TEMP/bundle"
+
+      # An app installs the package from PyPI, which does not have this commit
+      - name: Start the server with the command of its manifest
+        env:
+          UV_FIND_LINKS: ${{ github.workspace }}/dist
+        working-directory: ${{ runner.temp }}
+        run: |
+          mapfile -t command < <(jq -r --arg folder "$PWD/bundle" \
+            '.server.mcp_config | .command, .args[] | gsub("\\$\\{__dirname\\}"; $folder)' bundle/manifest.json)
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' |
+            "${command[@]}" | jq -e '.result.serverInfo.name == "mcp-json-yaml-toml"'
 
   blood:
     name: Blood (${{ matrix.os }})
@@ -361,7 +378,7 @@ jobs:
       - intel-mac
       - test
       - platform
-      - validate-manifest
+      - bundle
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
