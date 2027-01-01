@@ -20,6 +20,32 @@ jobs:
       - timeout-minutes: 15
         shell: bash
         run: |
-          uv build --wheel -q
-          uv tool install -q dist/*.whl
-          PATH="$(uv tool dir --bin):$PATH" uv run --no-project python trial/measure_repeat.py
+          G=packages/mcp_json_yaml_toml/schemas/git_files.py
+          cp $G after.py
+          for which in before after before after; do
+            if [ $which = before ]; then cp trial/git_files_before.py $G; else cp after.py $G; fi
+            uv build --wheel -q -o "dist-$which"
+            uv tool install -q --force --reinstall dist-$which/*.whl
+            echo "== $which"
+            PATH="$(uv tool dir --bin):$PATH" uv run --no-project python trial/measure_repeat.py
+          done
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python: ["3.15", "3.11"]
+    runs-on: ${{ matrix.os }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - shell: bash
+        run: |
+          uv build --wheel
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+      - timeout-minutes: 20
+        run: uv run pytest -m e2e --no-cov -rs
