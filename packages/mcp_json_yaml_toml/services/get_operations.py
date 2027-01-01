@@ -104,8 +104,8 @@ def parsed_key_path(key_path: str) -> KeyPath:
 
 
 UNAPPLIED_MERGE_KEY = (
-    'A merge key behind an alias is shown as a key "<<", because yq cannot apply every merge '
-    "key of the file. The keys below it belong to the mapping around it."
+    'yq cannot apply every merge key of this file. If a key "<<" in the outline is a merge '
+    "key, the keys below it belong to the mapping around it."
 )
 
 

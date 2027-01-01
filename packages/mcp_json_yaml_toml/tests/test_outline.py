@@ -611,3 +611,19 @@ def test_outline_when_another_part_has_a_bad_merge_key_then_shows_what_yq_can_re
 
     assert response["advisory"] == advisory
     assert expected in response["result"].splitlines()
+
+
+@pytest.mark.integration
+def test_outline_when_a_quoted_key_looks_like_a_merge_key_then_shows_it_as_it_is(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "operators.yaml"
+    source.write_text('operators: {"<<": {label: shift}}\n', encoding="utf-8")
+
+    response = data(str(source))
+
+    assert response["advisory"] is None
+    assert (
+        '.operators["<<"].label  string, 1x, 7 chars, values: "shift"'
+        in response["result"].splitlines()
+    )
