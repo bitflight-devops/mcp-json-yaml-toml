@@ -103,8 +103,8 @@ priv fn place(mut w: Work, values: Vec<u32>, path: str, by: Vec<str>, depth: u64
     let items: Vec<u32> = []
     for v in values {
         let at = v.to_u64()
-        if w.tape.rows[at].kind is .Object { objects.push(v) }
-        if w.tape.rows[at].kind is .List {
+        if w.tape.rows[at].type is .Object { objects.push(v) }
+        if w.tape.rows[at].type is .List {
             let end = w.tape.after(at)
             let child = at + 1
             while child < end { items.push(child.to_u32()); child = w.tape.after(child) }
@@ -119,7 +119,7 @@ priv fn place(mut w: Work, values: Vec<u32>, path: str, by: Vec<str>, depth: u64
 /// What stands below the objects of one place, by name, in the order of the file.
 priv struct Names { at: Map<str, u64>, rows: Vec<Vec<u32>>, types: Vec<u8> }
 
-priv fn type_bit(k: jyt.tape.Kind) -> u8 {
+priv fn type_bit(k: jyt.tape.Type) -> u8 {
     match k { .Object => 1, .List => 2, .String => 4, .Number => 8, .Boolean => 16, .Null | .Leave => 0 }
 }
 
@@ -137,7 +137,7 @@ priv fn by_name(t: jyt.tape.Tape, objects: Vec<u32>) -> Names {
                 n.rows.len() - 1
             }
             n.rows[i].push(child.to_u32())
-            n.types[i] = n.types[i] | type_bit(t.rows[child].kind)
+            n.types[i] = n.types[i] | type_bit(t.rows[child].type)
             child = t.after(child)
         }
     }
@@ -210,10 +210,10 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
 pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
     let .Some(at) = t.find(object, field) else { return "null" }
     let row = t.rows[at]
-    if row.kind.holds() { return if row.kind is .Object { "object" } else { "array" } }
+    if row.type.holds() { return if row.type is .Object { "object" } else { "array" } }
     let text = std.text.from_utf8_lossy(t.slice(row.text))
-    if row.kind is .String { return "\"$text\"" }
-    if row.kind is .Number && (text.contains(".") || text.contains("e") || text.contains("E")) {
+    if row.type is .String { return "\"$text\"" }
+    if row.type is .Number && (text.contains(".") || text.contains("e") || text.contains("E")) {
         let x = std.num.parse_f64(text) ?? std.f64.NAN
         if x.abs() < 9_007_199_254_740_992.0 && x == x.trunc() { return "${x.to_i64()}" }
         if x.abs() < std.f64.INFINITY { return "$x" }
@@ -268,10 +268,10 @@ priv fn add_features(t: jyt.tape.Tape, object: u64, above: u64, top: u32, depth:
     while child < end {
         let row = t.rows[child]
         // No value says as little as no name
-        if !(row.kind is .Null) {
+        if !(row.type is .Null) {
             let here = jyt.tape.mix(above, std.hash.xxh64(t.slice(row.key), 1))
             let first = if depth == 0 { (tops.lookup_bytes(t.slice(row.key)) ?? 0).to_u32() } else { top }
-            let name = jyt.tape.mix(here, type_bit(row.kind).to_u64())
+            let name = jyt.tape.mix(here, type_bit(row.type).to_u64())
             let id = if f.id.lookup(name) is .Some(found) { found } else {
                 let new = f.count.len().to_u32()
                 f.id.insert(name, new)
@@ -284,7 +284,7 @@ priv fn add_features(t: jyt.tape.Tape, object: u64, above: u64, top: u32, depth:
             let twice = false
             if f.sets.len() - from < 64 { for i in from..f.sets.len() { if f.sets[i] == id { twice = true } } }
             if !twice { f.sets.push(id); f.count[id.to_u64()] += 1 }
-            if row.kind is .Object && depth + 1 < DEEP { add_features(t, child, here, first, depth + 1, tops, mut f) }
+            if row.type is .Object && depth + 1 < DEEP { add_features(t, child, here, first, depth + 1, tops, mut f) }
         }
         child = t.after(child)
     }
@@ -351,10 +351,10 @@ priv struct Candidate { path: Vec<str>, fits: u64, texts: u64 }
 
 priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
     let row = t.rows[at]
-    if row.kind is .List | .Null | .Leave { return }
+    if row.type is .List | .Null | .Leave { return }
     let path = above.clone()
     path.push(std.bytes.to_str(t.key(at)) ?? "")
-    if row.kind is .Object {
+    if row.type is .Object {
         if path.len() > 1 { return }
         let end = t.after(at)
         let child = at + 1
@@ -366,7 +366,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Ma
     let i = fields.lookup_str(name) ?? candidates.len()
     if i == candidates.len() { fields.insert(move name, i); candidates.push(Candidate { path: move path, fits: 0, texts: 0 }) }
     candidates[i].fits += 1
-    if row.kind is .String { candidates[i].texts += 1 }
+    if row.type is .String { candidates[i].texts += 1 }
 }
 
 /// The field that says most about the others, or nothing if none says enough.
@@ -385,8 +385,8 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         for o in all {
             let h: u64 = 0
             if w.tape.find(o, c.path) is .Some(at) {
-                let kind = w.tape.rows[at].kind
-                if kind is .String || (!texts && kind is .Number | .Boolean) { h = w.tape.hash(at) }
+                let type = w.tape.rows[at].type
+                if type is .String || (!texts && type is .Number | .Boolean) { h = w.tape.hash(at) }
             }
             let g = groups.lookup(h) ?? groups.len().to_u32()
             if g.to_u64() == groups.len() { if groups.len() == most { break }; groups.insert(h, g) }
@@ -488,12 +488,12 @@ priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut
             while f.hash[i].len() < record { f.hash[i].push(0) }
             if f.hash[i].len() == record {
                 f.hash[i].push(t.hash(child))
-                if row.kind is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
-                if row.kind is .Number { f.numbers[i] = true }
-                if row.kind is .Object { let r = child + 1; while r < t.after(child) { if t.rows[r].kind is .Number { f.numbers[i] = true; break }; r = t.after(r) } }
+                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
+                if row.type is .Number { f.numbers[i] = true }
+                if row.type is .Object { let r = child + 1; while r < t.after(child) { if t.rows[r].type is .Number { f.numbers[i] = true; break }; r = t.after(r) } }
             }
         }
-        if row.kind is .Object && path.len() < DEEP { flatten(t, child, path, record, mut f) }
+        if row.type is .Object && path.len() < DEEP { flatten(t, child, path, record, mut f) }
         child = t.after(child)
     }
 }

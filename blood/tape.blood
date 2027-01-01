@@ -1,7 +1,7 @@
 /// A piece of a data file as rows. Readers write it, and everything else reads only this.
 ///
 /// A piece holds whole values, one after the other. An object or list that is too large for one
-/// piece has `next == OPEN`: its later values come in the next pieces, until a row of the kind `Leave`.
+/// piece has `next == OPEN`: its later values come in the next pieces, until a row of the type `Leave`.
 namespace jyt.tape
 
 pub const OPEN: u32 = 0xffff_ffff
@@ -9,14 +9,14 @@ pub const OPEN: u32 = 0xffff_ffff
 pub const SIDE: u32 = 0x8000_0000
 
 @derive(Copy, std.Eq)
-pub enum Kind { Object, List, String, Number, Boolean, Null, Leave }
+pub enum Type { Object, List, String, Number, Boolean, Null, Leave }
 
 @derive(Copy)
 pub struct Span { pub start: u32, pub end: u32 }
 
 /// `text` is a string as JSON, without its quotes, and any other value as it stands in the file.
 @derive(Copy)
-pub struct Row { pub kind: Kind, pub key: Span, pub text: Span, pub next: u32 }
+pub struct Row { pub type: Type, pub key: Span, pub text: Span, pub next: u32 }
 
 pub struct Tape {
     pub text: std.bytes.Bytes
@@ -46,7 +46,7 @@ pub fn Tape.key(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].key) }
 @inline
 pub fn Tape.value(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].text) }
 
-pub fn Kind.holds(k: Kind) -> bool { k is .Object | .List }
+pub fn Type.holds(k: Type) -> bool { k is .Object | .List }
 
 /// The row after the value at `at`, or the end of the piece if the value goes on behind it.
 @inline
@@ -76,7 +76,7 @@ pub fn mix(a: u64, b: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-priv fn code(k: Kind) -> u64 {
+priv fn code(k: Type) -> u64 {
     match k { .Object => 1, .List => 2, .String => 3, .Number => 4, .Boolean => 5, .Null => 6, .Leave => 7 }
 }
 
@@ -84,12 +84,12 @@ priv fn code(k: Kind) -> u64 {
 @overflow(wrap)
 pub fn Tape.hash(t: Tape, at: u64) -> u64 {
     let row = t.rows[at]
-    if !row.kind.holds() { return std.hash.xxh64(t.slice(row.text), code(row.kind)) }
-    let h: u64 = code(row.kind)
+    if !row.type.holds() { return std.hash.xxh64(t.slice(row.text), code(row.type)) }
+    let h: u64 = code(row.type)
     for i in at + 1..t.after(at) {
         let r = t.rows[i]
-        h = mix(h, std.hash.xxh64(t.slice(r.key), code(r.kind)))
-        h = mix(h, if r.kind.holds() { r.next.to_u64() - i } else { std.hash.xxh64(t.slice(r.text), 0) })
+        h = mix(h, std.hash.xxh64(t.slice(r.key), code(r.type)))
+        h = mix(h, if r.type.holds() { r.next.to_u64() - i } else { std.hash.xxh64(t.slice(r.text), 0) })
     }
     mix(h, 11)
 }
@@ -98,11 +98,11 @@ pub fn Tape.hash(t: Tape, at: u64) -> u64 {
 pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
     let place = at
     for name in path {
-        if !(t.rows[place].kind is .Object) { return .None }
+        if !(t.rows[place].type is .Object) { return .None }
         let child = place + 1
         let end = t.after(place)
         loop {
-            if child >= end || t.rows[child].kind is .Leave { return .None }
+            if child >= end || t.rows[child].type is .Leave { return .None }
             if std.bytes.eq(t.key(child), name) { break }
             child = t.after(child)
         }
@@ -114,25 +114,25 @@ pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
 // ---- For readers that have the values in memory
 
 /// Start an object or list. `end` takes the answer.
-pub fn Tape.begin(mut t: Tape, kind: Kind, key: [u8]) -> u64 {
+pub fn Tape.begin(mut t: Tape, type: Type, key: [u8]) -> u64 {
     let at = t.rows.len()
     let name = t.put(key)
-    t.rows.push(Row { kind, key: name, text: .{ start: name.end, end: name.end }, next: OPEN })
+    t.rows.push(Row { type, key: name, text: .{ start: name.end, end: name.end }, next: OPEN })
     at
 }
 
 pub fn Tape.end(mut t: Tape, at: u64) { t.rows[at].next = t.rows.len().to_u32() }
 
-pub fn Tape.simple(mut t: Tape, kind: Kind, key: [u8], value: [u8]) {
+pub fn Tape.simple(mut t: Tape, type: Type, key: [u8], value: [u8]) {
     let name = t.put(key)
     let text = name
-    if kind is .String {
+    if type is .String {
         // As in JSON, with what JSON cannot hold behind a backslash, and without the quotes
         let start = t.text.len().to_u32()
         std.json.push_str_bytes(mut t.text, value)
         text = Span { start: start + 1, end: t.text.len().to_u32() - 1 }
     } else { text = t.put(value) }
-    t.rows.push(Row { kind, key: name, text, next: t.rows.len().to_u32() + 1 })
+    t.rows.push(Row { type, key: name, text, next: t.rows.len().to_u32() + 1 })
 }
 
 priv fn Tape.put(mut t: Tape, bytes: [u8]) -> Span {

@@ -51,7 +51,7 @@ priv fn whole(mut s: jyt.source.Source) -> bool needs { std.sys.Fs } fails { jyt
     let more = s.next(MOST_SHOWN) catch { jyt.source.Fault { .. } => { return false } }
     if !more { s.found_nothing()? }
     if s.tape.rows.is_empty() { return false }
-    if !(s.tape.rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
+    if !(s.tape.rows[0].type is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
     if s.at_end() { return true }
     if s.format is .Yaml { fail Unusable { text: "It is not a schema: it has several documents." } }
     false
@@ -62,8 +62,8 @@ priv fn one(t: jyt.tape.Tape, key_path: str) -> Option<u64> {
     let steps = jyt.path.read(key_path) catch { jyt.path.Unclear { .. } => { return .None } }
     let at: u64 = 0
     for step in steps {
-        let object = t.rows[at].kind is .Object
-        if !t.rows[at].kind.holds() { return .None }
+        let object = t.rows[at].type is .Object
+        if !t.rows[at].type.holds() { return .None }
         let entries: Vec<u64> = []
         let child = at + 1
         while child < t.after(at) {
@@ -88,7 +88,7 @@ priv fn json(t: jyt.tape.Tape, at: u64) -> Option<str> {
     let end = t.after(at)
     loop {
         while !open.is_empty() && t.after(open[open.len() - 1]) == i {
-            out.push_str(if t.rows[open[open.len() - 1]].kind is .Object { "}" } else { "]" })
+            out.push_str(if t.rows[open[open.len() - 1]].type is .Object { "}" } else { "]" })
             open.truncate(open.len() - 1)
         }
         if i >= end { break }
@@ -96,14 +96,14 @@ priv fn json(t: jyt.tape.Tape, at: u64) -> Option<str> {
         if !open.is_empty() {
             let holder = open[open.len() - 1]
             if i > holder + 1 { out.push_str(",") }
-            if t.rows[holder].kind is .Object {
+            if t.rows[holder].type is .Object {
                 if !names.insert("$holder ${std.text.from_utf8_lossy(t.key(i))}") { return .None }
                 std.json.push_str_bytes(mut out, t.key(i))
                 out.push_str(":")
             }
         }
-        if row.kind.holds() && open.len() == MOST_LEVELS { return .None }
-        match row.kind {
+        if row.type.holds() && open.len() == MOST_LEVELS { return .None }
+        match row.type {
             .Object => { out.push_str("{"); open.push(i) },
             .List => { out.push_str("["); open.push(i) },
             // JSON can write half of a surrogate pair, and a reply cannot
@@ -132,7 +132,7 @@ priv fn too_large(number: [u8]) -> bool {
 
 priv fn about(t: jyt.tape.Tape, at: u64, name: str) -> str {
     let .Some(row) = t.find(at, [name.clone()]) else { return "" }
-    if !(t.rows[row].kind is .String) { return "" }
+    if !(t.rows[row].type is .String) { return "" }
     let text = std.json.key_str(t.value(row)) ?? ""
     let count = std.text.char_count(text)
     if count <= MOST_ABOUT { return text }
