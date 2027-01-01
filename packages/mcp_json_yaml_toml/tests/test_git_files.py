@@ -812,125 +812,107 @@ def test_repository_when_it_is_reached_by_ssh_then_the_users_ssh_command_is_used
     )
 
 
-def test_refresh_when_the_first_of_two_repositories_fails_then_each_check_says_so(
+@pytest.mark.parametrize(
+    ("name", "content", "result"),
+    [
+        ("data/orders/a.json", '{"id": 7}', "invalid"),
+        ("data/orders/b.json", '{"id": "7"}', "valid"),
+        ("data/returns/a.json", '{"id": 7}', "not checked"),
+    ],
+)
+def test_refresh_when_it_fails_then_no_reader_says_anything_of_it(
     host: GitHost,
     shop: Path,
     wait: Callable[[float], None],
     capsys: pytest.CaptureFixture[str],
+    name: str,
+    content: str,
+    result: str,
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git#v1")}, "v4")
+    extend(shop, f"git+{HOST}/product.git#v4")
+    file = str(shop / name)
+
+    def ask_all() -> dict[str, Any]:
+        # The check after an edit tells an error once, until the file was right again
+        write(shop / name, "{}")
+        hook_report(shop, name)
+        write(shop / name, content)
+        return {
+            "after an edit": hook_report(shop, name),
+            "validate": validate(shop, name),
+            "check": (check_files([file]), capsys.readouterr().out),
+            "find": data_schema("find", file),
+            "schema": data(file, data_type="schema"),
+            "outline": data(file),
+        }
+
+    before = ask_all()
+    order = entry("Order", "../contracts/order.schema.json", "data/**")
+    changed = {
+        ".schemas/catalog.json": catalog(order),
+        "contracts/order.schema.json": id_is("boolean"),
+    }
+    host.publish("orders", changed, "v1")
+    host.repositories.rename(shop / "gone")
+    wait(HOUR)
+    failed = ask_all()
+    (shop / "gone").rename(host.repositories)
+    within_a_minute = ask_all()
+    wait(61)
+    refreshed = ask_all()
+
+    assert before["validate"]["schema_check"] == result
+    assert failed == before
+    assert within_a_minute == before
+    assert [reader for reader in before if refreshed[reader] == before[reader]] == []
+
+
+def test_refresh_when_the_first_of_two_repositories_fails_then_the_second_one_is_new(
+    host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
     host.publish("orders", ORDERS, "v1")
     product = extends(f"git+{HOST}/orders.git#v1")
     old = host.publish("product", {SIDE_FILE: product}, "v4")
     extend(shop, f"git+{HOST}/product.git#v4")
-    files = [
-        str(shop / "data/orders" / name) for name in ("a.json", "b.json", "c.json")
-    ]
-    for file in files[1:]:
-        write(Path(file), '{"id": "7"}')
-    assert "old copy" not in str(validate(shop)) + hook_report(shop)
-    check_files(files)
-    assert "old copy" not in capsys.readouterr().out
+    validate(shop)
+    host.publish("product", {SIDE_FILE: extends()}, "v4")
+    new = host.publish("orders", {"contracts/order.schema.json": id_is("null")}, "v1")
     host.rename("product", "gone")
     wait(HOUR)
 
-    invalid = validate(shop)
-    valid = validate(shop, "data/orders/b.json")
-    check_files(files)
-    printed = capsys.readouterr().out
+    result = validate(shop)
     host.rename("gone", "product")
     within_a_minute = validate(shop)
-    told = hook_report(shop)
     wait(61)
 
-    source = f"git+{HOST}/product.git#v4"
-    assert invalid["schema_message"] == "$.id: 7 is not of type 'string'"
-    assert valid["schema_check"] == "valid"
-    for used in (invalid["old_copies_used"], valid["old_copies_used"]):
-        assert list(used) == [source]
-        assert "does not appear to be a git repository" in used[source]
-    for text in (told, printed):
-        assert text.count("old copy was used") == 1
-        assert text.count(f"{source}: commit {old}, fatal: ") == 1
-        assert "orders.git#v1" not in text
-    assert "3 files: 1 invalid, 2 valid." in printed
-    assert within_a_minute == invalid
-    assert "old_copies_used" not in validate(shop)
+    assert result["schema_message"] == "$.id: 7 is not of type 'null'"
+    assert f"product.git#{old}:" in result["schema_info"]["extended_by"]
+    assert f"orders.git#{new}:" in result["schema_info"]["url"]
+    assert within_a_minute == result
+    assert validate(shop)["schemas_found"] == 0
 
 
-def test_refresh_when_both_repositories_fail_then_both_are_named(
-    host: GitHost, shop: Path, wait: Callable[[float], None]
+def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown_key(
+    shop: Path, manager: SchemaManager
 ) -> None:
-    host.publish("orders", ORDERS)
-    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
-    extend(shop, f"git+{HOST}/product.git")
-    validate(shop)
-    host.repositories.rename(shop / "gone")
-    wait(HOUR)
-
-    used = validate(shop)["old_copies_used"]
-
-    assert list(used) == [
-        f"git+{HOST}/{name}.git#HEAD" for name in ("orders", "product")
-    ]
-
-
-def test_refresh_when_it_fails_and_no_schema_fits_then_each_reader_is_told(
-    host: GitHost,
-    shop: Path,
-    manager: SchemaManager,
-    wait: Callable[[float], None],
-    mocker: MockerFixture,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    host.publish("orders", ORDERS)
-    extend(shop, f"git+{HOST}/orders.git")
-    # The newest version of the catalog could name a schema for it
-    other = write(shop / "data/returns/a.json", '{"id": 7}')
-    validate(shop, "data/returns/a.json")
-    host.rename("orders", "gone")
-    wait(HOUR)
-
-    validated = validate(shop, "data/returns/a.json")
-    asked = data(other, data_type="schema")
-    check_files([other])
-    printed = capsys.readouterr().out
-    manager.catalog_path.unlink()
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("gone")
-    )
-    told = hook_report(shop, "data/returns/a.json")
-
-    source = f"git+{HOST}/orders.git#HEAD"
-    assert "No schema matches" in validated["schema_message"]
-    assert list(validated["old_copies_used"]) == [source]
-    for text in (asked["message"], printed, told):
-        assert "old copy was used" in text
-        assert f"{source}: commit " in text
-
-
-def test_refresh_when_it_fails_and_a_schema_is_implied_then_what_implies_it_is_first(
-    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
-) -> None:
-    host.publish("orders", ORDERS)
-    extend(shop, f"git+{HOST}/orders.git")
+    place = write(shop / SIDE_FILE, '{"root": true}')
     public = Path(write(shop / "public.json", id_is("string"))).as_uri()
     write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
-    path = write(shop / "data/returns/a.json", '{"id": 7}')
-    validate(shop, "data/returns/a.json")
-    host.rename("orders", "gone")
-    wait(HOUR)
+    path = shop / "data/orders/a.json"
 
-    first, *_, old_copy, errors = hook_report(shop, "data/returns/a.json").splitlines()
+    first, *_, unknown_key, errors = hook_report(shop).splitlines()
 
     assert first.startswith(f"The file {path} associated schema Public is implied by")
-    assert old_copy.startswith("An old copy was used, because a refresh failed: ")
+    assert unknown_key == f"{NO_EFFECT}{place}: $.root."
     assert errors.startswith(f"{path} breaks its implied schema: ")
 
 
-def test_refresh_when_it_fails_and_the_old_commit_lacks_the_file_then_the_old_copy_is_named(
+def test_refresh_when_it_fails_and_the_saved_commit_lacks_the_file_then_says_which_it_is(
     host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
-    old = host.publish("orders", ORDERS, "v1")
+    saved = host.publish("orders", ORDERS, "v1")
     refund = f"git+{HOST}/orders.git#v1:contracts/refund.schema.json"
     associate(shop, entry("Refund", refund, "**"))
     before = validate(shop)
@@ -941,12 +923,10 @@ def test_refresh_when_it_fails_and_the_old_commit_lacks_the_file_then_the_old_co
     after = validate(shop)
     told = hook_report(shop)
 
-    assert "old_copies_used" not in before
-    assert list(after["old_copies_used"]) == [f"git+{HOST}/orders.git#v1"]
-    assert "old copy was used" in told
-    named_by = shop / ".schemas/catalog.json"
-    for text in (before["schema_message"], after["schema_message"], told):
-        assert f"#{old}:contracts/refund.schema.json, named by {named_by}): the" in text
+    assert after == before
+    place = f"#{saved}:contracts/refund.schema.json"
+    for text in (after["schema_message"], told):
+        assert f"{place}, named by {shop / '.schemas/catalog.json'}): the" in text
         assert "the commit has no such" in text
 
 
@@ -971,22 +951,25 @@ def test_association_when_the_owner_moves_a_tag_then_only_one_with_its_name_foll
     assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
 
 
-def test_refresh_when_it_fails_and_two_schemas_fit_then_it_is_told_once(
+def test_refresh_when_it_fails_and_two_schemas_fit_then_the_saved_commit_is_named(
     host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
-    host.publish("orders", ORDERS)
-    host.publish("billing", ORDERS)
+    saved = host.publish("orders", ORDERS)
+    billing = host.publish("billing", ORDERS)
     extend(shop, f"git+{HOST}/orders.git", f"git+{HOST}/billing.git")
     validate(shop)
+    host.publish("orders", {".schemas/catalog.json": catalog()})
     host.rename("orders", "gone")
     wait(HOUR)
 
+    result = validate(shop)
     told = hook_report(shop)
 
-    assert list(validate(shop)["old_copies_used"]) == [f"git+{HOST}/orders.git#HEAD"]
-    assert "2 schemas fit this file equally" in told
-    assert f"old copy was used, because a refresh failed: git+{HOST}/orders" in told
-    assert told.count("old copy") == 1
+    assert result["schemas_found"] == 2
+    for text in (result["schema_message"], told):
+        assert "2 schemas fit this file equally" in text
+        assert f"orders.git#{saved}:" in text
+        assert f"billing.git#{billing}:" in text
 
 
 @pytest.mark.parametrize(
@@ -1000,21 +983,21 @@ def test_refresh_when_it_fails_and_two_schemas_fit_then_it_is_told_once(
         ),
     ],
 )
-def test_refresh_when_it_fails_and_the_schema_cannot_be_used_then_both_are_told(
+def test_refresh_when_it_fails_and_the_saved_schema_cannot_be_used_then_says_why(
     host: GitHost, shop: Path, wait: Callable[[float], None], schema: str, state: str
 ) -> None:
-    host.publish("orders", {**ORDERS, "contracts/order.schema.json": schema})
+    saved = host.publish("orders", {**ORDERS, "contracts/order.schema.json": schema})
     extend(shop, f"git+{HOST}/orders.git")
     write(shop / "data/orders/a.json", '{"id": 7, "by": "x"}')
     validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("integer")})
     host.rename("orders", "gone")
     wait(HOUR)
 
     told = hook_report(shop)
 
     assert state in told
-    assert f"old copy was used, because a refresh failed: git+{HOST}/orders" in told
-    assert told.count("old copy") == 1
+    assert f"orders.git#{saved}:contracts/order.schema.json" in told
 
 
 def test_fetch_when_it_failed_then_the_next_try_is_a_minute_later(
@@ -1086,12 +1069,12 @@ def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetc
     monkeypatch: pytest.MonkeyPatch,
     wait: Callable[[float], None],
 ) -> None:
-    host.publish("orders", ORDERS)
+    saved = host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     validate(shop)
     wait(HOUR)
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
-    host.publish("orders", {"README.md": "A new commit, so that the server sends one"})
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 1)
     started = time.monotonic()
 
@@ -1099,7 +1082,7 @@ def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetc
 
     assert time.monotonic() - started < 4
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
-    assert result["old_copies_used"]
+    assert f"orders.git#{saved}:" in result["schema_info"]["url"]
 
 
 def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
@@ -1121,7 +1104,6 @@ def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
 
     result = validate(shop)
 
-    assert "old_copies_used" not in result
     assert f"orders.git#{new}:" in result["schema_info"]["url"]
 
 
@@ -1143,9 +1125,10 @@ def test_refresh_when_a_download_before_it_was_slow_then_it_has_its_own_time(
     validate(shop)
     mocker.patch("httpx.HTTPTransport.handle_request", side_effect=hang)
     data_schema("add_catalog", name="slow", uri="https://slow.example.com/catalog.json")
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     wait(HOUR)
 
-    assert "old_copies_used" not in validate(shop)
+    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'null'"
 
 
 def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
@@ -1154,18 +1137,21 @@ def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
     monkeypatch: pytest.MonkeyPatch,
     wait: Callable[[float], None],
 ) -> None:
-    host.publish("orders", ORDERS)
+    saved = host.publish("orders", ORDERS)
     host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
     extend(shop, f"git+{HOST}/product.git")
     validate(shop)
     wait(HOUR)
-    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    hangs = 'packObjectsHook = "case $PWD in *product*) sleep 5;; esac;"'
+    write(host.settings, f"{SETTINGS}{hangs}")
     host.publish("product", {"README.md": "A new commit, so that the server sends one"})
-    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 1)
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 2)
 
-    old = validate(shop)["old_copies_used"]
+    result = validate(shop)
 
-    assert "others took too long" in old[f"git+{HOST}/orders.git#HEAD"]
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert f"orders.git#{saved}:" in result["schema_info"]["url"]
 
 
 def test_lines_when_the_schema_came_slowly_then_only_the_tool_has_less_time_for_them(
@@ -1192,11 +1178,8 @@ def test_lines_when_the_schema_came_slowly_then_only_the_tool_has_less_time_for_
     assert "1 file: 1 valid." in capsys.readouterr().out
 
 
-def test_outline_when_the_server_hangs_then_it_comes_soon_and_names_the_old_copy(
-    host: GitHost,
-    shop: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    wait: Callable[[float], None],
+def test_outline_when_the_server_hangs_then_it_comes_soon(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
@@ -1212,13 +1195,6 @@ def test_outline_when_the_server_hangs_then_it_comes_soon_and_names_the_old_copy
     assert time.monotonic() - started < 4
     assert without_a_copy["result"]
     assert "took too long" in without_a_copy["schema_info"]["problem"]
-    write(host.settings, SETTINGS)
-    validate(shop)
-    assert "old copy" not in str(data(file))
-    host.rename("orders", "gone")
-    wait(HOUR)
-    advisory = to_jsonable_python(data(file))["advisory"]
-    assert f"An old copy was used, because a refresh failed: git+{HOST}" in advisory
 
 
 def test_copy_when_the_clock_was_ahead_then_the_server_is_asked_again(
@@ -1238,15 +1214,16 @@ def test_copy_when_the_clock_was_ahead_then_the_server_is_asked_again(
     assert validate(shop) == asked_again
 
 
-def test_refresh_when_this_computer_cannot_keep_it_then_the_old_copy_counts(
+def test_refresh_when_this_computer_cannot_keep_it_then_the_saved_commit_counts(
     host: GitHost,
     shop: Path,
     wait: Callable[[float], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    host.publish("orders", ORDERS)
+    saved = host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     validate(shop)
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     wait(HOUR)
 
     def refuse(*_: object) -> str:
@@ -1256,9 +1233,24 @@ def test_refresh_when_this_computer_cannot_keep_it_then_the_old_copy_counts(
 
     result = validate(shop)
 
-    assert result["schema_check"] == "invalid"
-    why = result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
-    assert "this computer could not fetch or keep it: [Errno 13]" in why
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert f"orders.git#{saved}:" in result["schema_info"]["url"]
+
+
+def test_fetch_when_this_computer_cannot_keep_it_then_says_why(
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+
+    def refuse(*_: object) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.fetch", refuse)
+
+    message = validate(shop)["schema_message"]
+
+    assert "this computer could not fetch or keep it: [Errno 13]" in message
 
 
 TWO_SCHEMAS = {
@@ -1327,7 +1319,7 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert sent.exists()
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert later == result
-    assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    assert old in result["schema_info"]["url"]
     assert new in validate(shop)["schema_info"]["url"]
 
 
@@ -1366,7 +1358,6 @@ def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_
     wait(61)
 
     assert sent.exists()
-    assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert old in result["schema_info"]["file"]
     assert new in validate(shop)["schema_info"]["file"]
@@ -1409,19 +1400,22 @@ def test_refresh_when_the_server_hangs_then_the_old_commit_counts_without_a_cata
     wait: Callable[[float], None],
 ) -> None:
     """A file that a commit does not have is not in the cache, so Git looks for it."""
-    host.publish("orders", ORDERS)
-    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
+    orders = host.publish("orders", ORDERS)
+    side_file = extends(f"git+{HOST}/orders.git")
+    product = host.publish("product", {SIDE_FILE: side_file})
     extend(shop, f"git+{HOST}/product.git")
     validate(shop)
     wait(HOUR)
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
     host.publish("product", {"README.md": "A new commit, so that the server sends one"})
+    host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1)
 
     result = validate(shop)
 
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
-    assert len(result["old_copies_used"]) == 2
+    assert f"orders.git#{orders}:" in result["schema_info"]["url"]
+    assert f"product.git#{product}:" in result["schema_info"]["extended_by"]
 
 
 def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them(
@@ -1501,7 +1495,7 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     with monkeypatch.context() as patch:
         patch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2)
-        assert "old_copies_used" in validate(shop)
+        assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
     write(host.settings, SETTINGS)
     [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
     damaged.unlink()
@@ -1509,7 +1503,6 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     result = validate(shop)
 
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
-    assert "old_copies_used" not in result
 
 
 def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
@@ -1593,21 +1586,19 @@ def test_git_error_when_nothing_answers_then_it_is_the_same_at_each_try(
     )
 
 
-def test_refresh_when_it_fails_and_there_are_many_errors_then_the_note_is_not_cut(
-    host: GitHost, shop: Path, wait: Callable[[float], None]
+def test_hook_when_there_are_many_errors_then_the_note_about_an_unknown_key_is_not_cut(
+    host: GitHost, shop: Path
 ) -> None:
     items = json.dumps({"items": {"type": "string", "description": "x" * 400}})
     host.publish("orders", {**ORDERS, "contracts/order.schema.json": items})
-    extend(shop, f"git+{HOST}/orders.git")
+    content = {"extends": [f"git+{HOST}/orders.git"], "root": True}
+    place = write(shop / SIDE_FILE, json.dumps(content))
     write(shop / "data/orders/a.json", json.dumps([{"id": "x" * 300}] * 30))
-    validate(shop)
-    host.rename("orders", "gone")
-    wait(HOUR)
 
     told = hook_report(shop)
 
     assert "(cut)" in told
-    assert "An old copy was used, because a refresh failed: " in told
+    assert f"{NO_EFFECT}{place}: $.root." in told
 
 
 def test_find_when_an_added_catalog_names_an_address_with_a_login_then_it_is_hidden(
@@ -1745,43 +1736,21 @@ def test_file_when_an_address_has_the_id_of_a_tag_then_it_is_fetched_once(
     assert later == first
 
 
-def test_refresh_when_many_repositories_fail_then_the_error_is_not_cut(
-    host: GitHost, shop: Path, wait: Callable[[float], None]
+def test_hook_when_many_repositories_have_long_unknown_keys_then_the_error_is_not_cut(
+    host: GitHost, shop: Path
 ) -> None:
-    names = [f"component-{n:02}" for n in range(12)]
-    for name in names:
-        host.publish(name, {".schemas/catalog.json": catalog()})
-    host.publish("orders", ORDERS)
-    extend(shop, *(f"git+{HOST}/{name}.git" for name in [*names, "orders"]))
-    validate(shop)
-    for name in [*names, "orders"]:
-        host.rename(name, f"gone-{name}")
-    wait(HOUR)
-
-    told = hook_report(shop)
-
-    assert "; and 10 more." in told
-    assert "$.id: 7 is not of type 'string'" in told
-
-
-def test_hook_when_old_copies_and_unknown_keys_are_long_then_the_error_is_not_cut(
-    host: GitHost, shop: Path, wait: Callable[[float], None]
-) -> None:
-    names = [f"{n}-{'component' * 20}" for n in range(3)]
+    names = [f"{n:02}-{'component' * 20}" for n in range(13)]
     content = {"extends": [f"git+{HOST}/orders.git"], "key" * 200: 1}
     for name in names:
         host.publish(name, {SIDE_FILE: json.dumps(content)})
     host.publish("orders", ORDERS)
-    extend(shop, *(f"git+{HOST}/{name}.git" for name in names))
+    extend(shop, *(f"git+{HOST}/{name}.git" for name in reversed(names)))
     validate(shop)
-    for name in names:
-        host.rename(name, f"gone-{name}")
-    wait(HOUR)
 
     told = hook_report(shop)
 
-    for start in ("An old copy was used", NO_EFFECT):
-        assert start in told
+    assert f"{NO_EFFECT}git+{HOST}/00-" in told
+    assert "; and 10 more." in told
     assert told.endswith("$.id: 7 is not of type 'string'.")
 
 
@@ -1818,7 +1787,6 @@ def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
     result = validate(shop)
 
     assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
-    assert "old_copies_used" not in result
 
 
 @pytest.mark.parametrize("protocol", [0, 2])
@@ -2480,19 +2448,20 @@ def test_side_file_when_a_catalog_in_it_cannot_be_read_then_each_check_of_it_say
         assert "#v4:.schemas" not in text
 
 
-def test_side_file_when_an_old_copy_has_a_broken_catalog_then_the_hook_says_it_is_old(
+def test_side_file_when_the_saved_commit_has_a_broken_catalog_then_the_hook_names_it(
     host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
-    host.publish("orders", {".schemas/catalog.json": "{"})
+    saved = host.publish("orders", {".schemas/catalog.json": "{"})
     extend(shop, f"git+{HOST}/orders.git")
     validate(shop)
+    host.publish("orders", ORDERS)
     host.rename("orders", "gone")
     wait(HOUR)
 
     told = hook_report(shop, SIDE_FILE)
 
     assert "not a catalog in the format of SchemaStore.org" in told
-    assert told.count("An old copy was used") == 1
+    assert f"orders.git#{saved}:.schemas/catalog.json" in told
 
 
 def test_side_file_when_it_is_only_read_then_no_repository_is_asked(
@@ -2923,20 +2892,19 @@ def test_find_when_a_needed_repository_does_not_answer_then_no_schema_is_used(
     assert "used" not in public
 
 
-def test_find_when_an_old_copy_is_used_then_says_so(
+def test_find_when_a_refresh_fails_then_lists_the_schema_of_the_saved_commit(
     host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
-    commit = extend_two(host, shop)
+    saved = extend_two(host, shop)
     find(shop)
+    host.publish("orders", {".schemas/catalog.json": catalog()}, "v1")
     host.rename("orders", "gone")
     wait(HOUR)
 
-    found = find(shop)
+    [order] = find(shop)["schemas"]
 
-    assert found["schemas"][0]["used"]
-    [(address, why)] = found["old_copies_used"].items()
-    assert address == f"git+{HOST}/orders.git#v1"
-    assert why.startswith(f"commit {commit}, ")
+    assert order["used"]
+    assert f"orders.git#{saved}:" in order["url"]
 
 
 def test_find_when_other_repositories_use_up_the_time_then_the_used_schema_was_read(
