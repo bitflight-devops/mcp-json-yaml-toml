@@ -27,15 +27,23 @@ Tell the user what you found in a few lines. Then take these parts in order. Ask
 
 2. **Files to leave out.** Ask which of the templates and files broken on purpose the automatic checks should skip. Say that the checks then miss real mistakes in them too. Each pattern gets a line in the `.gitattributes` of the project's top folder, such as `chart/templates/** -check-data`. A folder needs the `**`, and a pattern with a space needs double quotes around it.
 
-3. **Commit check.** It stops a commit with a broken file or an error against an explicit schema, whoever made the change. Ask whether to add it to the runner of the project, or to which runner if there is none. Say which files would stop a commit that includes them, because it also reports old errors. For prek and pre-commit, add this to `.pre-commit-config.yaml`, or the same entry to `prek.toml`, with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest) as `rev`:
+3. **Commit check.** It stops a commit with a broken file or an error against an explicit schema, whoever made the change. Ask whether to add it to the runner of the project, or to which runner if there is none. Say which files would stop a commit that includes them, because it also reports old errors. For prek and pre-commit, add this to `.pre-commit-config.yaml`, or the same entry to `prek.toml`, with the number of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest), without the `v`, as `<version>`:
 
    ```yaml
    repos:
-     - repo: https://github.com/bitflight-devops/mcp-json-yaml-toml
-       rev: <tag>
+     - repo: local
        hooks:
          - id: check-data
+           name: Check JSON, YAML and TOML files
+           entry: mcp-json-yaml-toml check --
+           language: python
+           additional_dependencies: ["mcp-json-yaml-toml==<version>"]
+           files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
+           require_serial: true
+           verbose: true
    ```
+
+   An entry that names this repository under `repo` checks nothing, because the program that checks the files is only in the package on PyPI. Replace it.
 
    Then run `prek install` or `pre-commit install`. Each person does that once in their clone. For husky, and for pre-commit on Python 3.10, follow [the page about the commit check](https://github.com/bitflight-devops/mcp-json-yaml-toml/blob/main/docs/commit-hook.md).
 

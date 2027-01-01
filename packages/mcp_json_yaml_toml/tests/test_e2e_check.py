@@ -4,20 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 pytestmark = pytest.mark.e2e
 
-HOOKS = Path(__file__).parents[3] / ".pre-commit-hooks.yaml"
+CHECKOUT = Path(__file__).parents[3]
 
 LEAVE_A_MARK = """
 public static class Planted {
@@ -95,17 +97,33 @@ def test_server_module_when_it_is_run_as_a_program_then_takes_the_same_commands(
     assert "broken.json: Line 1 cannot be read" in result.stdout
 
 
-def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
-    home: Path, tmp_path: Path
-) -> None:
-    # A build of the package from Git would download all its dependencies
-    [[hook]] = load_yaml_documents(HOOKS.read_text(encoding="utf-8"))
-    [program, *arguments] = hook["entry"].split()
-    assert program == "mcp-json-yaml-toml"
+def shown_configuration(page: str) -> str:
+    """Get the configuration of a commit hook that a page shows, for this checkout.
+
+    The runner would get the package from PyPI, which has other code.
+    """
+    blocks = MarkdownIt().parse((CHECKOUT / page).read_text("utf-8"))
+    [shown] = [b.content for b in blocks if b.type == "fence" and "hooks:" in b.content]
     [server, *start] = server_command()
     # prek reads a backslash in the entry as the start of an escape
-    hook |= {"language": "system", "entry": Path(server).as_posix()}
-    hook["args"] = [*start, *arguments]
+    command = shlex.join([Path(server).as_posix(), *start, "check", "--"])
+    for line, replacement in (
+        (r"entry: mcp-json-yaml-toml check --\n", f"entry: {json.dumps(command)}\n"),
+        (r"language: python\n", "language: system\n"),
+        (r" +additional_dependencies: \[\"mcp-json-yaml-toml==\S+\"\]\n", ""),
+    ):
+        shown, count = re.subn(line, replacement, shown)
+        assert count == 1, f"{page} has no line {line}"
+    return shown
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["docs/commit-hook.md", "packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md"],
+)
+def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
+    home: Path, tmp_path: Path, page: str
+) -> None:
     project = tmp_path / "project"
     schemas = home / ".cache/mcp-json-yaml-toml/schemas"
     for folder in (project / ".schemas", schemas):
@@ -120,8 +138,7 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
         (folder / "catalog.json").write_text(
             json.dumps({"schemas": [entry]}), encoding="utf-8"
         )
-    config = {"repos": [{"repo": "local", "hooks": [hook]}]}
-    (project / ".pre-commit-config.yaml").write_text(json.dumps(config), "utf-8")
+    (project / ".pre-commit-config.yaml").write_text(shown_configuration(page), "utf-8")
     (project / "notes.txt").touch()
     run(project, "git", "init", "-q")
 
@@ -223,7 +240,7 @@ def test_extension_when_the_project_has_a_program_named_uvx_then_runs_the_instal
     programs = tmp_path / "installed programs"
     programs.mkdir()
     installed = plant(programs / "uvx.exe")
-    extension = HOOKS.parent / "plugins/json-yaml-toml/hooks/post/check.js"
+    extension = CHECKOUT / "plugins/json-yaml-toml/hooks/post/check.js"
     node = [str(shutil.which("node")), "--input-type=module", "--eval", START_EXTENSION]
 
     # Windows allows quotes around a folder in PATH

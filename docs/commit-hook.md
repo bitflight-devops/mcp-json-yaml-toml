@@ -10,23 +10,28 @@ The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML f
 
    ```yaml
    repos:
-     - repo: https://github.com/bitflight-devops/mcp-json-yaml-toml
-       rev: v0.0.0 # Replace it with the newest release
+     - repo: local
        hooks:
          - id: check-data
+           name: Check JSON, YAML and TOML files
+           entry: mcp-json-yaml-toml check --
+           language: python
+           additional_dependencies: ["mcp-json-yaml-toml==0.0.0"]
+           files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
+           require_serial: true
+           verbose: true
    ```
 
-2. Replace `v0.0.0` with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest). Older releases have no hook, and both runners stop with an error if you name one.
+   With `require_serial`, one process checks all files, and a process takes much longer to start than to check a file. With `verbose`, the runner also shows the output of a hook that passes, such as an error against an implied schema.
+
+2. Replace `0.0.0` with the number of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest), without the `v`.
 3. If pre-commit itself runs on Python 3.10 or older, add `language_version: python3.11` below `id: check-data`, or name a newer version that you have. The hook needs Python 3.11 or newer.
 4. Run `prek install` or `pre-commit install`.
 5. To check the files that you already have, run `prek run check-data --all-files` or `pre-commit run check-data --all-files`.
 
-To move to a newer release later, run the command of your runner:
+To move to a newer release later, write its number there. `prek update` and `pre-commit autoupdate` leave this hook as it is.
 
-```bash
-prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
-pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
-```
+If your configuration names this repository under `repo`, replace that entry with the one above. From such an entry, the runners build the package from its source, and that package does not have [`jyt-core`](research/blood.md), the program that checks the files.
 
 ## Set up the hook with husky
 
