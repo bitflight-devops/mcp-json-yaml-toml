@@ -23,7 +23,7 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline` and `jyt.schema.show`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
@@ -31,11 +31,18 @@ After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare t
 
 Python passes the path of the file, the key path, and the other parameters as text. The program reads the file and writes the finished outline as `{"text", "page", "pages", "notes", "names"}`, where `names` is the schema that the file names itself. For a schema, it writes `{"value"}` if the part is short, or else the outline with `title` and `description`, and it ends with 3 if the file holds no schema. It ends with 1 and a message for the agent if there is no outline, and with 2 if it was called in a wrong way. Put no rule about outlines into Python, because it goes when the program is the whole server.
 
+`check` gets the paths of the file, its schema, the schemas that it links to, and an older version. The program never downloads: it asks for a linked schema in `needs`, and is called again with its file, or with the reason why there is none. The answer has the fields of `jyt.verdict.Answer`, and the program ends with 0 whatever it found. It makes, counts, and cuts all sentences, so pass the lists on as they are.
+
+- `valid` means that all of the file was read and every rule was decided. Anything that is open makes it `not checked`, with the reason in `undecided`.
+- With `--before`, `verdict` is still about the whole new version, and `summary` counts the faults that are not listed because the older version has them. So `invalid` can come with no fault in the list.
+- A fault of the older version is known by the name of the rule and what it asks for, the key path without positions in lists, and the value. It is never known by its sentence or by where the rule stands. `print` is made from the same numbers.
+- A sentence says only what somebody with the file and without the schema can use: the line, the key path, what stands there, and what the schema takes there. If it is about the closest of several forms only, it says so.
+
 Numbers are never parsed for the outline. They are compared and written as they stand in the file.
 
 ## Memory
 
-A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood`. Give a new table one too, and say in the outline when it was reached.
+A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood` for an outline, and in `found.blood`, `since.blood`, `words.blood`, and `verdict.blood` for a check. Give a new table one too, and say in the answer when it was reached. With `--before`, the new version is walked through up to three times, so that of the older one only the numbers of its faults are kept.
 
 ## A new version of Blood
 
