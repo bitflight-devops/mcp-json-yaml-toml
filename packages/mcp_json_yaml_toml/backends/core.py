@@ -142,13 +142,14 @@ def run_core(
     """
     if not CORE_PATH.is_file():
         raise MissingProgramError(no_program())
+    seconds = max(seconds, 0)
     try:
         result = subprocess.run(
             [CORE_PATH, *arguments],
             input=given,
             capture_output=True,
             check=False,
-            timeout=max(seconds, 0),
+            timeout=seconds,
         )
     except subprocess.TimeoutExpired as e:
         raise TooSlowError(f"jyt-core took longer than {seconds:.0f} seconds.") from e

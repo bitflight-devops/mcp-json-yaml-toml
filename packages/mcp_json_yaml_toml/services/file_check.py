@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
-__all__ = ["FileCheck", "check_data_file", "leave_out_older"]
+__all__ = ["FileCheck", "ask", "check_data_file"]
 
 T = TypeVar("T")
 
@@ -261,25 +261,14 @@ def learn(
         )
 
 
-def leave_out_older(known: FileCheck, older: Path, deadline: float) -> None:
-    """Leave out of the report on a file what an older version of it has too.
+def ask(known: FileCheck, deadline: float, older: Path | None = None) -> FileReport:
+    """Ask the program about a file, with what is known about its schema.
 
     Args:
         known: What is known about the file.
-        older: The older version, in a file with the same name.
         deadline: When the check ends.
-
-    Raises:
-        CoreError: If the program gives no answer.
-    """
-    try:
-        known.report = ask(known, deadline, older)
-    except TooSlowError:
-        known.timed_out = True
-
-
-def ask(known: FileCheck, deadline: float, older: Path | None = None) -> FileReport:
-    """Ask the program about a file, with what is known about its schema.
+        older: An older version of the file, in a file with the same name. What it has
+            too is not in the answer.
 
     Raises:
         TooSlowError: If the time ends before the answer.
