@@ -42,3 +42,6 @@ jobs:
 
       - name: Check that the release can say why
         run: uv run --locked --only-group release .github/scripts/release_note.py
+
+      - name: Check that a feature names the projects it was compared with
+        run: uv run --locked --only-group release .github/scripts/compared_projects.py

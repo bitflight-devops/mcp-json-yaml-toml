@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
-from itertools import chain, islice, tee
+from itertools import chain, tee
 from operator import itemgetter
 from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.schemas.git_files import GitLookup, checked_address
+from mcp_json_yaml_toml.schemas.git_files import (
+    FETCH_SECONDS,
+    GitLookup,
+    checked_address,
+    followed_url,
+)
 from mcp_json_yaml_toml.schemas.loading import (
     matching_words,
     normalize_schema_url,
@@ -18,9 +23,10 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Fit,
     catalog_steps,
     decide,
+    each_once,
     project_catalogs,
+    with_own_files,
 )
-from mcp_json_yaml_toml.schemas.manager import FETCH_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -28,7 +34,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema, Step
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo, Source
+    from mcp_json_yaml_toml.schemas.models import SchemaInfo, SearchNotes, Source
 
 
 @dataclass(frozen=True)
@@ -42,8 +48,8 @@ class Survey:
         sources: What names a schema for the file.
         unread: The places of schemas that cannot be read, each with its problem.
         turned_off: Whether the file says that it has no schema.
-        old_copies: Why an old commit was used, for each Git repository that could not be
-            refreshed.
+        missed: Why each list of schemas that could not be loaded is missing, by its URL.
+        notes: What a reader has to know about the search.
     """
 
     chosen: list[SchemaInfo]
@@ -51,7 +57,8 @@ class Survey:
     sources: set[Source]
     unread: list[SchemaInfo]
     turned_off: bool
-    old_copies: dict[str, str]
+    missed: dict[str, str]
+    notes: SearchNotes
 
     @property
     def blocked_by(self) -> SchemaInfo | None:
@@ -67,7 +74,7 @@ class Survey:
         """Get each schema once, or only those that match any of the words."""
         found: dict[str, KnownSchema] = {}
         for known in search(self.known, words) if words else self.known:
-            address = normalize_schema_url(known.schema.url)
+            address = normalize_schema_url(followed_url(known.schema))
             # What names a schema without a pattern does not say what it is for
             if address not in found or found[address].fit == Fit.NAMED:
                 found[address] = known
@@ -99,20 +106,32 @@ def take_survey(
         to_decide, all_steps = tee(schema_manager.steps(place, None, git_lookup))
         chosen = decide(to_decide)
         # Before the other repositories can use up the time
-        at_commits = git_lookup.at_commits(chosen)
+        at_commits = with_own_files(git_lookup.at_commits(chosen), folder, git_lookup)
         steps += all_steps
     if everywhere or folder == place:
         for catalog in project_catalogs(folder) if folder else ():
             steps += catalog_steps(None, catalog, git_lookup)
-        steps += islice(schema_manager.list_steps(None), None if everywhere else 1)
-    return make_survey(steps, chosen, at_commits, git_lookup.old_copies)
+        steps.append(schema_manager.added_step(None))
+        if everywhere:
+            steps.append(schema_manager.public_step(None))
+    survey = make_survey(steps, chosen, at_commits, git_lookup.notes)
+    if not folder:
+        return survey
+    own = with_own_files([known.schema for known in survey.known], folder, git_lookup)
+    return replace(
+        survey,
+        known=[
+            replace(known, schema=schema)
+            for known, schema in zip(survey.known, own, strict=True)
+        ],
+    )
 
 
 def make_survey(
     steps: list[Step],
     chosen: list[SchemaInfo],
     at_commits: list[SchemaInfo],
-    old_copies: dict[str, str],
+    notes: SearchNotes,
 ) -> Survey:
     """Collect what all steps found.
 
@@ -120,14 +139,13 @@ def make_survey(
         steps: The steps of the search.
         chosen: What ``decide`` got from them.
         at_commits: The same, with the full commit in each address of a Git repository.
-        old_copies: As in the survey.
+        notes: As in the survey.
     """
     # A shared catalog names its own schemas with the commit already in the address
-    linked = {
-        normalize_schema_url(address): found
-        for schema, found in zip(chosen, at_commits, strict=True)
-        for address in (checked_address(schema).url, found.url)
-    }
+    linked: dict[str, SchemaInfo] = {}
+    for schema, found in zip(chosen, at_commits, strict=True):
+        for address in (checked_address(schema).url, found.url):
+            linked.setdefault(normalize_schema_url(address), found)
     known = []
     for step in steps:
         for one in sorted(step.known, key=lambda known: -known.fit):
@@ -142,13 +160,13 @@ def make_survey(
         # The first one is what decides, and it says which catalog led there
         unread.setdefault(place.url, place)
     return Survey(
-        # Two versions can lead to the same commit
-        list({schema.url: schema for schema in at_commits}.values()),
+        each_once(at_commits),
         known,
-        {one.schema.source for step in steps for one in step.known},
+        {one.schema.source for step in steps for one in step.known if one.fit},
         list(unread.values()),
         any(step.turns_off for step in steps),
-        dict(sorted(old_copies.items())),
+        dict(chain.from_iterable(step.missed.items() for step in steps)),
+        notes,
     )
 
 
@@ -159,9 +177,11 @@ def search(known: Iterable[KnownSchema], text: str) -> list[KnownSchema]:
     in the text: the version in "openapi 3.1.0" fits the names of unrelated schemas.
 
     Returns:
-        The schemas that fit the file first, then those with the most words in their
-        name, then those with the most words anywhere, then those with the earliest word
-        in their name: a tool comes before what it does, as in "github ci".
+        The schemas that fit the file first, then those that somebody chose for a project
+        or for this computer, then the public ones. In each group, those with the most
+        words in their name come first, then those with the most words anywhere, then
+        those with the earliest word in their name: a tool comes before what it does, as
+        in "github ci".
     """
     words = [w for w in dict.fromkeys(words_of(text)) if not w.isdigit()]
     ranked = []
@@ -172,5 +192,5 @@ def search(known: Iterable[KnownSchema], text: str) -> list[KnownSchema]:
         if matches and one.fit != Fit.NAMED:
             in_name = matching_words(words, name)
             rank = (-len(in_name), -matches, in_name[:1], len(name))
-            ranked.append(((one.fit == Fit.NONE, *rank), one))
+            ranked.append(((one.fit == Fit.NONE, one.schema.implied, *rank), one))
     return [one for _, one in sorted(ranked, key=itemgetter(0))]

@@ -67,6 +67,8 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. In 
 
 Only the plugin checks each edit. With this JSON, the agent has to ask for the check.
 
+On an Intel Mac, [set one variable](docs/clients.md#install-the-server-on-an-intel-mac) first. Without it, the installation compiles two libraries and can fail.
+
 ---
 
 ## Set up your project
@@ -92,7 +94,7 @@ The server uses the first schema that it finds:
 1. The `schema_url` of the call.
 2. The user schema association that you saved for the file with `data_schema`.
 3. The schema that the file names, with `# yaml-language-server: $schema=...`, `# $schema: ...`, `#:schema ...`, or a `$schema` key.
-4. The project schema association that matches the path of the file, in `.schemas/catalog.json`. It can lead to [the schemas in another Git repository](docs/schema-choice.md#schemas-in-other-repositories), so that several projects share them.
+4. The project schema association that matches the path of the file, in `.schemas/catalog.json`. `.schemas/config.json` can name [the catalogs of other Git repositories](docs/schema-choice.md#schemas-in-other-repositories), so that several projects share them.
 5. The match for the name of the file in a catalog that you added.
 6. The match for the name of the file in an extension of VS Code or Cursor, or on SchemaStore.org.
 

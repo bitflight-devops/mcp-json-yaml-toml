@@ -9,19 +9,25 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import urlsplit
 
 import httpx
 
+from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.schemas.catalog_files import (
+    SIDE_FILE_SCHEMA,
+    is_side_file,
+    unread_catalogs,
+)
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
     file_exists,
@@ -29,6 +35,9 @@ from mcp_json_yaml_toml.schemas.config_file import (
     replace_file,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
+    FETCH_SECONDS,
+    NOT_IN_COMMIT,
+    PREFIX,
     RETRY_SECONDS,
     GitFiles,
     GitLookup,
@@ -37,9 +46,11 @@ from mcp_json_yaml_toml.schemas.git_files import (
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
+    GENERIC_SCHEMA_NAMES,
     NAMES_A_PART,
     extract_schema_url_from_content,
     is_url,
+    local_path,
     match_in_any_folder,
     normalize_schema_url,
     parse_catalog,
@@ -52,8 +63,10 @@ from mcp_json_yaml_toml.schemas.lookup import (
     Step,
     best_fit,
     decide,
+    each_once,
     named_step,
     project_steps,
+    with_own_files,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -80,9 +93,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Names that many unrelated schemas use, so a match on the name alone proves nothing.
-GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
-
 # Files that hold no schema and can be large
 RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 
@@ -92,14 +102,9 @@ MAX_CACHE_STEM_CHARS = 50
 # The time to wait for a server to connect or send more, and for the whole download
 DOWNLOAD_SECONDS = 10.0
 
-# The time to fetch from all Git repositories that lead to the schema of a file, or to
-# those of all files of an edit. A download can follow, and the hook of Pi and OMP waits 25
-# seconds for its check
-FETCH_SECONDS = 8.0
-
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
-CATALOG_SOURCES = frozenset({"project", "shared", "added", "schemastore"})
+LISTED_SOURCES = frozenset({"project", "shared", "added", "ide", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -136,15 +141,22 @@ def is_web_address(uri: str) -> bool:
 HIDDEN = "..."
 
 
+def can_hold_login(uri: str) -> bool:
+    """Tell an address with a host, also a mistyped one, from a path and a file URL."""
+    scheme, _, rest = uri.partition(":")
+    if scheme.lower() in {"http", "https"}:
+        return True
+    return rest.startswith("//") and scheme.lower() != "file"
+
+
 def shown_address(uri: str) -> str:
     """Get the address of a catalog without what can be a secret.
 
     That is a login, a query, and what comes after an unescaped "#" in a query.
     """
-    scheme, mark = uri.partition("://")[:2]
-    if not mark or scheme.lower() == "file":
+    if not can_hold_login(uri):
         return uri
-    unclear = f"{scheme}{mark}{HIDDEN}"
+    unclear = f"{uri.partition(':')[0]}://{HIDDEN}"
     try:
         parts = urlsplit(uri)
         host, port = parts.hostname or "", parts.port
@@ -164,12 +176,14 @@ def shown_address(uri: str) -> str:
 
 
 def hides_a_part(address: str) -> bool:
-    """Tell whether an address is what ``shown_address`` made of another one."""
+    """Tell whether ``shown_address`` made an address, also if it was edited since."""
     try:
         parts = urlsplit(address)
     except ValueError:
         return False
-    return HIDDEN in {parts.netloc, parts.username, parts.query, parts.fragment}
+    login = parts.netloc.rpartition("@")[0]
+    pieces = [parts.netloc, parts.fragment, *re.split(r"[&=]", parts.query)]
+    return HIDDEN in {piece.strip() for piece in [*pieces, *login.split(":")]}
 
 
 def name_problems(catalog_problems: dict[str, str]) -> list[str]:
@@ -183,23 +197,22 @@ def declared_id(schema: Schema) -> str:
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
 
 
-def local_path(uri: str) -> Path:
-    """Get the path that a file URL or a plain path names."""
-    if not uri.startswith("file://"):
-        return Path(uri)
-    # An empty part means the whole schema. Python before 3.14 takes it as the name's end
-    text = uri.removeprefix("file://").removesuffix("#")
-    try:
-        path = Path(url2pathname(text))
-    except (OSError, ValueError):  # From Python 3.14, for file:////server/share
-        path = Path(unquote(text))
-    # A person can write a file URL without escapes
-    return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
-
-
 def named_place(uri: str) -> str:
     """Get what ``named_by`` says for an added catalog: its path, or its shown address."""
     return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
+
+
+def known_problem(schema: SchemaInfo) -> str:
+    """Say why a schema cannot be used, if its address already shows that."""
+    if schema.problem or schema.url.startswith(PREFIX):
+        return schema.problem
+    return NAMES_A_PART if names_part(schema.url) else ""
+
+
+def needs_download(schema: SchemaInfo) -> bool:
+    """Tell whether only a download can show that a schema cannot be used."""
+    is_remote = is_web_address(schema.url) or schema.url.startswith(PREFIX)
+    return is_remote and not known_problem(schema)
 
 
 def names_part(url: str) -> bool:
@@ -222,9 +235,7 @@ def download_json(url: str) -> Schema:
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
-    with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=DOWNLOAD_SECONDS
-    ) as response:
+    with open_download(url, timeout=DOWNLOAD_SECONDS) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes():
             body += chunk
@@ -453,24 +464,34 @@ class SchemaManager:
 
         Raises:
             UnusableSchemaError: If the schema has a problem, it cannot be downloaded, a
-                catalog names a file that is missing, or the URL names only a part of a
-                schema.
+                catalog or an extension names a file that is missing, or the URL names
+                only a part of a schema.
         """
-        if schema.problem:
-            raise UnusableSchemaError(schema.problem)
+        if problem := known_problem(schema):
+            raise UnusableSchemaError(problem)
         if address := parse_git_address(schema.url):
             deadline = time.monotonic() + FETCH_SECONDS
-            return self.git_files.read(address, deadline).file
-        if names_part(schema.url):
-            raise UnusableSchemaError(NAMES_A_PART)
+            file = self.git_files.read(address, deadline).file
+            if not file:
+                raise UnusableSchemaError(NOT_IN_COMMIT)
+            return file
+        if schema.file:
+            return Path(schema.file)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
-            if schema.source in CATALOG_SOURCES and not file_exists(path):
+            if schema.source in LISTED_SOURCES and not file_exists(path):
                 raise UnusableSchemaError("the file does not exist")
             return path
 
         # Servers with other folders share the cache, so the user's copy stays out of it
-        return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+        try:
+            return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+        except UnusableSchemaError as e:
+            if schema.source != "project":
+                raise
+            raise UnusableSchemaError(
+                f"{e}. No readable JSON file beside the catalog has this address as its $id"
+            ) from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:
         """Get the schema that is saved for a file.
@@ -501,6 +522,8 @@ class SchemaManager:
         file_path: Path,
         schema_url: str | None = None,
         git_deadline: float | None = None,
+        *,
+        looks_for_catalogs: bool = False,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -513,6 +536,8 @@ class SchemaManager:
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
                 asked any more. Without it, this search has FETCH_SECONDS.
+            looks_for_catalogs: Whether to find out which of the catalogs that the file
+                itself names cannot be read, if it is a side file.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -524,10 +549,13 @@ class SchemaManager:
         found = git_lookup.at_commits(
             decide(self.steps(file_path, schema_url, git_lookup))
         )
-        # Two refs can lead to the same commit
-        schemas = list({schema.url: schema for schema in found}.values())
-        # Repositories that were asked together fail in any order
-        return FoundSchemas(schemas, dict(sorted(git_lookup.old_copies.items())))
+        schemas = with_own_files(
+            each_once(found), file_path.resolve().parent, git_lookup
+        )
+        unread = []
+        if looks_for_catalogs and is_side_file(file_path):
+            unread = unread_catalogs(file_path, git_lookup)
+        return FoundSchemas(schemas, git_lookup.notes, unread)
 
     def steps(
         self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
@@ -542,6 +570,11 @@ class SchemaManager:
             yield named_step(
                 SchemaInfo("Chosen in this call", url, "call", implied=False)
             )
+        if is_side_file(file_path):
+            # This server reads the file, so no other schema can say what it may hold
+            url = SIDE_FILE_SCHEMA.as_uri()
+            yield named_step(SchemaInfo("The side file", url, "server", implied=False))
+            return
         if saved := self.user_association(file_path):
             yield named_step(saved)
         in_file = extract_schema_url_from_content(file_path)
@@ -560,23 +593,22 @@ class SchemaManager:
             )
 
         yield from project_steps(file_path, git_lookup)
-        yield from self.list_steps(file_path)
+        yield self.added_step(file_path)
+        yield self.public_step(file_path)
 
-    def list_steps(self, file_path: Path | None) -> Iterator[Step]:
-        """Search the lists of schemas that belong to no project.
-
-        Args:
-            file_path: File to find schemas for. Without it, all schemas count.
-
-        Yields:
-            What the catalogs that the user added name, then what editor extensions and
-            Schema Store name.
-        """
-        yield Step([
+    def added_step(self, file_path: Path | None) -> Step:
+        """Search the catalogs that the user added. Without a file, all schemas count."""
+        known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()
             for known in catalog_schemas(file_path, catalog, "added", named_place(uri))
-        ])
+        ]
+        problems = self.catalog_problems.items()
+        missed = {uri: why for uri, why in problems if uri != SCHEMA_STORE_CATALOG_URL}
+        return Step(known, missed=missed)
+
+    def public_step(self, file_path: Path | None) -> Step:
+        """Search editor extensions and Schema Store. Without a file, all schemas count."""
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         extensions = []
         for named, patterns in self.ide_provider.schemas():
@@ -587,12 +619,9 @@ class SchemaManager:
         public = catalog_schemas(
             file_path, schema_store, "schemastore", SCHEMA_STORE_CATALOG_URL
         )
-        yield Step([*extensions, *public])
-
-    def get_schema_info_for_file(self, file_path: Path) -> SchemaInfo | None:
-        """Get the schema of a file, or None if it has none or several fit equally."""
-        schemas = self.find_schemas(file_path).schemas
-        return schemas[0] if len(schemas) == 1 else None
+        problems = self.catalog_problems.items()
+        missed = {uri: why for uri, why in problems if uri == SCHEMA_STORE_CATALOG_URL}
+        return Step([*extensions, *public], missed=missed)
 
     def add_file_association(
         self, file_path: Path, schema_url: str, schema_name: str | None = None
@@ -828,14 +857,15 @@ class SchemaManager:
         Raises:
             ValueError: If the URI can be no address of a catalog.
         """
-        if "://" not in uri:
-            if uri.lower().startswith(("http:", "https:")):
+        scheme, _, rest = uri.partition(":")
+        if not rest.startswith("//"):
+            if scheme.lower() in {"http", "https"}:
                 raise ValueError("A web address starts with https:// or http://")
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
             saved = config.custom_catalogs.get(name, "")
             # The caller may know only the form without the login
-            if hides_a_part(uri):
+            if can_hold_login(uri) and hides_a_part(uri):
                 if uri != shown_address(saved):
                     raise ValueError(
                         f"{shown_address(uri)} stands for an address that is not saved as "

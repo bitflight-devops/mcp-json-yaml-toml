@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -28,11 +31,11 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import followed_url
-from mcp_json_yaml_toml.schemas.loading import normalize_schema_url
+from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
 from mcp_json_yaml_toml.schemas.lookup import Fit
 from mcp_json_yaml_toml.schemas.manager import (
-    is_web_address,
     name_problems,
+    needs_download,
     shown_address,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
@@ -49,6 +52,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
+    unread_state,
 )
 
 if TYPE_CHECKING:
@@ -56,10 +60,14 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
     from mcp_json_yaml_toml.schemas.survey import Survey
 
+# A client that waits 60 seconds gets an error, and learns nothing about the file
+CALL_SECONDS = 50
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+MAX_FOUND_NAMES = 100
 SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
 
@@ -71,11 +79,13 @@ def handle_schema_validate(
     schema_url: str | None,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float = math.inf,
 ) -> dict[str, Any]:
     """Handle validate action.
 
     That a file parses and that it fits a schema are two results, and only a schema
-    check can say "valid".
+    check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
+    JSON lines stops.
     """
     if not file_path:
         raise ToolError("file_path required for validate action")
@@ -101,15 +111,14 @@ def handle_schema_validate(
         checked = check_with_schema_paths(data, schema_paths, document_index)
     elif schema_path:
         file = resolve_file_path(schema_path)
-        check = check_data(data, file, document_index)
+        check = check_data(data, file, document_index, deadline)
         checked = check_fields(check) | {"schema_file": str(file)}
     else:
-        found = schema_manager.find_schemas(path, schema_url)
+        found = schema_manager.find_schemas(path, schema_url, looks_for_catalogs=True)
         checked = check_with_found_schemas(
-            path, data, found.schemas, document_index, schema_manager
+            path, data, found, document_index, schema_manager, deadline
         )
-        if found.old_copies:
-            checked["old_copies_used"] = found.old_copies
+        checked.update(**found.notes)
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
@@ -164,13 +173,17 @@ def check_with_schema_paths(
 def check_with_found_schemas(
     path: Path,
     data: Any,
-    schemas: list[SchemaInfo],
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float,
 ) -> dict[str, Any]:
     """Check data against the schema that was found for its file, if it is only one."""
+    schemas = found.schemas
     if len(schemas) == 1:
-        return check_with_found_schema(data, schemas[0], document_index, schema_manager)
+        return check_with_found_schema(
+            data, found, document_index, schema_manager, deadline
+        )
     message = (
         several_schemas_message(schemas)
         if schemas
@@ -182,19 +195,25 @@ def check_with_found_schemas(
 
 def check_with_found_schema(
     data: Any,
-    schema: SchemaInfo,
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float,
 ) -> dict[str, Any]:
-    """Check data against the schema that was found for its file."""
-    found: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
+    """Check data against the only schema that was found for its file."""
+    [schema] = found.schemas
+    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         check = SchemaCheck("not checked", str(e))
     else:
-        found["schema_file"] = str(file)
-        check = check_data(data, file, document_index)
+        fields["schema_file"] = str(file)
+        check = check_data(data, file, document_index, deadline)
+    if found.unread and check.result == "valid":
+        check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
+    elif found.unread:
+        check.message += f". It {unread_state(found.unread)}"
     if check.result == "not checked":
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.implied and check.result == "invalid":
@@ -207,13 +226,15 @@ def check_with_found_schema(
             f"The content fits {schema.name}, but this schema is only implied by the "
             "file's path, so it can be the wrong one"
         )
-    return check_fields(check) | found
+    return check_fields(check) | fields
 
 
-def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:
+def check_data(
+    data: Any, schema: Path, document_index: int | None, deadline: float
+) -> SchemaCheck:
     """Check all documents of a file, or one of them, against the same schema."""
     if isinstance(data, JsonLines):
-        return check_lines(data, schema)
+        return check_lines(data, schema, deadline)
     if isinstance(data, MultiDocumentYaml):
         return check_documents(data, [schema] * len(data), document_index)
     return check_document(data, schema)
@@ -332,32 +353,39 @@ def find_by_name(
     # Of the folder, because the file can name the same schema at another version
     folder = file.resolve().parent
     survey = take_survey(schema_manager, folder, everywhere=True)
-    named = {
-        normalize_schema_url(known.schema.url): known.schema
-        for known in survey.known
-        if known.schema.name == name
-    }
-    missed = not_searched(file, survey, schema_manager)
+    named: dict[str, SchemaInfo] = {}
+    for known in survey.known:
+        if known.schema.name == name:
+            # The nearest one, because a file: address works only on its own computer
+            address = normalize_schema_url(followed_url(known.schema))
+            named.setdefault(address, known.schema)
+    missed = not_searched(file, survey)
     if not named:
         raise ToolError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
         )
     if len(named) > 1:
-        listed = "; ".join(address_of(schema) for schema in named.values())
+        listed = "; ".join(
+            address_of(replace(schema, url=followed_url(schema)))
+            for schema in named.values()
+        )
         raise ToolError(
             f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
             f"schema_url of one: {listed}"
         )
     [schema] = named.values()
+    url = followed_url(schema)
+    # As the saved association will lead to it
+    schema = replace(schema, url=resolve_reference(url, file))
     try:
         # A download can fail now and work later
-        if not is_web_address(schema.url):
+        if not needs_download(schema):
             schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
         raise ToolError(message) from e
-    return followed_url(schema), missed
+    return url, missed
 
 
 def handle_schema_disassociate(
@@ -393,31 +421,45 @@ def handle_schema_find(
     file = None if place is None or place.is_dir() else place
     survey = take_survey(schema_manager, place, everywhere=bool(words))
     found = survey.listed(words)
-    listed = found[:MAX_FOUND_SCHEMAS]
+    listed, others = first_of_each_kind(found)
 
     result: dict[str, Any] = {
         "success": True,
         "action": "find",
         "schemas": [found_schema(known, survey.used) for known in listed],
     }
-    if file and not words and (why := why_none_is_used(survey)):
+    if file and not words and (why := why_none_is_used(survey, found)):
         result["message"] = why
-    if len(found) > MAX_FOUND_SCHEMAS:
-        result["not_listed"] = len(found) - MAX_FOUND_SCHEMAS
-    if missed := not_searched(place, survey, schema_manager):
+    if others:
+        result["not_listed"] = len(others)
+        result["more_names"] = [k.schema.name for k in others[:MAX_FOUND_NAMES]]
+    if missed := not_searched(place, survey):
         result["not_searched"] = missed
-    if survey.old_copies:
-        result["old_copies_used"] = survey.old_copies
     schemas = [known.schema for known in listed]
-    result["next"] = next_steps(file, survey, schemas, searched=bool(words))
-    return result
+    steps = next_steps(file, survey, schemas, searched=bool(words))
+    return {**result, **survey.notes, "next": steps}
 
 
-def not_searched(
-    place: Path | None, survey: Survey, schema_manager: SchemaManager
-) -> str:
+def first_of_each_kind(
+    found: list[KnownSchema],
+) -> tuple[list[KnownSchema], list[KnownSchema]]:
+    """Split a list into what is shown in full and the rest.
+
+    Thousands of public schemas can match a word, so they must not hide those that
+    somebody chose, nor the other way round.
+    """
+    shown, others = [], []
+    counts = {True: 0, False: 0}
+    for known in found:
+        counts[known.schema.implied] += 1
+        is_shown = counts[known.schema.implied] <= MAX_FOUND_SCHEMAS
+        (shown if is_shown else others).append(known)
+    return shown, others
+
+
+def not_searched(place: Path | None, survey: Survey) -> str:
     """Name the places of schemas that a search could not read, each with the reason."""
-    problems = name_problems(schema_manager.catalog_problems)
+    problems = name_problems(survey.missed)
     problems += [f"{address_of(place)}: {place.problem}" for place in survey.unread]
     if place is None:
         problems.append("The catalogs of a project: pass file_path to search them too")
@@ -439,7 +481,7 @@ def found_schema(known: KnownSchema, used: SchemaInfo | None) -> dict[str, Any]:
     return row
 
 
-def why_none_is_used(survey: Survey) -> str:
+def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
     """Say why a file has none of the schemas that fit it, or return empty text."""
     if place := survey.blocked_by:
         return (
@@ -447,10 +489,10 @@ def why_none_is_used(survey: Survey) -> str:
             "first"
         )
     if len(survey.chosen) > 1:
-        return (
-            f"The first {len(survey.chosen)} schemas fit the file equally, so it has "
-            "none of them"
-        )
+        # Two entries can lead to the same one, by different tags or branches
+        equal = {schema.url for schema in survey.chosen}
+        count = sum(known.schema.url in equal for known in found)
+        return f"The first {count} schemas fit the file equally, so it has none of them"
     if survey.turned_off and not survey.chosen:
         return "The file turns its schema off with $schema=none"
     return ""
@@ -569,6 +611,7 @@ def data_schema(
             schema_url,
             document_index,
             schema_manager,
+            time.monotonic() + CALL_SECONDS,
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),

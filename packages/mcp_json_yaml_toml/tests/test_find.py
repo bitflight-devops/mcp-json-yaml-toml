@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -261,7 +262,7 @@ def test_search_when_no_file_is_given_then_says_that_projects_were_not_searched(
 
     found = data_schema("find", schema_name="order")
 
-    assert names(found) == ["Order form", "Added order", "acme.tool"]
+    assert names(found) == ["Added order", "Order form", "acme.tool"]
     assert "The catalogs of a project: pass file_path" in found["not_searched"]
     assert "file_path" in found["next"]["assign"]
 
@@ -277,6 +278,21 @@ def test_find_when_a_folder_is_given_then_lists_the_schemas_of_its_project(
 
     assert names(listed) == ["Own", "Added"]
     assert names(searched) == ["Own", "Order form"]
+
+
+def test_find_when_the_public_list_is_missing_then_only_a_search_of_it_says_so(
+    project: Path, manager: SchemaManager
+) -> None:
+    associate(project, entry("Own", f"{STORE}/own.json", "x.json"))
+    manager.catalog_path.unlink()
+
+    fitting = find(project / MANIFEST)
+    listed = find(project)
+    searched = find(project, "own")
+
+    assert SCHEMA_STORE_CATALOG_URL in fitting["not_searched"]
+    assert SCHEMA_STORE_CATALOG_URL in searched["not_searched"]
+    assert "not_searched" not in listed
 
 
 def test_find_when_neither_a_file_nor_words_are_given_then_says_what_it_needs() -> None:
@@ -353,6 +369,7 @@ def test_glob_when_a_name_has_marks_then_only_that_name_fits() -> None:
     assert not match_from_top(Path("a*b/c?[1]x.json"), glob)
 
 
+@pytest.mark.e2e
 @pytest.mark.skipif(os.name == "nt", reason="A backslash separates folders there")
 def test_glob_when_a_name_has_a_backslash_then_it_fits() -> None:
     name = Path("a/b\\c.json")
@@ -360,15 +377,57 @@ def test_glob_when_a_name_has_a_backslash_then_it_fits() -> None:
     assert match_from_top(name, exact_glob(name))
 
 
-def test_find_when_there_is_no_repository_and_no_catalog_then_offers_no_entry(
+@pytest.mark.e2e
+@pytest.mark.skipif(os.name == "nt", reason="A backslash separates folders there")
+def test_find_when_a_name_has_a_backslash_then_says_what_else_the_entry_fits(
+    project: Path,
+) -> None:
+    step = find(project / "b\\c.json")["next"]["assign_for_everyone"]
+
+    assert step["entry"]["fileMatch"] == ["b?c.json"]
+    assert "The ? in its place also fits every other character" in step["notes"][-1]
+
+
+def test_find_when_there_is_no_repository_and_no_catalog_then_says_where_one_counts(
     tmp_path: Path,
 ) -> None:
-    write(tmp_path / "alone/manifest.json", "{}")
+    file = tmp_path / "alone/data/manifest.json"
+    write(file, "{}")
 
-    steps = find(tmp_path / "alone/manifest.json")["next"]
+    steps = find(file)["next"]
 
-    assert "assign_for_everyone" not in steps
+    assert "no folder above this file has a .git" in steps["assign_for_everyone"]
+    assert "list" not in steps
     assert "associate" in steps["assign_on_this_computer"]
+
+
+@pytest.mark.parametrize("words", [None, "nothing has this"])
+def test_find_when_no_schema_fits_then_a_step_leads_to_those_of_the_project(
+    project: Path, words: str | None
+) -> None:
+    associate(project, entry("Release", f"{STORE}/release.json", "releases/*.json"))
+    found = find(project / "data/new.json", words)
+
+    named = re.search(r"This action with (.*) as file_path", found["next"]["list"])
+
+    assert found["schemas"] == []
+    assert named
+    assert names(find(Path(named[1]))) == ["Release"]
+
+
+def test_search_when_many_schemas_match_then_none_is_hidden_by_those_of_others(
+    project: Path, manager: SchemaManager
+) -> None:
+    public = [f"Data {n}" for n in range(12)]
+    own = [f"Row {n}" for n in range(12)]
+    write(manager.catalog_path, catalog(*(entry(n, f"{STORE}/{n}") for n in public)))
+    associate(project, *(entry(n, f"{STORE}/{n}", "data/*.csv") for n in own))
+
+    found = find(project, "data")
+
+    assert names(found) == own[:10] + public[:10]
+    assert found["not_listed"] == 4
+    assert found["more_names"] == [*own[10:], *public[10:]]
 
 
 def test_find_when_folders_have_catalogs_then_the_entry_is_for_the_nearest_one(
@@ -408,7 +467,7 @@ def in_an_equal_entry(project: Path) -> None:
         (by_the_user, "user", ['action="disassociate"']),
         (in_the_file, "content", ["The file names its schema itself"]),
         (by_both, "user", ["The file names its", 'action="disassociate"']),
-        (in_an_equal_entry, None, ["as closely: Equal. If two do"]),
+        (in_an_equal_entry, None, ["as a new one: Equal (**/x/*.json). While two"]),
     ],
 )
 def test_find_when_an_entry_would_not_count_then_says_what_keeps_it_from_that(
@@ -475,6 +534,31 @@ def test_associate_when_a_name_is_not_unique_then_refuses_and_lists_the_addresse
     assert schema_info(project / MANIFEST)["name"] == "Integration"
 
 
+def test_associate_when_an_added_catalog_has_a_path_then_its_name_works(
+    project: Path,
+) -> None:
+    schema = write(project / "shared/app.schema.json", '{"required": ["id"]}')
+    add_catalog(project, entry("App", schema, "x.json"))
+
+    data_schema("associate", str(project / MANIFEST), schema_name="App")
+
+    checked = data_schema("validate", str(project / MANIFEST))
+    assert checked["schema_message"] == "$: 'id' is a required property"
+
+
+@pytest.mark.parametrize("url", [f"{STORE}/app.json", f"{STORE}/s.json#/$defs/app"])
+def test_associate_when_a_web_address_cannot_be_used_then_nothing_is_saved(
+    project: Path, url: str
+) -> None:
+    write(project / ".schemas/app.json", "{")
+    associate(project, entry("App", url, "x.json"))
+
+    with pytest.raises(ToolError, match="'App' cannot be used"):
+        data_schema("associate", str(project / MANIFEST), schema_name="App")
+
+    assert schema_info(project / MANIFEST)["source"] == "schemastore"
+
+
 @pytest.mark.parametrize("name", ["Web app", "Second name"])
 def test_associate_when_two_names_lead_to_one_schema_then_each_of_them_works(
     project: Path, name: str
@@ -498,6 +582,19 @@ def test_associate_when_the_file_of_a_named_schema_is_missing_then_nothing_is_sa
 
     with pytest.raises(ToolError, match="'Built' cannot be used"):
         data_schema("associate", str(project / MANIFEST), schema_name="Built")
+
+    assert schema_info(project / MANIFEST)["source"] == "schemastore"
+
+
+def test_associate_when_an_extension_is_removed_then_its_schema_is_not_saved(
+    project: Path, extensions: Path
+) -> None:
+    install_extension(extensions, "1.0.0", "app.json")
+    assert find(project / "app.json")["schemas"]
+    (extensions / "acme.tool-1.0.0/tool.schema.json").unlink()
+
+    with pytest.raises(ToolError, match=r"'acme\.tool' cannot be used"):
+        data_schema("associate", str(project / MANIFEST), schema_name="acme.tool")
 
     assert schema_info(project / MANIFEST)["source"] == "schemastore"
 

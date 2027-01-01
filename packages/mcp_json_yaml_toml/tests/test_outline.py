@@ -8,9 +8,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.services.get_operations import MAX_KEY_CHECK_BYTES
+from mcp_json_yaml_toml.services.get_operations import (
+    MAX_KEY_CHECK_BYTES,
+    UNAPPLIED_MERGE_KEY,
+)
 from mcp_json_yaml_toml.tools.data import data
 
 if TYPE_CHECKING:
@@ -574,3 +577,115 @@ def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
         f"The key '{'k' * 200}...' is twice in '.{'k' * 199}...'. "
         "An outline shows only the last one."
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "merged"),
+    [(None, ".web"), (".web", ".web"), (".stacks", ".stacks[].main.web")],
+    ids=["file", "key-path", "aliases-in-aliases"],
+)
+def test_outline_when_an_alias_points_to_a_merged_mapping_then_shows_its_keys(
+    tmp_path: Path, key_path: str | None, merged: str
+) -> None:
+    """In a list, yq leaves a merge key below an alias as a key named ``<<``."""
+    content = (
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base, image: app}\n"
+        "web: *app\n"
+        "services: &services {web: *app}\n"
+        "stack: &stack {main: *services}\n"
+        "stacks: [*stack]\n"
+    )
+
+    lines = outline(tmp_path / "compose.yaml", content, key_path=key_path)
+
+    assert f'{merged}.restart  string, 1x, 8 chars, values: "always"' in lines
+    assert not any("<<" in line for line in lines)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("key_path", "advisory", "expected"),
+    [
+        (".port", None, ".port  number, 1x, 2 chars, values: 80"),
+        (
+            ".web",
+            UNAPPLIED_MERGE_KEY,
+            '.web["<<"].restart  string, 1x, 8 chars, values: "always"',
+        ),
+    ],
+    ids=["sound-part", "merge-key-behind-an-alias"],
+)
+def test_outline_when_another_part_has_a_bad_merge_key_then_shows_what_yq_can_read(
+    tmp_path: Path, key_path: str, advisory: str | None, expected: str
+) -> None:
+    source = tmp_path / "compose.yaml"
+    source.write_text(
+        "port: &port 80\n"
+        "bad: {<<: *port}\n"
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
+        encoding="utf-8",
+    )
+
+    response = data(str(source), key_path=key_path)
+
+    assert response["advisory"] == advisory
+    assert expected in response["result"].splitlines()
+
+
+@pytest.mark.integration
+def test_outline_when_a_quoted_key_looks_like_a_merge_key_then_shows_it_as_it_is(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "operators.yaml"
+    source.write_text('operators: {"<<": {label: shift}}\n', encoding="utf-8")
+
+    response = data(str(source))
+
+    assert response["advisory"] is None
+    assert (
+        '.operators["<<"].label  string, 1x, 7 chars, values: "shift"'
+        in response["result"].splitlines()
+    )
+
+
+@pytest.mark.integration
+def test_outline_when_the_aliases_of_a_large_file_are_not_checked_then_notes_a_merge_key(
+    tmp_path: Path,
+) -> None:
+    """Replacing aliases that multiply took yq more than 6 GB."""
+    source = tmp_path / "compose.yaml"
+    source.write_text(
+        f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
+        encoding="utf-8",
+    )
+
+    response = data(str(source), key_path=".web")
+
+    assert response["advisory"] == UNAPPLIED_MERGE_KEY
+    assert '.web["<<"].restart' in response["result"]
+
+
+@pytest.mark.integration
+def test_outline_when_the_key_path_goes_through_a_merge_key_then_shows_what_is_there(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "compose.yaml"
+    source.write_text(
+        "root: &root {restart: always}\n"
+        "base: &base {<<: *root}\n"
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
+        encoding="utf-8",
+    )
+
+    response = data(str(source), key_path='.web["<<"]')
+
+    assert response["advisory"] == UNAPPLIED_MERGE_KEY
+    assert '.web["<<"]["<<"].restart' in response["result"]
