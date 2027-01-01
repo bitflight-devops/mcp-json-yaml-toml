@@ -55,10 +55,10 @@ __all__ = [
     "extended_by",
     "holds_catalog",
     "is_side_file",
+    "parse_side_file",
     "read_catalog",
     "read_project_catalog",
     "read_side_file",
-    "side_file_faults",
     "side_file_validator",
     "source_of_named",
     "unusable_places",
@@ -69,9 +69,6 @@ __all__ = [
 CATALOG_PATH = ".schemas/catalog.json"
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
-
-# Each can have a mistake in every entry
-MAX_FAULTS = 10
 
 EVERY_FILE = ["**"]
 
@@ -98,7 +95,8 @@ class SideFile:
 
     Attributes:
         url: Where it is, with the full commit if it is in a Git repository.
-        problem: Why it cannot be read. Then nobody knows what it says.
+        problem: Why it cannot be used. Then nobody knows what it says.
+        faults: All that is wrong with its form, apart from the unknown keys.
         extends: The other catalogs.
         sources: The folder of all schemas whose addresses start alike, by that start in
             its one spelling. Both end with a slash.
@@ -109,6 +107,7 @@ class SideFile:
 
     url: str = ""
     problem: str = ""
+    faults: list[str] = field(default_factory=list)
     extends: list[Extended] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     explicit_only: list[str] = field(default_factory=list)
@@ -215,7 +214,7 @@ def read_side_file(catalog: SchemaInfo, git_lookup: GitLookup) -> SideFile:
         place, file = find_file(place, git_lookup)
         if not file:
             return SideFile()
-        side = parse_side_file(file.read_bytes(), place.url)
+        side = replace(parse_side_file(file.read_bytes()), url=place.url)
     except (OSError, UnusableSchemaError) as e:
         return SideFile(place.url, str(e))
     if side.unknown_keys:
@@ -265,7 +264,7 @@ def unusable_places(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
     """
     url = side_file.absolute().as_uri()
     try:
-        side = parse_side_file(side_file.read_bytes(), url)
+        side = parse_side_file(side_file.read_bytes())
     except (OSError, UnusableSchemaError):
         return []
     place = SchemaInfo("The side file", url, "project", implied=False)
@@ -345,28 +344,20 @@ def side_file_validator() -> Validator:
     return dialect(load_json(SIDE_FILE_SCHEMA.read_bytes()))
 
 
-def side_file_faults(content: bytes) -> list[str]:
-    """Say what is wrong with the form of a side file.
+def parse_side_file(content: bytes) -> SideFile:
+    """Read the content of a side file, which does not say its URL.
 
-    The same words tell why its reader does not use it, and none of them repeats a login.
-    """
-    errors = side_file_validator().iter_errors(load_json_with_comments(content))
-    faults = [f"{error.json_path}: {error.message}" for error in errors]
-    if len(faults) > MAX_FAULTS:
-        faults[MAX_FAULTS:] = [f"and {len(faults) - MAX_FAULTS:,} more"]
-    return faults
-
-
-def parse_side_file(content: bytes, url: str) -> SideFile:
-    """Read the content of a side file. An unknown key has no effect on the others.
+    An unknown key has no effect on the others. No fault and no unknown key repeats a login
+    that somebody wrote into an address.
 
     Raises:
-        UnusableSchemaError: If it does not fit its schema otherwise.
+        UnusableSchemaError: If it is not JSON.
     """
     try:
         data = load_json_with_comments(content)
     except ValueError as e:
-        raise UnusableSchemaError(f"it is not valid JSON: {e}") from e
+        raise UnusableSchemaError(f"it cannot be read as JSON: {e}") from e
+    faults = []
     unknown_keys = []
     for error in side_file_validator().iter_errors(data):
         match error.validator, error.instance, error.schema:
@@ -376,7 +367,12 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
                     for key in keys.keys() - known.keys()
                 ]
             case _:
-                raise UnusableSchemaError(f"{error.json_path}: {error.message}")
+                value = repr(error.instance)
+                message = error.message.replace(value, without_login(value))
+                faults.append(f"{error.json_path}: {message}")
+    unknown_keys.sort()
+    if faults:
+        return SideFile(problem=faults[0], faults=faults, unknown_keys=unknown_keys)
     extends = [
         Extended(named, EVERY_FILE)
         if isinstance(named, str)
@@ -388,12 +384,11 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
         for key, folder in data.get("sources", {}).items()
     }
     return SideFile(
-        url,
         extends=extends,
         sources=sources,
         explicit_only=data.get("explicitOnly", []),
         root=data.get("root", False),
-        unknown_keys=sorted(unknown_keys),
+        unknown_keys=unknown_keys,
     )
 
 

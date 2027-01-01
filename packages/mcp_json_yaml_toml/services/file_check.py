@@ -13,9 +13,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 from mcp_json_yaml_toml.backends.core import FileReport, TooSlowError, check
-from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_SCHEMA, side_file_faults
+from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_SCHEMA, parse_side_file
+from mcp_json_yaml_toml.schemas.git_files import without_login
 from mcp_json_yaml_toml.schemas.manager import is_web_address
 from mcp_json_yaml_toml.schemas.messages import (
+    SEARCH_NOTES,
     address_of,
     implied_note,
     no_schema_message,
@@ -49,6 +51,9 @@ ANSWER_SECONDS = 10
 
 # Each download mostly waits for its server
 MAX_DOWNLOADS = 16
+
+# A side file can have a mistake in every entry
+MAX_FAULTS = 10
 
 
 @dataclass
@@ -290,12 +295,39 @@ def ask(known: FileCheck, deadline: float, older: Path | None = None) -> FileRep
         document=known.document,
         before=older,
     )
-    if not is_side_file:
-        return report
-    # Its reader decides whether it counts, and has a rule of its own. The program would
-    # repeat a login that somebody wrote into an address
-    faults = side_file_faults(known.path.read_bytes())
-    return replace(report, verdict="invalid" if faults else "valid", faults=faults)
+    return judge_side_file(known.path, report) if is_side_file else report
+
+
+def judge_side_file(path: Path, report: FileReport) -> FileReport:
+    """Put into the report on a side file what its reader says about it.
+
+    The reader decides whether the file counts, and has a rule of its own. The program
+    would repeat a login that somebody wrote into an address.
+    """
+    broken = report.broken
+    faults: list[str] = []
+    try:
+        side = parse_side_file(path.read_bytes())
+    except UnusableSchemaError as e:
+        # The program reads more than this reader can use, such as the number 1e400
+        broken = broken or [f"The server cannot use this file, because {e}."]
+        verdict = None
+    else:
+        faults += side.faults[:MAX_FAULTS]
+        if len(side.faults) > MAX_FAULTS:
+            faults.append(f"and {len(side.faults) - MAX_FAULTS:,} more")
+        if side.unknown_keys:
+            keys = ", ".join(side.unknown_keys)
+            faults.append(f"{SEARCH_NOTES['unknown_keys']}: {keys}")
+        verdict = "invalid" if faults else "valid"
+    return replace(
+        report,
+        broken=broken,
+        verdict=verdict,
+        faults=faults,
+        notes=list(map(without_login, report.notes)),
+        print=f"{report.print} {broken} {faults}",
+    )
 
 
 def fetch_links(
