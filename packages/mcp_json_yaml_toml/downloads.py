@@ -8,7 +8,7 @@ import re
 import ssl
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from urllib.request import getproxies
 
 import certifi
@@ -49,14 +49,28 @@ class UntrustedCertificateError(httpx.ConnectError):
     """Raised when a certificate is not trusted. Its text says what the user can do."""
 
 
+def leave_body(answer: httpx.Response) -> None:
+    """Do not read what a host sends with a redirect or a refusal.
+
+    httpx reads it to the end before its next request, but it can have no end.
+    """
+    if not answer.is_success:
+        cast("httpx.SyncByteStream", answer.stream).close()
+        answer.stream = httpx.ByteStream(b"")
+
+
 @contextlib.contextmanager
 def open_download(
-    url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+    url: str,
+    *,
+    timeout: float,
+    headers: Mapping[str, str] | None = None,
+    auth: httpx.Auth | None = None,
 ) -> Generator[httpx.Response]:
     """Request a URL and follow its redirects.
 
     Yields:
-        The answer, before its body arrives.
+        The answer, before its body arrives. That of a refusal is left out.
 
     Raises:
         UntrustedCertificateError: If the certificate of a host on the way is not trusted.
@@ -70,8 +84,11 @@ def open_download(
                 follow_redirects=True,
                 verify=context,
                 mounts=proxies_with_tls(context),
+                event_hooks={"response": [leave_body]},
             )
-            request = stack.enter_context(client).stream("GET", url, headers=headers)
+            request = stack.enter_context(client).stream(
+                "GET", url, headers=headers, auth=auth
+            )
             try:
                 answer = stack.enter_context(request)
                 break

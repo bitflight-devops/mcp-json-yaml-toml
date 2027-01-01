@@ -75,6 +75,18 @@ One way is a token that can read these repositories, saved as a secret of the CI
   run: git config --global url."https://x-access-token:${SCHEMAS_TOKEN}@github.com/".insteadOf "https://github.com/"
 ```
 
+To keep the token out of the files of the job, give Git a credential helper in variables of the job:
+
+```yaml
+env:
+  SCHEMAS_TOKEN: ${{ secrets.SCHEMAS_TOKEN }}
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: credential.https://git.example.com.helper
+  GIT_CONFIG_VALUE_0: '!f() { echo username=ci; echo "password=$SCHEMAS_TOKEN"; }; f'
+```
+
+A header works in the same way. The key is then `http.https://git.example.com/.extraHeader`. Save the value as the secret: `Authorization: Basic`, a space, and the Base64 form of `name:password`.
+
 To stop the job when the login is missing or has expired, ask for one of the repositories in the next step:
 
 ```yaml
@@ -86,4 +98,16 @@ It has to run outside the checkout, where `actions/checkout` keeps the login of 
 
 GitHub gives no secrets to a job for a pull request from a fork, so this step fails there too.
 
-The login was tried with a Git server that asks for one, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).
+### Schemas at a web address that need a login
+
+Write the [login](schema-choice.md#schemas-that-need-a-login) into `.netrc`, before the step that checks the files:
+
+```yaml
+- env:
+    SCHEMAS_TOKEN: ${{ secrets.SCHEMAS_TOKEN }}
+  run: printf 'machine schemas.example.com login ci password %s\n' "$SCHEMAS_TOKEN" >> ~/.netrc
+```
+
+Without the login, the job reports the files as `not checked`, and does not fail.
+
+The logins on this page were tried with servers that ask for one, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).

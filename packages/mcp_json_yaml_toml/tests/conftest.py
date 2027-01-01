@@ -6,9 +6,14 @@ with comprehensive type hints and proper fixture scoping.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import ssl
+import threading
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import ThreadingTCPServer
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -26,6 +31,7 @@ from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    import trustme
     from _pytest.logging import LogCaptureFixture
     from pytest_mock import MockerFixture
 
@@ -47,13 +53,15 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
 
 @pytest.fixture(scope="session", autouse=True)
 def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
-    """Keep the schema associations in the developer's home folder out of the tests.
+    """Keep what is in the developer's home folder out of the tests.
 
-    HOME itself stays, because yq is found below it.
+    That is the schema associations and the logins. HOME itself stays, because yq is found
+    below it.
     """
     empty = tmp_path_factory.mktemp("home")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(lookup, "home_folder", lambda: empty)
+        patch.setenv("NETRC", str(empty / ".netrc"))
         yield
 
 
@@ -407,3 +415,53 @@ def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
     yield start
     for client in clients:
         client.stop()
+
+
+@pytest.fixture
+def start_web(monkeypatch: pytest.MonkeyPatch) -> Generator[Callable[..., None]]:
+    """Send every download to this computer, through a proxy in place of each host."""
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+    def start(
+        answer: Callable[[BaseHTTPRequestHandler], None],
+        certificate_of: Callable[[str], trustme.LeafCert],
+        *,
+        own: trustme.LeafCert | None = None,
+    ) -> None:
+        """Start the proxy. One with a certificate of its own is asked through TLS."""
+
+        class Connection(BaseHTTPRequestHandler):
+            def do_CONNECT(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                certificate_of(self.path.partition(":")[0]).configure_cert(context)
+                # A client that refuses the certificate hangs up
+                with (
+                    contextlib.suppress(OSError),
+                    context.wrap_socket(self.connection, server_side=True) as inside,
+                ):
+                    self.rfile = inside.makefile("rb")
+                    self.wfile = inside.makefile("wb")
+                    self.handle_one_request()
+
+            def do_GET(self) -> None:
+                answer(self)
+
+        # Not an HTTPServer, which asks for the name of 127.0.0.1. On macOS in GitHub
+        # Actions the answer takes 35 seconds
+        server = stack.enter_context(ThreadingTCPServer(("127.0.0.1", 0), Connection))
+        if own:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            own.configure_cert(context)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, args=[0.01]).start()
+        stack.callback(server.shutdown)
+        proxy = f"{'https' if own else 'http'}://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setenv("http_proxy", proxy)
+        monkeypatch.setenv("https_proxy", proxy)
+        monkeypatch.setenv("no_proxy", "")
+
+    with contextlib.ExitStack() as stack:
+        yield start

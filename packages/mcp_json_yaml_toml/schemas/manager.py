@@ -22,6 +22,7 @@ import httpx
 from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
+from mcp_json_yaml_toml.logins import LoginIfRefused, RefusedError
 from mcp_json_yaml_toml.schemas.catalog_files import (
     SIDE_FILE_SCHEMA,
     is_side_file,
@@ -238,7 +239,9 @@ def download_json(url: str) -> Schema:
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
-    with open_download(url, timeout=DOWNLOAD_SECONDS) as response:
+    with open_download(
+        url, timeout=DOWNLOAD_SECONDS, auth=LoginIfRefused()
+    ) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes():
             body += chunk
@@ -275,14 +278,14 @@ def download_unless_failed(
 def download_problem(error: Exception) -> str:
     """Say in a few words why a download failed."""
     match error:
+        case WrongAnswerError() | RefusedError():
+            return str(error)
         case httpx.HTTPStatusError():
             return f"the server answered HTTP {error.response.status_code}"
         case httpx.TimeoutException() | TimeoutError():
             return "the server took too long"
         case httpx.InvalidURL():  # Its text can quote a part of a password
             return "the web address is not valid"
-        case WrongAnswerError():
-            return str(error)
         case ValueError():
             return "the server did not send valid JSON"
         case _:

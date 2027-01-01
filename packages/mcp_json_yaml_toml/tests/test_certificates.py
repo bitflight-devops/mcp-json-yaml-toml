@@ -13,9 +13,8 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler
+from functools import partial
 from pathlib import Path
-from socketserver import ThreadingTCPServer
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -35,8 +34,8 @@ from mcp_json_yaml_toml.schemas.manager import download_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from http.server import BaseHTTPRequestHandler
 
-    CertificateOf = Callable[[str], trustme.LeafCert]
     StartProxy = Callable[..., None]
 
 pytestmark = pytest.mark.e2e
@@ -81,55 +80,18 @@ def company(tmp_path: Path) -> trustme.CA:
     return ca
 
 
+def send_file(request: BaseHTTPRequestHandler) -> None:
+    body = FILES[urlsplit(request.path).path]
+    request.send_response(200)
+    request.send_header("Content-Length", str(len(body)))
+    request.end_headers()
+    request.wfile.write(body)
+
+
 @pytest.fixture
-def start_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[StartProxy]:
-    """Send every download through a proxy that answers in place of each host."""
-    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
-        monkeypatch.delenv(name, raising=False)
-
-    def start(
-        certificate_of: CertificateOf, *, own: trustme.LeafCert | None = None
-    ) -> None:
-        """Start the proxy. One with a certificate of its own is asked through TLS."""
-
-        class Connection(BaseHTTPRequestHandler):
-            def do_CONNECT(self) -> None:
-                self.send_response(200)
-                self.end_headers()
-                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                certificate_of(self.path.partition(":")[0]).configure_cert(context)
-                # A client that refuses the certificate hangs up
-                with (
-                    contextlib.suppress(OSError),
-                    context.wrap_socket(self.connection, server_side=True) as inside,
-                ):
-                    self.rfile = inside.makefile("rb")
-                    self.wfile = inside.makefile("wb")
-                    self.handle_one_request()
-
-            def do_GET(self) -> None:
-                body = FILES[urlsplit(self.path).path]
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        # Not an HTTPServer, which asks for the name of 127.0.0.1. On macOS in GitHub
-        # Actions the answer takes 35 seconds
-        server = stack.enter_context(ThreadingTCPServer(("127.0.0.1", 0), Connection))
-        if own:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            own.configure_cert(context)
-            server.socket = context.wrap_socket(server.socket, server_side=True)
-        threading.Thread(target=server.serve_forever, args=[0.01]).start()
-        stack.callback(server.shutdown)
-        proxy = f"{'https' if own else 'http'}://127.0.0.1:{server.server_address[1]}"
-        monkeypatch.setenv("http_proxy", proxy)
-        monkeypatch.setenv("https_proxy", proxy)
-        monkeypatch.setenv("no_proxy", "")
-
-    with contextlib.ExitStack() as stack:
-        yield start
+def start_proxy(start_web: Callable[..., None]) -> StartProxy:
+    """Send every download through a proxy that has the files in place of each host."""
+    return partial(start_web, send_file)
 
 
 @both_downloads

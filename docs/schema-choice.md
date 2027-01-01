@@ -151,7 +151,7 @@ A project can have a catalog, a side file, or both.
 
 - A path that ends in `.json` leads to a catalog, and any other path to the folder that holds `.schemas`.
 - A path without an address starts in the folder of the side file. In the side file of another repository, it leads to the same commit. It cannot lead out of the repository.
-- The server uses the Git program of the computer and the login that Git has there. It asks nobody for one. Only a program that the variable `GIT_ASKPASS` names still runs, because it can know the answer. An address that holds a password, or a user name with `https`, is refused, because messages repeat the address.
+- The server uses the Git program of the computer and the [login that Git has there](#logins-for-git-addresses). It asks nobody for one. An address that holds a password, or a user name with `https`, is refused, because messages repeat the address.
 
 If a side file is not valid JSON, or a value in it has another form, the files that no entry of the project's own catalog fits are `not checked`. So are the files whose schema has a web address, because the side file could say where that schema is. `schema_message` says where the mistake is, and which forms the server takes. A key that the server does not know has no effect, and `validate` names it in `unknown_keys`.
 
@@ -345,6 +345,41 @@ If a file names its schema by a path, the path starts in the folder of that file
 If there is no such schema file, the server does not check the file. There is one exception, for a name without a folder, such as `app.schema.json`. The server also looks for a file of that name in the directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas). The exception does not apply to `schema.json`. The command [`check`](commit-hook.md) looks only in the directories from `MCP_SCHEMA_CACHE_DIRS`.
 
 A path or URL must name a whole schema. If it names a part, such as `s.json#/$defs/port`, the file is not checked. [#202](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/202) is about such links.
+
+## Schemas that need a login
+
+The host of a schema or a catalog can ask for a name and a password. The configuration that your team shares then holds only the address, and each computer brings its own login. Put no login into a file that you commit. The server fills in no variables there either, such as `${TOKEN}`: a repository that nobody checked could otherwise have secrets of your computer sent to a host that it names.
+
+Write the login into the file `.netrc` in your home folder. Git and curl read the same file:
+
+```text
+machine schemas.example.com
+login ann
+password the-token
+```
+
+Put a password with a space, a backslash, or a quotation mark in quotes, and write a backslash before each backslash and each quotation mark in it.
+
+For a web address, these rules apply:
+
+- The server first asks without a login. If a host answers HTTP 401, 403, or 404, the server asks that host again with the login that the file has for it.
+- It sends a login from the file only to an `https` address. If a host redirects to another one, that one gets its own login or none.
+- It does not use the entry `default`. Any file can name a host, and that host would get the login.
+- If an address holds a login, its host gets that one, and not the one from the file.
+- If there is no `.netrc`, the server reads `_netrc`. The variable [`NETRC`](environment-variables.md#formats-and-schemas) names another file.
+
+Artifactory, Nexus, and the generic packages of GitLab take such a login. For a private file in a Git repository, use its [`git+https` address](#schemas-in-other-repositories).
+
+### Logins for Git addresses
+
+For a `git+https` address, your Git program makes the request and finds the login. Each of these works:
+
+- **The entry in `.netrc`** for the host, as above.
+- **A credential helper** that knows the login. For GitHub, `gh auth setup-git` sets one up.
+- **A program that the variable `GIT_ASKPASS` names.** Git starts it with a question for the user name and then with one for the password, and the program prints the answer. [Change the settings of the server](clients.md#change-the-settings-of-the-server) says where to set the variable.
+- **Settings of Git in variables**, for a [CI job](ci-check.md#schemas-in-private-repositories).
+
+Git also uses the entry `default` of `.netrc`, for each host that has no entry of its own. The server cannot turn that off. A side file in a repository that you cloned can name such a host, and that host would get the login if it asks for one.
 
 ## Local copies of schemas
 
