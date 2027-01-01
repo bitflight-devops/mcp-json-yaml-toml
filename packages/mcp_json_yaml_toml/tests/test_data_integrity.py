@@ -7,7 +7,6 @@ import json
 import re
 import subprocess
 import sys
-from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -18,7 +17,6 @@ from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
-    from contextlib import AbstractContextManager
     from pathlib import Path
 
 TOO_DEEP = 1_000_000
@@ -43,11 +41,6 @@ def write_document(folder: Path, suffix: str, document: dict[str, object]) -> Pa
     source = folder / f"source.{suffix}"
     source.write_text(WRITERS[suffix](document), encoding="utf-8")
     return source
-
-
-def fails_if(is_error: bool) -> AbstractContextManager[object]:
-    """Expect a tool error, or none."""
-    return pytest.raises(ToolError) if is_error else nullcontext()
 
 
 @pytest.mark.parametrize("key_path", ["a | keys", "a.b, n", "*", "n[0", "a..b", "a."])
