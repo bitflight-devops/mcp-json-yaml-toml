@@ -157,17 +157,17 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                                  | Needs                                          |
-| ------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema                 | `file_path`                                    |
-| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones | `file_path`, `schema_name`, or both            |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association         | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file                 | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                     | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                                 | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
-| [`refresh`](#refresh)           | Fetches new versions of all schemas that are saved            | Nothing                                        |
-| [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
+| `action`                        | What it does                                                           | Needs                                          |
+| ------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema                          | `file_path`                                    |
+| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones          | `file_path`, `schema_name`, or both            |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association                  | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file                          | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                              | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                                          | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some            | `search_paths`                                 |
+| [`refresh`](#refresh)           | Fetches new versions of all schemas and schema catalogs that are saved | Nothing                                        |
+| [`list`](#list)                 | Shows the saved settings                                               | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server downloaded](schema-choice.md#local-copies-of-schemas).
 
@@ -327,7 +327,7 @@ The schema counts [on this computer only](schema-choice.md#the-order), and only 
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load all catalogs and schemas again at once, use [`refresh`](#refresh). To load only this one, add it again under the same name. The address that `list` shows is enough for that, and the saved copy counts until the new one is there.
+The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load all catalogs and schemas again at once, use [`refresh`](#refresh). To load only this one, add it again under the same name. The address that `list` shows is enough for that, and the saved copy counts until the new one is there. If that fails, `message` says so.
 
 ### `add_dir`
 
@@ -360,7 +360,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-`refresh` fetches new versions of all schemas, catalogs, and commits of other Git repositories that the server saved on this computer. [Get new versions now](schema-choice.md#get-new-versions-now) says what it leaves out, and has the command that does the same.
+`refresh` fetches new versions of all schemas, schema catalogs, and shared catalogs that the server saved on this computer with their addresses. [Get new versions now](schema-choice.md#get-new-versions-now) says what it leaves out, and has the command that does the same.
 
 ```json
 {
@@ -372,13 +372,14 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
   "unchanged": 1,
   "not_fetched": {
     "https://schemas.example.com/order.json": "the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json"
-  }
+  },
+  "message": "To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one."
 }
 ```
 
-`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without its login and query, which can hold a token.
+`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without a password, token, or query.
 
-The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the addresses that were asked the longest time ago.
+The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
 
 ### `list`
 
