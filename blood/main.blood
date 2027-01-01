@@ -11,9 +11,6 @@ priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N
        jyt-core schema FILE [--key KEY_PATH] [--page N]"
 
 @derive(std.Json)
-priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, names: Option<str> }
-
-@derive(std.Json)
 priv struct LongSchema { title: str, description: str, text: str, page: u64, pages: u64, notes: Vec<str> }
 
 /// What the arguments behind the command ask for, or nothing if they are not clear.
@@ -36,15 +33,11 @@ priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
     .Some(move ask)
 }
 
-priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
-    let a = jyt.outline.outline(ask)?
-    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), names: a.names.clone() })
-}
-
 priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
-    let s = jyt.schema.show(ask)?
-    let .Some(a) = s.outline else { return "{\"value\":${s.value}}" }
-    std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
+    match jyt.schema.show(ask)? {
+        .Value(json) => "{\"value\":$json}",
+        .Part { title, description, outline } => std.json.encode(LongSchema { title, description, text: outline.text, page: outline.page, pages: outline.pages, notes: outline.notes }),
+    }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -52,7 +45,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         try {
-            std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { outline(ask)? })?
+            std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { std.json.encode(jyt.outline.outline(ask)?) })?
             0
         } catch {
             jyt.outline.Refused { text } => { std.sys.Stdio.eprintln(text); 1 }

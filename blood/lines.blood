@@ -12,11 +12,7 @@ priv const SHORT: u64 = 60
 priv const NAMES: u64 = 240
 
 @derive(Copy)
-priv struct Next { node: u32, of: u64 }
-
-priv fn type_name(i: u64) -> str {
-    match i { 0 => "object", 1 => "list", 2 => "string", 3 => "number", 4 => "boolean", _ => "null" }
-}
+priv struct Next { node: u64, of: u64 }
 
 priv fn literal(v: jyt.describe.Value) -> str { if v.type is .String { "\"${v.text}\"" } else { v.text.clone() } }
 
@@ -34,14 +30,14 @@ priv fn types(n: jyt.describe.Node) -> str {
     let out = ""
     for i in used {
         if !out.is_empty() { out.push(" or ") }
-        out.push(type_name(i))
+        out.push(jyt.tape.NAMES[i])
         if used.len() > 1 { out.push(" ${n.types[i]}x") }
     }
     out
 }
 
 priv fn values(n: jyt.describe.Node) -> str {
-    let simple = n.types[2] + n.types[3] + n.types[4] + n.types[5]
+    let simple = n.seen - n.of(.Object) - n.of(.List)
     if simple == 0 { return "" }
     let out = if n.longest > 200 && simple > 1 { ", up to ${n.longest} bytes" } else { "" }
     let short = true
@@ -84,7 +80,7 @@ priv fn names_of(n: jyt.describe.Node, most: u64) -> str {
 
 priv fn repeats(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
     if n.claim == jyt.describe.NONE { return "" }
-    let c = d.claims[n.claim.to_u64()]
+    let c = d.claims[n.claim]
     let .Some(f) = c.found() else { return "" }
     let same = std.text.join([jyt.path.names(q) for q in f.same], ", ")
     let id = jyt.path.names(c.id)
@@ -93,15 +89,15 @@ priv fn repeats(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
 
 /// What an object has, behind its type and number
 priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
-    if n.types[0] == 0 { return "" }
+    if n.of(.Object) == 0 { return "" }
     let out = repeats(d, n)
     if n.place != jyt.describe.NONE {
-        let p = d.plan.places[n.place.to_u64()]
+        let p = d.plan.places[n.place]
         if !p.by.is_empty() {
             out.push("; ${n.kinds.len()} kinds by ${jyt.path.names(p.by)}, ${if p.given { "as asked" } else { "which is a guess" }}")
             if n.names.len() > 1 { out.push("; described for all kinds together: ${names_of(n, NAMES)}") }
             if n.more_kinds > 0 { out.push(". ${n.more_kinds} objects of further kinds are not described") }
-            if n.long_kinds > 0 { out.push(". ${n.long_kinds} objects are not described, because their ${jyt.path.names(p.by)} takes more than ${jyt.plan.LONGEST_KIND} bytes in the file") }
+            if n.long_kinds > 0 { out.push(". ${n.long_kinds} objects are not described, because their ${jyt.path.names(p.by)} takes more than ${jyt.kinds.LONGEST_KIND} bytes in the file") }
             return out
         }
         if p.entries {
@@ -125,8 +121,8 @@ priv fn add(mut o: Out, move line: str) {
 /// The lines of one node: itself, its kinds, and its items. Its fields come one level later.
 /// `beside` is the path of what holds these items, if objects with named fields stand there too:
 /// `jq` and `yq` give those fields for the same path.
-priv fn emit(d: jyt.describe.Describe, at: u32, of: u64, beside: str, mut o: Out) {
-    let n = d.nodes[at.to_u64()]
+priv fn emit(d: jyt.describe.Describe, at: u64, of: u64, beside: str, mut o: Out) {
+    let n = d.nodes[at]
     let share = if of > 0 && n.seen < of { " (of $of)" } else { "" }
     add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n)}${if beside.is_empty() { "" } else { ". In jq, this path also gives the named fields of $beside, which are not counted here" }}")
     if at == 0 && !o.whole && d.page.count > 0 && d.page.line() is .Some(names) { o.lines.push(names) }
@@ -145,19 +141,19 @@ priv fn emit(d: jyt.describe.Describe, at: u32, of: u64, beside: str, mut o: Out
 }
 
 /// What stands below a node: its kinds now, its fields later, its items now
-priv fn below(d: jyt.describe.Describe, at: u32, mut o: Out) {
-    let n = d.nodes[at.to_u64()]
+priv fn below(d: jyt.describe.Describe, at: u64, mut o: Out) {
+    let n = d.nodes[at]
     let kinds = n.kinds.values_view()
     let order = [i for i in 0..kinds.len]
     order.sort_by({ (a: u64, b: u64) -> std.Ordering => {
-        let x = d.nodes[kinds[a].to_u64()].seen
-        let y = d.nodes[kinds[b].to_u64()].seen
+        let x = d.nodes[kinds[a]].seen
+        let y = d.nodes[kinds[b]].seen
         if x == y { a.cmp(b) } else { y.cmp(x) }
     } })
-    let objects = if n.above != jyt.describe.NONE { n.seen } else { n.types[0] }
-    for c in n.names.values_view() { if d.nodes[c.to_u64()].seen > 0 { o.next.push(Next { node: c, of: objects }) } }
+    let objects = if n.above != jyt.describe.NONE { n.seen } else { n.of(.Object) }
+    for c in n.names.values_view() { if d.nodes[c].seen > 0 { o.next.push(Next { node: c, of: objects }) } }
     for i in order {
-        let k = d.nodes[kinds[i].to_u64()]
+        let k = d.nodes[kinds[i]]
         add(mut o, "${k.path}  ${k.seen}x${holds(d, k)}")
         below(d, kinds[i], mut o)
     }

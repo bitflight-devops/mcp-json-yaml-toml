@@ -5,8 +5,7 @@ priv fn seen(name: str, text: str, key_path: str = "", page: u64 = 1) -> str fai
     provide { std.sys.MemFs } {
         std.sys.Fs.write(name, std.bytes.of_str(text))?
         try {
-            let s = show(jyt.outline.Ask { file: name.clone(), key_path: key_path.clone(), page })?
-            if s.outline is .Some(a) { "outline: ${s.title}|${s.description}|${a.text}${std.text.join(a.notes, " ")}" } else { s.value }
+            match show(jyt.outline.Ask { file: name.clone(), key_path: key_path.clone(), page })? { .Part { title, description, outline } => "outline: $title|$description|${outline.text}${std.text.join(outline.notes, " ")}", .Value(v) => v }
         } catch {
             Unusable { text } => "unusable: $text",
             jyt.outline.Refused { text, .. } => "refused: $text",
@@ -84,7 +83,7 @@ test "a file without a schema is not the fault of the key path" {
         ("a.yaml", "# nothing\n", "The schema is empty."), ("a.yaml", "a: 1\n---\na: 2\n", "It is not a schema: it has several documents."), ("a.toml", "a = \n", "Line 1 cannot be read: "),
     ] { assert seen(name, text, ".a")?.starts_with("unusable: $why") }
     provide { std.sys.MemFs } {
-        let why = try { show(jyt.outline.Ask { file: "none.json" })?.value } catch { Unusable { text } => text, jyt.outline.Refused { text, .. } => "refused: $text" }
+        let why = try { let _ = show(jyt.outline.Ask { file: "none.json" })?; "" } catch { Unusable { text } => text, jyt.outline.Refused { text, .. } => "refused: $text" }
         assert why == "none.json cannot be opened or read."
     }
 }

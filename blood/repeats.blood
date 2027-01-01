@@ -82,3 +82,98 @@ pub fn Claim.found(c: Claim) -> Option<Found> {
     }
     if same.is_empty() { .None } else { .Some(Found { ids: c.ids.len(), same: move same }) }
 }
+
+// ---- What to ask the file for, from a sample
+
+priv const MOST_PATHS: u64 = 300
+priv const MOST_SAME: u64 = 8
+
+priv const DEEP: u64 = 3
+
+priv struct Flat { at: Map<str, u64>, path: Vec<Vec<str>>, hash: Vec<Vec<u64>>, text: Vec<u64>, numbers: Vec<bool> }
+
+priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut f: Flat) {
+    let end = t.after(object)
+    let child = object + 1
+    while child < end {
+        let row = t.rows[child]
+        let path = above.clone()
+        path.push(std.bytes.to_str(t.slice(row.key)) ?? "")
+        let name = jyt.path.names(path)
+        let known = f.at.lookup_str(name)
+        if known is .Some(_) || f.path.len() < MOST_PATHS {
+            let i = known ?? f.path.len()
+            if i == f.path.len() {
+                f.at.insert(move name, i)
+                f.path.push(path.clone())
+                f.hash.push([])
+                f.text.push(0)
+                f.numbers.push(false)
+            }
+            while f.hash[i].len() < record { f.hash[i].push(0) }
+            if f.hash[i].len() == record {
+                f.hash[i].push(t.hash(child))
+                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
+                if row.type is .Number { f.numbers[i] = true }
+                if row.type is .Object { let r = child + 1; while r < t.after(child) { if t.rows[r].type is .Number { f.numbers[i] = true; break }; r = t.after(r) } }
+            }
+        }
+        if row.type is .Object && path.len() < DEEP { flatten(t, child, path, record, mut f) }
+        child = t.after(child)
+    }
+}
+
+priv fn starts(path: Vec<str>, with: Vec<str>) -> bool {
+    if path.len() <= with.len() { return false }
+    for i in 0..with.len() { if path[i] != with[i] { return false } }
+    true
+}
+
+/// A text that some records share, and the numbers that are then the same. In the sample only, so
+/// this is a question to the file and not an answer. If no two records of the sample share a text
+/// that the file has more than once, all numbers are asked for.
+pub fn guess(t: jyt.tape.Tape, objects: Vec<u32>, returning: Set<str>, path: str, above: str) -> Option<(Vec<str>, Vec<Vec<str>>)> {
+    let n = objects.len()
+    if n < 20 { return .None }
+    let f = Flat { at: Map.new(), path: [], hash: [], text: [], numbers: [] }
+    for i in 0..n { flatten(t, objects[i].to_u64(), [], i, mut f) }
+    let distinct: Vec<u64> = []
+    for h in mut f.hash {
+        while h.len() < n { h.push(0) }
+        let s: Set<u64> = Set.new()
+        for x in h { let _ = s.insert(x) }
+        distinct.push(s.len())
+    }
+    let best: Option<(Vec<str>, Vec<Vec<str>>)> = .None
+    let best_count: u64 = 0
+    let best_distinct: u64 = 0
+    for p in 0..f.path.len() {
+        if f.text[p] < n || distinct[p] < 5 { continue }
+        let seen_twice = distinct[p] * 10 <= n * 9
+        if !seen_twice && !returning.contains_str(jyt.path.under(path, f.path[p])) && !returning.contains_str(jyt.path.under(above, f.path[p])) { continue }
+        let first: Map<u64, u32> = Map.new()
+        let of: Vec<u32> = []
+        for i in 0..n {
+            if first.lookup(f.hash[p][i]) is .Some(at) { of.push(at) } else { first.insert(f.hash[p][i], i.to_u32()); of.push(i.to_u32()) }
+        }
+        let same: Vec<Vec<str>> = []
+        for q in 0..f.path.len() {
+            if q == p || !f.numbers[q] || distinct[q] * 5 < distinct[p] || same.len() == MOST_SAME { continue }
+            let covered = false
+            for s in same { if starts(f.path[q], s) { covered = true } }
+            if covered { continue }
+            let holds = true
+            for i in 0..n { if f.hash[q][i] != f.hash[q][of[i].to_u64()] { holds = false; break } }
+            if holds { same.push(f.path[q].clone()) }
+        }
+        if same.is_empty() { continue }
+        // What the sample has seen twice goes before what it has not
+        let count = if seen_twice { same.len() + MOST_SAME } else { same.len() }
+        if count > best_count || (count == best_count && distinct[p] > best_distinct) {
+            best_count = count
+            best_distinct = distinct[p]
+            best = .Some((f.path[p].clone(), move same))
+        }
+    }
+    best
+}

@@ -51,6 +51,14 @@ pub fn Tape.key(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].key) }
 @inline
 pub fn Tape.value(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].text) }
 
+/// The names of the types, by `index`
+pub const NAMES: [str; 6] = ["object", "list", "string", "number", "boolean", "null"]
+
+pub fn Type.index(k: Type) -> u64 { match k { .Object => 0, .List => 1, .String => 2, .Number => 3, .Boolean => 4, .Null | .Leave => 5 } }
+
+/// For a set of types. `null` says as little as no value
+pub fn Type.bit(k: Type) -> u8 { if k is .Null | .Leave { 0 } else { 1u8 << k.index().to_u8() } }
+
 pub fn Type.holds(k: Type) -> bool { k is .Object | .List }
 
 /// The row after the value at `at`, or the end of the piece if the value goes on behind it.
@@ -81,19 +89,15 @@ pub fn mix(a: u64, b: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-priv fn code(k: Type) -> u64 {
-    match k { .Object => 1, .List => 2, .String => 3, .Number => 4, .Boolean => 5, .Null => 6, .Leave => 7 }
-}
-
 /// A number that two values share only if they are written the same, apart from spaces.
 @overflow(wrap)
 pub fn Tape.hash(t: Tape, at: u64) -> u64 {
     let row = t.rows[at]
-    if !row.type.holds() { return std.hash.xxh64(t.slice(row.text), code(row.type)) }
-    let h: u64 = code(row.type)
+    if !row.type.holds() { return std.hash.xxh64(t.slice(row.text), row.type.index()) }
+    let h: u64 = row.type.index()
     for i in at + 1..t.after(at) {
         let r = t.rows[i]
-        h = mix(h, std.hash.xxh64(t.slice(r.key), code(r.type)))
+        h = mix(h, std.hash.xxh64(t.slice(r.key), r.type.index()))
         h = mix(h, if r.type.holds() { r.next.to_u64() - i } else { std.hash.xxh64(t.slice(r.text), 0) })
     }
     mix(h, 11)

@@ -43,7 +43,7 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, wh
     let place = s.tape.rows.len()
     if !row.type.holds() {
         let text = from.slice(row.text)
-        let most = if !whole.is_empty() && std.bytes.eq(from.slice(row.key), whole) { jyt.plan.LONGEST_KIND + 3 } else { SHORT + 1 }
+        let most = if !whole.is_empty() && std.bytes.eq(from.slice(row.key), whole) { jyt.kinds.LONGEST_KIND + 3 } else { SHORT + 1 }
         let span = put(mut s.tape.text, text[0..std.num.min(text.len, most)])
         s.tape.rows.push(jyt.tape.Row { type: row.type, key, text: span, next: place.to_u32() + 1 })
         return

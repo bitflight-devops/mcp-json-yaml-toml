@@ -3,11 +3,11 @@
 /// A document needs memory for one piece, and not for all its values.
 namespace jyt.json
 
-/// Why a file, or a line of it, cannot be read. `second` says that JSON goes on behind its first value.
-pub struct Broken { pub line: u64, pub what: str, pub second: bool = false }
+/// Why a file, or a line of it, cannot be read.
+pub struct Broken { pub line: u64, pub what: str }
 
 /// The longest value that is read whole
-priv const MOST_VALUE: u64 = 67_108_864
+pub const MOST_VALUE: u64 = 67_108_864
 
 pub const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
 priv const NO_ROW: u32 = 0xffff_ffff
@@ -324,7 +324,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
         } else {
             let was = r.at
             try { run(tape.text.view_of(), mut r, r.end_of_file, mut tape.side, mut tape.rows)? } catch {
-                Expected { what, at } => { fail Broken { line: tape.line + std.bytes.count_byte(tape.text.view_of()[0..std.num.min(at, size)], '\n'), what: "expected $what", second: r.ended && r.open.is_empty() } }
+                Expected { what, at } => { fail Broken { line: tape.line + std.bytes.count_byte(tape.text.view_of()[0..std.num.min(at, size)], '\n'), what: "expected $what" } }
             }
             if r.end_of_file { return tape.rows.len() > 0 }
             r.cut(size, mut tape.rows)

@@ -1,0 +1,130 @@
+/// Finds what a key path names in the pieces of a file, and hands it to the description. It lives as long
+/// as the file is open, because one reading learns what the next one needs.
+namespace jyt.select
+
+/// An object or list on the way to what is asked for, that goes on in the next piece
+@derive(Copy)
+priv struct Level {
+    step: u64
+    object: bool
+    index: i64
+    /// Where a list starts in the file, if its items are only counted
+    counted: Option<u64>
+}
+
+pub struct Select {
+    /// The key path as the caller wrote it
+    priv asked: Vec<jyt.path.Step>
+    /// The same, where a number behind a point is an item or a name as soon as one was found
+    pub steps: Vec<jyt.path.Step>
+    /// The step whose number fits both items and names in the file
+    pub both: Option<u64>
+    priv levels: Vec<Level>
+    /// How many objects and lists are open that are not asked for
+    priv skipped: u64
+    /// Objects that were too large to see whether they are of a kind in the key path: those that count as
+    /// the kind `null`, and those that are left out
+    pub unsure: u64
+    pub unclear: u64
+    /// How many items those lists have that are not whole in one piece, if the key path counts from
+    /// their end. They are known by where they start
+    priv lengths: Map<u64, u64>
+    /// Whether this reading had to count one, so that only the next one finds its item
+    pub counts: bool
+}
+
+pub fn Select.new(move steps: Vec<jyt.path.Step>) -> Select {
+    Select { asked: steps.clone(), steps, both: .None, levels: [], skipped: 0, unsure: 0, unclear: 0, lengths: Map.new(), counts: false }
+}
+
+pub fn Select.path(p: Select) -> str { jyt.path.write(p.steps) }
+
+/// Begin again at the start of the file.
+pub fn Select.restart(mut p: Select) {
+    p.both = .None
+    p.levels = []
+    p.skipped = 0
+    p.unsure = 0
+    p.unclear = 0
+    p.counts = false
+}
+
+/// Describe what the next piece has of the part that is asked for.
+pub fn Select.feed(mut p: Select, tape: jyt.tape.Tape, mut d: jyt.describe.Describe) {
+    let at: u64 = 0
+    while at < tape.rows.len() {
+        if d.is_open() { at = d.go_on(tape, at); continue }
+        let open = tape.rows[at].next == jyt.tape.OPEN
+        if tape.rows[at].type is .Leave { p.leave() } else if p.skipped > 0 { if open { p.skipped += 1 } } else if p.levels.is_empty() { p.go(tape, at, 0, mut d) } else {
+            let top = p.levels.len() - 1
+            let level = p.levels[top]
+            p.levels[top].index += 1
+            if level.counted is .None && p.fits(tape, at, level.step, level.index, level.object) { p.go(tape, at, level.step + 1, mut d) } else if open { p.skipped += 1 }
+        }
+        at = if open { at + 1 } else { tape.after(at) }
+    }
+}
+
+priv fn Select.leave(mut p: Select) {
+    if p.skipped > 0 { p.skipped -= 1; return }
+    let .Some(level) = p.levels.try_pop() else { return }
+    if level.counted is .Some(start) { p.lengths.insert(start, level.index.to_u64()) }
+}
+
+/// A value at which the next step is `step`. If it is open, its first entries are the rows behind it.
+priv fn Select.go(mut p: Select, tape: jyt.tape.Tape, at: u64, from: u64, mut d: jyt.describe.Describe) {
+    let row = tape.rows[at]
+    let open = row.next == jyt.tape.OPEN
+    let step = from
+    while step < p.steps.len() && p.steps[step] is .Kind { by, text } {
+        let object = row.type is .Object
+        let late = object && open && tape.find(at, by) is .None
+        if !object || !jyt.path.same(jyt.kinds.value_of(tape, at, by), text) {
+            if late { p.unclear += 1 }
+            if open { p.skipped += 1 }
+            return
+        }
+        if late { p.unsure += 1 }
+        step += 1
+    }
+    if step == p.steps.len() { d.begin(tape, at, p.steps); return }
+    if !row.type.holds() { return }
+    let from_end = p.steps[step] is .Item(n) && n < 0 && row.type is .List
+    if open {
+        let level = Level { step, object: row.type is .Object, index: 0, counted: .None }
+        if from_end {
+            let start = tape.base + tape.place(at)
+            if p.lengths.lookup(start) is .Some(length) { level.index = -length.to_i64() } else { level.counted = .Some(start); p.counts = true }
+        }
+        p.levels.push(level)
+        return
+    }
+    let end = tape.after(at)
+    let child = at + 1
+    let i: i64 = 0
+    if from_end { let item = child; while item < end { i -= 1; item = tape.after(item) } }
+    while child < end {
+        if p.fits(tape, child, step, i, row.type is .Object) { p.go(tape, child, step + 1, mut d) }
+        child = tape.after(child)
+        i += 1
+    }
+}
+
+/// Whether an entry is what a step names. The first one that fits a number behind a point says what that is.
+priv fn Select.fits(mut p: Select, tape: jyt.tape.Tape, at: u64, step: u64, i: i64, object: bool) -> bool {
+    if p.asked[step] is .Number(name) {
+        let item = std.num.parse_i64(name) ?? -1
+        if !(if object { std.bytes.eq(tape.key(at), name) } else { item == i }) { return false }
+        let found: jyt.path.Step = if object { .Name(name.clone()) } else { .Item(item) }
+        if p.steps[step] is .Number(_) { p.steps[step] = move found; return true }
+        if p.steps[step] is .Name(_) == object { return true }
+        if p.both is .None { p.both = .Some(step) }
+        return false
+    }
+    match p.steps[step] {
+        .Name(name) => object && std.bytes.eq(tape.key(at), name),
+        .Items => true,
+        .Item(n) => !object && n == i,
+        .Kind { .. } | .Number(_) => false,
+    }
+}

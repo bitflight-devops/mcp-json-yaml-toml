@@ -1,15 +1,14 @@
 /// A schema, or a part of it: as it is if it is short, or else its outline.
 namespace jyt.schema
 
-pub struct Shown {
-    /// The part as JSON. It is nothing if the part has more characters than a page of an outline, or
-    /// more levels than a reply can have, or if JSON would hide something: a key that is there twice, or a number that JSON cannot write,
-    /// or that is too large for most programs
-    pub value: str = ""
-    /// What the part says about itself if it has an outline. The middle of a long text is cut out
-    pub title: str = ""
-    pub description: str = ""
-    pub outline: Option<jyt.outline.Answer> = .None
+pub enum Shown {
+    /// The part as JSON
+    Value(str),
+    /// In place of a part that has more characters than a page of an outline, or more levels than a reply can
+    /// have, or of which JSON would hide something: a key that is there twice, or a number that JSON cannot
+    /// write, or that is too large for most programs. `title` and `description` are what the part says about
+    /// itself. The middle of a long text is cut out
+    Part { title: str, description: str, outline: jyt.outline.Answer },
 }
 
 /// Why a file holds no schema, as a sentence. A wrong key path or page is `jyt.outline.Refused`.
@@ -28,21 +27,20 @@ priv const MOST_LEVELS: u64 = 200
 pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document, schema: true }) { mut s =>
-            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            of(mut s, ask)?
         }?
     } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
 }
 
 priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { jyt.source.Fault, Unusable, jyt.outline.Refused } {
-    let shown = Shown {}
-    if whole(mut s)? && one(s.tape, ask.key_path) is .Some(at) {
-        if ask.page <= 1 && json(s.tape, at) is .Some(text) { shown.value = move text; return shown }
-        shown.title = about(s.tape, at, "title")
-        shown.description = about(s.tape, at, "description")
+    let (title, description) = ("", "")
+    if whole(mut s)? && one(s.tape(), ask.key_path) is .Some(at) {
+        if ask.page <= 1 && json(s.tape(), at) is .Some(text) { return .Value(text) }
+        title = about(s.tape(), at, "title")
+        description = about(s.tape(), at, "description")
     }
     s.restart()
-    shown.outline = .Some(jyt.outline.of(mut s, ask)?)
-    shown
+    .Part { title, description, outline: jyt.outline.of(mut s, ask)? }
 }
 
 /// Whether the source has the whole schema as its piece now. It has not if the schema is larger than
@@ -50,8 +48,8 @@ priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.
 priv fn whole(mut s: jyt.source.Source) -> bool needs { std.sys.Fs } fails { jyt.source.Fault, Unusable } {
     let more = s.next(MOST_SHOWN) catch { jyt.source.Fault { .. } => { return false } }
     if !more { s.found_nothing()? }
-    if s.tape.rows.is_empty() { return false }
-    if !(s.tape.rows[0].type is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
+    if s.tape().rows.is_empty() { return false }
+    if !(s.tape().rows[0].type is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
     if s.at_end() { return true }
     if s.format is .Yaml { fail Unusable { text: "It is not a schema: it has several documents." } }
     false
@@ -78,7 +76,7 @@ priv fn one(t: jyt.tape.Tape, key_path: str) -> Option<u64> {
     .Some(at)
 }
 
-/// The value as JSON, or nothing: see `Shown.value`.
+/// The value as JSON, or nothing: see `Shown.Part`.
 priv fn json(t: jyt.tape.Tape, at: u64) -> Option<str> {
     let out = std.bytes.Bytes.new()
     // The objects and lists around the next row

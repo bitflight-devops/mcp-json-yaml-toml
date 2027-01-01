@@ -16,6 +16,7 @@ pub struct Ask {
     pub by: str = ""
 }
 
+@derive(std.Json)
 pub struct Answer {
     /// At most 9,500 characters
     pub text: str
@@ -37,42 +38,49 @@ priv const MOST_READS: u64 = 4
 
 /// The first pass: a plan from parts of the file, at equal distances if it has one value on each line.
 /// Any other file can only be read from its start.
-priv fn first_plan(mut s: jyt.source.Source, parts: jyt.sample.Parts, mut steps: Vec<jyt.path.Step>, by: Vec<str>) -> jyt.plan.Plan needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, steps.clone(), 0, parts, by)
+priv fn first_plan(mut s: jyt.source.Source, parts: jyt.sample.Parts, mut p: jyt.select.Select, by: Vec<str>) -> jyt.plan.Plan needs { std.sys.Fs } fails { jyt.source.Fault } {
+    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, 0, parts, by)
     let lines = s.format is .Lines
+    let end: u64 = 0
     for i in 0..parts.count {
         if lines { s.go(parts.start(i), parts.start(i) + parts.size) }
-        while (lines || s.tape.base + s.tape.text.len() < parts.size) && s.next()? { d.feed(s.tape) }
+        while (lines || end < parts.size) && s.next()? { p.feed(s.tape(), mut d); end = s.tape().base + s.tape().text.len() }
     }
-    s.restart()
-    steps = d.steps.clone()
-    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, Set.new()).0
+    jyt.plan.from(d.sample, p.path(), by, Set.new())
 }
 
-/// One pass over the file by a plan. It stops early if the sample asks for another plan, and it comes
-/// to nothing if it had to count a list first. The next pass then knows more.
-priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut steps: Vec<jyt.path.Step>, mut lengths: Map<u64, u64>, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), ask.page, parts, by)
-    d.lengths = lengths.clone()
-    d.asked = jyt.path.read(ask.key_path) ?? []
+/// The outline by the best plan. A reading stops early if what it found asks for another plan, and it comes
+/// to nothing if it had to count a list first. The next one then knows more.
+priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut p: jyt.select.Select, by: Vec<str>) -> jyt.describe.Describe needs { std.sys.Fs } fails { jyt.source.Fault } {
+    let plan = first_plan(mut s, parts, mut p, by)?
+    let tried: Set<str> = Set.new()
+    let _ = tried.insert(plan.show())
+    let check = FIRST_CHECK
     loop {
-        let more = s.next()?
-        if more { d.feed(s.tape) }
-        if tried.len() < MOST_READS && (!more || s.tape.base >= from) {
-            while from <= s.tape.base { from *= 4 }
-            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, d.returning())
-            d.sample = move sample
-            if plan.misses(new) && tried.insert(new.show()) { plan = move new; steps = d.steps.clone(); return .None }
+        s.restart()
+        p.restart()
+        let d = jyt.describe.Describe.new(plan.clone(), ask.page, parts, by)
+        let more = true
+        let again = false
+        let base: u64 = 0
+        while more && !again {
+            more = s.next()?
+            if more { p.feed(s.tape(), mut d); base = s.tape().base }
+            if tried.len() < MOST_READS && (!more || base >= check) {
+                while check <= base { check *= 4 }
+                let new = jyt.plan.from(d.sample, p.path(), by, d.returning())
+                again = plan.misses(new) && tried.insert(new.show())
+                if again { plan = move new }
+            }
         }
-        if !more && d.counts { lengths = d.lengths.clone(); steps = d.steps.clone(); return .None }
-        if !more { return .Some(move d) }
+        if !again && !p.counts { return d }
     }
 }
 
 pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document }) { mut s =>
-            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            of(mut s, ask)?
         }?
     } catch { jyt.source.Fault { text } => { fail Refused { text } }, _ => ? }
 }
@@ -86,40 +94,34 @@ pub fn of(mut s: jyt.source.Source, ask: Ask) -> Answer needs { std.sys.Fs } fai
     }
     let steps = jyt.path.read(ask.key_path) catch { jyt.path.Unclear { at, what } => { fail Refused { text: "The key path ${ask.key_path} cannot be read: expected $what at character ${at + 1}." } } }
     let parts = if s.format is .Lines && s.size > PARTS * PART { jyt.sample.Parts { file: s.size, count: PARTS, size: PART } } else { jyt.sample.Parts { file: s.size, count: 1, size: PARTS * PART } }
-    let tried: Set<str> = Set.new()
-    let lengths: Map<u64, u64> = Map.new()
-    let plan = first_plan(mut s, parts, mut steps, by)?
-    let _ = tried.insert(plan.show())
-    let check = FIRST_CHECK
-    loop {
-        if read(mut s, parts, ask, mut steps, mut lengths, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(d, s, ask)? }
-        s.restart()
-    }
+    let p = jyt.select.Select.new(move steps)
+    let d = read(mut s, parts, ask, mut p, by)?
+    answer(d, p, s, ask)?
 }
 
 priv const LATE: str = "Objects that are so large that their kind was not clear in time"
 
 /// What is left out of an outline
-priv fn notes(d: jyt.describe.Describe) -> Vec<str> {
+priv fn notes(d: jyt.describe.Describe, p: jyt.select.Select) -> Vec<str> {
     let out: Vec<str> = []
     // Behind the limit of names, a name that is new looks like any other
     let known = d.nodes[0].keys.count()
     if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
     if d.full { out.push("There are more paths than the 20000 that are described.") }
     if d.deep { out.push("What is nested more than 64 levels deep is not described.") }
-    if d.both is .Some(step) {
-        let (chosen, others, instead) = match d.steps[step] { .Item(n) => ("items", "names", "[\"$n\"]"), .Name(n) => ("names", "items", "[$n]"), _ => ("", "", "") }
+    if p.both is .Some(step) {
+        let (chosen, others, instead) = match p.steps[step] { .Item(n) => ("items", "names", "[\"$n\"]"), .Name(n) => ("names", "items", "[$n]"), _ => ("", "", "") }
         out.push("A number behind a point in this key path fits items of lists and names of objects. This outline is about the $chosen. For the $others, write $instead there.")
     }
-    if d.unsure > 0 { out.push("$LATE: ${d.unsure}. They count as the kind null.") }
-    if d.unclear > 0 { out.push("$LATE: ${d.unclear}. They are left out.") }
+    if p.unsure + d.unsure > 0 { out.push("$LATE: ${p.unsure + d.unsure}. They count as the kind null.") }
+    if p.unclear > 0 { out.push("$LATE: ${p.unclear}. They are left out.") }
     out
 }
 
-priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answer fails { jyt.source.Fault, Refused } {
-    let whole = jyt.path.write(jyt.path.read(ask.key_path) ?? []).is_empty()
-    if d.nodes[0].seen == 0 {
-        let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
+priv fn answer(d: jyt.describe.Describe, p: jyt.select.Select, s: jyt.source.Source, ask: Ask) -> Answer fails { jyt.source.Fault, Refused } {
+    let whole = p.steps.is_empty()
+    if d.nodes.is_empty() {
+        let late = if p.unclear > 0 { " $LATE: ${p.unclear}." } else { "" }
         let unread = if s.unread() is .Some(text) { " $text" } else { "" }
         if !whole { fail Refused { text: "${s.about()} has nothing at ${ask.key_path}. Without a key path, the outline names what is there.$late$unread" } }
         s.found_nothing()?
@@ -147,5 +149,5 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         if before > 0 { text.push(" Pages 1 to $before list the names.") }
         text.push("\n")
     }
-    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole), names: s.names.clone() }
+    Answer { text, page: ask.page, pages, notes: s.notes(notes(d, p), d.repeated, d.repeated_count, whole), names: s.names.clone() }
 }

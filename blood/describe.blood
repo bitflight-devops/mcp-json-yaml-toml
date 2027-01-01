@@ -4,7 +4,7 @@
 /// listed value, for one of the first times are kept, so that a plan of the sample knows them.
 namespace jyt.describe
 
-pub const NONE: u32 = 0xffff_ffff
+pub const NONE: u64 = std.u64.MAX
 /// Different values that a node counts one by one
 pub const LISTED: u64 = 64
 priv const MOST_NODES: u64 = 20_000
@@ -22,8 +22,10 @@ pub struct Value { pub hash: u64, pub count: u64, pub text: str, pub type: jyt.t
 
 pub struct Node {
     pub path: str
+    /// The last step of the path if that is a name, as the file has it
+    priv name: str
     /// What holds this node's shared names, if this is a kind
-    pub above: u32
+    pub above: u64
     pub seen: u64
     pub types: [u64; 6]
     pub longest: u64
@@ -32,46 +34,49 @@ pub struct Node {
     pub distinct: jyt.distinct.Distinct
     pub example: str
     pub example_type: jyt.tape.Type
-    pub names: Map<str, u32>
+    pub names: Map<str, u64>
     /// The last object's fields, to find the next one's without a search
-    route: Vec<u32>
-    pub kinds: Map<str, u32>
+    route: Vec<u64>
+    pub kinds: Map<str, u64>
     pub more_kinds: u64
     /// Objects whose kind would have a name that is too long
     pub long_kinds: u64
-    pub items: u32
+    pub items: u64
     /// The names that are data, or those beyond the limit
     pub keys: jyt.distinct.Distinct
     /// The first names that are data, as they stand in a path
     pub first_names: str
     pub more_names: u64
-    pub place: u32
-    pub claim: u32
+    pub place: u64
+    pub claim: u64
     serial: u64
 }
 
-/// An object or list that goes on in the next piece
+/// An object or list, while its entries are read
 priv struct Level {
-    node: u32
-    step: u64
+    /// What the path of the object or list names, and the kind of the object. That is `NONE` if it is of a
+    /// kind beyond the limit, and then only what all kinds share is described
+    node: u64
+    holder: u64
     object: bool
+    /// Whether the names are data
+    data: bool
+    /// Known by this, a name that comes again in the same object is seen. Of names that are data, by `keys`
     serial: u64
-    index: u64
     keys: Set<u64>
-    /// Where a list starts in the file, if its items are only counted
-    counted: Option<u64> = .None
-    /// How many items a list has, if the key path counts from its end
-    length: u64 = 0
+    index: u64
 }
 
 pub struct Describe {
+    /// The first one is what was asked for. Without any, the file has nothing there
     pub nodes: Vec<Node>
     pub plan: jyt.plan.Plan
-    priv places: Map<str, u32>
+    priv places: Map<str, u64>
     pub claims: Vec<jyt.repeats.Claim>
-    /// The key path. A number behind a point is an item or a name as soon as one was found.
-    pub steps: Vec<jyt.path.Step>
-    priv spine: Vec<Level>
+    /// The objects and lists that go on in the next piece
+    priv open: Vec<Level>
+    /// How many more are open inside these that have no node
+    priv lost: u64
     priv serial: u64
     priv spare: u64
     pub repeated: Vec<jyt.source.Repeated>
@@ -88,50 +93,41 @@ pub struct Describe {
     pub unsure: u64
     /// The field that the caller names to tell kinds apart. Its last name is enough here.
     priv field: str
-    /// The key path as the caller wrote it
-    pub asked: Vec<jyt.path.Step>
-    /// The step whose number fits both items and names in the file
-    pub both: Option<u64>
-    /// Objects that a select(...) of the key path leaves out, because they were too large to see its field
-    pub unclear: u64
-    /// How many items those lists have that are not whole in one piece, if the key path counts from
-    /// their end. They are known by where they start.
-    pub lengths: Map<u64, u64>
-    /// Whether this reading had to count one, so that only the next one finds its item
-    pub counts: bool
 }
 
-pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = []) -> Describe {
-    let places: Map<str, u32> = Map.new()
-    for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
-    let root = jyt.path.write(steps)
-    let d = Describe {
-        nodes: [], plan, places, claims: [], steps, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
+pub fn Describe.new(move plan: jyt.plan.Plan, page: u64, parts: jyt.sample.Parts, by: Vec<str> = []) -> Describe {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i) }
+    Describe {
+        nodes: [], plan, places, claims: [], open: [], lost: 0, serial: 0, spare: SPARE, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
-        field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
+        field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }
     }
-    let _ = d.new_node(move root, NONE)
-    d.nodes[0].keys = jyt.distinct.Distinct.new(MOST_KEYS)
-    d
 }
 
-priv fn Describe.new_node(mut d: Describe, move path: str, above: u32) -> u32 {
+priv fn Describe.new_node(mut d: Describe, holder: u64, step: jyt.path.Step) -> u64 {
     if d.nodes.len() >= MOST_NODES { d.full = true; return NONE }
-    let at = d.nodes.len().to_u32()
+    let path = jyt.path.below(d.nodes[holder].path, step)
+    let name = if step is .Name(n) { n.clone() } else { "" }
+    d.add_node(move path, move name, if step is .Kind { .. } { holder } else { NONE })
+}
+
+priv fn Describe.add_node(mut d: Describe, move path: str, move name: str, above: u64) -> u64 {
+    let at = d.nodes.len()
     let place = d.places.lookup_str(path) ?? NONE
     d.nodes.push(Node {
-        path, above, seen: 0, types: [0, 0, 0, 0, 0, 0], longest: 0, values: [], many: false
+        path, name, above, seen: 0, types: [0, 0, 0, 0, 0, 0], longest: 0, values: [], many: false
         distinct: jyt.distinct.Distinct.new(jyt.distinct.MOST), example: "", example_type: .Null
         names: Map.new(), route: [], kinds: Map.new(), more_kinds: 0, long_kinds: 0, items: NONE
-        keys: jyt.distinct.Distinct.new(jyt.distinct.MOST), first_names: "", more_names: 0, place, claim: NONE, serial: 0
+        keys: jyt.distinct.Distinct.new(if at == 0 { MOST_KEYS } else { jyt.distinct.MOST }), first_names: "", more_names: 0, place, claim: NONE, serial: 0
     })
     if place != NONE {
         // These names have a node before the first value comes, so that a search finds them
-        let p = place.to_u64()
+        let p = place
         let known = if d.plan.places[p].entries { d.plan.places[p].fields.clone() } else { d.plan.places[p].shared.clone() }
         for name in known { let _ = d.named(at, name) }
         if !d.plan.places[p].id.is_empty() {
-            d.nodes[at.to_u64()].claim = d.claims.len().to_u32()
+            d.nodes[at].claim = d.claims.len()
             d.claims.push(jyt.repeats.Claim.new(d.plan.places[p].id.clone(), d.plan.places[p].same.clone()))
         }
     }
@@ -139,71 +135,99 @@ priv fn Describe.new_node(mut d: Describe, move path: str, above: u32) -> u32 {
 }
 
 /// A new node for a name below `holder`
-priv fn Describe.named(mut d: Describe, holder: u32, name: str) -> u32 {
-    let path = jyt.path.below(d.nodes[holder.to_u64()].path, .Name(name.clone()))
-    let new = d.new_node(move path, NONE)
-    if new != NONE { d.nodes[holder.to_u64()].names.insert(name.clone(), new) }
+priv fn Describe.named(mut d: Describe, holder: u64, name: str) -> u64 {
+    let new = d.new_node(holder, .Name(name.clone()))
+    if new != NONE { d.nodes[holder].names.insert(name.clone(), new) }
     new
 }
 
-priv fn Describe.items_of(mut d: Describe, holder: u32) -> u32 {
-    let at = holder.to_u64()
-    if d.nodes[at].items == NONE {
-        let path = jyt.path.below(d.nodes[at].path, .Items)
-        d.nodes[at].items = d.new_node(move path, NONE)
-    }
-    d.nodes[at].items
+priv fn Describe.items_of(mut d: Describe, holder: u64) -> u64 {
+    if d.nodes[holder].items == NONE { let new = d.new_node(holder, .Items); d.nodes[holder].items = new }
+    d.nodes[holder].items
 }
 
-priv fn index(k: jyt.tape.Type) -> u64 {
-    match k { .Object => 0, .List => 1, .String => 2, .Number => 3, .Boolean => 4, .Null => 5, .Leave => 5 }
-}
+/// How many of the values have a type
+pub fn Node.of(n: Node, type: jyt.tape.Type) -> u64 { n.types[type.index()] }
 
-priv fn Describe.count(mut d: Describe, node: u32, k: jyt.tape.Type) {
-    let at = node.to_u64()
+priv fn Describe.count(mut d: Describe, node: u64, k: jyt.tape.Type) {
+    let at = node
     d.nodes[at].seen += 1
-    d.nodes[at].types[index(k)] += 1
+    d.nodes[at].types[k.index()] += 1
 }
 
-/// Follow the kinds of an object to the node that holds its other fields. Nothing if it is of a
-/// kind beyond the limit.
-priv fn Describe.kind_of(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64) -> u32 {
-    let place = node
-    loop {
-        let p = d.nodes[place.to_u64()].place
-        if p == NONE || d.plan.places[p.to_u64()].by.is_empty() { return place }
-        let found = tape.find(at, d.plan.places[p.to_u64()].by)
-        if found is .None && tape.rows[at].next == jyt.tape.OPEN { d.unsure += 1 }
-        let text = jyt.plan.value_of(tape, at, d.plan.places[p.to_u64()].by)
-        if jyt.plan.names_none(text) { d.nodes[place.to_u64()].long_kinds += 1; return NONE }
-        let kind = d.nodes[place.to_u64()].kinds.lookup_str(text) ?? NONE
-        if kind == NONE {
-            if d.nodes[place.to_u64()].kinds.len() >= jyt.plan.MOST_KINDS { d.nodes[place.to_u64()].more_kinds += 1; return NONE }
-            let path = jyt.path.below(d.nodes[place.to_u64()].path, .Kind { by: d.plan.places[p.to_u64()].by.clone(), text: text.clone() })
-            kind = d.new_node(move path, place)
-            if kind == NONE { d.nodes[place.to_u64()].more_kinds += 1; return NONE }
-            d.nodes[place.to_u64()].kinds.insert(move text, kind)
-        }
-        d.count(kind, .Object)
-        place = kind
+/// The node that holds the fields of an object that its kind does not share. It is `NONE` if the object is
+/// of a kind beyond the limit.
+priv fn Describe.kind_of(mut d: Describe, tape: jyt.tape.Tape, node: u64, at: u64) -> u64 {
+    let n = node
+    let p = d.nodes[n].place
+    if p == NONE || d.plan.places[p].by.is_empty() { return node }
+    if tape.rows[at].next == jyt.tape.OPEN && tape.find(at, d.plan.places[p].by) is .None { d.unsure += 1 }
+    let text = jyt.kinds.value_of(tape, at, d.plan.places[p].by)
+    if jyt.kinds.names_none(text) { d.nodes[n].long_kinds += 1; return NONE }
+    let kind = d.nodes[n].kinds.lookup_str(text) ?? NONE
+    if kind == NONE {
+        if d.nodes[n].kinds.len() < jyt.kinds.MOST { kind = d.new_node(node, .Kind { by: d.plan.places[p].by.clone(), text: text.clone() }) }
+        if kind == NONE { d.nodes[n].more_kinds += 1; return NONE }
+        d.nodes[n].kinds.insert(move text, kind)
     }
+    d.count(kind, .Object)
+    kind
 }
 
 /// The node of a field, in the kind or in what the kind shares with others
-priv fn Describe.child(mut d: Describe, holder: u32, name: [u8]) -> u32 {
+priv fn Describe.child(mut d: Describe, holder: u64, name: [u8]) -> u64 {
     let at = holder
-    loop {
-        if d.nodes[at.to_u64()].names.lookup_bytes(name) is .Some(found) { return found }
-        let above = d.nodes[at.to_u64()].above
-        if above == NONE { break }
-        at = above
-    }
-    if d.nodes[holder.to_u64()].names.len() >= MOST_NAMES {
-        d.nodes[holder.to_u64()].more_names += 1
-        let _ = d.nodes[holder.to_u64()].keys.add(std.hash.xxh64(name, 0), name, mut d.spare)
+    if d.nodes[at].names.lookup_bytes(name) is .Some(found) { return found }
+    let above = d.nodes[at].above
+    if above != NONE && d.nodes[above].names.lookup_bytes(name) is .Some(found) { return found }
+    if d.nodes[at].names.len() >= MOST_NAMES {
+        d.nodes[at].more_names += 1
+        let _ = d.nodes[at].keys.add(std.hash.xxh64(name, 0), name, mut d.spare)
         return NONE
     }
     d.named(holder, std.bytes.to_str(name) ?? "")
+}
+
+/// Start with the entries of an object or list.
+priv fn Describe.enter(mut d: Describe, tape: jyt.tape.Tape, node: u64, at: u64) -> Level {
+    d.serial += 1
+    let level = Level { node, holder: node, object: tape.rows[at].type is .Object, data: false, serial: d.serial, keys: Set.new(), index: 0 }
+    if !level.object { return level }
+    level.holder = d.kind_of(tape, node, at)
+    if level.holder == NONE { return level }
+    let claim = d.nodes[level.holder].claim
+    if claim != NONE { if tape.rows[at].next == jyt.tape.OPEN { d.claims[claim].give_up() } else { d.claims[claim].add(tape, at, mut d.spare) } }
+    let place = d.nodes[level.holder].place
+    level.data = place != NONE && d.plan.places[place].entries
+    level
+}
+
+/// The node of the next entry, or `NONE` if it is not described.
+priv fn Describe.entry(mut d: Describe, tape: jyt.tape.Tape, mut level: Level, at: u64) -> u64 {
+    if !level.object { return d.items_of(level.node) }
+    let name = tape.key(at)
+    if level.holder == NONE { return d.nodes[level.node].names.lookup_bytes(name) ?? NONE }
+    let holder = level.holder
+    if level.data {
+        let hash = std.hash.xxh64(name, 0)
+        if level.keys.len() < MOST_KEYS && !level.keys.insert(hash) { let path = jyt.path.below(d.nodes[holder].path, .Name(std.bytes.to_str(name) ?? "")); d.twice(tape, at, move path) }
+        if d.nodes[holder].names.lookup_bytes(name) is .Some(to) { return to }
+        if d.nodes[holder].keys.add(hash, name, mut d.spare) { d.new_name(level.holder, name) }
+        return d.items_of(level.holder)
+    }
+    // Most objects have the same fields in the same order as the last one
+    let i = level.index
+    level.index += 1
+    let to = if i < d.nodes[holder].route.len() { d.nodes[holder].route[i] } else { NONE }
+    if to == NONE || !std.bytes.eq(d.nodes[to].name, name) {
+        to = d.child(level.holder, name)
+        if i < d.nodes[holder].route.len() { d.nodes[holder].route[i] = to } else if i < 256 { d.nodes[holder].route.push(to) }
+    }
+    if to != NONE {
+        if d.nodes[to].serial == level.serial { let path = d.nodes[to].path.clone(); d.twice(tape, at, move path) }
+        d.nodes[to].serial = level.serial
+    }
+    to
 }
 
 priv fn Describe.twice(mut d: Describe, tape: jyt.tape.Tape, at: u64, move path: str) {
@@ -211,100 +235,29 @@ priv fn Describe.twice(mut d: Describe, tape: jyt.tape.Tape, at: u64, move path:
     if d.repeated.len() < MOST_NOTES { d.repeated.push(jyt.source.Repeated { path, line: tape.line_of(at) }) }
 }
 
-priv fn Describe.is_data(d: Describe, node: u32) -> bool {
-    let p = d.nodes[node.to_u64()].place
-    p != NONE && d.plan.places[p.to_u64()].entries
-}
-
-/// The values of an object that is whole in its piece
-priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64, depth: u64) {
-    let holder = d.kind_of(tape, node, at)
-    let end = tape.after(at)
-    let child = at + 1
-    d.serial += 1
-    let serial = d.serial
-    if holder == NONE {
-        // Only what all kinds share is described
-        while child < end {
-            if d.nodes[node.to_u64()].names.lookup_bytes(tape.key(child)) is .Some(to) { d.value(tape, to, child, depth + 1) }
-            child = tape.after(child)
-        }
-        return
-    }
-    let claim = d.nodes[holder.to_u64()].claim
-    if claim != NONE { d.claims[claim.to_u64()].add(tape, at, mut d.spare) }
-    if d.is_data(holder) {
-        let keys: Set<u64> = Set.new()
-        while child < end {
-            let repeated = !keys.insert(std.hash.xxh64(tape.key(child), 0))
-            d.entry(tape, holder, child, depth, repeated)
-            child = tape.after(child)
-        }
-        return
-    }
-    let i: u64 = 0
-    while child < end {
-        let name = tape.key(child)
-        let to = if i < d.nodes[holder.to_u64()].route.len() { d.nodes[holder.to_u64()].route[i] } else { NONE }
-        if to == NONE || !ends_with_name(d.nodes[to.to_u64()].path, name) {
-            to = d.child(holder, name)
-            if i < d.nodes[holder.to_u64()].route.len() { d.nodes[holder.to_u64()].route[i] = to } else if i < 256 { d.nodes[holder.to_u64()].route.push(to) }
-        }
-        if to != NONE {
-            if d.nodes[to.to_u64()].serial == serial { let path = d.nodes[to.to_u64()].path.clone(); d.twice(tape, child, move path) }
-            d.nodes[to.to_u64()].serial = serial
-            d.value(tape, to, child, depth + 1)
-        }
-        child = tape.after(child)
-        i += 1
-    }
-}
-
-/// Whether the last step of a path is `.name`. Any other step, such as `["a name"]`, is found by a search.
-@inline
-priv fn ends_with_name(path: str, name: [u8]) -> bool {
-    let p: [u8] = path
-    p.len > name.len && p[p.len - 1] != ']' && p[p.len - name.len - 1] == '.' && std.bytes.eq(p[p.len - name.len..], name)
-        // `log.level` is no step, but the end of `.log.level`
-        && std.bytes.find_byte(name, 0, name.len, '.') == name.len
-}
-
 /// A name that is data, for the first time. The sample gets enough of them to see that they are.
-priv fn Describe.new_name(mut d: Describe, holder: u32, name: [u8]) {
+priv fn Describe.new_name(mut d: Describe, holder: u64, name: [u8]) {
     if holder == 0 { d.page.add(name) }
-    if d.nodes[holder.to_u64()].keys.count().number <= FIRST_NAMES {
+    if d.nodes[holder].keys.count().number <= FIRST_NAMES {
         let text = jyt.path.below("", .Name(std.text.from_utf8_lossy(name)))
-        if d.nodes[holder.to_u64()].first_names.len() + text.len() < 120 { d.nodes[holder.to_u64()].first_names.push(" $text") }
+        if d.nodes[holder].first_names.len() + text.len() < 120 { d.nodes[holder].first_names.push(" $text") }
     }
-    if d.nodes[holder.to_u64()].keys.count().number <= ENOUGH_NAMES { d.rare = true }
-}
-
-/// One value of an object whose names are data
-priv fn Describe.entry(mut d: Describe, tape: jyt.tape.Tape, holder: u32, at: u64, depth: u64, repeated: bool) {
-    let name = tape.key(at)
-    if repeated { let path = jyt.path.below(d.nodes[holder.to_u64()].path, .Name(std.bytes.to_str(name) ?? "")); d.twice(tape, at, move path) }
-    if d.nodes[holder.to_u64()].names.lookup_bytes(name) is .Some(to) { d.value(tape, to, at, depth + 1); return }
-    let new = d.nodes[holder.to_u64()].keys.add(std.hash.xxh64(name, 0), name, mut d.spare)
-    if new { d.new_name(holder, name) }
-    let to = d.items_of(holder)
-    if to != NONE { d.value(tape, to, at, depth + 1) }
+    if d.nodes[holder].keys.count().number <= ENOUGH_NAMES { d.rare = true }
 }
 
 /// A value that is whole in its piece
-priv fn Describe.value(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64, depth: u64) {
+priv fn Describe.value(mut d: Describe, tape: jyt.tape.Tape, node: u64, at: u64, depth: u64) {
     let row = tape.rows[at]
     d.count(node, row.type)
-    if depth > MOST_DEPTH && row.type.holds() { d.deep = d.deep || tape.after(at) > at + 1; return }
-    match row.type {
-        .Object => { d.object(tape, node, at, depth) }
-        .List => {
-            let end = tape.after(at)
-            let child = at + 1
-            if child >= end { return }
-            let to = d.items_of(node)
-            while child < end && to != NONE { d.value(tape, to, child, depth + 1); child = tape.after(child) }
-        }
-        _ => { d.nodes[node.to_u64()].note(tape.slice(row.text), row.type, mut d.spare, mut d.rare) }
+    if !row.type.holds() { d.nodes[node].note(tape.slice(row.text), row.type, mut d.spare, mut d.rare); return }
+    let end = tape.after(at)
+    let child = at + 1
+    if depth > MOST_DEPTH { d.deep = d.deep || end > child; return }
+    let level = d.enter(tape, node, at)
+    while child < end {
+        let to = d.entry(tape, mut level, child)
+        if to != NONE { d.value(tape, to, child, depth + 1) }
+        child = tape.after(child)
     }
 }
 
@@ -329,169 +282,50 @@ priv fn Node.note(mut n: Node, text: [u8], type: jyt.tape.Type, mut spare: u64, 
     let _ = n.distinct.add(hash, text, mut spare)
 }
 
-/// A value at which the next step is `step`. The answer is true if the value goes on in the next
-/// piece, and its first entries are the rows behind it.
-priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64) -> bool {
-    let row = tape.rows[at]
-    let step = from
-    while step < d.steps.len() && d.steps[step] is .Kind { by, text } {
-        if !(row.type is .Object) { return d.pass(row) }
-        let late = row.next == jyt.tape.OPEN && tape.find(at, by) is .None
-        if !jyt.path.same(jyt.plan.value_of(tape, at, by), text) {
-            if late { d.unclear += 1 }
-            return d.pass(row)
-        }
-        if late { d.unsure += 1 }
-        step += 1
-    }
-    if step == d.steps.len() { return d.arrive(tape, 0, at) }
-    if !row.type.holds() { return false }
-    if row.next == jyt.tape.OPEN {
-        let level = Level { node: NONE, step, object: row.type is .Object, serial: 0, index: 0, keys: Set.new() }
-        if d.steps[step] is .Item(n) && n < 0 && row.type is .List {
-            let start = tape.base + tape.place(at)
-            if d.lengths.lookup(start) is .Some(length) { level.length = length } else { level.counted = .Some(start); d.counts = true }
-        }
-        d.spine.push(move level)
-        return true
-    }
-    let end = tape.after(at)
-    let child = at + 1
-    let i: i64 = 0
-    if d.steps[step] is .Item(n) && n < 0 {
-        // Count from the end
-        let item = child
-        while item < end { i -= 1; item = tape.after(item) }
-    }
-    while child < end {
-        if d.fits(tape, child, step, i, row.type is .Object) { let _ = d.go(tape, child, step + 1) }
-        child = tape.after(child)
-        i += 1
-    }
-    false
-}
-
-/// An object that is not asked for. If it goes on, a step that fits nothing leaves out the rest.
-priv fn Describe.pass(mut d: Describe, row: jyt.tape.Row) -> bool {
-    if row.next != jyt.tape.OPEN { return false }
-    d.spine.push(Level { node: NONE, step: std.u64.MAX, object: true, serial: 0, index: 0, keys: Set.new() })
-    true
-}
-
-priv fn Describe.fits(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, i: i64, object: bool) -> bool {
-    if step >= d.steps.len() { return false }
-    if d.steps[step] is .Number(name) {
-        let item = std.num.parse_i64(name) ?? -1
-        if !(if object { std.bytes.eq(tape.key(at), name) } else { item == i }) { return false }
-        d.steps[step] = if object { .Name(name.clone()) } else { .Item(item) }
-        // Now the path is known that the outline is about
-        let path = jyt.path.write(d.steps)
-        d.nodes[0].place = d.places.lookup_str(path) ?? NONE
-        d.nodes[0].path = move path
-        return true
-    }
-    if step < d.asked.len() && d.both is .None && d.asked[step] is .Number(name) {
-        let other = if object { d.steps[step] is .Item(_) && std.bytes.eq(tape.key(at), name) } else { d.steps[step] is .Name(_) && (std.num.parse_i64(name) ?? -1) == i }
-        if other { d.both = .Some(step) }
-    }
-    match d.steps[step] {
-        .Name(name) => object && std.bytes.eq(tape.key(at), name),
-        .Items => true,
-        .Item(n) => !object && n == i,
-        .Kind { .. } | .Number(_) => false,
-    }
-}
-
-/// How many levels are open below the part that the key path names
-priv fn Describe.depth(d: Describe) -> u64 {
-    let above: u64 = 0
-    while above < d.spine.len() && d.spine[above].step != d.steps.len() { above += 1 }
-    d.spine.len() - above
+/// Describe what was asked for. Its path is known now, with what each number in it means.
+pub fn Describe.begin(mut d: Describe, tape: jyt.tape.Tape, at: u64, path: Vec<jyt.path.Step>) {
+    if d.nodes.is_empty() { let _ = d.add_node(jyt.path.write(path), "", NONE) }
+    d.arrive(tape, 0, at)
 }
 
 /// A value of a node that the piece may end inside of
-priv fn Describe.arrive(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64) -> bool {
-    let row = tape.rows[at]
-    if row.next != jyt.tape.OPEN {
-        d.rare = false
-        d.value(tape, node, at, d.depth())
-        if d.rare || d.parts.hold(tape.base + tape.place(at)) { d.sample.keep(tape, at, d.field) }
-        return false
+priv fn Describe.arrive(mut d: Describe, tape: jyt.tape.Tape, node: u64, at: u64) {
+    if tape.rows[at].next == jyt.tape.OPEN {
+        d.count(node, tape.rows[at].type)
+        d.sample.enter(tape, at)
+        let level = d.enter(tape, node, at)
+        d.open.push(move level)
+        return
     }
-    d.count(node, row.type)
-    d.sample.enter(tape, at)
-    let holder = node
-    if row.type is .Object {
-        holder = d.kind_of(tape, node, at)
-        if holder != NONE && d.nodes[holder.to_u64()].claim != NONE { d.claims[d.nodes[holder.to_u64()].claim.to_u64()].give_up() }
-    }
-    d.serial += 1
-    d.spine.push(Level { node: holder, step: d.steps.len(), object: row.type is .Object, serial: d.serial, index: 0, keys: Set.new() })
-    true
+    d.rare = false
+    d.value(tape, node, at, d.open.len())
+    if d.rare || d.parts.hold(tape.base + tape.place(at)) { d.sample.keep(tape, at, d.field) }
 }
 
-/// Describe the next piece.
-pub fn Describe.feed(mut d: Describe, tape: jyt.tape.Tape) {
-    let at: u64 = 0
-    while at < tape.rows.len() {
-        if tape.rows[at].type is .Leave {
-            let top = d.spine.len()
-            if top > 0 {
-                if d.spine[top - 1].step == d.steps.len() { d.sample.leave() }
-                if d.spine[top - 1].counted is .Some(start) { d.lengths.insert(start, d.spine[top - 1].index) }
-                d.spine.truncate(top - 1)
-            }
-            at += 1
-            continue
-        }
-        let inside = false
-        if d.spine.is_empty() { inside = d.go(tape, at, 0) } else {
-            let top = d.spine.len() - 1
-            let i = d.spine[top].index
-            d.spine[top].index += 1
-            if d.spine[top].step != d.steps.len() {
-                if d.spine[top].counted is .None && d.fits(tape, at, d.spine[top].step, i.to_i64() - d.spine[top].length.to_i64(), d.spine[top].object) { let next = d.spine[top].step + 1; inside = d.go(tape, at, next) }
-                else { inside = d.pass(tape.rows[at]) }
-            } else { inside = d.below(tape, top, at) }
-        }
-        at = if inside { at + 1 } else { tape.after(at) }
-    }
-}
+/// Whether the next row belongs to a value that `begin` or `go_on` has started with
+pub fn Describe.is_open(d: Describe) -> bool { !d.open.is_empty() }
 
-/// An entry of an object or list that is in several pieces
-priv fn Describe.below(mut d: Describe, tape: jyt.tape.Tape, top: u64, at: u64) -> bool {
-    let holder = d.spine[top].node
-    if holder == NONE { return d.lost(tape.rows[at]) }
-    if d.depth() > MOST_DEPTH + 1 { d.deep = true; return d.lost(tape.rows[at]) }
-    if !d.spine[top].object {
-        let to = d.items_of(holder)
-        return if to == NONE { d.lost(tape.rows[at]) } else { d.arrive(tape, to, at) }
+/// Describe the next entry of what is open, or the end of it. The answer is the row behind that.
+pub fn Describe.go_on(mut d: Describe, tape: jyt.tape.Tape, at: u64) -> u64 {
+    if tape.rows[at].type is .Leave {
+        if d.lost > 0 { d.lost -= 1 } else { let _ = d.open.try_pop(); d.sample.leave() }
+        return at + 1
     }
-    let name = tape.key(at)
-    if d.is_data(holder) {
-        let hash = std.hash.xxh64(name, 0)
-        let repeated = d.spine[top].keys.len() < MOST_KEYS && !d.spine[top].keys.insert(hash)
-        if repeated { let path = jyt.path.below(d.nodes[holder.to_u64()].path, .Name(std.bytes.to_str(name) ?? "")); d.twice(tape, at, move path) }
-        if d.nodes[holder.to_u64()].names.lookup_bytes(name) is .Some(to) { return d.arrive(tape, to, at) }
-        let new = d.nodes[holder.to_u64()].keys.add(hash, name, mut d.spare)
-        if new { d.new_name(holder, name) }
-        let to = d.items_of(holder)
-        return if to == NONE { d.lost(tape.rows[at]) } else { d.arrive(tape, to, at) }
+    let open = tape.rows[at].next == jyt.tape.OPEN
+    let to = NONE
+    if d.lost == 0 {
+        if d.open.len() > MOST_DEPTH + 1 { d.deep = true } else if d.open.try_pop() is .Some(level) {
+            to = d.entry(tape, mut level, at)
+            d.open.push(move level)
+        }
     }
-    let to = d.child(holder, name)
-    if to == NONE { return d.lost(tape.rows[at]) }
-    let serial = d.spine[top].serial
-    if d.nodes[to.to_u64()].serial == serial { let path = d.nodes[to.to_u64()].path.clone(); d.twice(tape, at, move path) }
-    d.nodes[to.to_u64()].serial = serial
-    d.arrive(tape, to, at)
+    if to != NONE { d.arrive(tape, to, at) } else if open { d.lost += 1 }
+    if open { at + 1 } else { tape.after(at) }
 }
 
 /// The paths of texts of which at least a fifth is a repetition, and that are too many to list
 pub fn Describe.returning(d: Describe) -> Set<str> {
     let out: Set<str> = Set.new()
-    for n in d.nodes { if n.many && n.types[2] == n.seen && n.distinct.count().number * 5 <= n.seen * 4 { let _ = out.insert(n.path.clone()) } }
+    for n in d.nodes { if n.many && n.of(.String) == n.seen && n.distinct.count().number * 5 <= n.seen * 4 { let _ = out.insert(n.path.clone()) } }
     out
 }
-
-/// A value that has no node. The sample still gets its frame, so that each `Leave` has one.
-priv fn Describe.lost(mut d: Describe, row: jyt.tape.Row) -> bool { d.pass(row) }
