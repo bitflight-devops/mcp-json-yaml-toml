@@ -91,6 +91,15 @@ test "what the file names, and what is odd about it" {
     assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
 }
 
+test "what was as odd in the older version is not said again" {
+    let twice = "{\"name\": \"x\", \"name\": \"y\"}"
+    assert since("/a.json", "{\"name\": \"x\"}", twice)?.notes == [".name is there twice in one object: see line 1."]
+    assert since("/a.json", twice, "\n$twice")?.notes.is_empty()
+    let odd = "name: \"one\ntwo\"\n"
+    assert since("/a.yaml", "name: x\n", odd)?.notes.len() == 1
+    assert since("/a.yaml", odd, "\n$odd")?.notes.is_empty()
+}
+
 test "a date in TOML is the text that a format for dates asks for" {
     let asks = r#"{"type": "string", "format": "F", "pattern": "^\\S+( \\S+)?$"}"#
     for (date, format) in [("2024-01-02", "date"), ("2024-01-02T03:04:05Z", "date-time"), ("2024-01-02 03:04:05", "date-time"), ("03:04:05", "time")] {
@@ -188,6 +197,15 @@ test "linked schemas are asked for until they are there, or a reason is" {
     assert a.needs.is_empty() && a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: no answer."]
     let a = checked("/a.json", text, schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json")] })?
     assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object."]
+}
+
+test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
+    let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/nowhere\"}, \"b\": {\"type\": \"string\"}, \"c\": {\"minimum\": 0}}, \"unevaluatedProperties\": false}"
+    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false)] {
+        assert checked("/a.yaml", text, schema)?.gap == gap
+    }
+    assert !checked("/a.toml", "b = 2020-01-01\n", schema)?.gap
+    assert checked("/a.yaml", "b: x\n", "{\"type\": \"txt\"}")?.gap && !checked("/a.yaml", "b: x\n", "")?.gap
 }
 
 test "thousands of links are all asked for, and take one sentence" {

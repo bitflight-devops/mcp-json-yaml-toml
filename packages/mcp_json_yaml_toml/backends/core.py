@@ -91,6 +91,7 @@ class FileReport:
     faults: list[str]
     undecided: list[str]
     needs: list[str]
+    gap: bool
     comment: int | None
     comma: int | None
     notes: list[str]
@@ -165,6 +166,7 @@ def check(
     address: str = "",
     linked: Mapping[str, Path | str] | None = None,
     document: int | None = None,
+    before: Path | None = None,
 ) -> FileReport:
     """Ask what is known about a file, and whether it fits a schema.
 
@@ -176,6 +178,8 @@ def check(
         linked: The schemas that it links to, by address: each file, or the reason why
             there is none.
         document: The only document of a YAML file to check, from 0.
+        before: An older version of the file, in a file with the same name. What it has
+            too is not in the report.
 
     Raises:
         RefusedError: If the file cannot be opened, is of no known format, or does not
@@ -185,6 +189,8 @@ def check(
     arguments = ["check", str(path)]
     if document is not None:
         arguments += ["--document", str(document)]
+    if before:
+        arguments += ["--before", str(before)]
     given = b""
     if schema:
         arguments += ["--schema", str(schema), "--address", address]

@@ -35,6 +35,8 @@ pub struct Answer {
     pub undecided: Vec<str>
     /// Addresses of linked schemas that are needed
     pub needs: Vec<str>
+    /// Something is undecided for another reason than a value that JSON has no type for, such as a date
+    pub gap: bool
     /// Lines of a `.json` file whose schema does not allow it
     pub comment: Option<u64>
     pub comma: Option<u64>
@@ -268,6 +270,8 @@ priv struct Old {
     comment: bool
     comma: bool
     twice_count: u64
+    /// How many sentences say what is odd about it
+    notes: u64
     too_many: bool
     /// Why it is not known which faults are new, or nothing
     unclear: str
@@ -303,6 +307,7 @@ priv fn compare(path: str, document: Option<u64>, mut c: Check, mut old: Old) ->
     old.comment = seen.comment > 0
     old.comma = seen.comma > 0
     old.twice_count = seen.twice_count
+    old.notes = seen.notes.len()
     old.too_many = !seen.too_many.is_empty()
     if seen.large { old.unclear = "is too large to be checked" }
     if c.run.found.since.full { old.unclear = "has more than ${jyt.since.MOST} faults" }
@@ -330,7 +335,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     }
     let run = jyt.check.Run.new(schema)
     let c = Check { schema: move schema, run: move run, given: ask.schema is .Some(_) && undecided.is_empty() }
-    let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, twice_count: 0, too_many: false, unclear: "" }
+    let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, twice_count: 0, notes: 0, too_many: false, unclear: "" }
     let stages: Vec<jyt.since.Stage> = if ask.before is .Some(path) { compare(path, ask.document, mut c, mut old) } else { [.Alone] }
     let seen = Seen.new()
     try { open(ask.file, ask.document, mut c, mut old, mut seen, stages[0..])? } catch { jyt.source.Fault { text, id } => {
@@ -354,15 +359,17 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     // Many programs refuse a YAML file for it, and other programs take one of the values
     let twice = seen.yaml && seen.twice_count > 0
     let notes: Vec<str> = []
-    if twice && seen.twice_count > old.twice_count { broken.append_move(seen.twice.clone()); broken.push("YAML allows a key only once in an object.") }
-    if !twice { notes.append_move(seen.twice.clone()) }
-    notes.append_move(seen.notes.clone())
+    if seen.twice_count > old.twice_count {
+        if twice { broken.append_move(seen.twice.clone()); broken.push("YAML allows a key only once in an object.") } else { notes.append_move(seen.twice.clone()) }
+    }
+    if seen.notes.len() > old.notes { notes.append_move(seen.notes.clone()) }
     let too_many = !seen.too_many.is_empty()
     if too_many { if old.too_many { notes.push(seen.too_many.clone()) } else { broken.push(seen.too_many.clone()) } }
     if empty && !seen.lines && !seen.yaml && seen.parts == 0 { broken.push("The file is empty.") }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
+    let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
     undecided.append_move(open_of(seen, found))
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
     let t = c.schema.files[0].tape
@@ -370,5 +377,5 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allows(t, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) { .None } else { .Some(seen.comma) }
     let whole = "${verdict ?? ""} $empty $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
     print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, needs: found.needs.clone(), comment, comma, notes: move notes, print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, needs: found.needs.clone(), comment, comma, notes: move notes, print: "$print" }
 }
