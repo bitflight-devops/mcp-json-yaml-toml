@@ -861,6 +861,21 @@ def test_find_when_a_folder_outside_gives_the_schema_then_says_how_to_leave_it_o
     assert "leave_out_other_folders" not in found["next"]
 
 
+@pytest.mark.parametrize("has_repository", [True, False])
+def test_find_when_it_says_where_root_goes_then_that_is_the_top_of_the_project(
+    shop: Path, app: Path, home: Path, *, has_repository: bool
+) -> None:
+    if not has_repository:
+        (shop / ".git").rmdir()
+        associate(shop, entry("Other", "other.json", "**/b.json"))
+    associate(home, entry("Order", "order.json", "**/a.json"))
+    associate(app, entry("Third", "third.json", "**/c.json"))
+
+    option = data_schema("find", str(app / NAME))["next"]["leave_out_other_folders"]
+
+    assert f"in {shop / '.schemas' / 'config.json'} ends" in option
+
+
 def test_find_when_this_user_saved_the_schema_then_no_root_would_leave_it_out(
     shop: Path, outside: Path
 ) -> None:
