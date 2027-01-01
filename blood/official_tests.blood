@@ -1,0 +1,48 @@
+/// The official tests of JSON Schema. `scripts/update_json_schema_tests.py` writes the files with them.
+namespace jyt.check
+
+/// What the lines of a file say wrongly, and how many tests it has
+priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+    let wrong: Vec<str> = []
+    let documents: Vec<jyt.rules.Document> = []
+    let prepared: Option<jyt.rules.Schema> = .None
+    let about = ""
+    let count: u64 = 0
+    for line in std.sys.Fs.read_text("json_schema_tests/$name")?.split("\n") {
+        let part = line.split_once(" ") catch { std.NotFound { .. } => { continue } }
+        let rest = part.after
+        match part.before {
+            "#" => { about = rest.clone() },
+            "schema" => { documents = [given("file:///schema.json", rest)]; prepared = .None },
+            "other" => { let other = rest.split_once(" ")?; documents.push(given(other.before, other.after)) },
+            "fits" | "breaks" => {
+                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))) }
+                let .Some(s) = prepared else { continue }
+                count += 1
+                let run = Run.new(s)
+                let t = file(rest)
+                // Each of these schemas can be decided, and what is wrong always has a fault
+                let right = match run.whole(s, t, 0) {
+                    .Fits => part.before == "fits" && run.found.faults.is_empty() && run.found.doubts.is_empty(),
+                    .Breaks => part.before == "breaks" && !run.found.faults.is_empty(),
+                    .Unsure => false,
+                }
+                if !right { wrong.push("$about: $line") }
+            },
+            _ => {},
+        }
+    }
+    (std.text.join(wrong, "\n"), count)
+}
+
+test "every required test of draft 7 has the right answer" {
+    let (wrong, count) = provide { std.sys.Host } { wrong_lines("draft-07.txt")? }
+    assert wrong == ""
+    assert count == 1_036
+}
+
+test "every required test of 2020-12 has the right answer" {
+    let (wrong, count) = provide { std.sys.Host } { wrong_lines("2020-12.txt")? }
+    assert wrong == ""
+    assert count == 1_402
+}
