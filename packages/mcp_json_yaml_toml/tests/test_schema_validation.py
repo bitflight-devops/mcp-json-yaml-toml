@@ -215,7 +215,7 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
-    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
+    schema_path = manager.get_schema_path(manager.find_schemas(config).schemas[0])
 
     assert get_schema(config, manager).schema_ == {"title": "ok"}
     assert json.loads(schema_path.read_text(encoding="utf-8")) == {"title": "ok"}
@@ -238,23 +238,16 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
 
     manager = SchemaManager(tmp_path / "cache")
 
-    schema_path = manager.get_schema_path(manager.find_schemas(config)[0])
+    schema_path = manager.get_schema_path(manager.find_schemas(config).schemas[0])
 
     assert schema_path.parent == tmp_path / "cache"
 
 
 @pytest.mark.integration
 def test_ide_index_when_extension_installed_later_then_finds_its_schema(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path, extensions: Path
 ) -> None:
     """The saved index is rebuilt after an extension is installed."""
-    extensions = tmp_path / "extensions"
-    extensions.mkdir()
-    module = "mcp_json_yaml_toml.schemas.ide_cache"
-    mocker.patch(f"{module}.expand_ide_patterns", return_value=[extensions])
-    mocker.patch(
-        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
-    )
     config = tmp_path / "tool.config.json"
     before = SchemaManager(cache_dir=tmp_path / "cache").ide_provider
     assert list(before.schemas()) == []
@@ -412,12 +405,12 @@ def test_catalog_pattern_when_it_has_a_wildcard_then_matches_in_any_folder(
     )
 
     config = tmp_path / file
-    in_folder = manager.get_schema_info_for_file(config)
+    in_folder = manager.find_schemas(config).schemas
     monkeypatch.chdir(tmp_path)
-    relative = manager.get_schema_info_for_file(config.relative_to(tmp_path))
+    relative = manager.find_schemas(config.relative_to(tmp_path)).schemas
 
-    assert (in_folder is not None) is applies
-    assert (relative is not None) is applies
+    assert bool(in_folder) is applies
+    assert bool(relative) is applies
 
 
 @pytest.mark.integration
@@ -438,8 +431,7 @@ def test_custom_catalog_when_given_as_url_then_is_downloaded_once(
     manager.add_custom_catalog("acme", "https://acme.example/catalog.json")
 
     for _ in range(2):
-        info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
-        assert info is not None
+        [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
         assert info.name == "acme"
     assert requested == ["https://acme.example/catalog.json"]
 
@@ -458,9 +450,8 @@ def test_custom_catalog_when_unreadable_then_other_catalogs_still_apply(
         "acme", str(write_catalog(tmp_path, name="acme", file_match="acme.yaml"))
     )
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -770,9 +761,8 @@ def test_custom_catalog_when_path_is_relative_then_works_from_another_folder(
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -796,7 +786,7 @@ def test_custom_catalog_when_file_urls_are_escaped_then_finds_the_files(
     manager.add_custom_catalog("acme", catalog.as_uri())
 
     assert get_schema(config, manager).schema_ == {"required": ["port"]}
-    assert manager.get_schema_path(manager.find_schemas(config)[0]) == schema
+    assert manager.get_schema_path(manager.find_schemas(config).schemas[0]) == schema
 
 
 @pytest.mark.integration
@@ -1191,11 +1181,11 @@ def test_custom_catalog_when_server_has_none_then_only_adding_it_again_retries_a
     manager.add_custom_catalog("mine", uri)
 
     for _ in range(3):
-        manager.get_schema_info_for_file(tmp_path / "app.yaml")
+        manager.find_schemas(tmp_path / "app.yaml")
     assert requested.count(uri) == 1
 
     manager.add_custom_catalog("mine", uri)
-    manager.get_schema_info_for_file(tmp_path / "app.yaml")
+    manager.find_schemas(tmp_path / "app.yaml")
     assert requested.count(uri) == 2
 
 
@@ -1211,9 +1201,8 @@ def test_catalog_when_its_version_is_any_number_then_applies(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", "https://acme.example/catalog.json")
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 
@@ -1327,9 +1316,8 @@ def test_custom_catalogs_when_several_are_requested_then_they_do_not_wait_in_tur
     for number, uri in enumerate(hosts):
         manager.add_custom_catalog(f"catalog{number}", uri)
 
-    info = manager.get_schema_info_for_file(tmp_path / "acme.yaml")
+    [info] = manager.find_schemas(tmp_path / "acme.yaml").schemas
 
-    assert info is not None
     assert info.name == "acme"
 
 

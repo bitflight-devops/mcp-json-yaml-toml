@@ -62,3 +62,28 @@ Run the same command where Git, Python 3.11 or newer, and the package are there.
 The command downloads [yq](environment-variables.md) and the schemas that it needs. If a schema cannot be downloaded, the job says so and does not fail.
 
 A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.
+
+### Schemas in private repositories
+
+If the project uses [schemas in other repositories](schema-choice.md#schemas-in-other-repositories), Git needs a login for them in the job. Without one, the job reports the files as `not checked`, and does not fail.
+
+One way is a token that can read these repositories, saved as a secret of the CI. This step for GitHub Actions gives it to Git, before the step that checks the files:
+
+```yaml
+- env:
+    SCHEMAS_TOKEN: ${{ secrets.SCHEMAS_TOKEN }}
+  run: git config --global url."https://x-access-token:${SCHEMAS_TOKEN}@github.com/".insteadOf "https://github.com/"
+```
+
+To stop the job when the login is missing or has expired, ask for one of the repositories in the next step:
+
+```yaml
+- working-directory: ${{ runner.temp }}
+  run: git ls-remote --exit-code https://github.com/team/product.git
+```
+
+It has to run outside the checkout, where `actions/checkout` keeps the login of the job, which Git would send in place of yours.
+
+GitHub gives no secrets to a job for a pull request from a fork, so this step fails there too.
+
+The login was tried with a Git server that asks for one, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).

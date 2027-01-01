@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.exceptions import ToolError
 from fastmcp.prompts import prompt
 from fastmcp.tools import tool
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from mcp_json_yaml_toml.backends.base import (
     FormatType,
@@ -27,9 +29,10 @@ from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.git_files import shown_url
 from mcp_json_yaml_toml.schemas.loading import search_entries
 from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
     SchemaCheck,
@@ -40,16 +43,20 @@ from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
+    unread_state,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
-    from mcp_json_yaml_toml.schemas.models import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
+# A client that waits 60 seconds gets an error, and learns nothing about the file
+CALL_SECONDS = 50
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
+SCHEMA_REPLY = TypeAdapter(SchemaInfo)
 SKILLS = Path(__file__).parents[1] / "skills"
 CHECK_THE_CHOICE = (
     "A file can pass the check of a wrong schema, so choose one only if its "
@@ -64,11 +71,13 @@ def handle_schema_validate(
     schema_url: str | None,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float = math.inf,
 ) -> dict[str, Any]:
     """Handle validate action.
 
     That a file parses and that it fits a schema are two results, and only a schema
-    check can say "valid".
+    check can say "valid". When ``time.monotonic`` reaches the deadline, the check of
+    JSON lines stops.
     """
     if not file_path:
         raise ToolError("file_path required for validate action")
@@ -94,20 +103,17 @@ def handle_schema_validate(
         checked = check_with_schema_paths(data, schema_paths, document_index)
     elif schema_path:
         file = resolve_file_path(schema_path)
-        check = check_data(data, file, document_index)
+        check = check_data(data, file, document_index, deadline)
         checked = check_fields(check) | {"schema_file": str(file)}
-    elif len(schemas := schema_manager.find_schemas(path, schema_url)) == 1:
-        checked = check_with_found_schema(
-            data, schemas[0], document_index, schema_manager
-        )
     else:
-        message = (
-            several_schemas_message(schemas)
-            if schemas
-            else no_schema_message(path, schema_manager.catalog_problems)
+        found = schema_manager.find_schemas(path, schema_url, looks_for_catalogs=True)
+        checked = check_with_found_schemas(
+            path, data, found, document_index, schema_manager, deadline
         )
-        checked = check_fields(SchemaCheck("not checked", message))
-        checked["schemas_found"] = len(schemas)
+        if found.old_copies:
+            checked["old_copies_used"] = found.old_copies
+        if found.unknown_keys:
+            checked["unknown_keys"] = found.unknown_keys
     return response | checked | note_fields(path, outside, checked.get("schema_file"))
 
 
@@ -159,21 +165,50 @@ def check_with_schema_paths(
     return check_fields(check) | {"schema_files": [str(file) for file in files]}
 
 
-def check_with_found_schema(
+def check_with_found_schemas(
+    path: Path,
     data: Any,
-    schema: SchemaInfo,
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
+    deadline: float,
 ) -> dict[str, Any]:
-    """Check data against the schema that was found for its file."""
-    found: dict[str, Any] = {"schema_info": schema}
+    """Check data against the schema that was found for its file, if it is only one."""
+    schemas = found.schemas
+    if len(schemas) == 1:
+        return check_with_found_schema(
+            data, found, document_index, schema_manager, deadline
+        )
+    message = (
+        several_schemas_message(schemas)
+        if schemas
+        else no_schema_message(path, schema_manager.catalog_problems)
+    )
+    fields = check_fields(SchemaCheck("not checked", message))
+    return fields | {"schemas_found": len(schemas)}
+
+
+def check_with_found_schema(
+    data: Any,
+    found: FoundSchemas,
+    document_index: int | None,
+    schema_manager: SchemaManager,
+    deadline: float,
+) -> dict[str, Any]:
+    """Check data against the only schema that was found for its file."""
+    [schema] = found.schemas
+    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         check = SchemaCheck("not checked", str(e))
     else:
-        found["schema_file"] = str(file)
-        check = check_data(data, file, document_index)
+        fields["schema_file"] = str(file)
+        check = check_data(data, file, document_index, deadline)
+    if found.unread and check.result == "valid":
+        check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
+    elif found.unread:
+        check.message += f". It {unread_state(found.unread)}"
     if check.result == "not checked":
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.guessed and check.result == "invalid":
@@ -186,13 +221,15 @@ def check_with_found_schema(
             f"The content fits {schema.name}, but this schema is only a guess from the "
             "file's path, so it can be the wrong one"
         )
-    return check_fields(check) | found
+    return check_fields(check) | fields
 
 
-def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:
+def check_data(
+    data: Any, schema: Path, document_index: int | None, deadline: float
+) -> SchemaCheck:
     """Check all documents of a file, or one of them, against the same schema."""
     if isinstance(data, JsonLines):
-        return check_lines(data, schema)
+        return check_lines(data, schema, deadline)
     if isinstance(data, MultiDocumentYaml):
         return check_documents(data, [schema] * len(data), document_index)
     return check_document(data, schema)
@@ -341,7 +378,7 @@ def handle_schema_find(
             {
                 "name": entry.name,
                 "description": entry.description,
-                "url": entry.url,
+                "url": shown_url(entry.url),
                 "files": entry.fileMatch[:MAX_FOUND_PATTERNS],
             }
             for entry in found[:MAX_FOUND_SCHEMAS]
@@ -412,7 +449,7 @@ def data_schema(
     schema_url: Annotated[
         str | None,
         Field(
-            description="Schema URL (for associate action, and for validate to use it once)"
+            description="Schema URL (for associate action, and for validate to use it once). In a Git repository: git+https://host/team/repository.git#version:path"
         ),
     ] = None,
     schema_name: Annotated[
@@ -464,6 +501,7 @@ def data_schema(
             schema_url,
             document_index,
             schema_manager,
+            time.monotonic() + CALL_SECONDS,
         ),
         "scan": lambda: handle_schema_scan(search_paths, max_depth, schema_manager),
         "add_dir": lambda: handle_schema_add_dir(path, schema_manager),

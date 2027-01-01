@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Annotated
 
+from pydantic import Field
 from strong_typing.auxiliary import Alias
 
 
@@ -20,12 +21,44 @@ class SchemaInfo:
         guessed: Whether only the file's name links it to the schema, through Schema
             Store or an editor extension. A guess can be wrong. Any other schema
             was chosen by somebody.
+        problem: Why it cannot be used. Then the URL can lead to the catalog that would
+            name it. Empty if nothing is known against it, and then replies leave it
+            out.
+        named_by: The shared catalog whose entry names this schema, or the side file that
+            names this catalog. It is a path on this computer, or an address with the
+            full commit. Empty for an entry of the project's own catalog and for any
+            other source, and then replies leave it out.
     """
 
     name: str
     url: str
     source: str
     guessed: bool
+    problem: Annotated[str, Field(exclude_if=lambda problem: not problem)] = ""
+    named_by: Annotated[str, Field(exclude_if=lambda named_by: not named_by)] = ""
+
+
+@dataclass
+class FoundSchemas:
+    """What the search for the schema of a file found.
+
+    Attributes:
+        schemas: One schema if it is clear which one to use. Several if they fit equally,
+            and then none of them may be used. None if nothing fits, or if the file
+            turns its schema off.
+        old_copies: Why an old commit was used, for each Git repository that the search
+            read and could not refresh. A newer one can name other schemas.
+        unknown_keys: The keys that this server does not know, for each side file that
+            the search read and that has some. They have no effect.
+        unread: The catalogs that the file itself names and that cannot be read, each
+            with its problem. Only if the search was asked for them, and only a side file
+            names some.
+    """
+
+    schemas: list[SchemaInfo]
+    old_copies: dict[str, str]
+    unknown_keys: dict[str, str]
+    unread: list[SchemaInfo] = field(default_factory=list)
 
 
 @dataclass

@@ -11,8 +11,8 @@ const COMMAND = process.platform === "win32" ? "uvx.exe" : "uvx";
 const ARGS = ["mcp-json-yaml-toml@latest", "--hook"];
 // OMP does not say when the user cancels, so these limits are also the longest wait
 const START_MS = 8_000;
-// The server can take 10 seconds to download a schema
-const CHECK_MS = 12_000;
+// The server can take 8 seconds to ask Git repositories and then 10 to download a schema
+const CHECK_MS = 25_000;
 const DATA_FILE = /\.(json[cl]?|ndjson|ya?ml|toml)\b/;
 const TOO_SLOW =
   "The schema check of JSON, YAML and TOML files took too long. " +

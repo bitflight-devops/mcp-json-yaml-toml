@@ -161,7 +161,7 @@ def test_save_when_another_server_never_ends_its_save_then_says_nothing_was_save
     ):
         data_schema("associate", file_path=str(app), schema_url="app.schema.json")
 
-    assert SchemaManager(config.parent).find_schemas(app) == []
+    assert SchemaManager(config.parent).find_schemas(app).schemas == []
 
 
 def test_save_when_the_disk_is_full_then_the_saved_settings_stay(

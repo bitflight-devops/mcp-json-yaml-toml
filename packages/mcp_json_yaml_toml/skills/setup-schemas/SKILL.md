@@ -12,7 +12,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
 
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the guessed one is for another tool. On a rerun, keep the schema associations that work.
 
-2. **Find** a schema for each listed file: one in the project, one from the action `find`, or one from the tool's documentation. Try it with `validate` and `schema_url`, as a web address or an absolute path. A format of the project itself can have none.
+2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. For files that the team's projects share, ask the user which repository has the schemas, and which tag or branch to follow. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. A format of the project itself can have none.
 
 3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where it would go, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
 
@@ -23,15 +23,31 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
    - TOML, first line: `#:schema <schema>`
    - JSON whose schema lists `$schema` as a property, a key: `"$schema": "<schema>"`
 
-   **In the project's catalog**, for all other JSON, JSON Lines, and several files of one kind. The server finds the project schema associations at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address or a path from the `.schemas` folder, and `fileMatch` is a glob from the project's top folder. Let each file fit one entry. An entry has no effect on a file that names a schema itself, even one that cannot be used:
+   **In the project's catalog**, for all other JSON, JSON Lines, and several files of one kind. The server finds the project schema associations at `.schemas/catalog.json` in the project's top folder. In it, `url` is a web address, or the `git+https://` address of a schema. For a schema file of the project, it is a path from the `.schemas` folder. `fileMatch` is a glob from the project's top folder. Let each file fit one entry. An entry has no effect on a file that names a schema itself, even one that cannot be used:
 
    ```json
    {
+     "$schema": "https://www.schemastore.org/schema-catalog.json",
+     "version": 1,
      "schemas": [
        {
          "name": "Product",
-         "url": "../contracts/product.schema.json",
+         "description": "A product of the shop",
+         "url": "https://schemas.example.com/product.schema.json",
          "fileMatch": ["shop/*/product.json"]
+       }
+     ]
+   }
+   ```
+
+   If another repository has a `.schemas/catalog.json` with the schemas, name that repository in `.schemas/config.json`, beside the catalog or without one, and leave its schemas and patterns there. `files` has globs like `fileMatch`. Name only the files that the other repository is for, because all of its entries count for them:
+
+   ```json
+   {
+     "extends": [
+       {
+         "catalog": "git+https://git.example.com/orders.git#v2",
+         "files": ["data/orders/**"]
        }
      ]
    }
