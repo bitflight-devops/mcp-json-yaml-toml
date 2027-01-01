@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -69,6 +70,7 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
@@ -77,8 +79,8 @@ MAX_SCHEMAS = 20
 
 # The check after an edit cuts its report on a file at 3,000 characters, and these come
 # before the errors
-MAX_OLD_COPIES = 3
-MAX_OLD_COPY_CHARS = 500
+MAX_PLACES = 3
+MAX_PLACE_CHARS = 500
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
@@ -108,7 +110,7 @@ SCHEMA_ERRORS = (
 
 
 def address_of(schema: SchemaInfo) -> str:
-    """Get the address of a schema, and the place that names it for the file, if any."""
+    """Get the address of a schema, and of the shared catalog to correct, if any."""
     if not schema.named_by:
         return schema.url
     return f"{schema.url}, named by {schema.named_by}"
@@ -117,9 +119,9 @@ def address_of(schema: SchemaInfo) -> str:
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
-        f"The schema for this file could not be used ({address_of(schema)}): "
-        f"{problem.rstrip('.')}. "
-        f"The file was not checked. {CHOOSE_SCHEMA}"
+        f"A schema for this file could not be used or looked up: {schema.name} "
+        f"({address_of(schema)}): {problem.rstrip('.')}. The file is not checked until "
+        f"that is corrected, or until it has another schema. {CHOOSE_SCHEMA}"
     )
 
 
@@ -177,39 +179,48 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
 
 def missed_schema(unavailable: dict[str, str]) -> str:
     """Say that a list of schemas is missing, as the end of a sentence about a file."""
-    problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
+    problems = "; ".join(name_problems(unavailable))
     return (
         "it can have a schema that was not found, because a list of schemas could not "
         f"be loaded ({problems})"
     )
 
 
-def implied_note(schema: SchemaInfo) -> str:
-    """Say that a schema is implied and how to choose one. Empty if it is explicit."""
-    if not schema.implied:
+def guess_note(schema: SchemaInfo) -> str:
+    """Say that a schema is a guess and how to choose one. Empty if it was chosen."""
+    if not schema.guessed:
         return ""
     return (
-        f" This schema, {schema.name}, is only implied by the file's path, so it can "
+        f" This schema, {schema.name}, is only a guess from the file's path, so it can "
         f"be the wrong one. {CHOOSE_SCHEMA}."
     )
 
 
-def old_copies_note(old_copies: dict[str, str]) -> str:
-    """Say that a search used old copies of repositories.
+def search_note(found: FoundSchemas) -> str:
+    """Say which old copies a search used, and which keys it did not know.
 
-    Args:
-        old_copies: Why each of them could not be refreshed. Without any, the note is
-            empty.
+    Returns:
+        Empty text if there is none of either.
     """
-    if not old_copies:
-        return ""
+    notes = []
+    if found.old_copies:
+        listed = list_places(found.old_copies)
+        notes.append(f"An old copy was used, because a refresh failed: {listed}.")
+    if found.unknown_keys:
+        listed = list_places(found.unknown_keys)
+        notes.append(f"Keys that this server does not know have no effect: {listed}.")
+    return " ".join(notes)
+
+
+def list_places(places: dict[str, str]) -> str:
+    """List the first places, each with what to say about it, and count the others."""
     listed = [
-        cut_middle(f"{address}: {why}", MAX_OLD_COPY_CHARS)
-        for address, why in list(old_copies.items())[:MAX_OLD_COPIES]
+        cut_middle(f"{place}: {text}", MAX_PLACE_CHARS)
+        for place, text in list(places.items())[:MAX_PLACES]
     ]
-    if len(old_copies) > MAX_OLD_COPIES:
-        listed.append(f"and {len(old_copies) - MAX_OLD_COPIES} more")
-    return f"An old copy was used, because a refresh failed: {'; '.join(listed)}."
+    if len(places) > MAX_PLACES:
+        listed.append(f"and {len(places) - MAX_PLACES} more")
+    return "; ".join(listed)
 
 
 SchemaResult = Literal["valid", "invalid", "not checked"]
@@ -670,13 +681,13 @@ __all__ = [
     "find_line_errors",
     "find_problems_and_gap",
     "format_errors",
-    "implied_note",
+    "guess_note",
     "missed_schema",
     "no_schema_message",
-    "old_copies_note",
     "parse_content_for_validation",
     "read_schema",
     "read_validator",
+    "search_note",
     "several_schemas_message",
     "unchecked_schema_message",
 ]

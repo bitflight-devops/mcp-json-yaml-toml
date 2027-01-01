@@ -48,8 +48,8 @@ FILES = {
     "part.json": '{"$schema": "./.schemas/whole.json#/$defs/port"}',
     "plain.toml": "port = 1\n",
     "comment.json": "{ // why\n}\n",
-    "implied.json": '{"port": 1}',
-    "implied.yaml": 'port: "1"\n',
+    "guessed.json": '{"port": 1}',
+    "guessed.yaml": 'port: "1"\n',
     "chosen/right.json": '{"port": "1"}',
     "chosen/wrong.json": '{"port": 1}',
     "chosen/broken_and_wrong.jsonl": '{"port": 1}\n{\n',
@@ -89,8 +89,8 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
 
     cache = tmp_path / "cache"
     cache.mkdir()
-    implied = {"implied": (["implied.*"], port.as_uri())}
-    (cache / "catalog.json").write_text(catalog(implied), "utf-8")
+    guesses = {"guess": (["guessed.*"], port.as_uri())}
+    (cache / "catalog.json").write_text(catalog(guesses), "utf-8")
     manager = SchemaManager(cache_dir=cache)
     monkeypatch.setattr("mcp_json_yaml_toml.check.schema_manager", manager)
     return manager
@@ -118,7 +118,7 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
             "Cannot detect format from extension '.csv'",
             "could not be read",
         ),
-        ("implied.json", 0, "implied schema (", "invalid for an implied schema"),
+        ("guessed.json", 0, "guessed schema (", "invalid for a guessed schema"),
         ("several/a.json", 0, "2 schemas fit this file", "not checked"),
         ("comment.json", 0, "has comments", "without a schema"),
         ("far/a.json", 0, "could not be used", "not checked"),
@@ -137,7 +137,7 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("plain.toml", 0, "", "without a schema"),
         ("off.json", 0, "", "turned off in .gitattributes"),
         ("chosen/right.json", 0, "", "valid"),
-        ("implied.yaml", 0, "", "valid for an implied schema"),
+        ("guessed.yaml", 0, "", "valid for a guessed schema"),
     ],
 )
 def test_check_when_a_file_has_a_result_then_only_a_certain_error_fails(
@@ -170,9 +170,9 @@ def test_check_when_there_is_no_yq_then_fails_without_trying_the_other_files(
 ) -> None:
     monkeypatch.setenv("YQ_BINARY_PATH", "/no/yq")
 
-    assert check_files(["chosen/right.json", "implied.yaml", "broken.yaml"]) == 1
+    assert check_files(["chosen/right.json", "guessed.yaml", "broken.yaml"]) == 1
     problem, count = capsys.readouterr().out.splitlines()
-    assert problem.startswith("implied.yaml: YQ_BINARY_PATH set to '/no/yq'")
+    assert problem.startswith("guessed.yaml: YQ_BINARY_PATH set to '/no/yq'")
     assert count == "3 files: 1 valid, 2 not checked without yq."
 
 
@@ -190,7 +190,7 @@ def test_check_when_a_list_of_schemas_is_gone_then_says_that_schemas_can_be_miss
 ) -> None:
     uri = manager.add_custom_catalog("team", (tmp_path / "gone.json").as_uri())
 
-    assert check_files(["plain.toml", "implied.yaml"]) == 0
+    assert check_files(["plain.toml", "guessed.yaml"]) == 0
     assert capsys.readouterr().out.count(uri) == 1
 
 

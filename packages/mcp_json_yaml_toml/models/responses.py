@@ -15,7 +15,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from mcp_json_yaml_toml.schemas import SchemaInfo
-from mcp_json_yaml_toml.schemas.models import OptionalText
 
 
 class DictAccessMixin:
@@ -92,15 +91,16 @@ class ServerInfoResponse(ToolResponse):
 
 
 class SchemaResponse(DictAccessMixin, BaseModel):
-    """The schema of a file, or an outline if it does not fit on a page."""
+    """Response format for schema retrieval.
+
+    Moved from server.py -- preserves the alias for 'schema' field
+    to match the existing API contract.
+    """
 
     success: bool
     file: str
     message: str
-    title: OptionalText = ""
-    description: OptionalText = ""
-    outline: OptionalText = ""
-    schema_: Any = Field(default=None, alias="schema")
+    schema_: dict[str, Any] | None = Field(default=None, alias="schema")
     schema_info: SchemaInfo | None = None
     schema_file: str | None = None
 

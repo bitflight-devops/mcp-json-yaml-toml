@@ -4,21 +4,20 @@ import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 import httpx
 import pytest
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import SchemaManager, loading
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
-
-    from mcp_json_yaml_toml.models.responses import SchemaResponse
 
 URL = "https://acme.example/config.schema.json"
 DOWNLOADED = {"title": "downloaded", "type": "object"}
@@ -47,13 +46,9 @@ def save(path: Path, content: Any) -> Path:
     return path
 
 
-def reply_for(home: Path, url: str) -> SchemaResponse:
-    config = save(home / "project" / "settings.json", {"$schema": url})
-    return get_schema(config, SchemaManager())
-
-
 def schema_for(home: Path, url: str) -> Any:
-    return reply_for(home, url).schema_
+    config = save(home / "project" / "settings.json", {"$schema": url})
+    return get_schema(config, SchemaManager()).schema_
 
 
 def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
@@ -106,7 +101,7 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
 
     winners = []
     for folder in folders:
-        winners.append(reply_for(home, URL).title)
+        winners.append(schema_for(home, URL)["title"])
         (folder / "copy.json").unlink()
         manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 
@@ -350,6 +345,24 @@ def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
     [found] = manager.find_schemas(config).schemas
 
     assert manager.get_schema_path(found) == schema
+
+
+WSL_PATH = r"\\wsl$\Ubuntu\my shop\.schemas\catalog.json"
+
+
+@pytest.mark.e2e
+def test_path_when_a_file_url_has_the_host_of_a_windows_share_then_the_host_stays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if os.name != "nt":
+        # As Windows does it
+        monkeypatch.setattr(
+            loading, "url2pathname", lambda url: unquote(url).replace("/", "\\")
+        )
+
+    path = loading.local_path("file://wsl%24/Ubuntu/my%20shop/.schemas/catalog.json")
+
+    assert str(path) == WSL_PATH
 
 
 def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:

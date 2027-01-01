@@ -3,20 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from operator import not_
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 from strong_typing.auxiliary import Alias
-
-# What assigns a schema to a file: the call, the user, the content of the file, the
-# project's catalog, a shared one, an added one, SchemaStore.org, or an editor extension
-Source = Literal[
-    "call", "user", "content", "project", "shared", "added", "schemastore", "ide"
-]
-
-# Replies leave it out if it is empty
-OptionalText = Annotated[str, Field(exclude_if=not_)]
 
 
 class UnusableSchemaError(Exception):
@@ -28,31 +18,24 @@ class SchemaInfo:
     """A schema that belongs to a file, and how it was found.
 
     Attributes:
-        implied: Whether only a pattern from a public list or an editor extension links
-            the file to it, so that it can be the wrong one. Any other schema is
-            explicit: somebody assigned it.
+        guessed: Whether only the file's name links it to the schema, through Schema
+            Store or an editor extension. A guess can be wrong. Any other schema
+            was chosen by somebody.
         problem: Why it cannot be used. Then the URL can lead to the catalog that would
-            name it. Empty if nothing is known against it.
-        named_by: Where the link to the file is written. A path if it can be edited
-            there: the file itself, the project's catalog, or an added one. Otherwise the
-            address of a catalog, with the full commit if it is in another repository, or
-            the ID of an editor extension. Empty for the call and for a user schema
-            association.
-        pattern: The pattern of the file that links the two.
-        description: What the list that names it says about it.
-        follows: The tag or branch that led to the commit in the URL, as an address has
-            it.
+            name it. Empty if nothing is known against it, and then replies leave it
+            out.
+        named_by: The shared catalog whose entry names this schema, or the side file that
+            names this catalog. It is a path on this computer, or an address with the
+            full commit. Empty for an entry of the project's own catalog and for any
+            other source, and then replies leave it out.
     """
 
     name: str
     url: str
-    source: Source
-    implied: bool
-    problem: OptionalText = ""
-    named_by: OptionalText = ""
-    pattern: OptionalText = ""
-    description: OptionalText = ""
-    follows: OptionalText = ""
+    source: str
+    guessed: bool
+    problem: Annotated[str, Field(exclude_if=lambda problem: not problem)] = ""
+    named_by: Annotated[str, Field(exclude_if=lambda named_by: not named_by)] = ""
 
 
 @dataclass
@@ -65,10 +48,13 @@ class FoundSchemas:
             turns its schema off.
         old_copies: Why an old commit was used, for each Git repository that the search
             read and could not refresh. A newer one can name other schemas.
+        unknown_keys: The keys that this server does not know, for each side file that
+            the search read and that has some. They have no effect.
     """
 
     schemas: list[SchemaInfo]
     old_copies: dict[str, str]
+    unknown_keys: dict[str, str]
 
 
 @dataclass

@@ -6,5 +6,5 @@
   files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
   # Each process takes about a second to start
   require_serial: true
-  # The runners hide the output of a hook that passes, such as an error against an implied schema
+  # The runners hide the output of a hook that passes, such as an error against a guessed schema
   verbose: true

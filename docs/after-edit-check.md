@@ -63,20 +63,22 @@ If the file has a schema, the check reports what breaks it. It leaves out the er
 
 | What the server knows about the schema                                                                                                                  | What the check reports                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| It is explicit                                                                                                                                          | The errors                                                                                               |
-| It is implied                                                                                                                                           | The errors, with the words "implied schema"                                                              |
+| It is chosen for the file                                                                                                                               | The errors                                                                                               |
+| It is a guess                                                                                                                                           | The errors, with the words "guessed schema"                                                              |
 | Several schemas fit equally                                                                                                                             | The list of schemas. The file is not checked.                                                            |
-| An explicit schema is a file on this machine that is missing or not a valid schema                                                                      | The reason. The file is not checked.                                                                     |
+| A chosen schema is a file on this machine that is missing or not a valid schema                                                                         | The reason. The file is not checked.                                                                     |
 | `.schemas/catalog.json` is broken                                                                                                                       | The reason. The file is not checked, unless it names its schema itself or has a user schema association. |
+| `.schemas/config.json`, the [side file](schema-choice.md#schemas-in-other-repositories), is broken                                                      | The reason. The file is not checked, unless it has a schema without the side file.                       |
 | The catalog or the schema is in [another repository](schema-choice.md#schemas-in-other-repositories) that cannot be reached, and the server has no copy | The reason. The file is not checked.                                                                     |
 | That repository cannot be reached, and the server has an old copy                                                                                       | The errors, and why the copy is old. Nothing if there are no errors.                                     |
+| The side file has a key that the server does not know                                                                                                   | The errors, and the key. Nothing if there are no errors.                                                 |
 | The file with the user schema associations is broken                                                                                                    | The reason. The file is not checked.                                                                     |
-| An implied schema, or one from the web, cannot be downloaded or is not a valid schema                                                                   | The reason. The file is not checked.                                                                     |
+| A guessed schema, or one from the web, cannot be downloaded or is not a valid schema                                                                    | The reason. The file is not checked.                                                                     |
 | The schema cannot check a part of the file, for example because a link in the schema cannot be resolved                                                 | The reason. The file is not fully checked.                                                               |
 | The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes                                     | Nothing about that value                                                                                 |
 | No schema fits, but a list of schemas could not be loaded, such as the one of SchemaStore                                                               | The reason. The file is not checked.                                                                     |
 | No schema fits, and every list was searched                                                                                                             | Nothing                                                                                                  |
-| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and no other one is explicit                                      | Nothing                                                                                                  |
+| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and nobody chose another one                                      | Nothing                                                                                                  |
 
 A JSON, JSON Lines, or YAML file without data has nothing to compare with a schema, so the check reports nothing from this table for it. An example is a YAML file that holds only comments. A new TOML file that is empty counts as an empty table and is compared.
 
@@ -115,13 +117,13 @@ With this line, the check reports no real mistake in that folder either.
 
 The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
 
-| New result                                                  | What the check sends                                                                  |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Something is different, such as the line of a fault         | The full report again                                                                 |
-| The same faults, or the same errors from an explicit schema | A reminder of up to 300 characters, with the first error and the number of the others |
-| The same errors from an implied schema                      | Nothing                                                                               |
-| The same reason why the file was not checked                | Nothing                                                                               |
-| Nothing is wrong                                            | Nothing                                                                               |
+| New result                                               | What the check sends                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Something is different, such as the line of a fault      | The full report again                                                                 |
+| The same faults, or the same errors from a chosen schema | A reminder of up to 300 characters, with the first error and the number of the others |
+| The same errors from a guessed schema                    | Nothing                                                                               |
+| The same reason why the file was not checked             | Nothing                                                                               |
+| Nothing is wrong                                         | Nothing                                                                               |
 
 The server process keeps what the check reported. A session that starts a new process, also when you resume it, gets the full report again.
 

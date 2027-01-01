@@ -17,7 +17,7 @@ The user opts in to each part. Data files are all `.json`, `.jsonc`, `.jsonl`, `
   ```
 
 - Read each file that cannot be parsed. It is broken by mistake, broken on purpose as test data, or a template that another tool fills in, such as a Helm chart.
-- Look for schema associations at `.schemas/catalog.json`, for a commit hook (`.pre-commit-config.yaml`, `prek.toml`, `.husky/`, or another runner), and for the CI of the project.
+- Look for schema associations at `.schemas/catalog.json` and `.schemas/config.json`, for a commit hook (`.pre-commit-config.yaml`, `prek.toml`, `.husky/`, or another runner), and for the CI of the project.
 
 ## 2. Ask, then write
 
@@ -27,7 +27,7 @@ Tell the user what you found in a few lines. Then take these parts in order. Ask
 
 2. **Files to leave out.** Ask which of the templates and files broken on purpose the automatic checks should skip. Say that the checks then miss real mistakes in them too. Each pattern gets a line in the `.gitattributes` of the project's top folder, such as `chart/templates/** -check-data`. A folder needs the `**`, and a pattern with a space needs double quotes around it.
 
-3. **Commit check.** It stops a commit with a broken file or an error against an explicit schema, whoever made the change. Ask whether to add it to the runner of the project, or to which runner if there is none. Say which files would stop a commit that includes them, because it also reports old errors. For prek and pre-commit, add this to `.pre-commit-config.yaml`, or the same entry to `prek.toml`, with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest) as `rev`:
+3. **Commit check.** It stops a commit with a broken file or an error against a chosen schema, whoever made the change. Ask whether to add it to the runner of the project, or to which runner if there is none. Say which files would stop a commit that includes them, because it also reports old errors. For prek and pre-commit, add this to `.pre-commit-config.yaml`, or the same entry to `prek.toml`, with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest) as `rev`:
 
    ```yaml
    repos:

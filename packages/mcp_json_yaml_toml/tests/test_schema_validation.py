@@ -11,12 +11,16 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 from referencing import Resource
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
 from mcp_json_yaml_toml.services.schema_validation import read_validator
@@ -45,7 +49,7 @@ def answer_http(
 
 
 def refuse_connection(url: str) -> httpx.Response:
-    raise httpx.ConnectError(f"offline: {url}")
+    raise httpx.ConnectError("offline")
 
 
 def validate(tmp_path: Path, content: Any, schema: Any) -> dict[str, Any]:
@@ -495,8 +499,7 @@ def test_find_when_several_match_then_the_one_with_most_words_is_first(
         ("GitHub Workflow", "https://a.example/2"),
         ("Workflow", "https://a.example/0"),
     ]
-    only_projects = "The catalogs of a project: pass file_path to search them too"
-    assert response["not_searched"] == only_projects
+    assert "not_searched" not in response
 
 
 @pytest.mark.integration
@@ -580,6 +583,172 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
     response = data_schema("add_catalog", name="mine", uri=uri)
 
     assert "could not be loaded" in response["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("https://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("https://hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("HTTPS://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("ftp://user:hunter2@c.example/c.json", "ftp://...@c.example/c.json"),
+        ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
+        ("https://c.example/c.json?t=a@hunter2", "https://c.example/c.json?..."),
+        ("https://c.example/c.json?t=a#hunter2", "https://c.example/c.json?...#..."),
+        (
+            "https://c.example:8443/c.json?t=hunter2",
+            "https://c.example:8443/c.json?...",
+        ),
+        # A login with an unescaped "/"
+        ("https://user:hunter2/?@c.example/c.json", "https://..."),
+        ("https://hunter2/a@c.example/c.json", "https://..."),
+        ("https://user.name:123/hunter2@c.example/c.json", "https://..."),
+        # An unescaped "@" too
+        ("https://user:a@hunter2.b/c@c.example/c.json", "https://..."),
+        ("https://user:a@hunter2.b?c@c.example/c.json", "https://..."),
+        ("https://c.example/@scope/a@1/c.json", "https://c.example/@scope/a@1/c.json"),
+    ],
+)
+def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    address: str,
+    shown: str,
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.check.schema_manager", manager)
+    path = tmp_path / "a.json"
+    path.write_text("{}", encoding="utf-8")
+
+    added = data_schema("add_catalog", name="team", uri=address)["uri"]
+    checked = data_schema("validate", str(path))["schema_message"]
+    searched = data_schema("find", schema_name="x")["not_searched"]
+    listed = str(data_schema("list")["config"])
+    check_files([str(path)])
+
+    for text in (added, checked, searched, listed, capsys.readouterr().out):
+        assert shown in text
+        assert "hunter2" not in text
+
+
+@pytest.mark.integration
+def test_list_when_a_saved_address_has_one_slash_then_still_hides_the_login(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    with change_config(manager.config_path) as config:
+        address = "https:/user:hunter2@c.example/c.json?next=https://d.example"
+        config.custom_catalogs["team"] = address
+
+    shown = data_schema("list")["config"].custom_catalogs["team"]
+
+    assert shown == "https://..."
+
+
+@pytest.mark.integration
+def test_catalog_when_one_loads_then_still_says_that_a_similar_one_did_not(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    def respond(url: str) -> httpx.Response:
+        if url.endswith("path=b.json"):
+            return httpx.Response(200, json={"schemas": []})
+        raise httpx.ConnectError("offline")
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    for name in ("a", "b"):
+        manager.add_custom_catalog(name, f"https://git.example/raw?path={name}.json")
+
+    for uri in ("a", "b"):
+        manager.load_catalog(f"https://git.example/raw?path={uri}.json")
+
+    missing = name_problems(manager.catalog_problems)
+    assert missing == ["https://git.example/raw?...: offline"]
+
+
+@pytest.mark.integration
+def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_login(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    asked = []
+
+    def respond(url: str) -> httpx.Response:
+        asked.append(url)
+        return httpx.Response(200, json={"schemas": []})
+
+    answer_http(mocker, respond)
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    address = "https://c.example/c.json?token=hunter2"
+    data_schema("add_catalog", name="team", uri=address)
+
+    shown = data_schema("list")["config"].custom_catalogs["team"]
+    data_schema("add_catalog", name="team", uri=shown)
+
+    assert asked == [address, address]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    ("uri", "problem"),
+    [
+        ("https://c.example/c.json?...", "stands for an address"),
+        ("https://c.example/c.json?...&path=b.json", "stands for an address"),
+        ("https://c.example/c.json?token=...", "stands for an address"),
+        ("https://c.example/c.json?... ", "stands for an address"),
+        ("https://user:...@c.example/c.json", "stands for an address"),
+        ("https://...", "stands for an address"),
+        ("https://new:hunter2@c.example/c.json?...", "stands for an address"),
+        ("https:/new:hunter2@c.example/c.json?next=https://d.example", "https://"),
+        ("https:/new:hunter2@c.example/c.json", "starts with https://"),
+    ],
+)
+def test_add_catalog_when_the_address_cannot_be_one_then_keeps_the_saved_one(
+    tmp_path: Path, mocker: MockerFixture, uri: str, problem: str
+) -> None:
+    saved = "https://new:hunter2@c.example/c.json"
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    manager.add_custom_catalog("team", saved)
+
+    with pytest.raises(ToolError, match=problem) as error:
+        data_schema("add_catalog", name="team", uri=uri)
+
+    assert "hunter2" not in str(error.value)
+    assert load_config(manager.config_path).custom_catalogs == {"team": saved}
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+def test_add_catalog_when_a_path_looks_like_a_shown_address_then_loads_the_file(
+    tmp_path: Path,
+) -> None:
+    catalog = write_catalog(tmp_path, name="acme", file_match="acme.yaml")
+    named = catalog.rename(tmp_path / "catalog.json#...")
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+
+    saved = manager.add_custom_catalog("acme", str(named))
+
+    assert manager.load_catalog(saved) is not None
+
+
+@pytest.mark.integration
+def test_add_catalog_when_only_the_scheme_was_corrected_then_saves_the_new_address(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("team", "HTTPS://c.example/c.json")
+
+    saved = manager.add_custom_catalog("team", "https://c.example/c.json")
+
+    assert manager.load_catalog(saved) is not None
 
 
 @pytest.mark.integration

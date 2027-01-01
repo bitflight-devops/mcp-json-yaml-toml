@@ -5,8 +5,7 @@ Modules:
     config_file: Reading and changing the saved schema settings
     loading: Reading catalogs, addresses, patterns, and the schema that a file names
     git_files: Files in other Git repositories (GitFiles, etc.)
-    lookup: The steps of the search for the schema of a file
-    survey: All schemas that a file could have, and a search of the known ones
+    catalog_files: The two files of a catalog, and the schema of the side file
     scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
     manager: SchemaManager facade class

@@ -20,14 +20,21 @@ jobs:
       UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: claude/modest-clarke-xyovin
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
       - shell: bash
         run: |
           uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+      - name: Without the fix, the test fails
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          file=packages/mcp_json_yaml_toml/schemas/git_files.py
+          cp $file saved.py
+          grep -v 'retry_while_in_use(lambda: file.open' saved.py > $file
+          if uv run pytest --no-cov -q -k moving_it; then exit 1; fi
+          cp saved.py $file
+          for n in 1 2 3 4 5 6; do uv run pytest --no-cov -q -n 2 -k "moving_it or many_start" || exit 1; done
       - timeout-minutes: 20
         run: uv run pytest -m e2e --no-cov -rs

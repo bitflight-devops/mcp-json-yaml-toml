@@ -14,6 +14,7 @@ from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError
 from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.services.file_versions import way_to_ignore
 from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
 from mcp_json_yaml_toml.tools.schema import handle_schema_validate
@@ -32,6 +33,7 @@ class Outcome:
     problems: tuple[str, ...] = ()
     fails: bool = False
     old_copies: dict[str, str] = field(default_factory=dict)
+    unknown_keys: dict[str, str] = field(default_factory=dict)
 
 
 def check_files(names: Sequence[str]) -> int:
@@ -50,6 +52,7 @@ def check_files(names: Sequence[str]) -> int:
         return 0
     outcomes = []
     old_copies: dict[str, str] = {}
+    unknown_keys: dict[str, str] = {}
     for name in names:
         try:
             outcome = check_file(name)
@@ -63,14 +66,17 @@ def check_files(names: Sequence[str]) -> int:
             print(f"{name}: {problem}")
         outcomes.append(outcome)
         old_copies |= outcome.old_copies
-    for uri, why in schema_manager.catalog_problems.items():
+        unknown_keys |= outcome.unknown_keys
+    for problem in name_problems(schema_manager.catalog_problems):
         print(
-            f"A list of schemas could not be loaded, so some can be missing: {uri}: {why}"
+            f"A list of schemas could not be loaded, so some can be missing: {problem}"
         )
     for uri, why in old_copies.items():
         print(
             f"Shared schemas could not be refreshed, so an old copy was used: {uri}: {why}"
         )
+    for place, keys in unknown_keys.items():
+        print(f"Keys that this server does not know have no effect: {place}: {keys}")
     counts = Counter(outcome.counted_as for outcome in outcomes)
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
@@ -92,7 +98,11 @@ def check_file(name: str) -> Outcome:
         )
     except (ToolError, OSError) as e:
         return Outcome("could not be read", (str(e),), fails=True)
-    return replace(judge(path, result), old_copies=result.get("old_copies_used", {}))
+    return replace(
+        judge(path, result),
+        old_copies=result.get("old_copies_used", {}),
+        unknown_keys=result.get("unknown_keys", {}),
+    )
 
 
 def is_turned_off(file_format: FormatType) -> bool:
@@ -123,10 +133,10 @@ def judge_schema(result: dict[str, Any]) -> Outcome:
     if not schema or check == "not checked":
         return Outcome(check, (result["schema_message"],))
     if check == "valid":
-        return Outcome("valid for an implied schema" if schema["implied"] else check)
+        return Outcome("valid for a guessed schema" if schema["guessed"] else check)
     why = f"({schema['url']}): {result['schema_message']}"
-    if schema["implied"]:
+    if schema["guessed"]:
         return Outcome(
-            "invalid for an implied schema", (f"breaks its implied schema {why}",)
+            "invalid for a guessed schema", (f"breaks its guessed schema {why}",)
         )
     return Outcome(check, (f"breaks its schema {why}",), fails=True)

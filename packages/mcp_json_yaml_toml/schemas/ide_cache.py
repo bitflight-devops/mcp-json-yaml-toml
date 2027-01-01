@@ -210,8 +210,7 @@ class IDESchemaProvider:
                 name=mapping.extension_id,
                 url=f"file://{mapping.schema_path}",
                 source="ide",
-                implied=True,
-                named_by=mapping.extension_id,
+                guessed=True,
             )
             _, patterns = schemas.setdefault(place, (schema, []))
             patterns.extend(mapping.file_match)

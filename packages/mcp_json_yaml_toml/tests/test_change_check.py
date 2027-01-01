@@ -492,14 +492,12 @@ def test_check_when_an_editor_brings_a_broken_schema_then_says_so(
 ) -> None:
     schema = tmp_path / "s.json"
     schema.write_text("[]", "utf-8")
-    implied = SchemaInfo("widget", schema.as_uri(), "schemastore", implied=True)
+    guess = SchemaInfo("widget", schema.as_uri(), "catalog", guessed=True)
     monkeypatch.setattr(
-        runtime.schema_manager.ide_provider,
-        "schemas",
-        lambda: [(implied, ["app.json"])],
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
     )
 
-    assert "app.json was not checked. Its implied" in edit("app.json", '{"mode": 1}')
+    assert "app.json was not checked. Its guessed" in edit("app.json", '{"mode": 1}')
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
@@ -851,20 +849,18 @@ def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_shor
     assert again.endswith("(and 8 more).")
 
 
-def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
+def test_check_when_the_schema_is_a_guess_then_reports_an_error_only_once(
     tmp_path: Path,
     schema_url: str,
     edit: Callable[..., str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    implied = SchemaInfo("widget", schema_url, "schemastore", implied=True)
+    guess = SchemaInfo("widget", schema_url, "catalog", guessed=True)
     monkeypatch.setattr(
-        runtime.schema_manager.ide_provider,
-        "schemas",
-        lambda: [(implied, ["app.json"])],
+        runtime.schema_manager.ide_provider, "schemas", lambda: [(guess, ["app.json"])]
     )
 
-    assert "breaks its implied schema" in edit("app.json", '{"mode": "turbo"}')
+    assert "breaks its guessed schema" in edit("app.json", '{"mode": "turbo"}')
     assert not edit("app.json", '{"mode": "turbo", "a": 1}')
     assert "'hyper'" in edit("app.json", '{"mode": "hyper"}')
     edit("app.json", '{"mode": "hyper"')

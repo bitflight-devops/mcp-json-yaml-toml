@@ -1,4 +1,4 @@
-"""Tests for which schema a file gets, and what an implied one may do."""
+"""Tests for which schema a file gets, and what a guessed one may do."""
 
 from __future__ import annotations
 
@@ -29,9 +29,6 @@ STORE = {
 }
 
 
-OWN_CATALOG_URL = "https://acme.example/catalog.json"
-
-
 def write_catalog(folder: Path, schemas: dict[str, tuple[list[str], str]]) -> Path:
     entries = []
     for name, (patterns, value_type) in schemas.items():
@@ -51,17 +48,7 @@ def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
     folder = tmp_path / "store"
     folder.mkdir()
     catalog = write_catalog(folder, STORE)
-    own = {
-        "name": "own",
-        "url": "https://acme.example/own.json",
-        "description": "Files of acme",
-        "fileMatch": ["one.json", "**/data/one.json"],
-    }
-    served = {
-        SCHEMA_STORE_CATALOG_URL: catalog.read_bytes(),
-        OWN_CATALOG_URL: json.dumps({"schemas": [own]}).encode(),
-        own["url"]: b"{}",
-    }
+    served = {SCHEMA_STORE_CATALOG_URL: catalog.read_bytes()}
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
         side_effect=lambda request: httpx.Response(
@@ -102,17 +89,17 @@ def hook_report(path: str) -> str:
     return result["hookSpecificOutput"]["additionalContext"] if result else ""
 
 
-def test_validate_and_hook_when_an_implied_schema_is_broken_then_call_it_implied(
+def test_validate_and_hook_when_a_guessed_schema_is_broken_then_call_it_a_guess(
     tmp_path: Path,
 ) -> None:
     path = write(tmp_path / "one.json", '{"v": 5}')
 
     validated = data_schema("validate", path)
 
-    assert validated["schema_info"]["implied"]
-    assert "only implied" in validated["schema_message"]
+    assert validated["schema_info"]["guessed"]
+    assert "only a guess" in validated["schema_message"]
     told = hook_report(path)
-    assert "one.json breaks its implied schema" in told
+    assert "one.json breaks its guessed schema" in told
     assert "action=" not in told
     for text in (validated["schema_message"], told):
         assert "5 is not of type 'string'" in text
@@ -133,7 +120,7 @@ def in_an_added_catalog(tmp_path: Path, _schema: str) -> None:
     data_schema("add_catalog", name="mine", uri=str(catalog))
 
 
-def test_validate_when_an_implied_schema_checked_a_part_then_does_not_call_it_a_fit(
+def test_validate_when_a_guessed_schema_checked_a_part_then_does_not_call_it_a_fit(
     tmp_path: Path, store: Path
 ) -> None:
     path = write(tmp_path / "one.yaml", "v: a\n---\nv: 1\n")
@@ -142,11 +129,11 @@ def test_validate_when_an_implied_schema_checked_a_part_then_does_not_call_it_a_
 
     assert validated["schema_check"] == "not checked"
     assert "Only document 0 was checked" in validated["schema_message"]
-    assert "only implied" in validated["schema_message"]
+    assert "only a guess" in validated["schema_message"]
     assert "fits" not in validated["schema_message"]
 
 
-def test_validate_when_a_file_fits_an_implied_schema_then_still_calls_it_implied(
+def test_validate_when_a_file_fits_a_guessed_schema_then_still_calls_it_a_guess(
     tmp_path: Path, store: Path
 ) -> None:
     path = write(tmp_path / "one.json", '{"v": "a"}')
@@ -154,14 +141,14 @@ def test_validate_when_a_file_fits_an_implied_schema_then_still_calls_it_implied
     validated = data_schema("validate", path)
 
     assert validated["schema_check"] == "valid"
-    assert "only implied" in validated["schema_message"]
+    assert "only a guess" in validated["schema_message"]
 
 
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
-def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
+def test_validate_when_a_schema_was_chosen_then_no_guess_is_used(
     tmp_path: Path, extensions: Path, store: Path, choose: Callable[[Path, str], None]
 ) -> None:
-    """The implied schemas for the same name, which want other types, do not count."""
+    """The guesses for the same name, which want other types, do not count."""
     install_extension(extensions, "1.0.0", "one.json")
     path = write(tmp_path / "one.json", '{"v": "a"}')
     choose(tmp_path, (store / "number.schema.json").as_uri())
@@ -169,98 +156,8 @@ def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
     validated = data_schema("validate", path)
 
     assert "'a' is not of type 'integer'" in validated["schema_message"]
-    assert "only implied" not in validated["schema_message"]
-    assert not validated["schema_info"]["implied"]
-
-
-def in_the_call(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
-    result: dict[str, Any] = data_schema("validate", str(path), schema_url=own["url"])
-    return result
-
-
-def by_the_user(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
-    data_schema("associate", str(path), schema_url=own["url"])
-    return data_schema("validate", str(path))
-
-
-def in_the_file(path: Path, own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
-    write(path, json.dumps({"$schema": own["url"]}))
-    return data_schema("validate", str(path))
-
-
-def in_the_project(
-    path: Path, own: dict[str, Any], _extensions: Path
-) -> dict[str, Any]:
-    write(path.parents[1] / ".schemas/catalog.json", json.dumps({"schemas": [own]}))
-    return data_schema("validate", str(path))
-
-
-def in_an_added_file(
-    path: Path, own: dict[str, Any], _extensions: Path
-) -> dict[str, Any]:
-    added = write(path.parents[1] / "added.json", json.dumps({"schemas": [own]}))
-    data_schema("add_catalog", name="own", uri=Path(added).as_uri())
-    return data_schema("validate", str(path))
-
-
-def in_an_added_list(
-    path: Path, _own: dict[str, Any], _extensions: Path
-) -> dict[str, Any]:
-    data_schema("add_catalog", name="own", uri=OWN_CATALOG_URL)
-    return data_schema("validate", str(path))
-
-
-def in_the_store(path: Path, _own: dict[str, Any], _extensions: Path) -> dict[str, Any]:
-    return data_schema("validate", str(path))
-
-
-def in_an_extension(
-    path: Path, _own: dict[str, Any], extensions: Path
-) -> dict[str, Any]:
-    install_extension(extensions, "1.0.0", "**/data/one.json")
-    return data_schema("validate", str(path))
-
-
-@pytest.mark.parametrize(
-    ("assign", "source", "place", "pattern"),
-    [
-        (in_the_call, "call", None, None),
-        (by_the_user, "user", None, None),
-        (in_the_file, "content", Path("data/one.json"), None),
-        (in_the_project, "project", Path(".schemas/catalog.json"), "**/data/one.json"),
-        (in_an_added_file, "added", Path("added.json"), "**/data/one.json"),
-        (in_an_added_list, "added", OWN_CATALOG_URL, "**/data/one.json"),
-        (in_the_store, "schemastore", SCHEMA_STORE_CATALOG_URL, "one.json"),
-        (in_an_extension, "ide", "acme.tool", "**/data/one.json"),
-    ],
-)
-def test_schema_info_when_a_schema_is_assigned_then_says_where_that_is_written(
-    tmp_path: Path,
-    extensions: Path,
-    assign: Callable[[Path, dict[str, Any], Path], dict[str, Any]],
-    source: str,
-    place: Path | str | None,
-    pattern: str | None,
-) -> None:
-    folder = tmp_path / "project"
-    path = folder / "data/one.json"
-    write(path, "{}")
-    own = {
-        "name": "own",
-        "url": Path(write(folder / "own.schema.json", "{}")).as_uri(),
-        "description": "Files of acme",
-        "fileMatch": ["one.json", "**/data/one.json"],
-    }
-
-    info = assign(path, own, extensions)["schema_info"]
-
-    assert info["source"] == source
-    assert info["implied"] == (source in {"schemastore", "ide"})
-    named_by = str(folder / place) if isinstance(place, Path) else place
-    assert info.get("named_by") == named_by
-    assert info.get("pattern") == pattern
-    described = "Files of acme" if source in {"project", "added"} else None
-    assert info.get("description") == described
+    assert "only a guess" not in validated["schema_message"]
+    assert not validated["schema_info"]["guessed"]
 
 
 def test_schema_url_when_given_then_decides_for_that_call_only(
@@ -302,8 +199,7 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
     assert not schema["success"]
     for text in (validated["schema_message"], schema["message"], hook_report(path)):
         for name in ("text", "number"):
-            address = (store / f"{name}.schema.json").as_uri()
-            assert f"{name} ({address}, named by {SCHEMA_STORE_CATALOG_URL})" in text
+            assert f"{name} ({(store / f'{name}.schema.json').as_uri()})" in text
         assert "schema_url" in text
         assert 'action="associate"' in text
 

@@ -35,11 +35,11 @@
   "tools": [
     {
       "name": "data",
-      "description": "Show the structure of a file, or a schema"
+      "description": "Show the structure of a file, or the schema that it has"
     },
     {
       "name": "data_schema",
-      "description": "Validate files against schemas, and list, find, and choose schemas"
+      "description": "Validate files against schemas, and find and choose schemas"
     }
   ],
   "prompts_generated": true,

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Side file of a schema catalog",
+  "description": "What .schemas/config.json can hold. The file stands beside .schemas/catalog.json, or alone.",
+  "$comment": "Where a value can hold a login, its form is checked with if and else, because the error of const says what was expected. The errors of type and pattern repeat the value.",
+  "if": { "type": "object" },
+  "else": {
+    "const": { "extends": ["git+https://host/team/repository.git#version"] }
+  },
+  "properties": {
+    "$schema": {
+      "description": "For editors. It has no effect on this server.",
+      "type": "string"
+    },
+    "extends": {
+      "description": "Other catalogs. Their associations count for a file that no entry of this catalog fits. The order of the list means nothing.",
+      "if": { "type": "array" },
+      "else": { "const": ["git+https://host/team/repository.git#version"] },
+      "items": {
+        "description": "A catalog, or an object that also says for which files it counts.",
+        "if": { "type": "object" },
+        "else": { "$ref": "#/$defs/catalog" },
+        "properties": {
+          "catalog": { "$ref": "#/$defs/catalog" },
+          "files": {
+            "description": "Patterns of the files that the catalog counts for. They start in the folder that holds .schemas, in the project whose file is checked. Without this key, the catalog counts for all files.",
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1
+          }
+        },
+        "required": ["catalog"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "catalog": {
+      "description": "An address in another Git repository, or a path in the same repository, which starts in the folder of this file. A path that ends in .json leads to a catalog. Any other path leads to a folder, and .schemas/catalog.json in it is the catalog. An address without a path leads to the top folder of its repository.",
+      "if": {
+        "type": "string",
+        "pattern": "^(git\\+(https|ssh)://.+|(?!git\\+)[^/:#\\\\][^:#\\\\]*)$"
+      },
+      "else": {
+        "const": "git+https://host/team/repository.git#version, git+ssh://git@host/team/repository.git#version, or a path from the folder of this file, such as ../contracts"
+      }
+    }
+  }
+}

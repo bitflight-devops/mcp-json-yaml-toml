@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastmcp.exceptions import ToolError
 from fastmcp.tools import tool
 from pydantic import Field
 
@@ -22,14 +21,14 @@ from mcp_json_yaml_toml.services.get_operations import (
 )
 
 
-@tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=60.0)
+@tool(annotations={"readOnlyHint": True, "openWorldHint": False}, timeout=60.0)
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     key_path: Annotated[
         str | None,
         Field(
-            description="Show only the part of the file or schema at this path, such as "
-            "'servers[0]' or 'files[\"a.txt\"]'"
+            description="Outline only the part at this path, such as 'servers[0]' or "
+            "'files[\"a.txt\"]'"
         ),
     ] = None,
     data_type: Annotated[
@@ -45,16 +44,8 @@ def data(
             description="Optional YAML document index for multi-document files (0-based)"
         ),
     ] = None,
-    schema_url: Annotated[
-        str | None,
-        Field(
-            description="With data_type 'schema': show this schema instead of the one that "
-            "the file has. Takes a url from data_schema with action 'find'. Then the "
-            "file need not exist"
-        ),
-    ] = None,
 ) -> DataResponse | SchemaResponse | ServerInfoResponse:
-    """Show what a JSON, JSON Lines, YAML, or TOML file holds, or show a schema.
+    """Show what a JSON, JSON Lines, YAML, or TOML file holds, or get its schema.
 
     Use before you read from a file that is large or that you do not know. The outline
     is short, however large the file is: one line for each path, with its type, count and
@@ -72,9 +63,7 @@ def data(
     if data_type == "meta":
         return get_server_info()
 
-    if schema_url and data_type != "schema":
-        raise ToolError("schema_url needs data_type 'schema'")
-    path = resolve_file_path(file_path, must_exist=not schema_url)
+    path = resolve_file_path(file_path)
     if data_type == "schema":
-        return get_schema(path, schema_manager, schema_url, key_path)
+        return get_schema(path, schema_manager)
     return get_structure(path, key_path, document_index, schema_manager)

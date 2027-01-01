@@ -19,7 +19,7 @@ the project shares.
 _Avoid_: the project's map, schema map
 
 **Shared catalog**:
-A schema catalog in another Git repository that an entry of the project's catalog leads to. It can lead to further ones.
+A schema catalog that the project's side file extends, usually one in another Git repository. It can extend further ones.
 _Avoid_: schema repository, central catalog
 
 **User schema association**:
@@ -27,13 +27,9 @@ A schema association that is saved on one machine, with the `data_schema` action
 `associate`.
 _Avoid_: saved choice, user assignment
 
-**Explicit**:
-What a schema is if somebody assigned it to the data file: in the call, in a user schema association, in the file, or in an entry of the project's catalog, a shared catalog, or a catalog that the user added.
-_Avoid_: chosen
-
-**Implied**:
-What a schema is if only a pattern from SchemaStore.org or an editor extension links the data file to it. It can belong to another tool.
-_Avoid_: guess, guessed
+**Guess**:
+A schema that only a data file's name suggests, from an editor extension or
+SchemaStore.org. It can belong to another tool.
 
 **Valid**:
 A schema checked the whole data file, and nothing in it breaks the schema.
@@ -44,6 +40,22 @@ A schema checked the data file, and something in it breaks the schema.
 **Not checked**:
 No schema checked the whole data file: it cannot be parsed, it has no schema, several fit
 it equally, its schema could not be used, or only a part of it was checked.
+
+### The shape of a data file
+
+**Outline**:
+A summary of a data file with each label path once, and with the types, the count, the size, and a few values of what is there. It describes what the file holds, not what a schema allows.
+_Avoid_: map, collection, keys
+
+**Key path**:
+The way to one value in a data file, such as `users[0].role`.
+
+**Label path**:
+The way to all values that share it, such as `.users[].role`.
+
+**Dictionary**:
+An object whose keys are data, such as IDs, and whose entries are alike. An outline describes its entries together.
+_Avoid_: map, collection
 
 ### Where a schema comes from
 
@@ -100,8 +112,7 @@ _Avoid_: origin
 
 ### Words for ideas that are not built
 
-Side file, extends, root, and home catalog are agreed and not built yet. These two are only
-ideas:
+Root and home catalog are agreed and not built yet. Nor can a side file say yet where its schemas are, or for which data files the public fallback does not count. These two are only ideas:
 
 **Explicit source**:
 A source that counts only for the files that name it, and never through a guess.
