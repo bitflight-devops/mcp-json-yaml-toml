@@ -50,7 +50,8 @@ _Avoid_: extends, include, delegate
 **Source**:
 Where a schema or a catalog is fetched from: a path, a Git repository at a version, or a
 web address. An association says which schema, and its source says where that is. The
-field `source` in a reply is older and means the layer.
+field `source` in a reply is something else: the kind of layer. There, `catalog` can be the
+project, a catalog that a user added, or SchemaStore.org.
 _Avoid_: registry, index
 
 **Layer**:
