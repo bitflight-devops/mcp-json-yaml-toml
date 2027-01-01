@@ -2,7 +2,6 @@
 /// `.a[] | select(.type == "order").id`.
 ///
 /// What is written is valid in both. What is read may be shorter: `a-b[0].c` is clear here too.
-/// `a.0` names the key `0`, or the first item of a list if there is no such key.
 namespace jyt.path
 
 pub enum Step {
@@ -11,6 +10,8 @@ pub enum Step {
     Items,
     /// From 0, or from the end if it is below 0
     Item(i64),
+    /// A number behind a point: an item of a list, or a name of an object. What is there decides.
+    Number(str),
     /// The objects in which a field has this value. `text` is the value as JSON, and `null` also fits
     /// an object without the field.
     Kind { by: Vec<str>, text: str },
@@ -45,6 +46,7 @@ pub fn below(parent: str, step: Step) -> str {
         .Name(name) => if plain(name) { "$parent.$name" } else { "$parent$joint[${quoted(name)}]" },
         .Items => "$parent$joint[]",
         .Item(n) => "$parent$joint[$n]",
+        .Number(name) => below(parent, .Name(name.clone())),
         .Kind { by, text } => "$parent${if parent.is_empty() { "" } else { " | " }}select(${names(by)} == $text)",
     }
 }
@@ -84,7 +86,7 @@ priv fn text_at(t: [u8], mut at: u64) -> str fails { Unclear } {
 priv fn bare(c: u8) -> bool { c > ' ' && std.bytes.find_byte(".[]{}()|,;=!*?\"'\\", 0, 16, c) == 16 }
 
 /// One step. `fresh` says that it is the first of a path, which needs no point.
-priv fn step(t: [u8], mut at: u64, fresh: bool, items: bool) -> Step fails { Unclear } {
+priv fn step(t: [u8], mut at: u64, fresh: bool) -> Step fails { Unclear } {
     if t[at] == '.' || (fresh && t[at] != '[') {
         if t[at] == '.' { at += 1 }
         if at < t.len && (t[at] == '"' || t[at] == '\'') { return .Name(text_at(t, mut at)?) }
@@ -93,11 +95,8 @@ priv fn step(t: [u8], mut at: u64, fresh: bool, items: bool) -> Step fails { Unc
             while at < t.len && bare(t[at]) { at += 1 }
             if at == start { fail Unclear { at, what: "a name. A name with a space or a sign such as * needs [\"...\"]" } }
             let name = std.text.from_utf8_lossy(t[start..at])
-            if items && std.text.is_ascii_digit(t[start]) {
-                let number = std.num.parse_i64(name) ?? -1
-                if number >= 0 { return .Item(number) }
-            }
-            return .Name(move name)
+            let number = std.text.is_ascii_digit(t[start]) && (std.num.parse_i64(name) ?? -1) >= 0
+            return if number { .Number(move name) } else { .Name(move name) }
         }
     }
     if at >= t.len || t[at] != '[' { fail Unclear { at, what: "a point, a bracket, or select(...)" } }
@@ -118,11 +117,23 @@ priv fn step(t: [u8], mut at: u64, fresh: bool, items: bool) -> Step fails { Unc
     found
 }
 
+/// Whether two values, written as JSON, are the same for `jq`. It compares numbers as 64-bit floats.
+pub fn same(a: [u8], b: [u8]) -> bool {
+    if std.bytes.eq(a, b) { return true }
+    if a[0] == '"' && b[0] == '"' {
+        if std.bytes.find_byte(a, 0, a.len, '\\') == a.len && std.bytes.find_byte(b, 0, b.len, '\\') == b.len { return false }
+        return (std.json.key_str(a[1..a.len - 1]) ?? "") == (std.json.key_str(b[1..b.len - 1]) ?? "")
+    }
+    let x = std.num.parse_f64(std.text.from_utf8_lossy(a)) ?? std.f64.NAN
+    let y = std.num.parse_f64(std.text.from_utf8_lossy(b)) ?? std.f64.NAN
+    x == y
+}
+
 /// The names of a field, such as `.type` or `.meta["the type"]`.
 pub fn field(text: str) -> Vec<str> fails { Unclear } {
     let out: Vec<str> = []
     for s in read(text)? {
-        if s is .Name(name) { out.push(name.clone()) } else { fail Unclear { at: 0, what: "a field, such as .type" } }
+        if s is .Name(name) | .Number(name) { out.push(name.clone()) } else { fail Unclear { at: 0, what: "a field, such as .type" } }
     }
     out
 }
@@ -131,7 +142,7 @@ priv fn kind(t: [u8], mut at: u64) -> Step fails { Unclear } {
     let by: Vec<str> = []
     spaces(t, mut at)
     while at < t.len && (t[at] == '.' || t[at] == '[') {
-        if step(t, mut at, false, false)? is .Name(name) { by.push(name.clone()) } else { fail Unclear { at, what: "a field, such as .type" } }
+        if step(t, mut at, false)? is .Name(name) | .Number(name) { by.push(name.clone()) } else { fail Unclear { at, what: "a field, such as .type" } }
     }
     spaces(t, mut at)
     if at + 2 > t.len || t[at] != '=' || t[at + 1] != '=' || by.is_empty() { fail Unclear { at, what: "a comparison, such as .type == \"order\"" } }
@@ -162,8 +173,8 @@ priv fn inside_text(t: [u8], at: u64) -> bool {
     inside
 }
 
-/// The steps of a key path. With `items`, a number behind a point is an item of a list.
-pub fn read(text: str, items: bool = false) -> Vec<Step> fails { Unclear } {
+/// The steps of a key path.
+pub fn read(text: str) -> Vec<Step> fails { Unclear } {
     let t: [u8] = text
     let out: Vec<Step> = []
     let at: u64 = 0
@@ -179,7 +190,7 @@ pub fn read(text: str, items: bool = false) -> Vec<Step> fails { Unclear } {
         if std.bytes.starts_with(t[at..], "select(") { at += 7; out.push(kind(t, mut at)?); fresh = false; continue }
         if fresh && t[at] == '.' && (at + 1 == t.len || t[at + 1] == ' ' || t[at + 1] == '|') { at += 1; fresh = false; continue }
         if fresh && !out.is_empty() && t[at] != '.' { fail Unclear { at, what: "a path that starts with a point, or select(...)" } }
-        out.push(step(t, mut at, fresh, items)?)
+        out.push(step(t, mut at, fresh)?)
         fresh = false
     }
 }

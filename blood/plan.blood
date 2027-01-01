@@ -10,6 +10,8 @@ pub struct Place {
     pub path: str
     /// The field that tells kinds apart, or nothing
     pub by: Vec<str> = []
+    /// Whether the caller named that field
+    pub given: bool = false
     /// Names that are described once for all kinds
     pub shared: Vec<str> = []
     /// The names of the object are data, except those in `fields`
@@ -168,7 +170,7 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         }
         let out = shared.clone()
         for s in skip { out.push(s.clone()) }
-        w.plan.places.push(Place { path: path.clone(), by: field.clone(), shared: move shared })
+        w.plan.places.push(Place { path: path.clone(), by: field.clone(), given: !by.is_empty(), shared: move shared })
         for g in 0..rows.len() {
             let text = groups.keys_view()[g].clone()
             let kind = jyt.path.below(path, .Kind { by: field.clone(), text: move text })

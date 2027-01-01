@@ -10,7 +10,6 @@ priv const SHOWN: u64 = 7
 priv const TOP: u64 = 5
 priv const SHORT: u64 = 60
 priv const NAMES: u64 = 240
-priv const LONG: u64 = 2_000
 
 @derive(Copy)
 priv struct Next { node: u32, of: u64 }
@@ -93,13 +92,13 @@ priv fn repeats(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
 }
 
 /// What an object has, behind its type and number
-priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node, by_caller: bool) -> str {
+priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
     if n.types[0] == 0 { return "" }
     let out = repeats(d, n)
     if n.place != jyt.describe.NONE {
         let p = d.plan.places[n.place.to_u64()]
         if !p.by.is_empty() {
-            out.push("; ${n.kinds.len()} kinds by ${jyt.path.names(p.by)}, ${if by_caller { "as asked" } else { "which is a guess" }}")
+            out.push("; ${n.kinds.len()} kinds by ${jyt.path.names(p.by)}, ${if p.given { "as asked" } else { "which is a guess" }}")
             if n.names.len() > 1 { out.push("; described for all kinds together: ${names_of(n, NAMES)}") }
             if n.more_kinds > 0 { out.push(". ${n.more_kinds} objects of further kinds are not described") }
             return out
@@ -116,11 +115,10 @@ priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node, by_caller: bool) -
     out
 }
 
-priv struct Out { lines: Vec<str>, next: Vec<Next>, by_caller: bool, whole: bool }
+priv struct Out { lines: Vec<str>, next: Vec<Next>, whole: bool }
 
 priv fn add(mut o: Out, move line: str) {
-    if line.len() > LONG { line = "${line[0..line.floor_char_boundary(LONG)]} ... (cut)" }
-    o.lines.push(move line)
+    o.lines.push(jyt.names.cut(move line))
 }
 
 /// The lines of one node: itself, its kinds, and its items. Its fields come one level later.
@@ -129,8 +127,7 @@ priv fn add(mut o: Out, move line: str) {
 priv fn emit(d: jyt.describe.Describe, at: u32, of: u64, beside: str, mut o: Out) {
     let n = d.nodes[at.to_u64()]
     let share = if of > 0 && n.seen < of { " (of $of)" } else { "" }
-    let asked = at == 0 && o.by_caller
-    add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n, asked)}${if beside.is_empty() { "" } else { ". In jq, this path also gives the named fields of $beside, which are not counted here" }}")
+    add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n)}${if beside.is_empty() { "" } else { ". In jq, this path also gives the named fields of $beside, which are not counted here" }}")
     if at == 0 && !o.whole && d.page.count > 0 && d.page.line() is .Some(names) { o.lines.push(names) }
     if at == 0 && !o.whole && n.kinds.is_empty() && !n.names.is_empty() {
         // The caller asked for this object, so all its names come first
@@ -160,14 +157,14 @@ priv fn below(d: jyt.describe.Describe, at: u32, mut o: Out) {
     for c in n.names.values_view() { if d.nodes[c.to_u64()].seen > 0 { o.next.push(Next { node: c, of: objects }) } }
     for i in order {
         let k = d.nodes[kinds[i].to_u64()]
-        add(mut o, "${k.path}  ${k.seen}x${holds(d, k, false)}")
+        add(mut o, "${k.path}  ${k.seen}x${holds(d, k)}")
         below(d, kinds[i], mut o)
     }
     if n.items != jyt.describe.NONE { emit(d, n.items, 0, if n.names.is_empty() && n.kinds.is_empty() { "" } else { jyt.path.shown(n.path) }, mut o) }
 }
 
-pub fn of(d: jyt.describe.Describe, whole: bool, by_caller: bool) -> Vec<str> {
-    let o = Out { lines: [], next: [], by_caller, whole }
+pub fn of(d: jyt.describe.Describe, whole: bool) -> Vec<str> {
+    let o = Out { lines: [], next: [], whole }
     emit(d, 0, 0, "", mut o)
     while !o.next.is_empty() {
         for n in std.mem.take(mut o.next) { emit(d, n.node, n.of, "", mut o) }

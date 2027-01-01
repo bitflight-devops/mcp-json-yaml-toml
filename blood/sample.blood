@@ -30,13 +30,14 @@ priv fn put(mut text: std.bytes.Bytes, part: [u8]) -> jyt.tape.Span {
     jyt.tape.Span { start, end: text.len().to_u32() }
 }
 
-priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64) {
+priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64, whole: str) {
     let row = from.rows[at]
     let key = put(mut s.tape.text, from.slice(row.key))
     let place = s.tape.rows.len()
     if !row.kind.holds() {
         let text = from.slice(row.text)
-        let span = put(mut s.tape.text, text[0..std.num.min(text.len, SHORT + 1)])
+        let most = if !whole.is_empty() && std.bytes.eq(from.slice(row.key), whole) { text.len } else { SHORT + 1 }
+        let span = put(mut s.tape.text, text[0..std.num.min(text.len, most)])
         s.tape.rows.push(jyt.tape.Row { kind: row.kind, key, text: span, next: place.to_u32() + 1 })
         return
     }
@@ -45,15 +46,16 @@ priv fn Sample.write(mut s: Sample, from: jyt.tape.Tape, at: u64, depth: u64) {
     let child = at + 1
     let items: u64 = 0
     while depth < DEPTH && child < end && (row.kind is .Object || items < ITEMS) {
-        s.write(from, child, depth + 1)
+        s.write(from, child, depth + 1, whole)
         child = from.after(child)
         items += 1
     }
     s.tape.rows[place].next = s.tape.rows.len().to_u32()
 }
 
-/// Keep a value that is whole in its piece.
-pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64) { if s.tape.rows.len() < MOST { s.write(from, at, 0) } }
+/// Keep a value that is whole in its piece. A field with the name `whole` keeps long texts, because
+/// the caller wants to know the kinds by them.
+pub fn Sample.keep(mut s: Sample, from: jyt.tape.Tape, at: u64, whole: str) { if s.tape.rows.len() < MOST { s.write(from, at, 0, whole) } }
 
 /// An object or list that goes on behind its piece.
 pub fn Sample.enter(mut s: Sample, from: jyt.tape.Tape, at: u64) {

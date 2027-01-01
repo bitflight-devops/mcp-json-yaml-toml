@@ -143,6 +143,30 @@ test "a line of a log that ends inside a text says so, also with the line ends o
     assert told("/a.jsonl", "{\"a\": 1}\r\n{\"a\": \"us\r\n", Ask { file: "" })?.notes == ["Line 2 is left out, because it cannot be read: expected a second \" in the same line, at column 10."]
 }
 
+test "a number behind a point can be an item in one step and a name in the next" {
+    let text = "{\"items\": [{\"responses\": {\"200\": {\"d\": \"x\"}}}]}"
+    assert line(text_of("/a.json", text, "items.0.responses.200")?, ".items[0].responses[\"200\"].d") == "string, 1x: \"x\""
+}
+
+test "a value in select(...) fits however the file writes it" {
+    assert line(text_of("/a.jsonl", "{\"t\": \"\\u00e9\", \"k\": 1}\n{\"t\": \"e\", \"k\": 2}\n", "select(.t == \"é\").k")?, "select(.t == \"é\").k") == "number, 1x: 1"
+    assert line(text_of("/a.jsonl", "{\"t\": 1.0, \"k\": 1}\n{\"t\": 2, \"k\": 2}\n", "select(.t == 1).k")?, "select(.t == 1).k") == "number, 1x: 1"
+    assert refused("/a.jsonl", "{\"t\": \"1\", \"k\": 1}\n", Ask { file: "", key_path: "select(.t == 1).k" })?.contains("has nothing at")
+}
+
+test "the line of a repeated key is given only for the whole file, because it may stand in another part" {
+    let text = "a:\n  c: 1\n  c: 2\nb:\n  d: 1\n  d: 2\n"
+    assert told("/a.yaml", text, Ask { file: "", key_path: "b" })?.notes == [".b.d is there twice in one object."]
+    assert told("/a.yaml", "ok: 9\n---\na: 1\na: 2\n", Ask { file: "", document: .Some(0) })?.notes == []
+}
+
+test "a text of many lines at the left edge is read as a whole" {
+    let text = "k: \"a"
+    for i in 0..150 { text.push("\nline$i") }
+    text.push("\"\nb: 2\n")
+    assert line(text_of("/a.yaml", text)?, ".b") == "number, 1x: 2"
+}
+
 test "a part that is not found says which lines could not be read" {
     assert refused("/a.jsonl", "x\ny\n", Ask { file: "", key_path: "a" })?.ends_with(" 2 lines cannot be read, the first is line 1: expected a value, at column 1.")
 }

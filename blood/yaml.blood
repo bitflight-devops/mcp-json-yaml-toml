@@ -28,8 +28,8 @@ priv struct Walk {
     odd_keys: bool
 }
 
-/// Each line outside needs a reading of its own
-priv const MOST_OUTSIDE: u64 = 100
+/// Each line outside needs a reading of its own. This many bytes take about 10 seconds.
+priv const MOST_READ: u64 = 300_000_000
 /// Wider than an object is ever indented
 priv const SPACES: u64 = 200
 
@@ -53,7 +53,7 @@ priv fn tree(text: [u8], mut twice: u64, mut outside: Vec<u64>) -> yaml.Doc fail
         let line = fault.1
         if fault.0 is .DuplicateKey && strict { twice = line; strict = false; continue }
         let left = fault.2.ends_with("continuation not indented enough") || fault.2 == "flow continuation line not indented enough"
-        if !left || outside.contains(line) || outside.len() == MOST_OUTSIDE { fail jyt.json.Broken { line, what: fault.2.clone() } }
+        if !left || outside.contains(line) || outside.len() * now.len > MOST_READ { fail jyt.json.Broken { line, what: fault.2.clone() } }
         let at = start_of(now, line)
         let next = std.bytes.Bytes.new()
         next.push_bytes(now[0..at])

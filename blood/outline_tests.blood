@@ -114,7 +114,7 @@ priv fn in_pieces(text: str, piece: u64) -> str fails { std.sys.IoError, jyt.jso
         let r = jyt.json.Reader.new(false, jyt.json.Sizes { piece, longest: 10_000 })
         let tape = jyt.tape.Tape.new()
         while r.next(fd, mut tape)? { d.feed(tape) }
-        jyt.lines.page(jyt.lines.of(d, true, false), 1).0
+        jyt.lines.page(jyt.lines.of(d, true), 1).0
     }
 }
 
@@ -174,4 +174,53 @@ test "a path that gives more in jq than is counted says so" {
     let a = told("/a.json", "{\"a\": [{\"x\": [1, 2]}, {\"x\": {\"p\": 3}}], \"b\": [[4]]}", Ask { file: "" })?
     assert line(a.text, ".a[].x[]") == "number, 2x: 1 1x, 2 1x. In jq, this path also gives the named fields of .a[].x, which are not counted here"
     assert line(a.text, ".b[][]") == "number, 1x: 4"
+}
+
+/// A list that needs more than one piece of the file
+priv fn long_list(head: str, last: str) -> str {
+    let text = "$head["
+    for i in 0..60_000 { text.push("{\"id\": $i, \"name\": \"item $i\"}, ") }
+    text.push("$last]")
+    text
+}
+
+test "an item can be counted from the end, however long the list is" {
+    let text = long_list("", "{\"end\": [1, 2]}")
+    assert line(told("/a.json", text, Ask { file: "", key_path: "[-1]" })?.text, ".[-1]") == "object, 1x; holds: .end"
+    assert line(told("/a.json", text, Ask { file: "", key_path: "[-2].id" })?.text, ".[-2].id") == "number, 1x: 59999"
+    // A long list at the end of a long list, so the program has to count twice
+    assert line(told("/a.json", long_list("", long_list("", "7")), Ask { file: "", key_path: "[-1][-1]" })?.text, ".[-1][-1]") == "number, 1x: 7"
+}
+
+test "an object that is too large to see its kind in time is named, and not only left out" {
+    let text = "[${long_list("{\"pad\": ", "0")}, \"type\": \"a\", \"z\": 1}, {\"type\": \"a\", \"z\": 2}]"
+    let found = told("/a.json", text, Ask { file: "", key_path: ".[] | select(.type == \"a\").z" })?
+    assert line(found.text, ".[] | select(.type == \"a\").z") == "number, 1x: 2"
+    assert found.notes == ["Objects that are so large that their kind was not clear in time: 1. They are left out."]
+    assert refused("/a.json", text, Ask { file: "", key_path: ".[] | select(.type == \"b\").z" })?.contains("Objects that are so large that their kind was not clear in time: 1.")
+}
+
+test "a field that the caller names is no guess, also for the items of a list, and may have long texts" {
+    let long = "https://example.com/a/path/that/is/longer/than/the/sample/keeps/for/any/other/field/"
+    let text = "["
+    for i in 0..200 { text.push("{\"url\": \"$long${i % 2}\", \"ids\": {\"a${i * 7}\": 1, \"b${i * 11}\": 2, \"c${i * 13}\": 3}}, ") }
+    text.push("{\"url\": null}]")
+    let whole = told("/a.json", text, Ask { file: "", by: ".url" })?.text
+    assert line(whole, ".[]").contains("3 kinds by .url, as asked")
+    assert line(whole, ".[] | select(.url == \"${long}1\").ids").contains("its names are data")
+}
+
+test "no page is longer than 10,000 characters, however long the names are" {
+    let head = "h".repeat(1900)
+    let text = "{\"$head\": {"
+    for i in 0..3000 { text.push("\"name number $i\": $i, ") }
+    text.push("\"last\": 0}}")
+    let wide = "{"
+    for i in 0..30 { wide.push("\"$i${"w".repeat(12_000)}\": $i, ") }
+    wide.push("\"last\": 0}")
+    for (content, key) in [(text, head), ("{\"a\": $wide}", "a")] {
+        let pages = told("/a.json", content, Ask { file: "", key_path: key.clone() })?.pages
+        assert pages > 1
+        for page in 1..=pages { assert std.text.char_count(told("/a.json", content, Ask { file: "", key_path: key.clone(), page })?.text) < 10_000 }
+    }
 }
