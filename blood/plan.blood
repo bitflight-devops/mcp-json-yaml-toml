@@ -476,11 +476,18 @@ priv fn Table.apart(t: Table) -> f64 {
 
 priv struct Flat { at: Map<str, u64>, path: Vec<Vec<str>>, hash: Vec<Vec<u64>>, text: Vec<u64>, numbers: Vec<bool> }
 
+/// Whether a text starts with a date such as `2026-01-31`. Records of one time need not belong together.
+priv fn dated(text: [u8]) -> bool {
+    if text.len < 10 { return false }
+    for i in 0..10 { if (if i == 4 || i == 7 { text[i] != '-' } else { text[i] < '0' || text[i] > '9' }) { return false } }
+    true
+}
+
 /// Whether a value is a number that somebody could add up, and not an ID by its name.
 priv fn adds_up(t: jyt.tape.Tape, at: u64) -> bool {
     if !(t.rows[at].type is .Number) { return false }
     let name = std.text.from_utf8_lossy(t.key(at))
-    !(name == "id" || name.ends_with("_id") || name.ends_with("Id") || name.ends_with("ID"))
+    !(name == "id" || name == "number" || name.ends_with("_id") || name.ends_with("Id") || name.ends_with("ID"))
 }
 
 priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut f: Flat) {
@@ -504,7 +511,7 @@ priv fn flatten(t: jyt.tape.Tape, object: u64, above: Vec<str>, record: u64, mut
             while f.hash[i].len() < record { f.hash[i].push(0) }
             if f.hash[i].len() == record {
                 f.hash[i].push(t.hash(child))
-                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() { f.text[i] += 1 }
+                if row.type is .String && row.text.end - row.text.start <= jyt.sample.SHORT.to_u32() && !dated(t.slice(row.text)) { f.text[i] += 1 }
                 if adds_up(t, child) { f.numbers[i] = true }
                 if row.type is .Object { let r = child + 1; while r < t.after(child) { if adds_up(t, r) { f.numbers[i] = true; break }; r = t.after(r) } }
             }

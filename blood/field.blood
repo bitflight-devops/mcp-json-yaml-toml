@@ -3,6 +3,9 @@
 namespace jyt.field
 
 /// Different values that are counted one by one
+/// How little a text tells that has no values: see `Field.in_log`
+priv const RANGE: u64 = 1000
+priv const NUMBER: u64 = 2000
 priv const LISTED: u64 = 64
 /// A value is rare until it came more often than this
 priv const RARE: u64 = 8
@@ -186,17 +189,22 @@ priv fn Field.listed(f: Field) -> str {
     out
 }
 
-/// The values for the page about a log, or nothing if the records that stand there say enough
-pub fn Field.in_log(f: Field) -> str {
+/// What the page about a log says of the values, or nothing if the records that stand there say enough.
+/// Of a list, it has at most `most` values. The number is smaller the more the text tells: how many values
+/// there are if it lists them, then `RANGE` for their range or form, and `NUMBER` for only how many differ.
+pub fn Field.in_log(f: Field, most: u64) -> (str, u64) {
     let simple = f.simple()
     let numbers = f.types[3] > 0 && f.types[3] + f.types[5] == simple
-    if simple == 0 || (!f.many && f.values.len() == 1) { return "" }
+    if simple == 0 || (!f.many && f.values.len() == 1) { return ("", NUMBER) }
     if f.values.len() <= (if numbers { FEW_NUMBERS } else { FEW }) && simple > f.values.len() && f.all_short(SHORT_IN_LOG) {
-        return std.text.join(["${literal(f.values[i].text, f.values[i].type)}:${f.values[i].count}" for i in f.by_count()], " ")
+        let order = f.by_count()
+        let more = if order.len() > most { " and ${order.len() - most} more" } else { "" }
+        order.truncate(most)
+        return ("${std.text.join(["${literal(f.values[i].text, f.values[i].type)}:${f.values[i].count}" for i in order], " ")}$more", f.values.len())
     }
-    if numbers { return f.range.show() }
-    if f.types[2] == 0 { return "" }
+    if numbers { return (f.range.show(), RANGE) }
+    if f.types[2] == 0 { return ("", NUMBER) }
     let c = f.distinct.count()
     let like = f.shapes.show()
-    "${if c.exact && c.number == simple { "all different" } else { "${c.about()} different" }}${if like.is_empty() { "" } else { " like $like" }}"
+    ("${if c.exact && c.number == simple { "all different" } else { "${c.about()} different" }}${if like.is_empty() { "" } else { " like $like" }}", if like.is_empty() { NUMBER } else { RANGE })
 }

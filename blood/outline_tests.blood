@@ -349,3 +349,48 @@ test "values that rise are all different, however many they are, until one comes
     assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".id" })?.text, ".id").starts_with("number, 200001x, about ")
     assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .id: rises with the lines from 0 to 199999, and goes back once\n")
 } }
+
+test "a time is no ID, and the number of an issue is nothing to add up" { provide { std.tasks.PoolTasks } {
+    for timed in [false, true] {
+        let text = ""
+        for i in 0..3_000u64 {
+            text.push(if timed { "{\"at\": \"2026-01-01T00:00:00.${1000 + i / 3}Z\", \"load\": ${(i / 3 * 7919) % 1000}, \"n\": $i}\n" } else { "{\"issue\": {\"url\": \"u${i % 700}\", \"number\": ${i % 700}}, \"n\": $i}\n" })
+        }
+        assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == "3000x"
+    }
+} }
+
+priv const KINDS: [str; 12] = ["build", "call", "drop", "edit", "fail", "grow", "hold", "init", "join", "kill", "link", "move"]
+
+/// Records of 12 kinds that are too wide for one page. Each kind has an object of its own, with 30 long texts
+/// that all differ, a state, a field that only some have, and a list with objects of two kinds.
+priv fn wide() -> str {
+    let out = ""
+    for i in 0..1_200u64 {
+        let kind = KINDS[i % 12]
+        out.push("{\"type\": \"$kind\", \"$kind\": {")
+        for f in 0..30u64 { out.push("\"f$f\": \"${std.text.repeat("x", 50)}$i\", ") }
+        out.push("\"state\": \"${if i % 5 == 0 { "open" } else { "closed" }}\", ${if i % 7 == 0 { "\"note\": 1, " } else { "" }}\"said\": [{\"as\": \"text\", \"text\": \"m$i\"}, {\"as\": \"call\", \"tool\": {\"name\": \"n$i\"}}]}}\n")
+    }
+    out
+}
+
+/// What the first page says of each kind in `wide`
+priv fn kinds_of_wide() -> Vec<str> needs { std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let a = told("/a.jsonl", wide(), Ask { file: "" })?
+    assert a.pages > 1
+    let text = a.text.replace("* select", "select")
+    [block(text, "select(.type == \"$kind\")") for kind in KINDS]
+}
+
+test "a page that is too short for all records still names each field" { provide { std.tasks.PoolTasks } {
+    for kind in kinds_of_wide()? {
+        assert kind.contains("{${std.text.join(["f$f" for f in 0..30u64], " ")} state ")
+        assert kind.contains("note?") && kind.contains("said[]{as as=\"text\"(text) as=\"call\"(tool{name})}")
+    }
+} }
+
+test "a page that is too short for all values has the few ones before the number of different ones" { provide { std.tasks.PoolTasks } {
+    let kinds = kinds_of_wide()?
+    for k in 0..12u64 { assert kinds[k].contains("\n  values: .${KINDS[k]}.state \"closed\":80 \"open\":20; ") }
+} }
