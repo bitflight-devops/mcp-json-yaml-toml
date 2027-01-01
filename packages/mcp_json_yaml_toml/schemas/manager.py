@@ -474,11 +474,16 @@ class SchemaManager:
             schemas = [
                 self.with_copy(schemas[0], git_lookup, for_everyone=for_everyone)
             ]
-        if step.only_here and step.known and len(schemas) == 1:
+        if len(schemas) == 1 and schemas[0].only_here and not step.unread:
             [used] = schemas
             git_lookup.told["only_on_this_computer"][used.url] = (
                 f"named by {used.named_by}" if used.named_by else "saved for this file"
             )
+        if for_everyone and not step.is_assigned():
+            left_out = decide(self.computer_steps(file_path))
+            if left_out.known:
+                shown = "; ".join(map(shown_place, left_out.chosen()))
+                git_lookup.told["left_out"][str(file_path)] = shown
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unusable_places(file_path, git_lookup)
@@ -569,13 +574,8 @@ class SchemaManager:
             )
 
         yield from map(catalog_step, catalogs.levels())
-        here = self.computer_steps(file_path)
         if not for_everyone:
-            yield from here
-        elif (left_out := decide(here)).known:
-            catalogs.git_lookup.told["left_out"][str(file_path)] = "; ".join(
-                map(shown_place, left_out.chosen())
-            )
+            yield from self.computer_steps(file_path)
         if stop := catalogs.find_stop():
             yield Step(stop=stop)
         yield self.public_step(file_path)
@@ -590,7 +590,7 @@ class SchemaManager:
             The schema that is saved for the file, and then those of the added catalogs.
         """
         if file_path and (saved := self.user_association(file_path)):
-            yield replace(named_step(saved), only_here=True)
+            yield named_step(saved)
         known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()
@@ -598,7 +598,7 @@ class SchemaManager:
         ]
         problems = self.catalog_problems.items()
         missed = {uri: why for uri, why in problems if uri != SCHEMA_STORE_CATALOG_URL}
-        yield Step(known, missed=missed, only_here=True)
+        yield Step(known, missed=missed)
 
     def public_step(self, file_path: Path | None) -> Step:
         """Search editor extensions and Schema Store. Without a file, all schemas count."""

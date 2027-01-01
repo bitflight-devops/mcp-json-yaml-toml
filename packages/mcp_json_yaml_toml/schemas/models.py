@@ -73,6 +73,11 @@ class SchemaInfo:
     file: OptionalText = ""
     looked_in: Annotated[str, Field(exclude=True)] = ""
 
+    @property
+    def only_here(self) -> bool:
+        """Whether only this computer assigns it, so that ``check`` leaves it out."""
+        return self.source in {"user", "added"}
+
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
 # that it is about: why an old commit of a Git repository was used, which keys of a side
