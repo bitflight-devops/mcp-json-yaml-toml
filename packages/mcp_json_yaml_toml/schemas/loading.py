@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
-import hashlib
 import logging
 import os
 import re
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
@@ -26,9 +28,6 @@ if TYPE_CHECKING:
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
-
-# Files that hold no schema and can be large
-RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
@@ -270,54 +269,65 @@ def schema_filename(url: str) -> str:
     return name if name.endswith(".json") else f"{name}.json"
 
 
-def editor_cache_filenames(url: str) -> tuple[str, str]:
-    """Get the names that vscode-yaml and VS Code give their copy of a URL's schema.
-
-    https://github.com/redhat-developer/vscode-yaml/blob/1.23.0/src/json-schema-cache.ts#L53-L58
-    https://github.com/microsoft/vscode/blob/1.151.1/extensions/json-language-features/client/src/node/schemaCache.ts#L145-L147
-    """
-    encoded = url.encode()
-    return (
-        hashlib.md5(encoded, usedforsecurity=False).hexdigest(),
-        f"{hashlib.sha256(encoded).hexdigest()}.schema.json",
-    )
-
-
 def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
 
 
-def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
-    """Find the file in a folder that holds the schema of a URL, and load it."""
-    for name in editor_cache_filenames(schema_url):
-        schema = try_load_local_schema(folder / name)
-        if schema is not None:
-            return folder / name, schema
+@dataclass(frozen=True)
+class SchemaFile:
+    """A file beside a catalog.
 
-    wanted = normalize_schema_url(schema_url)
-    filename = schema_filename(schema_url)
-    try:
-        # Versions of a schema can share an $id, so the file named like the URL goes first
-        entries = sorted(
-            folder.iterdir(), key=lambda path: (path.name != filename, path.name)
-        )
-    except OSError:
-        return None
-    for entry in entries:
-        try:
-            if not entry.is_file() or entry.suffix in RECORD_SUFFIXES:
+    Attributes:
+        path: The file.
+        address: The URL or URN that the schema gives itself, or empty text.
+        broken_text: What the file holds if it is no JSON object. Otherwise None.
+    """
+
+    path: Path
+    address: str
+    broken_text: str | None
+
+
+class SchemaFolder:
+    """The schema files beside a catalog. They are read once, and only if needed."""
+
+    def __init__(self, folder: Path) -> None:
+        """Use the files in a folder, but not those in the folders below it."""
+        self.folder = folder
+
+    @cached_property
+    def files(self) -> list[SchemaFile]:
+        """All JSON files of the folder, in the order of their names."""
+        found = []
+        for path in sorted(self.folder.iterdir()):
+            if path.suffix.lower() not in {".json", ".jsonc"} or not file_exists(path):
                 continue
-        except OSError:
-            continue
-        schema = try_load_local_schema(entry)
-        if not schema:
-            continue
-        own_id = declared_id(schema)
-        if own_id and normalize_schema_url(own_id) == wanted:
-            return entry, schema
-    return None
+            schema = try_load_local_schema(path)
+            broken_text = None
+            if schema is None:
+                broken_text = ""
+                with contextlib.suppress(OSError):
+                    broken_text = path.read_bytes().decode(errors="replace")
+            address = normalize_schema_url(declared_id(schema or {}))
+            found.append(SchemaFile(path, address, broken_text))
+        return found
+
+    def find(self, url: str) -> Path | None:
+        """Find the file whose schema has an address.
+
+        A broken file that could be the one is found too, so that the reader hears about
+        it, and no other schema takes its place.
+        """
+        wanted, filename = normalize_schema_url(url), schema_filename(url)
+        ranked = []
+        for file in self.files:
+            has_address = url in (file.broken_text or "") or file.address == wanted
+            has_name = file.path.name == filename
+            if has_address or (has_name and file.broken_text is not None):
+                ranked.append((not has_address, not has_name, file.path))
+        return min(ranked)[2] if ranked else None
 
 
 def names_folder(pattern: str) -> bool:

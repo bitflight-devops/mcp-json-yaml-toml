@@ -14,12 +14,13 @@ from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.git_files import (
     CATALOG_PATH,
     ON_THIS_COMPUTER,
+    PREFIX,
     leads_to_catalog,
     parse_git_address,
     without_login,
 )
 from mcp_json_yaml_toml.schemas.loading import (
-    find_copy,
+    SchemaFolder,
     match_from_top,
     names_folder,
     normalize_schema_url,
@@ -192,6 +193,8 @@ def catalog_steps(
         SchemaInfo("The project schema associations", url, "project", implied=False)
     ]
     seen: set[str] = set()
+    # As for a path in the catalog, which can be a link
+    own_files = SchemaFolder(project_catalog.resolve().parent)
     while catalogs:
         step = Step()
         further: dict[str, SchemaInfo] = {}
@@ -220,7 +223,7 @@ def catalog_steps(
                 fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
                 if name and not fit:
                     continue
-                named = named_in(catalog, entry, project_catalog)
+                named = named_in(catalog, entry, project_catalog, own_files)
                 if is_route:
                     further.setdefault(named.url, named)
                 else:
@@ -246,16 +249,17 @@ def read_project_catalog(file: Path) -> list[SchemaEntry]:
 
 
 def named_in(
-    catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
+    catalog: SchemaInfo,
+    entry: SchemaEntry,
+    project_catalog: Path,
+    own_files: SchemaFolder,
 ) -> SchemaInfo:
     """Get what an entry of a project's or a shared catalog names."""
     address = parse_git_address(catalog.url)
     if not address:
         url = resolve_reference(entry.url, project_catalog)
-        # The standard for catalogs allows no path, so an entry can name a file by its ID
-        is_file = url.startswith("file:")
-        if not is_file and (own := find_copy(project_catalog.parent, url)):
-            url = own[0].as_uri()
+        can_be_an_id = ":" in url and not url.startswith(("file:", PREFIX))
+        own_file = own_files.find(url) if can_be_an_id else None
         return SchemaInfo(
             entry.name,
             url,
@@ -263,6 +267,7 @@ def named_in(
             implied=False,
             named_by=str(project_catalog),
             description=entry.description,
+            file=str(own_file or ""),
         )
     url = address.beside(entry.url)
     return SchemaInfo(

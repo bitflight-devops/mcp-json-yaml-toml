@@ -1,5 +1,5 @@
 {
-  "about": "Which schema a file has. Each server for these rules runs all examples. 'files' are in a new Git repository, 'web' is what the web has, and the server checks 'file'. 'schema' is a path in the repository or a web address, and 'says' is a text in the message.",
+  "about": "Which schema a file has. Each server for these rules runs all examples. 'files' are in a new Git repository, as JSON or as the text of the file, 'web' is what the web has, and the server checks 'file'. 'schema' is a path in the repository or a web address, and 'says' is a text in the message.",
   "examples": [
     {
       "name": "a schema beside the catalog is found by its $id",
@@ -114,6 +114,83 @@
       "expected": {
         "check": "valid",
         "schema": ".schemas/settings.json"
+      }
+    },
+    {
+      "name": "a broken file with the address is not replaced by the web",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/any-name.json": "{\"$id\": \"https://schemas.example.com/settings.json\",, }",
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": ".schemas/any-name.json"
+      }
+    },
+    {
+      "name": "a broken file that is only named like the address does not hide a whole one",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/any-name.json": {
+          "$id": "https://schemas.example.com/settings.json",
+          "type": "array"
+        },
+        ".schemas/settings.json": "{",
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": ".schemas/any-name.json"
+      }
+    },
+    {
+      "name": "another file that holds the address is not the schema",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "https://schemas.example.com/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/README.md": "See https://schemas.example.com/settings.json",
+        "app.json": {}
+      },
+      "web": {
+        "https://schemas.example.com/settings.json": {
+          "type": "object"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "valid",
+        "schema": "https://schemas.example.com/settings.json"
       }
     },
     {

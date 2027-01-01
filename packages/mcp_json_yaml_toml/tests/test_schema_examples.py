@@ -11,7 +11,9 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -23,11 +25,8 @@ EXAMPLES = json.loads(
 )["examples"]
 
 
-@pytest.mark.parametrize("example", EXAMPLES, ids=itemgetter("name"))
-def test_validate_when_run_on_an_example_then_uses_the_expected_schema(
-    example: dict[str, Any], tmp_path: Path, mocker: MockerFixture
-) -> None:
-    web = example.get("web", {})
+def serve(web: dict[str, Any], tmp_path: Path, mocker: MockerFixture) -> None:
+    """Let the web have only these schemas, and start with an empty cache."""
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
         side_effect=lambda request: (
@@ -37,21 +36,86 @@ def test_validate_when_run_on_an_example_then_uses_the_expected_schema(
         ),
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
-    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    for tool in ("schema", "hook"):
+        mocker.patch(f"mcp_json_yaml_toml.tools.{tool}.schema_manager", manager)
+
+
+def write_repository(tmp_path: Path, files: dict[str, Any]) -> Path:
     repository = tmp_path / "repository"
     (repository / ".git").mkdir(parents=True)
-    for name, content in example["files"].items():
+    for name, content in files.items():
         path = repository / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(content), "utf-8")
+        text = content if isinstance(content, str) else json.dumps(content)
+        path.write_text(text, "utf-8")
+    return repository
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=itemgetter("name"))
+def test_validate_when_run_on_an_example_then_uses_the_expected_schema(
+    example: dict[str, Any], tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve(example.get("web", {}), tmp_path, mocker)
+    repository = write_repository(tmp_path, example["files"])
 
     result = data_schema("validate", str(repository / example["file"]))
 
     expected = example["expected"]
     schema = expected["schema"]
-    url = schema if "://" in schema else (repository / schema).as_uri()
-    assert (result["schema_check"], result["schema_info"]["url"]) == (
-        expected["check"],
-        url,
-    )
+    found = result["schema_info"]
+    used = found.get("file") or found["url"]
+    places = {schema, str(repository / schema), (repository / schema).as_uri()}
+    assert (result["schema_check"], used in places) == (expected["check"], True), used
     assert expected.get("says", "") in result.get("schema_message", "")
+
+
+ADDRESS = "https://schemas.example.com/settings.json"
+CATALOG = {"schemas": [{"name": "Own", "url": ADDRESS, "fileMatch": ["app.json"]}]}
+OWN_FILES = {
+    ".schemas/catalog.json": CATALOG,
+    ".schemas/settings.json": {"$id": ADDRESS, "type": "array"},
+    "app.json": {},
+    "other.json": {},
+}
+
+
+def test_associate_when_a_public_list_has_the_address_too_then_saves_the_projects_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    public = {"schemas": [{"name": "Own", "url": ADDRESS, "fileMatch": []}]}
+    web = {SCHEMA_STORE_CATALOG_URL: public, ADDRESS: {"type": "object"}}
+    serve(web, tmp_path, mocker)
+    other = str(write_repository(tmp_path, OWN_FILES) / "other.json")
+
+    data_schema("associate", other, schema_name="Own")
+
+    assert data_schema("validate", other)["schema_check"] == "invalid"
+
+
+def test_hook_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+
+    told = check_changed_files("/", file_path=str(repository / "app.json"))
+
+    schema_file = json.dumps(str(repository / ".schemas" / "settings.json"))
+    assert f"{ADDRESS}, in {schema_file[1:-1]}" in told
+
+
+def test_validate_when_the_catalog_is_a_link_then_looks_beside_the_real_one(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    files = {name.replace(".schemas", "shared"): OWN_FILES[name] for name in OWN_FILES}
+    repository = write_repository(tmp_path, files)
+    (repository / ".schemas").mkdir()
+    try:
+        (repository / ".schemas/catalog.json").symlink_to("../shared/catalog.json")
+    except OSError:
+        pytest.skip("this system does not let the user make links")
+
+    checked = data_schema("validate", str(repository / "app.json"))
+
+    assert checked["schema_file"] == str(repository / "shared" / "settings.json")

@@ -105,7 +105,7 @@ def catalog_entry(
     if any(schema.url.startswith("file:") for schema in schemas):
         notes.append(
             "A file: url works only on this computer. For a schema in the project, "
-            f"write its path from {catalog.parent}, or the $id of a file in that folder"
+            f"write its path from {catalog.parent}"
         )
     entry = {
         "name": "<name>",
