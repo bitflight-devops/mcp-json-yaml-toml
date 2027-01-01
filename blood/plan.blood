@@ -81,7 +81,7 @@ priv struct Work { tape: jyt.tape.Tape, plan: Plan, logs: Vec<f64>, returning: S
 /// The objects of one place. `above` is the path of all kinds if this is one of them, and `skip`
 /// the names that are described there. `records` is false for an object that is one field of
 /// another: what it repeats is said there.
-priv struct Spot { path: str, above: str, skip: Vec<str>, depth: u64, records: bool }
+priv struct Spot { path: str, above: str, skip: Set<str>, depth: u64, records: bool }
 
 /// The plan for the values of a sample. `root` is their path, and `by` a field that the caller
 /// names for the objects at `root`, or nothing. `returning` has what a sample cannot show: the
@@ -113,7 +113,7 @@ priv fn place(mut w: Work, values: Vec<u32>, path: str, by: Vec<str>, depth: u64
     // The caller's field counts for the objects, or for the items if there are only lists
     let mine: Vec<str> = if objects.is_empty() { by.clone() } else { [] }
     if !items.is_empty() { place(mut w, items, jyt.path.below(path, .Items), mine, depth + 1, true) }
-    if !objects.is_empty() { of_objects(mut w, objects, by, Spot { path: path.clone(), above: path.clone(), skip: [], depth, records }) }
+    if !objects.is_empty() { of_objects(mut w, objects, by, Spot { path: path.clone(), above: path.clone(), skip: Set.new(), depth, records }) }
 }
 
 /// What stands below the objects of one place, by name, in the order of the file.
@@ -157,7 +157,7 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         for i in 0..names.rows.len() {
             let simple = names.types[i] & 3 == 0
             let name = names.at.keys_view()[i]
-            if names.rows[i].len() == objects.len() && simple && !skip.contains(name) { shared.push(name.clone()) }
+            if names.rows[i].len() == objects.len() && simple && !skip.contains_str(name) { shared.push(name.clone()) }
         }
         let groups: Map<str, u64> = Map.new()
         let rows: Vec<Vec<u32>> = []
@@ -172,8 +172,8 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
             }
             rows[g].push(o)
         }
-        let out = shared.clone()
-        for s in skip { out.push(s.clone()) }
+        let out = skip.clone()
+        for name in shared { let _ = out.insert(name.clone()) }
         w.plan.places.push(Place { path: path.clone(), by: field.clone(), given: !by.is_empty(), shared: move shared })
         for g in 0..rows.len() {
             let text = groups.keys_view()[g].clone()
@@ -183,9 +183,11 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         return
     }
     if data_names(names, objects.len()) is .Some(fields) {
+        let known: Set<str> = Set.new()
+        for name in fields { let _ = known.insert(name.clone()) }
         let values: Vec<u32> = []
         for i in 0..names.rows.len() {
-            if !fields.contains(names.at.keys_view()[i]) { for v in names.rows[i] { values.push(v) } }
+            if !known.contains_str(names.at.keys_view()[i]) { for v in names.rows[i] { values.push(v) } }
         }
         w.plan.places.push(Place { path: path.clone(), entries: true, fields: fields.clone() })
         place(mut w, values, jyt.path.below(path, .Items), [], depth + 1, true)
@@ -200,7 +202,7 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
     }
     for i in 0..names.rows.len() {
         let name = names.at.keys_view()[i]
-        if names.types[i] & 3 == 0 || skip.contains(name) { continue }
+        if names.types[i] & 3 == 0 || skip.contains_str(name) { continue }
         place(mut w, names.rows[i], jyt.path.below(path, .Name(name.clone())), [], depth + 1, false)
     }
 }

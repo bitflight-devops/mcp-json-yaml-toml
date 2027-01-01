@@ -330,3 +330,24 @@ test "values that rise are all different, however many they are, until one comes
     text.push("{\"id\": 7}\n")
     assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id").starts_with("number, 200001x, about ")
 }
+
+/// The same answer as `told`. It fails if the program takes too many steps, so the speed of the computer
+/// does not matter. The files of these tests need less than half of them
+@budget(max_steps: 1_000_000_000)
+priv fn told_soon(name: str, text: str, move ask: Ask) -> Answer fails { Refused, std.sys.IoError } { told(name, text, move ask)? }
+
+/// `count` names of an object that start with `name`, and the same value for each
+priv fn fields(name: str, count: u64, value: str) -> str { std.text.join(["\"$name$i\":$value" for i in 0..count], ",") }
+
+test "thousands of names that most objects have, next to thousands that are data, take few steps" {
+    let most = "{${fields("n", 10_000, "1")}}"
+    let a = told_soon("/a.json", "[$most,$most,{${fields("q", 10_000, "\"a\"")}}]", Ask { file: "" })?
+    assert line(a.text, ".[]").ends_with(" more, and 10000 names that are data, such as .q0 .q1 .q2, described as .[][]")
+}
+
+test "thousands of names that all kinds share, next to thousands of one kind, take few steps" {
+    let text = ""
+    for kind in ["a", "b", "a", "b"] { text.push("{\"type\":\"$kind\",${fields("n", 5_000, "1")},${fields(kind, 5_000, "[]")}}\n") }
+    let a = told_soon("/a.jsonl", text, Ask { file: "", by: ".type" })?
+    assert line(a.text, "select(.type == \"a\")").starts_with("2x; holds: .a0 .a1 ")
+}
