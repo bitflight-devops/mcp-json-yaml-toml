@@ -47,3 +47,40 @@ jobs:
         with:
           mode: simulation
           run: uv run pytest benchmarks/test_internals.py --codspeed --no-cov -n 0
+
+  start:
+    name: Start of the program (${{ matrix.program }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [check, server]
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      # As users get it, but with the locked dependencies, so that only a commit changes the result
+      - name: Install the program
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/program
+        run: uv sync --no-dev --no-editable --compile-bytecode
+
+      - name: Run benchmark
+        uses: CodSpeedHQ/action@v5.8.3
+        env:
+          MCP_SERVER_DIR: ${{ runner.temp }}/program/bin
+          # Results with and without this setting cannot be compared, so this job is separate
+          CODSPEED_SIMULATION_TRACK_SUBPROCESS: "true"
+        with:
+          mode: simulation
+          run: uv run pytest benchmarks/test_start.py::test_start_${{ matrix.program }} --codspeed --no-cov -n 0
