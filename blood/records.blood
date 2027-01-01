@@ -139,6 +139,12 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Set
         out.push(if kinds.len() > 1 { "Fields that many kinds have:" } else { "Over the lines of the file:" })
         out.append_move(move common)
     }
+    let links = jyt.links.lines(d)
+    if !links.is_empty() {
+        out.push("")
+        out.push("Texts of one field that stand in another, each counted once:")
+        out.append_move(move links)
+    }
     out
 }
 

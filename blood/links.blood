@@ -1,0 +1,70 @@
+/// Which texts of one field stand in another, as the ID of a call stands in the answer to it.
+namespace jyt.links
+
+/// Different texts that a field has at least
+priv const ENOUGH: u64 = 20
+/// Lines at most
+priv const LINES: u64 = 8
+/// Texts that are looked up before all are
+priv const FIRST: u64 = 16
+/// Texts of all fields together
+priv const MOST: u64 = 1_048_576
+
+/// The texts at one path, in all kinds that have it
+priv struct Ids { path: str, set: jyt.distinct.Distinct, times: u64 }
+
+/// Fields whose texts cannot all be compared are left out.
+priv fn all(d: jyt.describe.Describe) -> Vec<Ids> {
+    let places: Map<str, u64> = Map.new()
+    let out: Vec<Ids> = []
+    let lost: Set<str> = Set.new()
+    let spare = MOST * 4
+    let left = MOST
+    for n in d.nodes {
+        if n.field.seen() == 0 || n.inside.is_empty() || lost.contains(n.inside) { continue }
+        let .Some(ids) = n.field.ids() else { let _ = lost.insert(n.inside.clone()); continue }
+        let c = ids.count()
+        if ids.hashes() is .None || c.number > left { let _ = lost.insert(n.inside.clone()); continue }
+        left -= c.number
+        if places.lookup_str(n.inside) is .Some(at) { out[at].times += n.field.texts(); out[at].set.join(ids, mut spare); continue }
+        places.insert(n.inside.clone(), out.len())
+        out.push(Ids { path: n.inside.clone(), set: move ids, times: n.field.texts() })
+    }
+    out.retain({ i => !lost.contains(i.path) && i.set.count().number >= ENOUGH })
+    out
+}
+
+@derive(Copy)
+priv struct Link { from: u64, to: u64, both: u64 }
+
+pub fn lines(d: jyt.describe.Describe) -> Vec<str> {
+    let ids = all(d)
+    let links: Vec<Link> = []
+    for from in 0..ids.len() {
+        let .Some(texts) = ids[from].set.hashes() else { continue }
+        let best: Option<Link> = .None
+        for to in 0..ids.len() {
+            // Only what is there once can be what the others mean
+            let size = ids[to].set.count().number
+            if to == from || ids[to].times != size { continue }
+            if !texts[0..std.num.min(FIRST, texts.len())].any({ h => ids[to].set.has(h) }) { continue }
+            let both: u64 = 0
+            for h in texts { if ids[to].set.has(h) { both += 1 } }
+            if both * 10 < texts.len() * 9 { continue }
+            let better = if best is .Some(b) { both > b.both || (both == b.both && size < ids[b.to].set.count().number) } else { true }
+            if better { best = .Some(Link { from, to, both }) }
+        }
+        if best is .Some(b) { links.push(b) }
+    }
+    links.sort_by({ (a: Link, b: Link) -> std.Ordering => if a.both == b.both { a.from.cmp(b.from) } else { b.both.cmp(a.both) } })
+    let out: Vec<str> = []
+    for l in links {
+        // Of two fields that stand in each other, the smaller is said to stand in the larger
+        let size = ids[l.from].set.count().number
+        let other = ids[l.to].set.count().number
+        if links.any({ m => m.from == l.to && m.to == l.from }) && (size > other || (size == other && l.from > l.to)) { continue }
+        if out.len() == LINES { break }
+        out.push("  ${ids[l.from].path}: ${if l.both == size { "all $size" } else { "${l.both} of $size" }} in ${ids[l.to].path}, which has $other")
+    }
+    out
+}

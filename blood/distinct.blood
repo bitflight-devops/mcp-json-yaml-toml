@@ -130,6 +130,19 @@ priv fn Distinct.hold(mut d: Distinct, h: u64, mut spare: u64) -> bool {
     false
 }
 
+/// Whether a value is there, by its hash. Only for a count that is exact
+pub fn Distinct.has(d: Distinct, hash: u64) -> bool {
+    if d.table.is_empty() { return false }
+    let h = std.num.max(hash, 1)
+    let mask = d.table.len() - 1
+    let at = h & mask
+    while d.table[at] != 0 { if d.table[at] == h { return true }; at = (at + 1) & mask }
+    false
+}
+
+/// The hashes of all values, or nothing if they were too many to keep
+pub fn Distinct.hashes(d: Distinct) -> Option<Vec<u64>> { if d.registers.is_empty() { .Some([h for h in d.table if h != 0]) } else { .None } }
+
 pub fn Distinct.count(d: Distinct) -> Count {
     if d.rising { return Count { number: d.added, exact: true } }
     if d.registers.is_empty() { return Count { number: d.used, exact: true } }

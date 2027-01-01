@@ -404,6 +404,20 @@ test "records whose names are data are also compared" { provide { std.tasks.Pool
     assert told("/a.jsonl", text, Ask { file: "" })?.text.contains(" 400 of them repeat an earlier one exactly.")
 } }
 
+test "a field whose texts stand in another one says how many do" { provide { std.tasks.PoolTasks } {
+    // 300 calls, the answers to 290 of them in two kinds, and 40 hosts of which a first record lists 50
+    let text = "{\"op\": \"start\", \"hosts\": [${std.text.join(["{\"name\": \"host-$i\"}" for i in 0..50u64], ", ")}]}\n"
+    for i in 0..300u64 {
+        text.push("{\"op\": \"call\", \"id\": \"c-$i\", \"on\": ${if i == 7 { "null" } else { "\"host-${i % 40}\"" }}}\n")
+        if i >= 10 { text.push("{\"op\": \"${if i % 2 == 0 { "done" } else { "failed" }}\", \"of\": \"c-$i\", \"note\": \"n-$i\"}\n") }
+    }
+    let links = told("/a.jsonl", text, Ask { file: "" })?.text.split("Texts of one field that stand in another")[1].split("\n\n")[0]
+    assert links == ", each counted once:\n  .of: all 290 in .id, which has 300\n  .on: all 40 in .hosts[].name, which has 50"
+    // Answers to calls that are not there. Now the calls are fewer
+    for i in 0..29u64 { text.push("{\"op\": \"done\", \"of\": \"x-$i\", \"note\": \"m-$i\"}\n") }
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .id: 290 of 300 in .of, which has 319\n")
+} }
+
 priv const KINDS: [str; 12] = ["build", "call", "drop", "edit", "fail", "grow", "hold", "init", "join", "kill", "link", "move"]
 
 /// Records of 12 kinds that are too wide for one page. Each kind has an object of its own, with 30 long texts

@@ -103,7 +103,8 @@ priv fn Field.list(mut f: Field, text: [u8], type: jyt.tape.Type, hash: u64, mut
         } else { f.many = true }
         if f.example.is_empty() && text.len <= 48 && !(type is .Null) { f.example = std.text.from_utf8_lossy(text); f.example_type = type }
     }
-    let _ = f.distinct.add(hash, text, mut spare)
+    // That there is no value is none
+    if !(type is .Null) { let _ = f.distinct.add(hash, text, mut spare) }
 }
 
 /// Add what the same field has in a later part of the file.
@@ -137,6 +138,13 @@ pub fn Field.unique(f: Field) -> bool {
     let c = f.distinct.count()
     c.exact && c.number == f.simple() && c.number >= ENOUGH && f.longest <= LONGEST_ID && (f.types[2] == c.number || (f.types[3] == c.number && f.range.whole()))
 }
+
+/// The different values, if all are texts that can be IDs. An inexact count means that they were too many to keep
+pub fn Field.ids(f: Field) -> Option<jyt.distinct.Distinct> {
+    if f.types[2] == 0 || f.types[2] + f.types[5] != f.seen || f.longest > LONGEST_ID { .None } else { .Some(f.distinct.clone()) }
+}
+
+pub fn Field.texts(f: Field) -> u64 { f.types[2] }
 
 /// If these are whole numbers and some come more than once, how many there are from the lowest to the highest
 pub fn Field.repeats(f: Field) -> Option<f64> {
