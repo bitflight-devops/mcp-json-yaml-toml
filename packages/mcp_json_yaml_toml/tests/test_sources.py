@@ -255,6 +255,8 @@ def test_source_when_another_part_starts_alike_then_it_does_not_fit(
         "more/../../secret.json",
         "more%2f..%2f..%2fsecret.json",
         "order%00.json",
+        "C:/secret.json",
+        "c%3Asecret.json",
     ],
 )
 def test_source_when_an_address_leaves_its_folder_then_not_checked(
@@ -275,16 +277,13 @@ def test_source_when_an_address_leaves_its_folder_then_not_checked(
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("is_escaped", [False, True])
 def test_source_when_an_address_goes_on_with_a_full_path_then_it_stays_in_the_folder(
-    shop: Path, tmp_path: Path, is_escaped: bool
+    shop: Path, tmp_path: Path
 ) -> None:
     write(tmp_path / "secret.json", id_is("string"))
     add_source(shop)
     full_path = (tmp_path / "secret.json").as_posix()
-    name_in_file(
-        shop, START + (full_path.replace(":", "%3A") if is_escaped else full_path)
-    )
+    name_in_file(shop, START + full_path.removeprefix(tmp_path.drive))
 
     checked = validate(shop)
 
@@ -643,11 +642,10 @@ def test_source_when_a_link_leads_out_of_the_repository_then_both_paths_are_name
 
     assert checked["schema_check"] == "not checked"
     assert (
-        f"through a link, {shop / 'contracts/order.json'} leads out of the repository "
-        f"{shop}, to {outside / 'order.json'}"
+        f"through a link, {shop / 'contracts/order.json'} leads out of the repository, "
+        f"to {outside / 'order.json'}"
     ) in checked["schema_message"]
-    told = f"through a link, {shop / 'contracts'} leads out of the repository"
-    assert (told in about_side_file) == is_folder
+    assert ("../contracts/: through a link, " in about_side_file) == is_folder
 
 
 @pytest.mark.e2e

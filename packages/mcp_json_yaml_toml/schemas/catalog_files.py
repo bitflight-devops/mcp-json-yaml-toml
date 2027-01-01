@@ -10,7 +10,7 @@ import os
 import posixpath
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote, unquote
 
@@ -125,8 +125,12 @@ class SideFile:
             )
         folder = self.sources[start]
         names = [unquote(name) for name in path.removeprefix(start).split("/")]
-        # Without its escape, a slash starts another name, and on Windows a backslash too
-        if any(name == ".." or set(name) & set("/\\\0") for name in names):
+        # Without its escape, a slash starts another name. Windows has backslashes and
+        # drives too, and an address has to mean the same on each system.
+        if any(
+            name == ".." or set(name) & set("/\\\0") or PureWindowsPath(name).drive
+            for name in names
+        ):
             raise UnusableSchemaError(
                 f"after {start}, the address can lead out of the folder {folder}"
             )
@@ -433,7 +437,7 @@ def source_beside(side_file: str, path: str) -> str:
     top = repository_of(side_file)
     if top and not real.is_relative_to(top):
         raise UnusableSchemaError(
-            f"through a link, {place} leads out of the repository {top}, to {real}"
+            f"through a link, {place} leads out of the repository, to {real}"
         )
     return url
 
