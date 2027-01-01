@@ -430,6 +430,12 @@ priv fn lacks(s: jyt.rules.Schema, at: u64, forms: Vec<jyt.check.Form>) -> Optio
     if out.is_empty() { .None } else { .Some(move out) }
 }
 
+/// Two rules often ask for the same. This is one sentence for the reader
+priv fn tell(mut out: Vec<Told>, move text: str, move of: Vec<u64>) {
+    for i in 0..out.len() { if out[i].text == text { out[i].of.append_move(move of); return } }
+    out.push(Told { text, of })
+}
+
 /// Sentences for the faults of one value, which starts at `root`, in the order of the file. `first` is the number
 /// of the first fault. Names that an object lacks come in one.
 pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, faults: [jyt.check.Fault], first: u64) -> Vec<Told> {
@@ -452,16 +458,16 @@ pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, f
         let at = place_of(f)
         let who = who_of(s, f, part)
         let rows = refused_by_all(f)
-        if rows.is_empty() || at != f.at { out.push(Told { text: "${subject(t, root, at, part)} ${says(s, t, root, at, f, who, names)}.", of: move of }); continue }
+        if rows.is_empty() || at != f.at { tell(mut out, "${subject(t, root, at, part)} ${says(s, t, root, at, f, who, names)}.", move of); continue }
         for row in rows {
             let others: Vec<(jyt.rules.Place, bool)> = []
             if f.broken is .NoForm { forms, .. } { for form in forms { for g in form.faults { if g.at == row { let _ = refuse(g, mut others) } } } }
-            out.push(Told { text: "${subject(t, root, row, part)} is not allowed by ${who.name}${allowed(s, key_at(t, row), others)}.", of: std.mem.take(mut of) })
+            tell(mut out, "${subject(t, root, row, part)} is not allowed by ${who.name}${allowed(s, key_at(t, row), others)}.", std.mem.take(mut of))
         }
         let rest = without(f, rows)
         if rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
         let place = place_of(rest)
-        out.push(Told { text: "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, [])}.", of: [] })
+        tell(mut out, "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, [])}.", [])
     }
     out
 }
@@ -491,7 +497,10 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
         },
         .Several(forms) => {
             let out: Vec<str> = []
-            if rule_at(s, f.place) is .Some(.One { from, .. }) { for i in forms[0..std.num.min(forms.len(), MOST_FORMS)] { out.push(form(s, s.lists[(from + i).to_u64()], 0)) } }
+            let from = if rule_at(s, f.place) is .Some(.One { from, .. }) { from } else { return "fits ${forms.len()} forms, and ${who.does("takes")} only one of them" }
+            // Whatever is no object fits all of them
+            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(s, s.lists[(from + i).to_u64()], 0) }) { return "is $is, and ${who.does("takes")} an object" }
+            for i in forms[0..std.num.min(forms.len(), MOST_FORMS)] { out.push(form(s, s.lists[(from + i).to_u64()], 0)) }
             if forms.len() > MOST_FORMS { out.push("${forms.len() - MOST_FORMS} more") }
             "fits ${forms.len()} forms, and ${who.does("takes")} only one of them: ${listed(out, "and")}"
         },

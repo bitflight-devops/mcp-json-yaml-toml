@@ -54,6 +54,11 @@ test "a sentence names the line, the path, the value, and what the schema takes"
     ] { assert of(rule, value)? == want }
 }
 
+test "two rules that ask for the same make one sentence" {
+    assert of("{\"type\": \"object\", \"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
+    assert said("{\"allOf\": [{\"items\": {\"minimum\": 1}}, {\"items\": {\"minimum\": 1}}]}", "[0, 0, 0, 0, 0]")?.len() == 4
+}
+
 test "a name that the schema does not take comes with the ones that it takes" {
     for (rule, value, want) in [
         ("{\"properties\": {\"b\": {}, \"c\": {}}, \"additionalProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes only \"b\" and \"c\"."),
@@ -116,6 +121,8 @@ test "the reader knows when the sentence is about the closest form only" {
 test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [{\"required\": [\"directory\"]}, {\"required\": [\"directories\"]}, {\"required\": [\"x\"]}]}", "{\"directory\": 1, \"directories\": 2}")? == ".a fits 2 forms, and the schema takes only one of them: an object with \"directory\" and an object with \"directories\"."
     assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"$$ref\": \"#/$$defs/c\"}], \"$$defs\": {}}".replace("{\"$$ref\": \"#/$$defs/c\"}", "{\"type\": [\"object\", \"null\"]}"), "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
+    // A list fits all forms that only say what names an object has
+    assert of("{\"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
 }
 
 test "what the schema forbids is named as it stands in the file" {
