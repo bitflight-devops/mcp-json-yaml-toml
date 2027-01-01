@@ -45,7 +45,8 @@ association itself.
 
 **Side file**:
 The file beside a schema catalog with what the format of SchemaStore.org has no place for:
-which catalogs it extends, where its schemas are, and whether it is a root.
+which catalogs it extends, where its schemas are, whether it is a root, and for which data
+files the public fallback does not count.
 
 **Extends**:
 What a catalog does when it names another one whose associations count where its own do not
