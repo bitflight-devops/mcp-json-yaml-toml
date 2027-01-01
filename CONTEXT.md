@@ -35,8 +35,12 @@ _Avoid_: chosen
 What a schema is if only a pattern from SchemaStore.org or an editor extension links the data file to it. It can belong to another tool.
 _Avoid_: guess, guessed
 
-**Valid**:
-A schema checked the whole data file, and nothing in it breaks the schema.
+**Media type valid**:
+The content of a data file can be read as its format: JSON, JSON Lines, YAML, or TOML.
+
+**Schema valid**:
+A schema checked the whole data file, and nothing in it breaks the schema. The check goes no further than the schema, so it is as good as the schema is.
+_Avoid_: valid, without saying which of the two
 
 **Invalid**:
 A schema checked the data file, and something in it breaks the schema.
