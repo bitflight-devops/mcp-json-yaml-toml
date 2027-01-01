@@ -150,6 +150,7 @@ def test_validate_when_my_home_folder_names_the_one_of_another_user_then_it_coun
 
     assert checked["schema_check"] == "invalid"
     assert checked["schema_info"]["source"] == "computer"
+    assert "catalogs_not_trusted" not in checked
 
 
 @pytest.mark.parametrize(

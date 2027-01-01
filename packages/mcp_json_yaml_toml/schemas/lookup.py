@@ -320,7 +320,6 @@ class Catalogs:
                 # All that follow are too, and nobody asked for their side files
                 return
             if folder.problem:
-                # A side file can name it, and then it counts
                 if folder.place.url not in self.read:
                     told = self.git_lookup.told["catalogs_not_trusted"]
                     told[str(folder.catalog)] = folder.problem
@@ -378,7 +377,11 @@ class Catalogs:
             }
             level = Level(name, [read[key] for key in read if key not in known])
             known |= read.keys()
-            self.read |= {catalog.place.url for catalog in level.catalogs}
+            for catalog in level.catalogs:
+                self.read.add(catalog.place.url)
+                # A side file can name one that did not count as a folder above the file
+                place = written_in(catalog.place.url)
+                self.git_lookup.told["catalogs_not_trusted"].pop(place, None)
             yield level
             places = self.next_places(level)
 
@@ -571,6 +574,21 @@ def catalog_to_edit(folder: Path) -> Path | None:
         return None
     place = top / CATALOG_PATH
     return None if place.parent.exists() and distrust(place.parent) else place
+
+
+def top_of_project(folder: Path) -> Path | None:
+    """Get the folder that all other folders of a project are in.
+
+    Returns:
+        The top of the Git repository, or else the furthest folder that holds a catalog or
+        a side file. None without any of the two.
+    """
+    own = [
+        found.catalog.parents[1]
+        for found in folders_for(folder)
+        if found.source == "project" and not found.problem
+    ]
+    return top_of(folder) or next(reversed(own), None)
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:

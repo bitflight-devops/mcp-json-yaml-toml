@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any
 from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_PATH
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.loading import exact_glob
-from mcp_json_yaml_toml.schemas.lookup import catalog_to_edit, equal_entries
+from mcp_json_yaml_toml.schemas.lookup import (
+    catalog_to_edit,
+    equal_entries,
+    top_of_project,
+)
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
@@ -89,8 +93,8 @@ def next_steps(
             "lists the schemas that the project has for any file, also shared ones"
         )
         steps["assign_for_everyone"] = catalog_entry(file, catalog, survey, schemas)
-        if any(schema.source == "computer" for schema in survey.chosen):
-            folder = catalog.parents[1]
+        has_other_folder = any(one.source == "computer" for one in survey.chosen)
+        if has_other_folder and (folder := top_of_project(file.parent)):
             steps["leave_out_other_folders"] = (
                 f'"root": true in {folder / SIDE_FILE_PATH} ends the search there for all '
                 f"files in {folder}. No .schemas folder further up counts then, and not "
