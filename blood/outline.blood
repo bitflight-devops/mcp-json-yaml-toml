@@ -103,11 +103,11 @@ pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     }
     try { read_as(format, ask, by)? } catch {
         Refused { text, file } => { fail Refused { text, file } }
-        jyt.json.Broken { line, what } => {
-            if what != "expected ${jyt.json.MORE}" || ask.format is .Some(_) || !one_on_each_line(ask.file, line) { fail broken(ask, jyt.json.Broken { line, what }) }
+        jyt.json.Broken { line, what, second } => {
+            if !second || ask.format is .Some(_) || !one_on_each_line(ask.file, line) { fail broken(ask, jyt.json.Broken { line, what }) }
             let a = try { read_as(.Lines, ask, by)? } catch {
                 Refused { text, file } => { fail Refused { text, file } }
-                jyt.json.Broken { line, what } => { fail broken(ask, jyt.json.Broken { line, what }) }
+                jyt.json.Broken { line, what, .. } => { fail broken(ask, jyt.json.Broken { line, what }) }
             }
             a.notes.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.")
             move a

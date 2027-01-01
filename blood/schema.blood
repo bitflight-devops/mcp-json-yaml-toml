@@ -48,9 +48,8 @@ priv fn whole(file: str, format: jyt.source.Format) -> Option<jyt.tape.Tape> nee
     try {
         let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
         defer std.sys.Fs.close_quiet(move fd)
-        let piece = std.num.min(std.sys.Fs.size(fd)? + 1, MOST_SHOWN)
-        let s = jyt.source.open(fd, format, .None, .{ piece })?
-        if !s.next(fd)? { fail Unusable { text: "The schema is empty." } }
+        let s = jyt.source.open(fd, format, .None)?
+        if !s.next(fd, MOST_SHOWN)? { fail Unusable { text: "The schema is empty." } }
         if s.tape.rows.is_empty() { return .None }
         let tape = std.mem.replace(mut s.tape, jyt.tape.Tape.new())
         if !(tape.rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
