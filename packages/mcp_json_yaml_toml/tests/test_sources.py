@@ -13,6 +13,7 @@ from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas.git_files import copy_name
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
@@ -721,6 +722,35 @@ def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
     assert after == before
     assert " fetch " not in host.log.read_text("utf-8").removeprefix(before)
     assert copies == {file: inode(file) for file in copies}
+
+
+@pytest.mark.parametrize("address", [ADDRESS, f"{COMPANY}nowhere.json"])
+def test_shared_catalog_when_it_was_read_before_then_a_new_process_starts_no_git_program(
+    host: GitHost, shop: Path, tmp_path: Path, mocker: MockerFixture, address: str
+) -> None:
+    host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop, address)
+    first = validate(shop)
+    started = host.log.read_text("utf-8")
+    start_manager(tmp_path, mocker)
+
+    assert validate(shop) == first
+    assert host.log.read_text("utf-8") == started
+
+
+def test_shared_folder_when_the_cache_lost_a_copy_then_it_is_fetched_again(
+    host: GitHost, shop: Path, manager: SchemaManager
+) -> None:
+    commit = host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop)
+    first = validate(shop)
+    for copy in manager.git_files.cache.glob(f"*/{commit}/{copy_name(OWN_ORDER)}"):
+        copy.unlink()
+
+    assert first["schema_message"] == BROKEN
+    assert validate(shop) == first
 
 
 def test_shared_schema_when_the_branch_moved_on_then_the_commit_of_the_catalog_counts(
