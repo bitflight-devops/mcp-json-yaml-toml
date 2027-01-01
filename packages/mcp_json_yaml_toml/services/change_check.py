@@ -443,4 +443,5 @@ def same_schema_named(path: Path, now: Version, before: Version) -> bool:
     """Tell whether two versions of a file name the same schema, or both name none."""
     if now.text is None or before.text is None:
         return False
-    return schema_url_in(now.text, path.name) == schema_url_in(before.text, path.name)
+    named_before = schema_url_in(before.text.encode(), path.name)
+    return schema_url_in(now.text.encode(), path.name) == named_before
