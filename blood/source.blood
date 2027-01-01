@@ -33,6 +33,10 @@ pub linear struct Source {
     pub size: u64
     /// The last piece
     pub tape: jyt.tape.Tape
+    /// The line of the first comment in JSON, and of the first comma behind the last value of an object or
+    /// list. 0 if there is none up to the end of the last piece
+    pub comment: u64
+    pub trailing_comma: u64
     /// The schema that the file names itself, as it stands there, such as `./a.json` or `none`. A YAML or
     /// TOML file names it in a comment at its top, or else any file with a key at its top level. JSON Lines
     /// has no place for it. In JSON it is known at the end, because the key can come last
@@ -80,7 +84,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
         errdefer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
-        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -142,7 +146,7 @@ priv fn schema_key(t: jyt.tape.Tape) -> Option<str> {
     let at: u64 = 1
     while at < t.after(0) {
         if std.bytes.eq(t.key(at), jyt.header.KEY) {
-            let text = t.rows[at].type is .String && !t.dates.contains(at)
+            let text = t.rows[at].type is .String && !(t.odd.get_view(at) is .Some(.Date))
             found = if text && t.value(at).len <= jyt.header.MOST_NAME { .Some(std.json.key_str(t.value(at)) ?? "") } else { .None }
         }
         at = t.after(at)
@@ -167,6 +171,8 @@ pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs
     try {
         if s.format is .Lines | .Document {
             let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
+            s.comment = s.reader.comment
+            s.trailing_comma = s.reader.trailing_comma
             s.names = s.reader.names.clone()
             return more
         }
@@ -206,8 +212,8 @@ pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, coun
     for b in s.reader.broken { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
     if s.reader.broken_count > s.reader.broken.len() { out.push("${s.reader.broken_count - s.reader.broken.len()} further lines are left out for such reasons.") }
     for i in 0..std.num.min(repeated.len(), 5) {
-        // Of several, a YAML file does not say which one its line belongs to
-        let line = if repeated[i].line == 0 && count == 1 { twice } else { repeated[i].line }
+        // Of several in a YAML file, a note below names the line of the first one
+        let line = if s.format is .Yaml { if count == 1 { twice } else { 0 } } else { repeated[i].line }
         out.push("${repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
     }
     if !s.outside.is_empty() {

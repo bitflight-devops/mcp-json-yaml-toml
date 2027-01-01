@@ -1,24 +1,28 @@
 /// Reads TOML into one object. Its tables can stand in any order, so the whole file is in memory.
 namespace jyt.toml
 
-/// A table, a list, or a value with its place in the file
-priv struct Node { type: jyt.tape.Type, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64 }
+/// A table, a list, or a value with its place in the file. A value is always in the line of its key. A
+/// table has the line of its header, or of the first key that is in it if it has none.
+priv struct Node { type: jyt.tape.Type, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64, line: u32 }
 
-priv struct Tree { nodes: Vec<Node> }
+priv struct Tree { nodes: Vec<Node>, lines: jyt.tape.Lines }
 
 pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
     let doc = toml.parse_cst_bytes_with(text, .V1_1) catch { toml.Error { line, msg, .. } => { fail jyt.json.Broken { line, what: msg } } }
-    let t = Tree { nodes: [] }
-    let root = t.new(.Object)
+    let t = Tree { nodes: [], lines: jyt.tape.Lines.new() }
+    let root = t.new(.Object, 1)
     for section in doc.sections {
         let at = root
+        let line = t.lines.at(text, section.header_line_span.start)
         for part in section.addr {
-            at = t.child(at, part.key, if part.aot_index is .Some(_) { .List } else { .Object })
+            at = t.child(at, part.key, if part.aot_index is .Some(_) { .List } else { .Object }, line)
             if part.aot_index is .Some(i) {
-                while t.nodes[at].items.len() <= i { let item = t.new(.Object); t.nodes[at].items.push(item) }
+                while t.nodes[at].items.len() <= i { let item = t.new(.Object, line); t.nodes[at].items.push(item) }
                 at = t.nodes[at].items[i]
             }
         }
+        // The header of a table can stand below those of the tables in it
+        if section.kind is .Table { t.nodes[at].line = line }
         for item in section.items { if item is .Entry { entry } { t.entry(text, at, entry.keys, entry.value) } }
     }
     let tape = jyt.tape.Tape.new()
@@ -26,22 +30,23 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
     tape
 }
 
-priv fn Tree.new(mut t: Tree, type: jyt.tape.Type) -> u64 {
-    t.nodes.push(Node { type, names: Map.new(), items: [], from: 0, until: 0 })
+priv fn Tree.new(mut t: Tree, type: jyt.tape.Type, line: u32) -> u64 {
+    t.nodes.push(Node { type, names: Map.new(), items: [], from: 0, until: 0, line })
     t.nodes.len() - 1
 }
 
 /// What stands at a name of a table, new if nothing does
-priv fn Tree.child(mut t: Tree, table: u64, name: str, type: jyt.tape.Type) -> u64 {
+priv fn Tree.child(mut t: Tree, table: u64, name: str, type: jyt.tape.Type, line: u32) -> u64 {
     if t.nodes[table].names.lookup_str(name) is .Some(at) { return at }
-    let at = t.new(type)
+    let at = t.new(type, line)
     t.nodes[table].names.insert(name.clone(), at)
     at
 }
 
 priv fn Tree.entry(mut t: Tree, text: [u8], table: u64, keys: Vec<toml.KeySegment>, value: toml.CstValue) {
     let at = table
-    for i in 0..keys.len() - 1 { at = t.child(at, keys[i].name, .Object) }
+    let line = t.lines.at(text, keys[0].span.start)
+    for i in 0..keys.len() - 1 { at = t.child(at, keys[i].name, .Object, line) }
     let new = t.value(text, value)
     t.nodes[at].names.insert(keys[keys.len() - 1].name.clone(), new)
 }
@@ -49,25 +54,25 @@ priv fn Tree.entry(mut t: Tree, text: [u8], table: u64, keys: Vec<toml.KeySegmen
 priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
     match value {
         .Scalar { span } => {
-            let at = t.new(type_of(text[span.start..span.end]))
+            let at = t.new(type_of(text[span.start..span.end]), t.lines.at(text, span.start))
             t.nodes[at].from = span.start
             t.nodes[at].until = span.end
             at
         },
         .Array { arr } => {
-            let at = t.new(.List)
+            let at = t.new(.List, t.lines.at(text, arr.span.start))
             for item in arr.items { let new = t.value(text, item.value); t.nodes[at].items.push(new) }
             at
         },
         .InlineTable { table } => {
-            let at = t.new(.Object)
+            let at = t.new(.Object, t.lines.at(text, table.span.start))
             for entry in table.entries { t.entry(text, at, entry.keys, entry.value) }
             at
         },
     }
 }
 
-/// The outline has no type for dates and times, so they are texts.
+/// JSON has no type for dates and times, so they are texts.
 priv fn type_of(text: [u8]) -> jyt.tape.Type {
     if text[0] == '"' || text[0] == '\'' { return .String }
     if std.bytes.eq(text, "true") || std.bytes.eq(text, "false") { return .Boolean }
@@ -90,11 +95,11 @@ priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.T
     let n = t.nodes[at]
     if !n.type.holds() {
         let text = file[n.from..n.until]
-        if n.type is .String && text[0] != '"' && text[0] != '\'' { let _ = tape.dates.insert(tape.rows.len()) }
-        if n.type is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.type, key, text) }
+        if n.type is .String && text[0] != '"' && text[0] != '\'' { tape.odd.insert(tape.rows.len(), .Date) }
+        if n.type is .String { tape.simple(.String, key, plain(text), n.line) } else { tape.simple(n.type, key, text, n.line) }
         return
     }
-    let row = tape.begin(n.type, key)
+    let row = tape.begin(n.type, key, n.line)
     for item in n.items { t.write(file, item, "", mut tape) }
     let names = n.names.keys_view()
     for i in 0..names.len { t.write(file, n.names.values_view()[i], names[i], mut tape) }

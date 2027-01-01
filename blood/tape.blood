@@ -11,6 +11,16 @@ pub const SIDE: u32 = 0x8000_0000
 @derive(Copy, std.Eq)
 pub enum Type { Object, List, String, Number, Boolean, Null, Leave }
 
+/// What the type of a value leaves open, because JSON has no type for it. Only the program that the file
+/// is for knows what such a value is.
+pub enum Odd {
+    /// A date or time without quotes in TOML. Its row is a text
+    Date,
+    /// A tag in YAML that YAML does not define, such as `!Ref`. Its row is what stands behind the tag, and
+    /// what is in that has rows of its own
+    Tag(str),
+}
+
 @derive(Copy)
 pub struct Span { pub start: u32, pub end: u32 }
 
@@ -22,28 +32,65 @@ pub struct Tape {
     pub text: std.bytes.Bytes
     /// Keys whose spelling in the file has a backslash, with that resolved. And texts that JSON can
     /// spell in several ways, in the way of `std.json`.
-    pub side: std.bytes.Bytes
+    pub side: Side
     pub rows: Vec<Row>
-    /// The rows of dates and times without quotes in TOML. Their type is a text, as JSON has none for them
-    pub dates: Set<u64>
+    /// By row. A sample has none, because a plan asks for none
+    pub odd: Map<u64, Odd>
     /// Where `text` starts in the file
     pub base: u64
     /// The number of the line that `text` starts in
     pub line: u64
+    /// The line of each row, if `text` is not the file itself
+    pub lines: Vec<u32>
+}
+
+/// Texts that the file spells in another way
+pub struct Side {
+    priv text: std.bytes.Bytes
+    /// Where each text starts here, and where it starts in the text of its tape
+    priv starts: Vec<(u32, u32)>
+}
+
+pub fn Side.clear(mut s: Side) {
+    s.text.clear()
+    s.starts.clear()
+}
+
+@inline
+pub fn Side.slice(s: Side, span: Span) -> [u8] from { s } { s.text.view_of()[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
+
+/// Keep a text that stands in the file at `place`.
+pub fn Side.put(mut s: Side, text: [u8], place: u64) -> Span {
+    let start = s.text.len().to_u32()
+    s.text.push_bytes(text)
+    s.starts.push((start, place.to_u32()))
+    Span { start: start + SIDE, end: s.text.len().to_u32() + SIDE }
+}
+
+/// The same as `put`, with the text as JSON.
+pub fn Side.spell(mut s: Side, text: [u8], place: u64) -> Span {
+    let span = spelled(mut s.text, text)
+    s.starts.push((span.start, place.to_u32()))
+    Span { start: span.start + SIDE, end: span.end + SIDE }
+}
+
+/// Where the file has the text that starts at `start`
+priv fn Side.place(s: Side, start: u32) -> u32 {
+    let low: u64 = 0
+    let high = s.starts.len()
+    while low < high { let middle = (low + high) / 2; if s.starts[middle].0 < start { low = middle + 1 } else { high = middle } }
+    s.starts[low].1
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), base: 0, line: 1 }
+    Tape { text: std.bytes.Bytes.new(), side: Side { text: std.bytes.Bytes.new(), starts: [] }, rows: [], odd: Map.new(), base: 0, line: 1, lines: [] }
 }
 
 @inline
-pub fn slice(text: [u8], side: [u8], span: Span) -> [u8] from { text, side } {
-    if span.start >= SIDE { return side[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
-    text[span.start.to_u64()..span.end.to_u64()]
+pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } {
+    if span.start >= SIDE { return t.side.slice(span) }
+    t.text.view_of()[span.start.to_u64()..span.end.to_u64()]
 }
-
-@inline
-pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } { slice(t.text, t.side, span) }
 
 @inline
 pub fn Tape.key(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].key) }
@@ -66,13 +113,28 @@ pub fn Tape.place(t: Tape, at: u64) -> u64 {
     if row.text.start < SIDE { row.text.start.to_u64() } else if row.key.start < SIDE { row.key.start.to_u64() } else { 0 }
 }
 
-/// The line of the file in which a key stands, or 0 if the reader does not know it. A key with a
-/// backslash gets the line of its piece.
+/// The line of the file in which a value starts, or its key if it has one. It is 0 if the reader does
+/// not know it.
 pub fn Tape.line_of(t: Tape, at: u64) -> u64 {
-    if t.line == 0 { return 0 }
+    if !t.lines.is_empty() { return t.lines[at].to_u64() }
     let row = t.rows[at]
-    let place = if row.key.start < SIDE { row.key.start } else if row.text.start < SIDE { row.text.start } else { 0 }
+    // A key has a quote before it, so none starts at 0
+    let start = if row.key.start > 0 { row.key.start } else { row.text.start }
+    let place = if start < SIDE { start } else { t.side.place(start - SIDE) }
     t.line + std.bytes.count_byte(t.text.view_of()[0..place.to_u64()], '\n')
+}
+
+/// Counts the lines of a file up to one place after the other. No place may stand before the last one. In
+/// YAML, a line can also end with `\r` alone.
+@derive(Copy)
+pub struct Lines { priv place: u64, priv line: u64 }
+
+pub fn Lines.new() -> Lines { Lines { place: 0, line: 1 } }
+
+pub fn Lines.at(mut l: Lines, file: [u8], place: u64) -> u32 {
+    for i in l.place..place { if file[i] == '\n' || (file[i] == '\r' && file[i + 1] != '\n') { l.line += 1 } }
+    l.place = place
+    l.line.to_u32()
 }
 
 @inline @overflow(wrap)
@@ -116,11 +178,12 @@ pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
     .Some(place)
 }
 
-// ---- For readers that have the values in memory
+// ---- For readers that have the values in memory, and give the line of each, or 0
 
 /// Start an object or list. `end` takes the answer.
-pub fn Tape.begin(mut t: Tape, type: Type, key: [u8]) -> u64 {
+pub fn Tape.begin(mut t: Tape, type: Type, key: [u8], line: u32) -> u64 {
     let at = t.rows.len()
+    t.lines.push(line)
     let name = t.put(key)
     t.rows.push(Row { type, key: name, text: .{ start: name.end, end: name.end }, next: OPEN })
     at
@@ -128,16 +191,18 @@ pub fn Tape.begin(mut t: Tape, type: Type, key: [u8]) -> u64 {
 
 pub fn Tape.end(mut t: Tape, at: u64) { t.rows[at].next = t.rows.len().to_u32() }
 
-pub fn Tape.simple(mut t: Tape, type: Type, key: [u8], value: [u8]) {
+pub fn Tape.simple(mut t: Tape, type: Type, key: [u8], value: [u8], line: u32) {
     let name = t.put(key)
-    let text = name
-    if type is .String {
-        // As in JSON, with what JSON cannot hold behind a backslash, and without the quotes
-        let start = t.text.len().to_u32()
-        std.json.push_str_bytes(mut t.text, value)
-        text = Span { start: start + 1, end: t.text.len().to_u32() - 1 }
-    } else { text = t.put(value) }
+    let text = if type is .String { spelled(mut t.text, value) } else { t.put(value) }
+    t.lines.push(line)
     t.rows.push(Row { type, key: name, text, next: t.rows.len().to_u32() + 1 })
+}
+
+/// Write a text as in JSON, with what JSON cannot hold behind a backslash. The span is without the quotes.
+priv fn spelled(mut out: std.bytes.Bytes, text: [u8]) -> Span {
+    let start = out.len().to_u32()
+    std.json.push_str_bytes(mut out, text)
+    Span { start: start + 1, end: out.len().to_u32() - 1 }
 }
 
 priv fn Tape.put(mut t: Tape, bytes: [u8]) -> Span {
