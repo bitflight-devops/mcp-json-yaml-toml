@@ -330,3 +330,14 @@ test "values that rise are all different, however many they are, until one comes
     text.push("{\"id\": 7}\n")
     assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id").starts_with("number, 200001x, about ")
 }
+
+test "an object of a kind beyond the limit counts for what all kinds share, also if it is longer than a piece" {
+    let records: Vec<str> = []
+    for i in 0..300u64 { records.push("{\"type\": \"t$i\", \"id\": $i, \"pad\": [${std.text.repeat("\"x\", ", if i > 297 { 300_000 } else { 1 })}0]}") }
+    for (name, text, above) in [("/a.jsonl", std.text.join(records, "\n"), ""), ("/a.json", "[${std.text.join(records, ", ")}]", ".[]")] {
+        let all = ""
+        for page in 1..3u64 { all.push(told(name, text, Ask { file: "", by: ".type", page })?.text) }
+        assert line(all, "$above.type") == "string, 300x, all different, such as \"t0\""
+        assert line(all, "$above.id") == "number, 300x, all different, such as 0"
+    }
+}
