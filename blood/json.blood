@@ -285,6 +285,9 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
     read
 }
 
+/// Whether nothing comes behind this piece
+pub fn Reader.at_end(r: Reader, tape: jyt.tape.Tape) -> bool { r.end_of_file && r.at >= tape.text.len() }
+
 /// Write the next piece: `piece` bytes, or more if its first value is longer. The answer is false when
 /// there is none.
 pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Broken } {

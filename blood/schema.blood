@@ -25,41 +25,36 @@ priv const MOST_SHOWN: u64 = 33_554_432
 /// FastMCP fails to write a reply of about 250 levels
 priv const MOST_LEVELS: u64 = 200
 
-pub fn show(move ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
-    // A schema can have any extension, and is JSON if that says nothing. It is never JSON Lines
-    let format: jyt.source.Format = match jyt.source.format_of(ask.file) { .Some(.Yaml) => .Yaml, .Some(.Toml) => .Toml, _ => .Document }
-    ask.format = .Some(format)
-    ask.about = "The schema"
+pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
+    try {
+        jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document, schema: true }) { mut s =>
+            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+        }?
+    } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
+}
+
+priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { jyt.source.Fault, Unusable, jyt.outline.Refused } {
     let shown = Shown {}
-    if whole(ask.file, format)? is .Some(tape) && one(tape, ask.key_path) is .Some(at) {
-        if ask.page <= 1 && json(tape, at) is .Some(text) { shown.value = move text; return shown }
-        shown.title = about(tape, at, "title")
-        shown.description = about(tape, at, "description")
+    if whole(mut s)? && one(s.tape, ask.key_path) is .Some(at) {
+        if ask.page <= 1 && json(s.tape, at) is .Some(text) { shown.value = move text; return shown }
+        shown.title = about(s.tape, at, "title")
+        shown.description = about(s.tape, at, "description")
     }
-    shown.outline = .Some(try { jyt.outline.outline(ask)? } catch {
-        jyt.outline.Refused { text, file } => { if file { fail Unusable { text } }; fail jyt.outline.Refused { text, file } }
-    })
+    s.restart()
+    shown.outline = .Some(jyt.outline.of(mut s, ask)?)
     shown
 }
 
-/// The schema in one piece, or nothing if it is larger than `MOST_SHOWN` or cannot be read. The
-/// outline then says why.
-priv fn whole(file: str, format: jyt.source.Format) -> Option<jyt.tape.Tape> needs { std.sys.Fs } fails { Unusable } {
-    try {
-        let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
-        defer std.sys.Fs.close_quiet(move fd)
-        let s = jyt.source.open(fd, format, .None)?
-        if !s.next(fd, MOST_SHOWN)? { fail Unusable { text: "The schema is empty." } }
-        if s.tape.rows.is_empty() { return .None }
-        let tape = std.mem.replace(mut s.tape, jyt.tape.Tape.new())
-        if !(tape.rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
-        if tape.rows[0].next == jyt.tape.OPEN { return .None }
-        if s.next(fd)? && !s.tape.rows.is_empty() { fail Unusable { text: "It is not a schema: it has several documents." } }
-        .Some(move tape)
-    } catch {
-        std.sys.IoError { .. } | jyt.json.Broken { .. } => .None,
-        _ => ?
-    }
+/// Whether the source has the whole schema as its piece now. It has not if the schema is larger than
+/// `MOST_SHOWN` or cannot be read. The outline then says why.
+priv fn whole(mut s: jyt.source.Source) -> bool needs { std.sys.Fs } fails { jyt.source.Fault, Unusable } {
+    let more = s.next(MOST_SHOWN) catch { jyt.source.Fault { .. } => { return false } }
+    if !more { s.found_nothing()? }
+    if s.tape.rows.is_empty() { return false }
+    if !(s.tape.rows[0].kind is .Object | .Boolean) { fail Unusable { text: "It is not a schema: a schema is an object, true, or false." } }
+    if s.at_end() { return true }
+    if s.format is .Yaml { fail Unusable { text: "It is not a schema: it has several documents." } }
+    false
 }
 
 /// The row of the value at a key path, or nothing if that is not exactly one. The outline then says why.
