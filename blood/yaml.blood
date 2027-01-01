@@ -47,51 +47,124 @@ priv struct Walk {
 @derive(Copy)
 priv enum Step { Key(yaml.NodeId), Item(u64) }
 
-/// Each line outside needs a reading of its own. This many bytes take about 10 seconds.
+/// Bytes that are read again to find what a file means that YAML 1.2 does not allow. They take about 5 seconds
 priv const MOST_READ: u64 = 300_000_000
+/// Bytes that are read at a time to find the next line that starts too far left
+priv const PART: u64 = 4096
 /// Wider than an object is ever indented
 priv const SPACES: u64 = 200
 
-/// Where a line starts, counted from 1.
-priv fn start_of(text: [u8], line: u64) -> u64 {
-    let at: u64 = 0
-    for _ in 1..line { at = std.num.min(std.bytes.find_byte(text, at, text.len, '\n') + 1, text.len) }
+priv fn parse(text: [u8]) -> yaml.Doc fails { yaml.Error } {
+    yaml.Doc.parse(text, yaml.Options { documents: .Stream, max_input_bytes: text.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(text.len * 2, 1024) })?
+}
+
+priv fn fault_of(text: [u8]) -> Option<yaml.Error> { try { let _ = parse(text)?; .None } catch { yaml.Error { kind, line, col, offset, msg } => .Some(yaml.Error { kind, line, col, offset, msg }) } }
+
+/// Whether the line of a fault starts further left than the bracket or the text in quotes around it allows
+priv fn is_outside(e: yaml.Error) -> bool { e.msg.ends_with("not indented enough") }
+
+/// Whether the fault of a file is that it ends too early
+priv fn is_unfinished(text: [u8], e: yaml.Error) -> bool { e.kind is .UnexpectedEof || text[std.num.min(e.offset + 1, text.len)..].all({ (c: u8) -> bool => c <= ' ' }) }
+
+/// Where a line starts in the file that starts at `at` in the text with more spaces
+priv fn in_file(outside: Vec<u64>, at: u64) -> u64 { let n: u64 = 0; for o in outside { if o + n < at { n += SPACES } }; at - n }
+
+/// The column in the file of a place in the text with more spaces
+priv fn column(text: [u8], at: u64, outside: Vec<u64>) -> u64 { let n = jyt.json.column(text, at); if n > SPACES && outside.contains(in_file(outside, start_of(text, at))) { n - SPACES } else { n } }
+
+/// The first and the last quote or bracket that is open at the end
+priv fn unclosed(text: [u8], mut left: u64) -> Option<(u64, u64)> { jyt.unclosed.in_yaml(text, mut left, { (part: [u8]) -> bool => if fault_of(part) is .Some(e) { is_unfinished(part, e) } else { false } }) }
+
+/// Where the line starts that holds a place
+priv fn start_of(text: [u8], at: u64) -> u64 { if std.bytes.rfind_byte(text[0..at], '\n') is .Some(i) { i + 1 } else { 0 } }
+
+priv fn next_line(text: [u8], at: u64) -> u64 { std.num.min(std.bytes.find_byte(text, at, text.len, '\n') + 1, text.len) }
+
+/// The spaces at the start of a line, and what follows them and tabs
+priv fn indent(text: [u8], from: u64) -> (u64, u8) {
+    let at = from
+    while at < text.len && text[at] == ' ' { at += 1 }
+    let n = at - from
+    while at < text.len && text[at] == '\t' { at += 1 }
+    (n, if at < text.len { text[at] } else { '\n' })
+}
+
+/// The next line that has more than a comment
+priv fn content(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len && indent(text, at).1 is '#' | '\r' | '\n' { at = next_line(text, at) }
     at
 }
 
-/// The column of a place in the file. Its line can have more spaces than there.
-priv fn column(text: [u8], at: u64, more: bool) -> u64 { let n = jyt.json.column(text, at); if more && n > SPACES { n - SPACES } else { n } }
-
-/// Whether the fault of a file is that it ends too early
-priv fn unfinished(text: [u8], kind: yaml.ErrorKind, at: u64) -> bool { kind is .UnexpectedEof || text[std.num.min(at + 1, text.len)..].all({ (c: u8) -> bool => c <= ' ' }) }
+/// Where the lines start that are too far left. The package stops at the first one, and a file can have many. So each
+/// reading starts at a line with a key or an item, from which the package finds the same as from the start of the file.
+/// This is the line after the end of a bracket or of a text in quotes. It is also a line at which the reading stopped
+/// and which is no further right than the last start: a text in there would be further right.
+priv fn outside_of(text: [u8], mut left: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let from = content(text, 0)
+    let size = PART
+    while from < text.len {
+        let part = text[from..next_line(text, std.num.min(from + size, text.len))]
+        if fault_of(part) is .Some(e) {
+            let at = from + start_of(part, e.offset)
+            if is_outside(e) {
+                let .Some((open, _)) = unclosed(text[from..at], mut left) else { return out }
+                let .Some(end) = jyt.unclosed.closed(text, from + open) else { return out }
+                let needed = for n in indent(text, at).0 + 1..SPACES {
+                    let line = std.bytes.Bytes.new()
+                    line.push_bytes(text[from..from + open + 1])
+                    line.push_byte('\n')
+                    for _ in 0..n { line.push_byte(' ') }
+                    line.push_byte('x')
+                    if !(fault_of(line) is .Some(e) && is_outside(e)) { break n }
+                } else { SPACES }
+                while at < end {
+                    let (n, first) = indent(text, at)
+                    if n < needed && !(first is '\r' | '\n' || (first == '#' && text[from + open] is '[' | '{')) { out.push(at) }
+                    at = next_line(text, at)
+                }
+                from = content(text, at)
+                size = PART
+                continue
+            }
+            if at > from && indent(text, at).0 <= indent(text, from).0 { from = at; size = PART; continue }
+        }
+        if from + part.len == text.len { break }
+        size *= 2
+    }
+    out
+}
 
 /// The tree of a file. `yq` and others also read a bracket or a text in quotes that goes on further
 /// left than YAML 1.2 allows. Spaces at the start of such a line mean nothing, so more of them make
 /// it valid and change no value. `fixed` is the text with them, if it needs any.
 priv fn tree(text: [u8], mut fixed: std.bytes.Bytes, mut outside: Vec<u64>) -> yaml.Doc fails { jyt.json.Broken } {
+    let left = MOST_READ
     loop {
         let now: [u8] = if outside.is_empty() { text } else { fixed }
-        let options = yaml.Options { documents: .Stream, max_input_bytes: now.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(now.len * 2, 1024) }
-        let fault = try { return yaml.Doc.parse(now, options)? } catch { yaml.Error { kind, line, offset, msg, .. } => (kind, line, offset, msg) }
-        if fault.0 is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
-        let line = fault.1
-        let what = fault.3.clone()
-        let left = what.ends_with("continuation not indented enough") || what == "flow continuation line not indented enough"
-        if !left || outside.contains(line) || outside.len() * now.len > MOST_READ {
-            if line == 0 { fail jyt.json.Broken { line, what } }
-            if unfinished(now, fault.0, fault.2) && jyt.unclosed.in_yaml(now, { (part: [u8]) -> bool => try { let _ = yaml.Doc.parse(part, options)?; false } catch { yaml.Error { kind, offset, .. } => unfinished(part, kind, offset) } }) is .Some(at) {
-                line = jyt.json.line_at(now, at, 1)
-                fail jyt.json.Broken { line, what: "the ${std.text.from_utf8_lossy(now[at..at + 1])} at column ${column(now, at, outside.contains(line))} is never closed" }
+        let e = try { return parse(now)? } catch { yaml.Error { kind, line, col, offset, msg } => yaml.Error { kind, line, col, offset, msg } }
+        if e.kind is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
+        let at = in_file(outside, start_of(now, e.offset))
+        if !is_outside(e) || outside.contains(at) || left < now.len {
+            if e.line == 0 { fail jyt.json.Broken { line: 0, what: e.msg } }
+            if is_unfinished(now, e) && unclosed(now, mut left) is .Some((_, last)) {
+                fail jyt.json.Broken { line: jyt.json.line_at(now, last, 1), what: "the ${std.text.from_utf8_lossy(now[last..last + 1])} at column ${column(now, last, outside)} is never closed" }
             }
-            fail jyt.json.Broken { line, what: "$what, at column ${column(now, fault.2, outside.contains(line))}" }
+            fail jyt.json.Broken { line: e.line, what: "${e.msg}, at column ${column(now, e.offset, outside)}" }
         }
-        let at = start_of(now, line)
+        left -= now.len
+        if outside.is_empty() { outside = outside_of(text, mut left) }
+        if !outside.contains(at) { outside.push(at); outside.sort() }
         let next = std.bytes.Bytes.new()
-        next.push_bytes(now[0..at])
-        for _ in 0..SPACES { next.push_byte(' ') }
-        next.push_bytes(now[at..])
+        let done: u64 = 0
+        for o in outside {
+            next.push_bytes(text[done..o])
+            for _ in 0..SPACES { next.push_byte(' ') }
+            done = o
+        }
+        next.push_bytes(text[done..])
         fixed = move next
-        outside.push(line)
     }
 }
 
@@ -138,7 +211,6 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let tapes: Vec<jyt.tape.Tape> = []
     let holds: Vec<bool> = []
     let base: u64 = 0
-    outside.sort()
     for i in 0..w.doc.doc_count() {
         w.document = i
         if w.doc.doc_root(i) is .Some(root) { w.look(root, 0, i)? }
@@ -155,7 +227,8 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
     let Walk { remarks, .. } = move w
-    for line in outside { remarks.line(text, .Indent, line, start_of(text, line)) }
+    let l = jyt.tape.Lines.new()
+    for at in outside { remarks.line(text, .Indent, l.at(text, at).to_u64(), at) }
     Read { tapes: move tapes, holds: move holds, remarks: move remarks }
 }
 

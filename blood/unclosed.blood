@@ -2,9 +2,6 @@
 /// the file, which can be far away.
 namespace jyt.unclosed
 
-/// Each try reads a part of the file twice. All of them together read about this many bytes
-priv const MOST_READ: u64 = 300_000_000
-
 /// Where a text in quotes ends that starts at `from`, or nothing if it goes on to the end of the file
 pub fn after_quotes(text: [u8], from: u64, yaml: bool) -> Option<u64> {
     let quote = text[from]
@@ -50,10 +47,14 @@ priv fn open(text: [u8], from: u64, yaml: bool, mut at: u64) -> Option<u64> {
 /// In TOML, a quote always starts or ends a text.
 pub fn in_toml(text: [u8]) -> Option<u64> { let at: u64 = 0; open(text, 0, false, mut at) }
 
-/// In YAML, a quote can also be a part of a text without quotes, or of a comment. So `is_inside` says whether the
-/// package finds a file unfinished that ends there.
-pub fn in_yaml(text: [u8], is_inside: |[u8]| -> bool) -> Option<u64> {
-    let (at, left) = (0u64, MOST_READ)
+/// Where a text in quotes or a bracket of YAML is closed that starts at `from`
+pub fn closed(text: [u8], from: u64) -> Option<u64> { let at: u64 = 0; if open(text, from, true, mut at) is .Some(_) { .None } else { .Some(at) } }
+
+/// The first quote or bracket that is open at the end, and the last one. In YAML, a quote can also be a part of a
+/// text without quotes, or of a comment. So `is_inside` says whether the package finds a file unfinished that ends
+/// there. Each try reads a part of the file twice, and `left` is how many bytes all of them may read.
+pub fn in_yaml(text: [u8], mut left: u64, is_inside: |[u8]| -> bool) -> Option<(u64, u64)> {
+    let at: u64 = 0
     while at < text.len {
         let c = text[at]
         if c == '#' && (at == 0 || text[at - 1] <= ' ') { at = std.bytes.find_byte(text, at, text.len, '\n'); continue }
@@ -62,7 +63,7 @@ pub fn in_yaml(text: [u8], is_inside: |[u8]| -> bool) -> Option<u64> {
         let .Some(last) = open(text, at, true, mut end) else { at = end; continue }
         if left < text.len { return .None }
         left -= text.len
-        if is_inside(text[0..at + 1]) && !is_inside(text[0..at]) { return .Some(last) }
+        if is_inside(text[0..at + 1]) && !is_inside(text[0..at]) { return .Some((at, last)) }
         at += 1
     }
     .None
