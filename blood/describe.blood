@@ -13,7 +13,6 @@ priv const SPARE: u64 = 16_777_216
 /// Names of one object that are described if the plan does not name them
 pub const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
-priv const MOST_NOTES: u64 = 20
 priv const MOST_KEYS: u64 = 4_194_304
 priv const RARE: u64 = 8
 priv const ENOUGH_NAMES: u64 = 2000
