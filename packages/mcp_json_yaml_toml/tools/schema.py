@@ -421,7 +421,7 @@ def handle_schema_find(
     place = resolve_file_path(file_path, must_exist=False) if file_path else None
     file = None if place is None or place.is_dir() else place
     # A public pattern fits the name of a link, as in the check after an edit
-    named = Path(file_path).expanduser().absolute() if file and file_path else place
+    named = Path(file_path).expanduser() if file and file_path else place
     survey = take_survey(schema_manager, named, everywhere=bool(words))
     found = survey.listed(words)
     listed, others = first_of_each_kind(found)

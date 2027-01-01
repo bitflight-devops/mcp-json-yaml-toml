@@ -305,11 +305,12 @@ def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("path", ["version.json", "data/../version.json"])
 def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
-    project: Path,
+    project: Path, path: str
 ) -> None:
-    link = project / "data/version.json"
-    link.parent.mkdir()
+    link = project / path
+    (project / "data").mkdir()
     link.symlink_to(write(project / "without-an-ending", "{}"))
 
     told = hook_report(str(link))
@@ -317,6 +318,45 @@ def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
     assert told.startswith(f"The file {link} associated schema version.json is implied")
     [found] = data_schema("find", str(link))["schemas"]
     assert found["used"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("file", "path", "name"),
+    [
+        (
+            "custom_components/x/manifest.json",
+            "custom_components/x/data/../manifest.json",
+            "Integration",
+        ),
+        (".schemas/config.json", ".schemas/data/../config.json", "The side file"),
+        (".schemas/config.json", "link.json", "The side file"),
+    ],
+)
+def test_report_when_the_path_is_another_one_then_find_still_lists_the_same_schema(
+    project: Path, file: str, path: str, name: str
+) -> None:
+    write(project / file, '{"extends": 3}')
+    (project / file).with_name("data").mkdir()
+    (project / "link.json").symlink_to(project / file)
+
+    told = hook_report(str(project / path))
+
+    listed = data_schema("find", str(project / path))["schemas"]
+    [used] = [schema for schema in listed if schema.get("used")]
+    assert used["name"] == name
+    assert used["url"] in told
+
+
+def test_find_when_the_path_is_relative_then_the_folders_above_it_count(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = Path(write(project / "custom_components/x/manifest.json", "{}"))
+    monkeypatch.chdir(path.parent)
+
+    listed = data_schema("find", path.name)["schemas"]
+
+    assert [s["name"] for s in listed if s.get("used")] == ["Integration"]
 
 
 def test_report_when_a_file_of_the_project_becomes_the_schema_then_it_is_told(

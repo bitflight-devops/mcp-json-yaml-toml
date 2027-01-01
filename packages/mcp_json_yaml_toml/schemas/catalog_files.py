@@ -132,10 +132,15 @@ def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
     found: dict[str, Path] = {}
     while places:
         catalog = places.pop(0)
-        if catalog.url in found:
+        file = local_path(catalog.url)
+        side_file = side_file_of(catalog)
+        is_there = file_exists(file) or (
+            side_file is not None and file_exists(local_path(side_file.url))
+        )
+        # The path of a missing one can be a mistake, so its folder does not count either
+        if catalog.url in found or not is_there:
             continue
-        # Without the catalog, its folder can still have schemas
-        found[catalog.url] = local_path(catalog.url)
+        found[catalog.url] = file
         places += [
             place
             for place, _ in read_extends(catalog, git_lookup)
@@ -226,8 +231,9 @@ def read_extends(
 
 
 def is_side_file(path: Path) -> bool:
-    """Tell whether a path leads to the side file of a project."""
-    return path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}")
+    """Tell whether a path leads to the side file of a project, also through a link."""
+    paths = (path.absolute(), path.resolve())
+    return any(place.as_posix().endswith(f"/{SIDE_FILE_PATH}") for place in paths)
 
 
 def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
