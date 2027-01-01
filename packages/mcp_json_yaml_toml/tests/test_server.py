@@ -38,25 +38,7 @@ class TestOutline:
         )
 
         assert result["success"] is True
-        assert result["result"].endswith('values: "app-two"')
-
-    @pytest.mark.integration
-    def test_data_when_document_index_out_of_range_then_raises_tool_error(
-        self, sample_multi_document_yaml_config: Path
-    ) -> None:
-        """Test data rejects out-of-range YAML document indexes."""
-        with pytest.raises(ToolError, match=r"Document index 2 out of range"):
-            data_fn(str(sample_multi_document_yaml_config), "name", document_index=2)
-
-    @pytest.mark.integration
-    def test_data_when_json_document_index_set_then_raises_tool_error(
-        self, sample_json_config: Path
-    ) -> None:
-        """Test data rejects document_index for non-YAML inputs."""
-        with pytest.raises(
-            ToolError, match="document_index is only supported for YAML input files"
-        ):
-            data_fn(str(sample_json_config), "name", document_index=0)
+        assert result["result"] == '.name  string, 1x: "app-two"\n'
 
     @pytest.mark.integration
     def test_data_when_file_missing_then_raises_tool_error(self) -> None:
@@ -382,30 +364,8 @@ class TestEdgeCases:
         binary_file = tmp_path / "binary.json"
         binary_file.write_bytes(bytes(range(256)))
 
-        with pytest.raises(ToolError, match="Cannot outline the file"):
+        with pytest.raises(ToolError, match="Line 1 cannot be read"):
             data_fn(str(binary_file))
-
-    def test_data_when_json_with_bom_then_reads_it(self, tmp_path: Path) -> None:
-        bom_file = tmp_path / "bom.json"
-        bom_file.write_bytes(b"\xef\xbb\xbf" + b'{"key": "value"}')
-
-        assert data_fn(str(bom_file), "key")["result"].endswith('"value"')
-
-    def test_data_when_empty_file_then_returns_null(self, tmp_path: Path) -> None:
-        """Test data handles empty files without crashing.
-
-        Tests: Empty file handling
-        How: Create 0-byte .json file, attempt query
-        Why: Verify graceful handling of empty input
-        """
-        empty_file = tmp_path / "empty.json"
-        empty_file.write_text("")
-
-        # yq treats an empty file as null
-        result = data_fn(str(empty_file))
-
-        assert result["success"] is True
-        assert result["result"] is None
 
 
 class TestDataMeta:

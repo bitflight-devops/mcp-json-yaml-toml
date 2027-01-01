@@ -86,6 +86,10 @@ jobs:
           name: yq-pin
           path: packages/mcp_json_yaml_toml/backends/binary_manager.py
 
+      - name: Build jyt-core for the tests
+        if: steps.check.outputs.needs_update == 'true'
+        uses: ./.github/actions/build-wheel
+
       - name: Run tests with new version
         if: steps.check.outputs.needs_update == 'true'
         run: uv run pytest -x -q

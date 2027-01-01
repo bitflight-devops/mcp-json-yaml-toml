@@ -13,7 +13,8 @@
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
-- YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for the outline, through `tomlkit` for the schema check, and through `tomllib` to find faults there.
+- The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
+- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
 
 ## Ownership
 
@@ -30,7 +31,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Fix the cause of a lint or type error: the architecture, the types, or the logic. Suppress only a false positive, and write down why. Leave the lint settings in `pyproject.toml` as they are, unless the maintainer asks for a change.
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
-- Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. A comment must say something the code does not.
+- Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. It must also survive a rewrite of the inside, so test what a caller can see, in the way a caller asks for it. Give the code no parameter or field that only a test uses. A comment must say something the code does not.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
 - Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
@@ -56,7 +57,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
 - A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found.
-- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, and `.claude/rules/yq-wrapper.md` before you change how the server runs yq.
+- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
 ## When the maintainer corrects you
 

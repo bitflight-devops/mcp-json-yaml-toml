@@ -1,0 +1,251 @@
+/// Reads YAML, with several documents, aliases, and merge keys. The whole file is in memory.
+namespace jyt.yaml
+
+/// Keys and values of a file
+priv const MOST_NODES: u64 = 40_000_000
+/// An alias stands for a copy, so a small file can hold very much. This many may come in that way.
+priv const MOST_COPIED: u64 = 8_000_000
+/// Mappings that merge keys bring in, and names of them that are there already. They take time and no
+/// memory, and a few lines can ask for any number of them.
+priv const MOST_MERGED: u64 = 50_000_000
+/// Mappings and lists that stand or merge inside each other. The library allows fewer levels, and
+/// aliases add more. Each one needs about 1 KB of the stack, which has 1 MB on Windows.
+priv const MOST_AROUND: u64 = 500
+
+/// With any other tag, `<<` is a key
+priv const MERGE: [u8] = "tag:yaml.org,2002:merge"
+
+pub struct Read {
+    /// One for each document
+    pub tapes: Vec<jyt.tape.Tape>
+    /// The first document that holds something. Tools that fill in templates can leave one before it
+    /// that holds only a comment.
+    pub first: Option<u64>
+    /// The line of a key that is twice in one object, or 0. Of several, it is the one that the reader meets
+    /// first, and that reads an inner object before the outer one
+    pub twice: u64
+    /// The lines that YAML 1.2 wants to start further right
+    pub outside: Vec<u64>
+    /// Whether a mapping or a list is a key
+    pub odd_keys: bool
+}
+
+priv struct Walk {
+    doc: yaml.Doc
+    tape: jyt.tape.Tape
+    left: u64
+    merges_left: u64
+    /// The mappings and lists around the next value, with those that merge into them
+    around: Vec<yaml.NodeId>
+    odd_keys: bool
+}
+
+/// Each line outside needs a reading of its own. This many bytes take about 10 seconds.
+priv const MOST_READ: u64 = 300_000_000
+/// Wider than an object is ever indented
+priv const SPACES: u64 = 200
+
+/// Where a line starts, counted from 1.
+priv fn start_of(text: [u8], line: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 1..line { at = std.num.min(std.bytes.find_byte(text, at, text.len, '\n') + 1, text.len) }
+    at
+}
+
+/// The tree of a file. `yq` and others also read a bracket or a text in quotes that goes on further
+/// left than YAML 1.2 allows. Spaces at the start of such a line mean nothing, so more of them make
+/// it valid and change no value.
+priv fn tree(text: [u8], mut twice: u64, mut outside: Vec<u64>) -> yaml.Doc fails { jyt.json.Broken } {
+    let fixed = std.bytes.Bytes.new()
+    let strict = true
+    loop {
+        let now: [u8] = if outside.is_empty() { text } else { fixed }
+        let options = yaml.Options { documents: .Stream, allow_duplicate_keys: !strict, max_input_bytes: now.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(now.len * 2, 1024) }
+        let fault = try { return yaml.Doc.parse(now, options)? } catch { yaml.Error { kind, line, msg, .. } => (kind, line, msg) }
+        if fault.0 is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
+        let line = fault.1
+        if fault.0 is .DuplicateKey && strict { twice = line; strict = false; continue }
+        let left = fault.2.ends_with("continuation not indented enough") || fault.2 == "flow continuation line not indented enough"
+        if !left || outside.contains(line) || outside.len() * now.len > MOST_READ { fail jyt.json.Broken { line, what: fault.2.clone() } }
+        let at = start_of(now, line)
+        let next = std.bytes.Bytes.new()
+        next.push_bytes(now[0..at])
+        for _ in 0..SPACES { next.push_byte(' ') }
+        next.push_bytes(now[at..])
+        fixed = move next
+        outside.push(line)
+    }
+}
+
+pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
+    let twice: u64 = 0
+    let outside: Vec<u64> = []
+    let doc = tree(text, mut twice, mut outside)?
+    let own = doc.node_count()
+    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], odd_keys: false }
+    // A merge key can hide a value with an alias, and that alias needs an anchor too
+    for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
+    let tapes: Vec<jyt.tape.Tape> = []
+    let base: u64 = 0
+    let first: Option<u64> = .None
+    for i in 0..w.doc.doc_count() {
+        w.tape.base = base
+        w.tape.yaml = true
+        // The tree does not say in which line a value stands
+        w.tape.line = 0
+        if w.doc.doc_root(i) is .Some(root) {
+            if first is .None && !w.nothing(root) { first = .Some(i) }
+            w.value(root, "", 0)?
+        } else { w.tape.simple(.Null, "", "null") }
+        base += w.tape.text.len()
+        tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
+    }
+    outside.sort()
+    Read { tapes: move tapes, first, twice, outside, odd_keys: w.odd_keys }
+}
+
+/// Whether this is the root of a document without a value, and not a written `null` or `""`
+priv fn Walk.nothing(w: Walk, root: yaml.NodeId) -> bool {
+    w.doc.kind(root) is .Scalar && (w.doc.as_bytes(root) ?? "").len == 0 && w.doc.scalar_style(root) is .Plain && w.doc.tag(root) is .None
+}
+
+priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Broken } {
+    if !(w.doc.kind(id) is .Alias) { return id }
+    let name = std.text.from_utf8_lossy(w.doc.alias_name(id) ?? "")
+    let .Some(to) = w.doc.resolve(id) else { fail jyt.json.Broken { line: 0, what: "the alias *$name has no anchor above it in its document" } }
+    if w.around.contains(to) { fail jyt.json.Broken { line: 0, what: "the alias *$name stands inside the value that it stands for" } }
+    to
+}
+
+priv fn Walk.merge(mut w: Walk) fails { jyt.json.Broken } {
+    if w.merges_left == 0 { fail jyt.json.Broken { line: 0, what: "its merge keys bring in more than $MOST_MERGED names and mappings" } }
+    w.merges_left -= 1
+}
+
+priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
+    if w.around.len() == MOST_AROUND { fail jyt.json.Broken { line: 0, what: "its aliases and merge keys make more than $MOST_AROUND levels" } }
+    w.around.push(id)
+}
+
+priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
+    if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
+    w.left -= 1
+    let id = w.target(at)?
+    match w.doc.kind(id) {
+        .Map => {
+            let row = w.tape.begin(.Object, key)
+            w.enter(id)?
+            let known: Set<str> = Set.new()
+            w.entries(id, depth, mut known)?
+            w.around.truncate(w.around.len() - 1)
+            w.tape.end(row)
+        },
+        .Seq => {
+            let row = w.tape.begin(.List, key)
+            let item = w.doc.first_child(id)
+            w.enter(id)?
+            while item is .Some(child) { w.value(child, "", depth + 1)?; item = w.doc.next_child(id, child) }
+            w.around.truncate(w.around.len() - 1)
+            w.tape.end(row)
+        },
+        _ => { w.scalar(id, key) },
+    }
+}
+
+/// The entries of a mapping, and then those behind its `<<` that it has not itself. `known` are the
+/// names of the mappings that go before it, and gets those of this one.
+priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>) fails { jyt.json.Broken } {
+    let own: Vec<str> = []
+    let merged: Vec<yaml.NodeId> = []
+    let next = w.doc.first_child(map)
+    while next is .Some(at) {
+        let .Some(value) = w.doc.next_child(map, at) else { break }
+        next = w.doc.next_child(map, value)
+        let name = w.name(at)?
+        if name == "{...}" || name == "[...]" { w.odd_keys = w.odd_keys || !(w.doc.kind(w.target(at)?) is .Scalar) }
+        if name == "<<" && w.doc.scalar_style(at) is .Plain && (w.doc.tag(at) ?? MERGE) == MERGE && w.sources(value, mut merged)? { continue }
+        if known.contains(name) { w.merge()?; continue }
+        w.value(value, name, depth + 1)?
+        own.push(name)
+    }
+    for name in own { let _ = known.insert(name.clone()) }
+    for from in merged {
+        w.merge()?
+        w.enter(from)?
+        w.entries(from, depth, mut known)?
+        w.around.truncate(w.around.len() - 1)
+    }
+}
+
+/// The mappings behind a `<<`: one, or a list of them. The answer is false if it holds anything else,
+/// and then `<<` is a key like any other.
+priv fn Walk.sources(w: Walk, value: yaml.NodeId, mut merged: Vec<yaml.NodeId>) -> bool fails { jyt.json.Broken } {
+    let from = w.target(value)?
+    if w.doc.kind(from) is .Map { merged.push(from); return true }
+    if !(w.doc.kind(from) is .Seq) { return false }
+    let found: Vec<yaml.NodeId> = []
+    let item = w.doc.first_child(from)
+    while item is .Some(at) {
+        let map = w.target(at)?
+        if !(w.doc.kind(map) is .Map) { return false }
+        found.push(map)
+        item = w.doc.next_child(from, at)
+    }
+    for map in found { merged.push(map) }
+    true
+}
+
+/// A key as text. A mapping or a list can be a key too, but no key path can name it.
+priv fn Walk.name(w: Walk, at: yaml.NodeId) -> str fails { jyt.json.Broken } {
+    let id = w.target(at)?
+    match w.doc.kind(id) { .Map => "{...}", .Seq => "[...]", _ => w.doc.as_str(id) ?? "" }
+}
+
+priv fn Walk.scalar(mut w: Walk, id: yaml.NodeId, key: [u8]) {
+    if w.doc.is_null(id) { w.tape.simple(.Null, key, "null"); return }
+    if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }); return }
+    let text = w.doc.as_bytes(id) ?? ""
+    let plain = w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None
+    // The library has the numbers of YAML 1.2. yq also takes those of Go, such as 1_000 and 0b11
+    let number = if plain && text.len > 0 && (std.text.is_ascii_digit(text[0]) || text[0] == '+' || text[0] == '-') && !infinite(text) { number_of_go(text) }
+        else { w.doc.as_i64(id) is .Some(_) || w.doc.as_u64(id) is .Some(_) || w.doc.as_f64(id) is .Some(_) }
+    w.tape.simple(if number { .Number } else { .String }, key, text)
+}
+
+/// A sign and `.inf`
+priv fn infinite(text: [u8]) -> bool { text.len == 5 && text[1] == '.' && !std.text.is_ascii_digit(text[2]) }
+
+/// Whether `go-yaml` 4, which reads YAML in `yq`, takes a text that starts with a digit or a sign for a number.
+priv fn number_of_go(text: [u8]) -> bool {
+    let kept = std.bytes.Bytes.new()
+    for c in text { if c != '_' { kept.push_byte(c) } }
+    let t = kept.view_of()
+    let at: u64 = if t[0] == '+' || t[0] == '-' { 1 } else { 0 }
+    let rest = t[at..]
+    if rest.len > 2 && rest[0] == '0' && !std.text.is_ascii_digit(rest[1]) && rest[1] != '.' && rest[1] != 'e' && rest[1] != 'E' {
+        // In another base it has to fit into 64 bits. An address with more digits is a text
+        let base: u8 = match rest[1] { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => { return false } }
+        return rest[2] != '+' && try { std.num.parse_u64_radix(std.text.from_utf8_lossy(rest[2..]), base)? <= (if t[0] == '-' { 0x8000000000000000 } else { 0xffffffffffffffff }) } catch { std.Overflow { .. } | std.Malformed { .. } => false }
+    }
+    decimal(rest) && (std.num.parse_f64(std.text.from_utf8_lossy(rest)) ?? std.f64.INFINITY) < std.f64.INFINITY
+}
+
+/// Digits, with at most one point, and then an exponent if there is one
+pub fn decimal(t: [u8]) -> bool {
+    let at: u64 = 0
+    let digits = pass_digits(t, mut at)
+    if at < t.len && t[at] == '.' { at += 1; digits += pass_digits(t, mut at) }
+    if digits == 0 { return false }
+    if at < t.len && (t[at] == 'e' || t[at] == 'E') {
+        at += 1
+        if at < t.len && (t[at] == '+' || t[at] == '-') { at += 1 }
+        if pass_digits(t, mut at) == 0 { return false }
+    }
+    at == t.len
+}
+
+priv fn pass_digits(t: [u8], mut at: u64) -> u64 {
+    let start = at
+    while at < t.len && std.text.is_ascii_digit(t[at]) { at += 1 }
+    at - start
+}

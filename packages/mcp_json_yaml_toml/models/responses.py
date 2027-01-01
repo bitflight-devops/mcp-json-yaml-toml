@@ -76,11 +76,11 @@ class ToolResponse(DictAccessMixin, BaseModel):
 class DataResponse(ToolResponse):
     """The outline that ``data`` returns."""
 
-    result: Any = None
-    format: str = ""
+    result: str
+    page: int
+    pages: int
     advisory: str | None = None
     schema_info: SchemaInfo | None = None
-    structure_summary: str | None = None
 
 
 class ServerInfoResponse(ToolResponse):
@@ -100,6 +100,8 @@ class SchemaResponse(DictAccessMixin, BaseModel):
     title: OptionalText = ""
     description: OptionalText = ""
     outline: OptionalText = ""
+    page: int | None = Field(default=None, exclude_if=lambda page: page is None)
+    pages: int | None = Field(default=None, exclude_if=lambda pages: pages is None)
     schema_: Any = Field(default=None, alias="schema")
     schema_info: SchemaInfo | None = None
     schema_file: str | None = None

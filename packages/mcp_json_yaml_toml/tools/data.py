@@ -22,14 +22,14 @@ from mcp_json_yaml_toml.services.get_operations import (
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
 
-@agent_tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=60.0)
+@agent_tool(annotations={"readOnlyHint": True, "openWorldHint": True}, timeout=300.0)
 def data(
     file_path: Annotated[str, Field(description="Path to file")],
     key_path: Annotated[
         str | None,
         Field(
-            description="Show only the part of the file or schema at this path, such as "
-            "'servers[0]' or 'files[\"a.txt\"]'"
+            description="Show only the part of the file or schema at this path. Each path in "
+            "an outline fits, and so does a short form such as 'servers[0].name'"
         ),
     ] = None,
     data_type: Annotated[
@@ -41,8 +41,16 @@ def data(
     ] = "data",
     document_index: Annotated[
         int | None,
+        Field(description="One document of a YAML file that has several, from 0", ge=0),
+    ] = None,
+    page: Annotated[
+        int, Field(description="Page of an outline that has several, from 1", ge=1)
+    ] = 1,
+    kinds_by: Annotated[
+        str | None,
         Field(
-            description="Optional YAML document index for multi-document files (0-based)"
+            description="The field that tells the objects at key_path apart, such as "
+            "'.type'. Without it, the outline looks for one, and says that it is a guess"
         ),
     ] = None,
     schema_url: Annotated[
@@ -57,17 +65,18 @@ def data(
     """Show what a JSON, JSON Lines, YAML, or TOML file holds, or show a schema.
 
     Use before you read from a file that is large or that you do not know. The outline
-    is short, however large the file is: one line for each path, with its type, count and
-    size. If it leaves parts out, advisory says how to see them. It does not return the
-    data: read values with your own tools. Use jq 1.7 or Python for JSON,
-    Python's tomllib for TOML, and yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives
-    wrong values for some TOML files, for long integers in JSON, and without that flag
-    for some merge keys. Paths are in yq's language. jq needs quotes around a key with a
-    hyphen, as in .["a-b"], and yq reads * and ? in a key as wildcards, even in quotes. Check the file with data_schema.
+    has one line for each path: its type, how often it occurs, and its values, or how many
+    different ones it has. If objects differ, such as the records of a log, it describes
+    each kind of them. It does not return the data: read values with your own tools. Use
+    jq 1.7 or Python for JSON, Python's tomllib for TOML, and
+    yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,
+    for long integers in JSON, and without that flag for some merge keys. The paths work in
+    jq and yq. In jq, a step into values of several types needs a ?, as in .a[]?.b?. And
+    yq reads * and ? in a key as wildcards, even in quotes. Check the file with data_schema.
 
-    Output contract: Returns {"success": bool, "result": str, "file": str, ...}.
+    Output contract: Returns {"success": bool, "result": str, "page": int, "pages": int, ...}.
     Side effects: None (read-only).
-    Failure modes: ToolError if the file is missing, its format is disabled, or key_path is invalid.
+    Failure modes: ToolError if the file is missing or broken, its format is disabled, or it has nothing at key_path.
     """
     if data_type == "meta":
         return get_server_info()
@@ -76,5 +85,12 @@ def data(
         raise InputError("schema_url needs data_type 'schema'")
     path = resolve_file_path(file_path, must_exist=not schema_url)
     if data_type == "schema":
-        return get_schema(path, schema_manager, schema_url, key_path)
-    return get_structure(path, key_path, document_index, schema_manager)
+        return get_schema(path, schema_manager, schema_url, key_path, page)
+    return get_structure(
+        path,
+        schema_manager,
+        key_path=key_path,
+        page=page,
+        document_index=document_index,
+        kinds_by=kinds_by,
+    )

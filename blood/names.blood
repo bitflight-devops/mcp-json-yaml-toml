@@ -1,0 +1,36 @@
+/// The names of one large object, for one page. It keeps only that page.
+namespace jyt.names
+
+/// Characters of names on a page
+pub const ROOM: u64 = 8_800
+/// The first page also has the line of the object, which can have as many as `LONG`
+priv const FIRST_ROOM: u64 = 7_200
+/// A longer line or name is cut
+priv const LONG: u64 = 2_000
+
+pub fn cut(move text: str) -> str {
+    if text.len() > LONG { "${text[0..text.floor_char_boundary(LONG)]} ... (cut)" } else { move text }
+}
+
+pub struct Names { pub text: std.bytes.Bytes, pub count: u64, pub pages: u64, priv used: u64, priv want: u64 }
+
+pub fn Names.new(page: u64) -> Names { Names { text: std.bytes.Bytes.new(), count: 0, pages: 1, used: 0, want: page } }
+
+/// The names as a line of the first page, or nothing if they need pages of their own. On any other
+/// page, only the length of the line counts.
+pub fn Names.line(n: Names) -> Option<str> {
+    if n.pages > 1 || n.used > ROOM / 2 { return .None }
+    .Some(if n.want == 1 { "its names: ${std.text.from_utf8_lossy(n.text.view_of())}" } else { "x".repeat(n.used + 11) })
+}
+
+pub fn Names.add(mut n: Names, name: [u8]) {
+    let text = cut(jyt.path.below("", .Name(std.text.from_utf8_lossy(name))))
+    let size = std.text.char_count(text) + 1
+    if n.used > 0 && n.used + size > (if n.pages == 1 { FIRST_ROOM } else { ROOM }) { n.pages += 1; n.used = 0 }
+    if n.pages == n.want {
+        if n.used > 0 { n.text.push_byte(' ') }
+        n.text.push_str(text)
+    }
+    n.used += size
+    n.count += 1
+}

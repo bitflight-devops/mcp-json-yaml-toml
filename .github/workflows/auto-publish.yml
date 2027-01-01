@@ -87,8 +87,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           git tag "$TAG"
-          uv build
-          test -f "dist/mcp_json_yaml_toml-${TAG#v}.tar.gz"
+          uv build --wheel
 
       - name: Keep the package
         if: steps.version.outputs.tag
@@ -106,6 +105,58 @@ jobs:
           path: notes.md
           if-no-files-found: error
 
+  wheels:
+    name: Build the wheel with jyt-core (${{ matrix.target || matrix.os }})
+    needs: build
+    if: needs.build.outputs.tag
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    env:
+      UV_PYTHON: "3.15"
+    strategy:
+      # GitHub is often short of macOS runners. A re-run then builds only the missing wheel.
+      fail-fast: false
+      matrix:
+        # With a list under os, GitHub would add the target to the other Mac and build no wheel for it
+        include:
+          - os: ubuntu-latest
+          - os: ubuntu-24.04-arm
+          - os: windows-latest
+          - os: macos-latest
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Tag locally, so that hatch-vcs builds this version
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: git tag "$TAG"
+
+      - name: Build the wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Keep the wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target || matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
   bundle:
     name: Build the bundle, away from the package
     needs: build
@@ -120,19 +171,15 @@ jobs:
           ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
 
-      - name: Set up Node.js for mcpb CLI
-        uses: actions/setup-node@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          node-version: "26"
+          enable-cache: false
 
-      - name: Build and validate MCPB bundle
+      - name: Pack the bundle
         env:
           TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          npm install -g @anthropic-ai/mcpb
-          jq --arg version "${TAG#v}" '.version = $version' manifest.json > "$RUNNER_TEMP/manifest.json"
-          mv "$RUNNER_TEMP/manifest.json" manifest.json
-          mcpb pack . "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
+        run: scripts/pack_bundle.sh "${TAG#v}" "$RUNNER_TEMP/mcp-json-yaml-toml-${TAG#v}.mcpb"
 
       - name: Keep the bundle
         uses: actions/upload-artifact@v7
@@ -143,24 +190,47 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build, bundle]
+    needs: [build, wheels, bundle]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
     steps:
-      - name: Download the package
+      # Each artifact keeps its own folder. In one folder, a wheel would replace another of the same name.
+      - name: Download the package for every system
         uses: actions/download-artifact@v8
         with:
-          name: package
+          pattern: package*
           path: dist
+
+      - name: Refuse anything but one wheel of this version for each system
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          sort > expected <<EOF
+          mcp_json_yaml_toml-${TAG#v}-py3-none-any.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_arm64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_x86_64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl
+          mcp_json_yaml_toml-${TAG#v}-py3-none-win_amd64.whl
+          EOF
+          find dist -type f -printf '%f\n' | sort > built
+          if ! diff --unified expected built; then
+            echo "::error::These are not the wheels of $TAG. In the comparison above, - is a missing wheel and + is a file too many."
+            exit 1
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
 
-      - name: Publish to PyPI
-        run: uv publish --trusted-publishing always
+      # While the new version has no wheel for a system, pip and uv install the version before it there. The
+      # wheel for any system would end that too early. It needs its own call, because uv sorts the files.
+      - name: Publish to PyPI, with the wheel for any system last
+        run: |
+          uv publish --trusted-publishing always dist/package-*/*
+          uv publish --trusted-publishing always dist/package/*
 
   release:
     name: Tag and release what PyPI has

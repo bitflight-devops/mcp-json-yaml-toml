@@ -89,13 +89,6 @@ def query_json(
     return decode_json_values(result.stdout, decoder)
 
 
-def select_document(expression: str, document_index: int | None) -> str:
-    """Restrict a yq expression to one document of a file, by its index."""
-    if document_index is None:
-        return expression
-    return f"select(documentIndex == {document_index}) | ({expression})"
-
-
 def query_first_document(text: str, expression: str) -> Any:
     """Return the first result of an expression on the first YAML document.
 
@@ -224,87 +217,6 @@ def check_merge_keys(text: str) -> None:
         query_json(text, f'[.. | select(kind == "map" and {HAS_MERGE_KEYS})] | length')
     ):
         raise invalid_yaml("duplicate key '<<'")
-
-
-# How many faulty keys an advisory describes
-MAX_KEY_FAULTS = 5
-MAX_KEY_CHARS = 200
-LIST_KEY = "list-key"
-MERGE_KEY = "merge-key"
-REPEATED_KEY = "repeated-key"
-
-# Each result is the kind, the path of the mapping that holds the keys, and its repeated
-# keys. They are lists, so that a tab or a dot in a key keeps its place.
-KEY_FAULTS = (
-    '[(... | select(is_key and ([.] | explode(.) | .[0] | kind) != "scalar")'
-    f' | ["{LIST_KEY}", (path | .[:-1] | map(to_string)), [""]]),'
-    f' (.. | select(kind == "map" and {HAS_MERGE_KEYS})'
-    f' | ["{MERGE_KEY}", (path | map(to_string)), [""]]),'
-    ' (.. | select(kind == "map" and ((keys | length) != (keys | unique | length)))'
-    f' | ["{REPEATED_KEY}", (path | map(to_string)),'
-    ' (keys | map(select(tag != "!!merge" and ([.] | explode(.) | .[0] | kind) == "scalar"))'
-    " | group_by(.)"
-    " | map(select(length > 1) | .[0] | to_string))])]"
-)
-
-PLAIN_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
-
-
-def key_path_text(parts: list[str]) -> str:
-    """Write a path as a key path, with quotes around a part that needs them."""
-    return "".join(
-        f".{part}" if PLAIN_KEY_RE.fullmatch(part) else f"[{json.dumps(part)}]"
-        for part in parts
-    )
-
-
-def shorten(text: str) -> str:
-    return text if len(text) <= MAX_KEY_CHARS else f"{text[:MAX_KEY_CHARS]}..."
-
-
-def key_fault_message(kind: str, parts: list[str], key: str) -> str:
-    """Say what the outline of a document shows for a key that JSON cannot keep."""
-    where = f"'{shorten(key_path_text(parts))}'" if parts else "the top level"
-    if kind == LIST_KEY:
-        return (
-            f"A list or mapping is a key in {where}. "
-            'An outline has "" for all such keys there, and shows only the last one.'
-        )
-    if kind == MERGE_KEY:
-        return f"There are two merge keys in {where}, and yq merges both."
-    return f"The key '{shorten(key)}' is twice in {where}. An outline shows only the last one."
-
-
-def describe_key_faults(path: Path, document_index: int | None) -> str | None:
-    """Say which keys of a YAML file are missing or changed in its outline.
-
-    yq reads a repeated key, or a list or mapping as a key, without an error, but
-    JSON cannot hold both of a repeated key or a key that is not text.
-
-    Args:
-        path: The YAML file.
-        document_index: The document to look at, or None for every document.
-
-    Returns:
-        A description of the first such keys, or None if the keys are sound.
-
-    Raises:
-        YQExecutionError: If the file is not valid YAML.
-    """
-    faults = [
-        key_fault_message(kind, parts, key)
-        for document in query_json(path, select_document(KEY_FAULTS, document_index))
-        # yq writes an empty selection as one empty item
-        for kind, parts, keys in filter(None, document)
-        for key in keys
-    ]
-    # Each alias to a list that is a key gives the same message
-    messages = list(dict.fromkeys(faults))
-    if len(messages) > MAX_KEY_FAULTS:
-        messages[MAX_KEY_FAULTS:] = [
-            f"More such keys: {len(messages) - MAX_KEY_FAULTS}."
-        ]
-    return " ".join(messages) or None
 
 
 def with_ascii_anchor_names(text: str) -> str:
@@ -543,10 +455,8 @@ __all__ = [
     "AnchorUse",
     "check_aliases",
     "count_yaml_documents",
-    "describe_key_faults",
     "find_anchor_uses",
     "load_yaml_documents",
     "query_first_document",
-    "select_document",
     "write_flow",
 ]

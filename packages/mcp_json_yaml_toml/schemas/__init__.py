@@ -13,6 +13,7 @@ Modules:
     scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
     manager: SchemaManager facade class
+    messages: What replies say about the choice of a schema
     refresh: New versions of everything that is saved, on request
 """
 

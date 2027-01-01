@@ -31,7 +31,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 - **Checks files against schemas.** You choose the schema, or the server finds one on SchemaStore.org that fits the name of the file.
 - **Checks each edit.** The plugin for Claude Code, Codex, OMP, and Pi tells the agent when its edit tool broke a file, and what breaks its schema. It does not see files that a shell command changes. See [the check after each edit](docs/after-edit-check.md).
 - **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against an explicit schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
-- **Shows what a large file holds.** A short outline shows paths, types, and counts, and says if it leaves out the deepest ones. The agent then reads the values it needs with its own tools.
+- **Shows what a large file holds.** An outline shows paths, types, counts, and the few values that come again. For a log, it describes each kind of record, even if the file has gigabytes. The agent then reads the values it needs with its own tools.
 
 The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).
 
@@ -127,6 +127,19 @@ uv run prek install  # Check every commit
 
 ```bash
 uv run pytest
+```
+
+The tests of the outline need the program `jyt-core`, so build it first.
+
+### Build jyt-core
+
+The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
+
+You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
+
+```bash
+scripts/install_blood.sh  # Puts the Blood compiler into ~/.blood
+PATH="$HOME/.blood/bin:$PATH" scripts/build_core.sh
 ```
 
 ### Run the benchmarks

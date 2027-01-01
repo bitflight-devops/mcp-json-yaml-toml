@@ -85,7 +85,7 @@ from mcp_json_yaml_toml.schemas.scanning import (
 from mcp_json_yaml_toml.schemas.shared_folders import distrust_found
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from strong_typing.core import Schema
 
@@ -534,6 +534,7 @@ class SchemaManager:
         *,
         looks_for_catalogs: bool = False,
         for_everyone: bool = False,
+        name_in: Callable[[Path], str | None] = extract_schema_url_from_content,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -550,6 +551,8 @@ class SchemaManager:
             for_everyone: Whether to leave out what is outside the project, and the copies
                 that only this computer has, so that somebody else with the same files gets
                 the same schema.
+            name_in: What tells which schema the file names itself. A caller that has
+                read the file can answer without a second reading.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -559,7 +562,7 @@ class SchemaManager:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
         catalogs = Catalogs(file_path, git_lookup, for_everyone=for_everyone)
-        step = decide(self.steps(file_path, schema_url, catalogs))
+        step = decide(self.steps(file_path, schema_url, catalogs, name_in))
         located = [catalogs.locate(schema) for schema in step.chosen()]
         schemas = each_once(git_lookup.at_commits(located))
         if len(schemas) == 1:
@@ -623,7 +626,11 @@ class SchemaManager:
         return replace(schema, looked_in=looked_in)
 
     def steps(
-        self, file_path: Path, schema_url: str | None, catalogs: Catalogs
+        self,
+        file_path: Path,
+        schema_url: str | None,
+        catalogs: Catalogs,
+        name_in: Callable[[Path], str | None] = extract_schema_url_from_content,
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
 
@@ -644,7 +651,7 @@ class SchemaManager:
             url = SIDE_FILE_SCHEMA.as_uri()
             yield named_step(SchemaInfo("The side file", url, "server", implied=False))
             return
-        in_file = extract_schema_url_from_content(file_path)
+        in_file = name_in(file_path)
         if turns_schema_off(in_file):
             why = "The file turns its schema off with $schema=none"
             yield Step(stop=Stop("content", why))

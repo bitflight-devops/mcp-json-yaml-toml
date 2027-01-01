@@ -1,0 +1,7 @@
+# The app that installs the bundle gets the server from PyPI, with jyt-core for its system.
+# scripts/pack_bundle.sh sets the version.
+[project]
+name = "mcp-json-yaml-toml-bundle"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["mcp-json-yaml-toml"]

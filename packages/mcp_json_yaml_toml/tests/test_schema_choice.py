@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.tools.hook import check_changed_files
@@ -466,6 +467,9 @@ def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
         "not checked"
     )
     assert hook_report(path) == ""
+    outlined = data(str(path))
+    assert isinstance(outlined, DataResponse)
+    assert outlined.schema_info is None
 
 
 @pytest.mark.parametrize(
@@ -479,9 +483,14 @@ def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
             ),
         ),
         ("t.toml", "doc = '''\n#:schema ./other.json\n'''\n"),
+        ("t.toml", "##:schema ./other.json\na = 1\n"),
+        ("t.toml", "#:schema\n# Settings\na = 1\n"),
+        ("w.yaml", "## $schema: ./other.json\na: 1\n"),
+        ("w.yaml", "#yaml-language-server: $schema=./other.json\na: 1\n"),
+        ("w.yaml", "# YAML-Language-Server: $schema=./other.json\na: 1\n"),
     ],
 )
-def test_file_when_a_text_in_it_has_a_schema_comment_then_it_does_not_count(
+def test_file_when_a_text_or_a_comment_has_a_schema_comment_then_it_does_not_count(
     tmp_path: Path, name: str, content: str
 ) -> None:
     write(tmp_path / "other.json", '{"required": ["port"]}')
