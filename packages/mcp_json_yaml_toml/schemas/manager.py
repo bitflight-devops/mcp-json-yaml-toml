@@ -570,6 +570,7 @@ class SchemaManager:
         Yields:
             What each place names, before the next place is read.
         """
+        file_path = file_path.absolute()
         if ".." in file_path.parts:
             # A pattern for a folder fits no path with '..', but it can fit a link's name
             file_path = file_path.parent.resolve() / file_path.name

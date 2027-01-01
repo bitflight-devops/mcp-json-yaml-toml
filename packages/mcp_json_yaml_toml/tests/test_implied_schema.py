@@ -348,6 +348,17 @@ def test_report_when_the_path_is_another_one_then_find_still_lists_the_same_sche
     assert used["url"] in told
 
 
+def test_find_when_the_path_is_relative_then_the_folders_above_it_count(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = Path(write(project / "custom_components/x/manifest.json", "{}"))
+    monkeypatch.chdir(path.parent)
+
+    listed = data_schema("find", path.name)["schemas"]
+
+    assert [s["name"] for s in listed if s.get("used")] == ["Integration"]
+
+
 def test_report_when_a_file_of_the_project_becomes_the_schema_then_it_is_told(
     project: Path,
 ) -> None:
