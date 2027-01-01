@@ -9,6 +9,7 @@ import re
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
+from urllib.request import url2pathname
 
 import tomlkit
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
+
+# Names that many unrelated schemas use, so a match on the name alone proves nothing
+GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
@@ -254,6 +258,22 @@ def normalize_schema_url(url: str) -> str:
                 f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
             )
     return url
+
+
+def local_path(uri: str) -> Path:
+    """Get the path that a file URL or a plain path names."""
+    if not uri.startswith("file://"):
+        return Path(uri)
+    # An empty part means the whole schema. Python before 3.14 takes it as the name's end
+    text = uri.removeprefix("file://").removesuffix("#")
+    # On Windows, the URL of a file in WSL or on a network drive starts with a host
+    place = text if text.startswith("/") else f"//{text}"
+    try:
+        path = Path(url2pathname(place))
+    except (OSError, ValueError):  # From Python 3.14, for file:////server/share
+        path = Path(unquote(place))
+    # A person can write a file URL without escapes
+    return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
 
 
 def names_folder(pattern: str) -> bool:

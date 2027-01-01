@@ -35,7 +35,7 @@ A version on the `PATH` fits if it is `DEFAULT_YQ_VERSION` or newer. If `YQ_VERS
 
 ## Download
 
-The server downloads yq when a call first needs it. The file is about 15 MB and comes from `github.com`, which redirects to `release-assets.githubusercontent.com`.
+The server downloads yq when a call first needs it. The file is about 15 MB and comes from `github.com`, which redirects to `release-assets.githubusercontent.com`. If a proxy signs the connections of your computer, [Certificates](environment-variables.md#certificates) says how to make the server trust it.
 
 The server checks the file against its SHA-256 checksum. The package holds the checksums of `DEFAULT_YQ_VERSION`. For another version, the server also downloads the list of checksums of that release.
 

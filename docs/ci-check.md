@@ -75,4 +75,15 @@ One way is a token that can read these repositories, saved as a secret of the CI
   run: git config --global url."https://x-access-token:${SCHEMAS_TOKEN}@github.com/".insteadOf "https://github.com/"
 ```
 
-This setting was tried with a Git server that asks for a login, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).
+To stop the job when the login is missing or has expired, ask for one of the repositories in the next step:
+
+```yaml
+- working-directory: ${{ runner.temp }}
+  run: git ls-remote --exit-code https://github.com/team/product.git
+```
+
+It has to run outside the checkout, where `actions/checkout` keeps the login of the job, which Git would send in place of yours.
+
+GitHub gives no secrets to a job for a pull request from a fork, so this step fails there too.
+
+The login was tried with a Git server that asks for one, but not yet in a job on GitHub ([#282](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/282)).

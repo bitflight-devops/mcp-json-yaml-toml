@@ -22,6 +22,10 @@ Put a line such as `Closes #1` at the end of the description, not here.
 
 <!-- What this covers, and what it leaves out on purpose, such as a known gap. -->
 
+## Compared with
+
+<!-- Only for the type `feat`, where CI asks for it. Each project that solves the hard part: a link to the file at a full commit ID, what it does there, and what you took or rejected. docs/agents/compare-projects.md says how to find them. -->
+
 ## Tradeoffs
 
 <!-- Only the alternatives you rejected that a reviewer would ask about. -->

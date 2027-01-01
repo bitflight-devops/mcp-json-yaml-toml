@@ -40,7 +40,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
-from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.schemas.manager import name_problems, shown_address
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas import SchemaInfo
-    from mcp_json_yaml_toml.schemas.models import FoundSchemas
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas, SearchNotes
 
 MAX_ERRORS = 20
 MAX_ERROR_CHARS = 300
@@ -77,17 +77,16 @@ MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
 # The check after an edit cuts its report on a file at 3,000 characters. These come before
-# the errors, and the places that could not be read can come twice
+# the errors, and there can be three lists of places
 MAX_DESCRIPTION_CHARS = 200
-MAX_UNREAD = 3
-MAX_UNREAD_CHARS = 200
+MAX_PLACES = 3
+MAX_LIST_CHARS = 450
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8
 MAX_LINE_CHARS = 1000
 LIST_INDEX = re.compile(r"\[\d+\]")
 
-# A client that waits 60 seconds gets an error, and learns nothing about the file
 CHECK_SECONDS = 40
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -111,9 +110,13 @@ SCHEMA_ERRORS = (
 
 def address_of(schema: SchemaInfo) -> str:
     """Get the address of a schema, and the place that names it for the file, if any."""
-    if not schema.named_by:
-        return schema.url
-    return f"{schema.url}, named by {schema.named_by}"
+    named_by = f", named by {schema.named_by}" if schema.named_by else ""
+    return f"{place_of(schema.url, schema.file)}{named_by}"
+
+
+def place_of(url: str, file: str) -> str:
+    """Get the address of a schema, and the file of the project that has it, if any."""
+    return f"{url}, in {file}" if file else url
 
 
 def way_to_choose(path: Path) -> str:
@@ -135,12 +138,18 @@ def unchecked_schema_message(
         problem: Why it was not used.
         note: What ``implied_note`` says about it.
     """
-    why = f"{problem.rstrip('.')}. The file was not checked."
+    why = (
+        f"{problem.rstrip('.')}. The file is not checked until that is corrected, or "
+        "until it has another schema."
+    )
     if note:
-        return f"The implied schema for this file could not be used: {why}\n{note}"
+        return (
+            "The implied schema for this file could not be used or looked up: "
+            f"{why}\n{note}"
+        )
     return (
-        f"The schema for this file could not be used ({address_of(schema)}): {why}\n"
-        f"{way_to_choose(path)}"
+        f"A schema for this file could not be used or looked up: {schema.name} "
+        f"({address_of(schema)}): {why}\n{way_to_choose(path)}"
     )
 
 
@@ -219,35 +228,52 @@ def implied_note(
             f"The file {path} associated schema {schema.name} is implied by the pattern "
             f"{schema.pattern}. There are {others} other possible schema it matches."
         ),
-        f"{start} {place} {schema.named_by}: {schema.url}",
+        f"{start} {place} {schema.named_by}: {place_of(schema.url, schema.file)}",
         way_to_choose(path),
     ]
     if unavailable and names_unavailable:
         lines.append(
             "A list of schemas could not be loaded, so the file can have another schema: "
-            f"{list_unread(name_problems(unavailable))}"
+            f"{list_unavailable(unavailable)}"
         )
     return "\n".join(lines)
 
 
-def old_copies_note(old_copies: dict[str, str]) -> str:
-    """Say that a search used old copies of repositories.
-
-    Args:
-        old_copies: Why each of them could not be refreshed. Without any, the note is
-            empty.
-    """
-    if not old_copies:
-        return ""
-    listed = list_unread([f"{place}: {why}" for place, why in old_copies.items()])
-    return f"An old copy was used, because a refresh failed: {listed}."
+def list_unavailable(unavailable: dict[str, str]) -> str:
+    """List the lists of schemas that could not be loaded, each with the reason."""
+    return list_places({shown_address(uri): why for uri, why in unavailable.items()})
 
 
-def list_unread(places: list[str]) -> str:
-    """List the first places that could not be read, which each come with a reason."""
-    listed = [cut_middle(place, MAX_UNREAD_CHARS) for place in places[:MAX_UNREAD]]
-    if len(places) > MAX_UNREAD:
-        listed.append(f"and {len(places) - MAX_UNREAD} more")
+SEARCH_NOTES = {
+    "old_copies_used": "An old copy was used, because a refresh failed",
+    "unknown_keys": "Keys that this server does not know have no effect",
+}
+
+
+def search_note(notes: SearchNotes) -> str:
+    """Say what a reader has to know about a search. Empty if there is nothing."""
+    return " ".join(
+        f"{SEARCH_NOTES[about]}: {list_places(places)}."
+        for about, places in notes.items()
+    )
+
+
+def unread_state(catalogs: list[SchemaInfo]) -> str:
+    """Say of a side file that it names catalogs that could not be read."""
+    listed = list_places({catalog.url: catalog.problem for catalog in catalogs})
+    return (
+        "names catalogs that could not be read, and a file that needs one of them is "
+        f"not checked: {listed.rstrip('.')}"
+    )
+
+
+def list_places(places: dict[str, str]) -> str:
+    """List the first places, each with what to say about it, and count the others."""
+    first = list(places.items())[:MAX_PLACES]
+    share = MAX_LIST_CHARS // max(len(first), 1)
+    listed = [cut_middle(f"{place}: {text}", share) for place, text in first]
+    if len(places) > MAX_PLACES:
+        listed.append(f"and {len(places) - MAX_PLACES} more")
     return "; ".join(listed)
 
 
@@ -447,10 +473,17 @@ class LineErrors:
         return "; ".join(shown)
 
 
-def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
-    """Check each JSON line against the same schema."""
+def check_lines(data: JsonLines, schema_path: Path, deadline: float) -> SchemaCheck:
+    """Check each JSON line against the same schema.
+
+    Args:
+        data: The lines.
+        schema_path: The schema.
+        deadline: When ``time.monotonic`` reaches this, the check stops also before its
+            own time is over.
+    """
     stopped = ""
-    deadline = time.monotonic() + CHECK_SECONDS
+    deadline = min(deadline, time.monotonic() + CHECK_SECONDS)
     try:
         validator = read_validator(schema_path)
     except UnusableSchemaError as e:
@@ -460,7 +493,7 @@ def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
         for line, errors in find_line_errors(data.records, validator, schema_path):
             found.add(line, errors)
             if time.monotonic() > deadline and found.checked < len(data.records):
-                stopped = f"the check stops after {CHECK_SECONDS} seconds"
+                stopped = "the time for the check was over"
                 break
     except UnusableSchemaError as e:
         if not found.times:
@@ -700,6 +733,7 @@ def find_errors_with(
 
 
 __all__ = [
+    "SEARCH_NOTES",
     "SchemaCheck",
     "address_of",
     "check_document",
@@ -710,13 +744,15 @@ __all__ = [
     "find_problems_and_gap",
     "format_errors",
     "implied_note",
-    "list_unread",
+    "list_unavailable",
     "missed_schema",
     "no_schema_message",
-    "old_copies_note",
     "parse_content_for_validation",
+    "place_of",
     "read_schema",
     "read_validator",
+    "search_note",
     "several_schemas_message",
     "unchecked_schema_message",
+    "unread_state",
 ]

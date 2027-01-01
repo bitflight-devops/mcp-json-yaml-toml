@@ -13,6 +13,7 @@ import httpx
 import portalocker
 
 from mcp_json_yaml_toml.backends.base import YQError
+from mcp_json_yaml_toml.downloads import open_download
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,10 +131,9 @@ def fetch(url: str, part: Path, headers: dict[str, str]) -> None:
     if start:
         headers["Range"] = f"bytes={start}-"
     try:
-        with (
-            httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client,
-            client.stream("GET", url, headers=headers, follow_redirects=True) as answer,
-        ):
+        with open_download(
+            url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS
+        ) as answer:
             nothing_left = (
                 answer.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
             )

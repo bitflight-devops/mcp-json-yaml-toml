@@ -26,6 +26,8 @@ from mcp_json_yaml_toml.tools.hook import check_changed_files
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
+    from mcp_json_yaml_toml.schemas.models import SearchNotes
+
 pytestmark = pytest.mark.integration
 
 STORE = "https://store.example"
@@ -272,13 +274,15 @@ def test_report_when_many_lists_cannot_be_read_then_still_names_the_first_error(
     write(manager.catalog_path, catalog(PUBLIC[0] | {"description": long}))
     for n in range(4):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team.example/{long}/{n}")
+    notes: SearchNotes = {
+        "old_copies_used": {f"{n}{long}": long for n in range(4)},
+        "unknown_keys": {f"{n}{long}": long for n in range(4)},
+    }
     find = manager.find_schemas
     mocker.patch.object(
         manager,
         "find_schemas",
-        lambda *args, **options: replace(
-            find(*args, **options), old_copies={f"{n}{long}": long for n in range(4)}
-        ),
+        lambda *args, **options: replace(find(*args, **options), notes=notes),
     )
 
     report = hook_report(path)
@@ -318,7 +322,7 @@ def test_file_when_its_implied_schema_cannot_be_used_then_each_reader_gets_the_n
     for text in texts:
         assert f"The file {path} associated schema gone is implied by" in text
         assert text.count(f"{STORE}/gone.json") == 1
-        assert "could not be used: no route to the server" in text
+        assert "could not be used or looked up: no route to the server" in text
         assert 'action="associate"' not in text
     assert told.splitlines()[-1].startswith(f"{path} was not checked. Its implied")
 
