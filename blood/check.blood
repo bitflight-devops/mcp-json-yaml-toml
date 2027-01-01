@@ -61,7 +61,8 @@ priv const MOST_STEPS: u64 = 1_000_000
 priv const STEPS_EACH: u64 = 1_000
 /// An answer that took fewer steps is quicker found than remembered
 priv const WORTH: u64 = 16
-/// A mark of something that a rule looked at only if an undecided rule is kept
+/// A mark of something that a rule looked at only if an undecided rule is kept. On the value itself, it stands for
+/// each name and item in it
 priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
@@ -115,6 +116,12 @@ priv fn fault(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, place:
 priv fn doubt(mut r: Run, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, move why: jyt.rules.Why) -> Answer {
     if r.mode is .Doubt | .Tell { add_doubt(mut r.found, t, Doubt { at, place, why: move why, times: 1 }) }
     .Unsure
+}
+
+/// A doubt because rules were not put to the value. They could have looked at each name and item in it
+priv fn skipped(mut r: Run, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, why: jyt.rules.Why) -> Answer {
+    if r.track > 0 { r.marks.push(at.to_u32() | PERHAPS) }
+    if r.mode is .Ask | .Weigh { .Unsure } else { doubt(mut r, t, at, place, why.clone()) }
 }
 
 /// The answer for a value of which a part is undecided. The reasons are told, unless the steps ran out
@@ -177,7 +184,7 @@ priv fn node(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, start: u32, at: 
     let key = (n.to_u64() << 32) | at
     if node.linked {
         if (r.known_simple || t.after(at) > at + 1) && recall(r, key) is .Some(answer) { return answer }
-        for i in r.here..r.open.len() { if r.open[i] == n { r.circles += 1; return doubt(mut r, t, at, node.place, .Endless) } }
+        for i in r.here..r.open.len() { if r.open[i] == n { r.circles += 1; return skipped(mut r, t, at, node.place, .Endless) } }
         r.open.push(n)
     }
     let (left, circles, mark) = (r.left, r.circles, r.marks.len())
@@ -202,8 +209,8 @@ priv fn doubt_marks(mut r: Run, from: u64) { for i in from..r.marks.len() { r.ma
 /// Put the rules of a node to a value.
 @inline
 priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules.Node, at: u64) -> Answer {
-    if r.depth == MOST_DEPTH { return doubt(mut r, t, at, node.place, .Deep) }
-    if r.left == 0 { return doubt(mut r, t, at, node.place, .Long) }
+    if r.depth == MOST_DEPTH { return skipped(mut r, t, at, node.place, .Deep) }
+    if r.left == 0 { return skipped(mut r, t, at, node.place, .Long) }
     r.left -= 1
     r.depth += 1
     if s.by_scope { r.scope.push(node.base) }
@@ -510,11 +517,11 @@ priv fn branch(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     undecided(mut r, t, at, place)
 }
 
-/// The marks for the names or items of a value. The sure one comes first among marks of the same row
+/// The marks for a value and for its names or items. The sure one comes first among marks of the same row
 @inline(never)
 priv fn seen(r: Run, t: jyt.tape.Tape, at: u64, mark: u64) -> Vec<u32> {
     let (low, high) = (at.to_u32(), t.after(at).to_u32())
-    let seen = [m for m in r.marks.view_of()[mark..r.marks.len()] if (m & ~PERHAPS) > low && (m & ~PERHAPS) < high]
+    let seen = [m for m in r.marks.view_of()[mark..r.marks.len()] if (m & ~PERHAPS) >= low && (m & ~PERHAPS) < high]
     seen.sort_by({ (a: u32, b: u32) -> std.Ordering => if a & ~PERHAPS == b & ~PERHAPS { a.cmp(b) } else { (a & ~PERHAPS).cmp(b & ~PERHAPS) } })
     seen
 }
@@ -525,15 +532,17 @@ priv fn others(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rul
     let seen = seen(r, t, at, mark)
     let forbids = s.forbids(n)
     let worst: Answer = .Fits
+    let all = !seen.is_empty() && (seen[0] & ~PERHAPS).to_u64() == at
     let k: u64 = 0
     let i = at + 1
     while i < t.after(at) {
         while k < seen.len() && (seen[k] & ~PERHAPS).to_u64() < i { k += 1 }
-        if k == seen.len() || (seen[k] & ~PERHAPS).to_u64() > i {
+        let met = k < seen.len() && (seen[k] & ~PERHAPS).to_u64() == i
+        if !met && !all {
             if forbids && t.rows[at].type is .Object { worst = fault(mut r, s, t, i, place, .Unknown { names: .None, patterns: .None }) }
             else { worse(mut worst, inside(mut r, s, t, n, i)) }
             if r.track > 0 { r.marks.push(i.to_u32()) }
-        } else if seen[k] & PERHAPS != 0 && !(ask_inside(mut r, s, t, n, i) is .Fits) { worse(mut worst, doubt(mut r, t, i, place, .Unseen)) }
+        } else if (!met || seen[k] & PERHAPS != 0) && !(ask_inside(mut r, s, t, n, i) is .Fits) { worse(mut worst, doubt(mut r, t, i, place, .Unseen)) }
         if worst is .Breaks && r.mode is .Ask { break }
         i = t.after(i)
     }

@@ -77,4 +77,8 @@ test "a value that takes too many steps is open, and the findings say so" {
     let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$defs": {"b": {"$id": "b", "$dynamicAnchor": "n"}}, "allOf": [{"properties": {"a": {"$dynamicRef": "#n"}}}, {"properties": {"a": {"$dynamicRef": "#n"}}}]}"##
     assert says(schema, nested(12, "1", "")) == "fits"
     assert says(schema, nested(60, "1", "")).contains(" long (#")
+    // The rule for "b" gets no step then, and it is still no name that is left over
+    let schema = "{\"allOf\": [{\"properties\": {\"a\": $schema}}, {\"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}"
+    assert says(schema, "{\"a\": ${nested(60, "1", "")}, \"b\": 1}").contains("\n? /0/b unseen (#/unevaluatedProperties)")
+    assert says(schema, "{\"a\": ${nested(12, "1", "")}, \"b\": 1}") == "fits"
 }

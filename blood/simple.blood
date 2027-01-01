@@ -64,7 +64,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
     let type = t.rows[at].type
     let (kept, broken): (bool, Broken) = match rule {
         .Never => (false, .Never),
-        .Undecided(k) => { return if r.mode is .Ask | .Weigh { .Unsure } else { doubt(mut r, t, at, place, s.whys[k.to_u64()].clone()) } },
+        .Undecided(k) => { return skipped(mut r, t, at, place, s.whys[k.to_u64()]) },
         .Type(types) => {
             let kept = types & type_of(t, at) != 0
             if !kept && type is .Number && types & jyt.rules.INTEGER != 0 {
