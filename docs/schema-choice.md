@@ -6,17 +6,17 @@
 
 The server uses the first of these that gives a schema:
 
-| Where the schema comes from                                                                                                                                                         | Kind     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| 1. `schema_url` in the call                                                                                                                                                         | Explicit |
-| 2. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key                                                                     | Explicit |
-| 3. A [project schema association](#project-schema-associations), in `.schemas/catalog.json` or in a catalog that `.schemas/config.json` names                                       | Explicit |
-| 4. This computer: a user schema association, saved with [`associate`](tools.md#associate). Without one, a [catalog that you added](#catalogs-that-you-add), by the name of the file | Explicit |
-| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                                                                   | Implied  |
+| Where the schema comes from                                                                                                                                                        | Kind     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1. `schema_url` in the call                                                                                                                                                        | Explicit |
+| 2. The file: `# yaml-language-server: $schema=` or `# $schema:` in YAML, `#:schema` in TOML, or a `$schema` key                                                                    | Explicit |
+| 3. A [project schema association](#project-schema-associations), in `.schemas/catalog.json` or in a catalog that `.schemas/config.json` names                                      | Explicit |
+| 4. This computer: a [user schema association](tools.md#associate), then [folders outside the project](#folders-outside-the-project), then [added catalogs](#catalogs-that-you-add) | Explicit |
+| 5. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                                                                  | Implied  |
 
 An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 5 out](#explicit-only-files-that-get-no-implied-schema) for some files.
 
-Nobody else has what is in row 4. So the command [`check`](commit-hook.md) does not use it, and names what it left out. If the schema of a file is assigned there, `validate` says so in `only_on_this_computer`, and the check after an edit says so when the file breaks it.
+Row 4 is outside the project, so somebody else with the same project need not have it. The command [`check`](commit-hook.md#schemas-from-outside-the-project) does not use it, and names what it left out. If the schema of a file is assigned there, `validate` says so in `outside_the_project`, and the check after an edit says so when the file breaks it.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
@@ -33,6 +33,7 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `content`     | The path of the data file                                                                                                      | Edit the comment or the `$schema` key                                                                 |
 | `project`     | The path of the project's catalog                                                                                              | Edit the entry                                                                                        |
 | `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit. `extended_by` is the side file that names it | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
+| `computer`    | The path of the catalog, or the address of a shared one. `extended_by` is the side file that names it, if one does             | Edit the entry, or add one to the project's own catalog, which counts first                           |
 | `added`       | The path of the catalog, or its web address without a login or query                                                           | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
 | `schemastore` | The web address of the list                                                                                                    | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
 | `ide`         | The ID of the extension                                                                                                        | The same as for `schemastore`                                                                         |
@@ -60,7 +61,7 @@ With the comment `# yaml-language-server: $schema=none` or `# $schema: none`, th
 
 ### Several schemas that fit
 
-If several schemas in one of the rows 3 to 5 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
+If several schemas at the same step of rows 3 to 5 fit a file, one whose pattern also names the folder wins. For example, `**/custom_components/*/manifest.json` wins over `manifest.json`.
 
 If several still fit equally, the server uses none. The message lists the name and URL of each one, and [`find`](tools.md#find) shows all schemas that fit the file. To choose one:
 
@@ -93,7 +94,7 @@ A project can give its files schemas in `.schemas/catalog.json`, in the [format 
 - `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a schema in another Git repository](#one-schema-in-another-repository). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
-The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
+The file applies to the folder that holds `.schemas` and to the folders below it. For another Git repository there, it is [outside the project](#folders-outside-the-project). If several folders above a file have one, the closest that fits the file is used.
 
 In a folder such as `/tmp`, where everyone can add files but not change those of others, another user of the computer could choose the schemas for your files. So a `.schemas` folder there counts only if it belongs to you or to an administrator. `validate` names each of the others in `catalogs_not_trusted`. To use one of them, name it in `extends` of your own [side file](#schemas-in-other-repositories). If that leads to a catalog in the shared folder itself, schema files that other users added beside it do not count. On Windows, the server cannot tell such folders apart, and uses each one.
 
@@ -167,7 +168,7 @@ To share only a part, a repository can keep a second catalog, such as `.schemas/
 1. The nearest folder above the file that has a `.schemas/catalog.json` or a `.schemas/config.json`.
 2. There, the entries of the project's own catalog come first.
 3. If none of them fits, all catalogs that the side file names count, in any order, then the catalogs that their side files name. Repositories can name each other.
-4. If nothing fits there either, the next folder further up counts.
+4. If nothing fits there either, the next folder further up counts, until the top folder of the repository or a [root](#root-the-end-of-the-search).
 
 If two schemas fit at the same step, the [rules for several schemas](#several-schemas-that-fit) apply. An example is a file for which two components name a schema.
 
@@ -203,7 +204,7 @@ The address `https://schemas.example.com/product/contracts/order.json` then lead
 
 If the folder does not have the schema, a file that another catalog at the same step has for the address counts, so two shared repositories can have the same start. Without one, the data file is `not checked`, and `schema_message` names the path. No catalog further away and no copy on the web takes its place, because then nobody would see that the path is wrong. If a catalog further away has the address, the message names its file. An address with a `?` is not looked up in a folder that its start fits, because what follows can name a version.
 
-The catalogs count for an address in the [same order](#which-schema-counts) as for a file, and only those that count for the file. At each step, a source counts before a file with the address as its `$id`, also if the two are beside different catalogs. If the sources of two catalogs at the same step have a file for the address, the server uses none, and the message names both. Without such a source, the same holds for two files with the address as their `$id` that are beside different catalogs. If a shared catalog cannot be read, or the files beside it cannot be fetched, the search goes on, and `validate` names the catalog or its folder in `catalogs_not_read`. The schema can then come from the web, although the other repository has a file for its address.
+The catalogs count for an address in the [same order](#which-schema-counts) as for a file, and only those that count for the file. For some addresses, those [outside the project](#folders-outside-the-project) do not count. At each step, a source counts before a file with the address as its `$id`, also if the two are beside different catalogs. If the sources of two catalogs at the same step have a file for the address, the server uses none, and the message names both. Without such a source, the same holds for two files with the address as their `$id` that are beside different catalogs. If a shared catalog cannot be read, or the files beside it cannot be fetched, the search goes on, and `validate` names the catalog or its folder in `catalogs_not_read`. The schema can then come from the web, although the other repository has a file for its address.
 
 #### Explicit only: files that get no implied schema
 
@@ -218,7 +219,7 @@ The key `explicitOnly` of a side file names the files for which no schema from S
 With it, `data/version.json` no longer gets the schema of another tool because of its name. Rows 1 to 4 of [the order](#the-order) still count, so `data/orders/a.json` keeps the schema that it names itself or that an entry of a catalog gives it.
 
 - **The [patterns](#patterns)** start where those of `fileMatch` do, in the folder that holds `.schemas` in the project whose file is checked. This holds also for the side file of another repository. So they differ from the paths in `sources`, which stay in the repository of their side file.
-- **The lists are joined.** In the side file of `product`, the list counts for each project that extends `product`, next to the list of the project itself and those of the folders further up. None replaces another. `files` in `extends` limits the list of the other repository together with its catalog.
+- **The lists are joined.** In the side file of `product`, the list counts for each project that extends `product`, next to the list of the project itself and those of the folders further up, until a [root](#root-the-end-of-the-search). None replaces another. `files` in `extends` limits the list of the other repository together with its catalog.
 
 If such a file has no explicit schema, it is `not checked`, and `schema_message` names the side file and the pattern. The check after an edit says nothing about it, and `check` counts it as `without a schema`. [`find`](tools.md#find) still lists the public schemas that fit the file, and says in `message` why they do not count.
 
@@ -242,11 +243,84 @@ The server asks for only the files that it needs. To find the file that has an a
 
 An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits. A release that reads the side file but not the key `sources` names that key in `unknown_keys`, and gets the schemas from the web. One that does not know `explicitOnly` names it there too, and still uses implied schemas. A release that reads only the schema files beside the project's own catalog gets those beside a shared catalog from the web too, unless `sources` names their folder, and does not say so.
 
+## Folders outside the project
+
+A project ends at the top folder of its Git repository. A submodule or a linked worktree is a project of its own, and a repository around it is outside. A `.schemas` folder outside the project counts too, if it is further up or in your home folder. It can hold the same two files as one in the project.
+
+Here, the folder `work` holds the repositories `shop` and `billing`. The `.schemas` folder beside them has one schema for both:
+
+```text
+/home/me/work/.schemas/catalog.json
+/home/me/work/.schemas/order.json
+/home/me/work/billing/data/orders/a.json
+/home/me/work/shop/data/orders/a.json
+```
+
+This is its `catalog.json`. As [in a project](#schema-files-of-a-project), `order.json` has the address as its `$id`:
+
+```json
+{
+  "$schema": "https://www.schemastore.org/schema-catalog.json",
+  "version": 1,
+  "schemas": [
+    {
+      "name": "Order",
+      "description": "An order of a customer",
+      "url": "https://schemas.example.com/order.json",
+      "fileMatch": ["*/data/orders/*.json"]
+    }
+  ]
+}
+```
+
+In [the order](#the-order), these folders come after a user schema association. The nearest one above the repository counts first, [with what it extends](#which-schema-counts), and then the next one further up. The home folder comes last, wherever it is, so `/home/.schemas` counts before `/home/me/.schemas`.
+
+The patterns in `fileMatch`, `files`, and `explicitOnly` do not all start in the same place:
+
+| Where `.schemas` is  | The file                                | Where the patterns start             |
+| -------------------- | --------------------------------------- | ------------------------------------ |
+| Above the repository | Each file                               | In the folder that holds `.schemas`  |
+| In the home folder   | In a repository                         | In the top folder of that repository |
+| In the home folder   | In no repository, below the home folder | In the home folder                   |
+| In the home folder   | In no repository, somewhere else        | At the top of the disk               |
+
+So in `/home/me/.schemas/catalog.json`, the pattern `data/orders/*.json` fits the two files above, and the same file in each other repository. For a catalog that one of these folders extends, the patterns start where those of the folder do.
+
+- **A `.schemas` folder above the repository** counts only if it belongs to you or to an administrator. `validate` names each other one in [`catalogs_not_trusted`](tools.md#validate). To use the one of a colleague, name it in `extends` of `~/.schemas/config.json`. A path there starts in `~/.schemas`, so in `/home/me/.schemas/config.json`, `../../team` leads to `/home/team`. An absolute path does not work. The patterns of that catalog then start where those of the home folder do. On Windows, the server cannot tell owners apart, and uses each folder.
+- **A file in no repository** has all folders above it as its project, except the home folder.
+- **A home folder in the repository of the file**, such as a repository for dotfiles, is a folder of the project like the others.
+- **An address** that the call, the file, the project, or a public list names is never looked up in these folders, so they do not change what it means. An address that one of them, a user schema association, or a catalog that you added names is looked up in the project first, and then in these folders.
+- **`explicitOnly`** in one of these folders counts for `validate` and the check after an edit, and not for `check`.
+- **A path in a side file** that is in no repository can lead to any folder.
+
+### Root: the end of the search
+
+The key `root` in `.schemas/config.json` ends the search at the folder that holds `.schemas`:
+
+```json
+{
+  "root": true
+}
+```
+
+Then no `.schemas` folder further up counts, and not the one in the home folder. Their `explicitOnly` has no effect, and no address is looked up there. The default is `false`.
+
+- What the side file names in `extends` still counts. The `root` of a side file there has no effect.
+- In the side file of the home folder, `root` has an effect only if that folder is in the repository of the file. Otherwise the home folder comes last, and a `/home/.schemas` still counts before it.
+- A user schema association, a catalog that you added, and an implied schema still count, because `root` is only about folders.
+- A side file that cannot be read ends the search too, because it could have the key. A file without a schema up to there is `not checked`.
+
+If the file has no schema, and `root` keeps a `.schemas` folder away, `validate` and [`find`](tools.md#find) name the side file and the folder:
+
+```text
+root in /home/me/work/shop/.schemas/config.json ends the search there, so what is further away does not count: /home/me/work/.schemas
+```
+
 ## Catalogs that you add
 
 A catalog that you add with [`add_catalog`](tools.md#add_catalog) applies to files in all folders. A pattern can start in any folder, so `deploy/*.json` also matches `services/deploy/app.json`. `find` searches the schemas of the catalog, and `associate` takes one by its name.
 
-It is saved on your computer only. So it counts only for a file that has no schema from the file itself, the project, or a user schema association, and the command [`check`](commit-hook.md) does not use it.
+It is saved on your computer only. It is the last part of row 4 in [the order](#the-order).
 
 If the catalog cannot be loaded, the reply of `add_catalog` says so. So does `validate` for a file without a schema. If a schema that the catalog names cannot be loaded, `validate` does not check the files that match it.
 
