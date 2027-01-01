@@ -124,6 +124,11 @@ test "the reader knows when the sentence is about the closest form only" {
     assert of(schema, "{\"n\": \"x\"}")? == ".a does not have \"kind\", which the schema requires to be \"b\" or \"c\"."
 }
 
+test "what is sure is not said again for the closest form" {
+    let forms = "\"anyOf\": [${needing("b")}, {\"required\": [\"c\", \"d\"]}]"
+    for rule in ["{\"required\": [\"b\"], $forms}", "{$forms, \"required\": [\"b\"]}"] { assert of(rule, "{}")? == ".a does not have \"b\", which the schema requires." }
+}
+
 test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [{\"required\": [\"directory\"]}, {\"required\": [\"directories\"]}, {\"required\": [\"x\"]}]}", "{\"directory\": 1, \"directories\": 2}")? == ".a fits 2 forms, and the schema takes only one of them: an object with \"directory\" and an object with \"directories\"."
     assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"$$ref\": \"#/$$defs/c\"}], \"$$defs\": {}}".replace("{\"$$ref\": \"#/$$defs/c\"}", "{\"type\": [\"object\", \"null\"]}"), "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
