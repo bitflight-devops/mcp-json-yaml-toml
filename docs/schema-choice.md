@@ -30,7 +30,7 @@ Each reply that names a schema says in `source` what links the file to it, and i
 | `content`     | The path of the data file                                                        | Edit the comment or the `$schema` key                                                                 |
 | `project`     | The path of the project's catalog                                                | Edit the entry                                                                                        |
 | `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
-| `added`       | The path or web address of the catalog                                           | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
+| `added`       | The path of the catalog, or its web address without a login or query             | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
 | `schemastore` | The web address of the list                                                      | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
 | `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
 
