@@ -166,12 +166,14 @@ class Folder(NamedTuple):
 
     Attributes:
         catalog: The path of its catalog, or where that would be.
+        start: The folder that the patterns start in.
         source: "project", or "computer" if somebody else with the same project need not
             have it.
         problem: Why it must not count. Empty text if it can.
     """
 
     catalog: Path
+    start: Path
     source: Source
     problem: str
 
@@ -186,23 +188,43 @@ class Folder(NamedTuple):
         return SchemaInfo(name, self.catalog.as_uri(), self.source, implied=False)
 
 
+def home_folder() -> Path:
+    """Get the home folder of this user."""
+    return Path.home().resolve()
+
+
 def folders_for(folder: Path | None) -> list[Folder]:
     """Get the folders that can count for the files of a folder, the nearest first.
 
     A project ends at the top of its Git repository. Somebody else can have the repository
     in another place, so the folders above it belong to this computer. Without a
     repository, nothing says where the project ends.
+
+    The home folder belongs to this computer and comes last, wherever it is. Only in the
+    repository itself, it is a folder like the others, because everyone has it there.
+
+    Args:
+        folder: The folder. Without one, only the home folder counts.
     """
-    if folder is None:
-        return []
-    above = [folder, *folder.parents]
-    top = top_of(folder)
+    home = home_folder()
+    above = [folder, *folder.parents] if folder else []
+    top = top_of(folder) if folder else None
     end = above.index(top) + 1 if top else len(above)
-    places: list[tuple[Path, Source]] = [(path, "project") for path in above[:end]]
-    places += [(path, "computer") for path in above[end:]]
+    is_shared = top is not None and home.is_relative_to(top)
+    places: list[tuple[Path, Path, Source]] = [
+        (path, path, "project" if n < end else "computer")
+        for n, path in enumerate(above)
+        if is_shared or path != home
+    ]
+    if not is_shared:
+        # So one pattern there fits the same file in each repository
+        start = top or (above[-1] if above and home not in above else home)
+        places.append((home, start, "computer"))
     return [
-        Folder(path / CATALOG_PATH, source, distrust((path / CATALOG_PATH).parent))
-        for path, source in places
+        Folder(
+            path / CATALOG_PATH, start, source, distrust((path / CATALOG_PATH).parent)
+        )
+        for path, start, source in places
         if holds_catalog(path)
     ]
 
@@ -262,7 +284,7 @@ class Catalogs:
         """Start a search. No catalog is read yet.
 
         Args:
-            place: The file or folder, if the search is about one.
+            place: The file or folder. Without one, only the home folder counts.
             git_lookup: Reads the catalogs in other repositories.
             for_everyone: Whether to leave out what only this computer has.
         """
@@ -333,8 +355,7 @@ class Catalogs:
         Yields:
             One level for each distance. A catalog counts only at its first one.
         """
-        top = folder.catalog.parents[1]
-        name = self.file.relative_to(top) if self.file else None
+        name = self.file.relative_to(folder.start) if self.file else None
         places = [folder.place]
         known: set[tuple[str, str]] = set()
         while places:

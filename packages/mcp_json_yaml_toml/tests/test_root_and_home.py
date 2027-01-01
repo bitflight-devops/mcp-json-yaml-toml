@@ -9,8 +9,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas import lookup
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 from mcp_json_yaml_toml.tests.test_change_check import git
+from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
     SIDE_FILE,
     associate,
@@ -22,6 +25,7 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
+from mcp_json_yaml_toml.tests.test_schema_identity import link
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -224,10 +228,21 @@ def test_root_when_it_is_neither_true_nor_false_then_only_what_is_nearer_counts(
     assert validate(app)["schema_check"] == "valid"
 
 
-@pytest.fixture(params=["above"])
-def outside(shop: Path) -> Path:
-    """A folder that only this computer has: the one that holds the repository."""
-    return shop.parent
+def live_in(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make a folder the home folder."""
+    monkeypatch.setattr(lookup, "home_folder", lambda: folder)
+    return folder
+
+
+@pytest.fixture
+def home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return live_in(home, monkeypatch)
+
+
+@pytest.fixture(params=["above", "home"])
+def outside(shop: Path, home: Path, request: pytest.FixtureRequest) -> Path:
+    """A folder that only this computer has: the one with the repository, or the home."""
+    return shop.parent if request.param == "above" else home
 
 
 def left_out(shop: Path, named: str) -> str:
@@ -334,12 +349,26 @@ def test_check_when_a_side_file_is_outside_then_the_output_is_as_without_it(
 
     checked = validate(shop)
     assert run_check(capsys, shop / NAME) == for_others
+    if "explicitOnly" in keys:
+        assert not hook_report(shop)
     if result:
         assert checked["schema_check"] == "not checked"
         assert result in checked["schema_message"]
         assert str(place) in checked["schema_message"].replace("file://", "")
     else:
         assert checked["unknown_keys"] == {place: "$.future"}
+
+
+def test_outside_when_its_schema_is_missing_then_the_reply_says_so(
+    shop: Path, outside: Path
+) -> None:
+    missing = (outside / "missing.json").as_uri()
+    associate(outside, entry("Order", missing, "**/a.json"))
+
+    message = validate(shop)["schema_message"]
+
+    named_by = outside / ".schemas/catalog.json"
+    assert f"({missing}, named by {named_by}): the file does not exist." in message
 
 
 def test_check_when_a_catalog_outside_has_two_that_fit_then_names_both(
@@ -438,3 +467,169 @@ def test_associate_when_a_schema_is_outside_then_the_saved_one_has_an_effect(
     saved = data_schema("associate", str(shop / NAME), schema_url=url)
 
     assert saved["message"] == "User schema association saved"
+
+
+def test_home_when_a_folder_above_fits_too_then_the_home_folder_is_last(
+    shop: Path, home: Path
+) -> None:
+    add(home, "boolean")
+    assert validate(shop)["schema_message"] == breaks("boolean")
+
+    add(shop.parent, "string")
+
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+def test_home_when_it_is_above_the_repository_then_it_counts_once_and_last(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live_in(shop.parent, monkeypatch)
+    add(shop.parent, "string")
+    listed = data_schema("find", str(shop / "data"))["schemas"]
+
+    further_up = add(tmp_path, "boolean")
+
+    assert [schema["name"] for schema in listed] == ["string"]
+    assert validate(shop)["schema_message"] == breaks("boolean")
+    Path(further_up).with_name("catalog.json").unlink()
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+@pytest.mark.parametrize("is_above", [True, False])
+@pytest.mark.parametrize(
+    ("pattern", "fits"),
+    [("data/orders/*", True), ("shop/data/orders/*", False), ("**/a.json", True)],
+)
+def test_home_when_a_pattern_has_folders_then_they_start_in_the_repository(
+    shop: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    is_above: bool,
+    pattern: str,
+    fits: bool,
+) -> None:
+    if is_above:
+        home = live_in(shop.parent, monkeypatch)
+    add(home, "string", pattern)
+
+    assert (validate(shop)["schema_check"] == "invalid") == fits
+
+
+@pytest.mark.parametrize("starts_in", ["home", "disk"])
+def test_home_when_a_file_is_in_no_repository_then_check_leaves_the_catalog_out(
+    shop: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    starts_in: str,
+) -> None:
+    (shop / ".git").rmdir()
+    start = Path(shop.anchor)
+    if starts_in == "home":
+        start = home = live_in(shop.parent, monkeypatch)
+    for_others = run_check(capsys, shop / NAME)
+
+    add(home, "string", "data/orders/*")
+    from_the_repository = validate(shop)
+    url = Path(
+        add(home, "string", (shop / NAME).relative_to(start).as_posix())
+    ).as_uri()
+
+    named = f"{url}, named by {home / '.schemas/catalog.json'}"
+    assert "No schema" in from_the_repository["schema_message"]
+    assert validate(shop)["schema_message"] == breaks("string")
+    assert run_check(capsys, shop / NAME) == (0, left_out(shop, named) + for_others[1])
+
+
+def test_file_when_it_is_in_no_repository_then_each_folder_up_to_the_top_counts(
+    shop: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (shop / ".git").rmdir()
+    add(tmp_path, "string", "work/shop/data/orders/*")
+
+    assert validate(shop)["schema_info"]["source"] == "project"
+    assert run_check(capsys, shop / NAME)[0] == 1
+
+
+def test_home_when_it_is_a_repository_then_it_is_the_project_of_its_own_files_only(
+    shop: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dotfiles = live_in(shop.parent, monkeypatch)
+    (dotfiles / ".git").mkdir()
+    write(dotfiles / NAME, '{"id": 7}')
+    add(dotfiles, "string", "data/orders/*")
+
+    assert validate(dotfiles)["schema_info"]["source"] == "project"
+    assert run_check(capsys, dotfiles / NAME)[0] == 1
+    assert validate(shop)["schema_info"]["source"] == "computer"
+    assert run_check(capsys, shop / NAME)[0] == 0
+
+
+def test_home_when_it_is_inside_the_repository_then_it_counts_as_its_other_folders(
+    shop: Path,
+    app: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    live_in(app, monkeypatch)
+    add(app, "string")
+    add(shop, "boolean")
+    url = (shop / ".schemas/boolean.json").as_uri()
+    data_schema("associate", str(app / NAME), schema_url=url)
+
+    listed = data_schema("find", str(app / NAME))["schemas"]
+
+    assert validate(app)["schema_message"] == breaks("string")
+    assert run_check(capsys, app / NAME)[0] == 1
+    assert [schema["name"] for schema in listed].count("string") == 1
+    assert validate(shop)["schema_message"] == breaks("boolean")
+    (shop / ".schemas/catalog.json").unlink()
+    assert validate(shop)["schema_check"] == "not checked"
+
+
+def test_root_when_a_folder_above_has_it_then_the_home_folder_does_not_count(
+    shop: Path, home: Path
+) -> None:
+    add(home, "string")
+    of_root = side_file(shop.parent, root=True)
+
+    assert ends_at(of_root, home) in validate(shop)["schema_message"]
+
+
+def test_root_when_the_home_folder_has_it_then_it_ends_nothing(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    side_file(live_in(shop.parent, monkeypatch), root=True)
+    add(tmp_path, "string")
+
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+def test_search_when_it_is_only_for_words_then_it_finds_what_the_home_folder_has(
+    home: Path,
+) -> None:
+    add(home, "string")
+
+    [found] = data_schema("find", schema_name="string")["schemas"]
+
+    assert (found["source"], found["files"]) == ("computer", ["**/a.json"])
+
+
+@pytest.mark.e2e
+def test_home_when_it_is_a_link_then_it_counts_once_and_last(
+    shop: Path, tmp_path: Path
+) -> None:
+    home = tmp_path / "link"
+    link(home, shop.parent)
+    associate(
+        shop.parent,
+        entry("From home", "home.json", "shop/data/orders/*"),
+        entry("From the repository", "repository.json", "data/orders/*"),
+    )
+
+    command = [*server_command(), "check", NAME]
+    checked = run(shop, *command, HOME=str(home), USERPROFILE=str(home))
+
+    assert "repository.json" in checked.stdout
+    assert "home.json" not in checked.stdout
