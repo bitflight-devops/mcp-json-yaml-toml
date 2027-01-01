@@ -20,6 +20,9 @@ priv const MOST_ROWS: u64 = 4_194_304
 @derive(Copy)
 priv struct Open { row: u32, object: bool, from: u64, comma: bool }
 
+/// Each level that is open takes memory, and no data is nested this deep
+pub const MOST_LEVELS: u64 = 10_000
+
 /// What should have been at a byte of the piece.
 priv struct Expected { what: str, at: u64 }
 
@@ -27,7 +30,6 @@ pub struct Reader {
     /// One value on each line, and no comments
     lines: bool
     sizes: Sizes
-    /// The lines that could not be read
     /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
     pub broken_count: u64
@@ -212,6 +214,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
         match token {
             .Open | .OpenList => {
                 let inner = token is .Open
+                if depth == MOST_LEVELS { fail Expected { what: "at most $MOST_LEVELS objects and lists inside each other", at: start } }
                 r.open.push(Open { row: next - 1, object: inner, from, comma: r.comma })
                 rows.push(jyt.tape.Row { kind: if inner { .Object } else { .List }, key, text, next })
                 r.comma = false

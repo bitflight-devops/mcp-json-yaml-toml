@@ -116,7 +116,7 @@ Some objects have names that are data, such as IDs or the versions of a package.
 
 A page has less than 10,000 characters. `pages` says how many there are, and no path is left out. Instead of the next page, you can ask for a part: each path at the start of a line is also a `key_path`.
 
-An outline has at most 20,000 paths, and 64 levels. It says if the file has more.
+An outline has at most 20,000 paths, and 64 levels below the part that the key path names. It says if the file has more.
 
 ### Key paths
 

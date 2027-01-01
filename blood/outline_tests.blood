@@ -151,11 +151,17 @@ test "a page is never too long, and no name is lost" {
 }
 
 test "deep and wide files end well" {
-    let deep = ""
-    for _ in 0..300_000 { deep.push("[") }
-    for _ in 0..300_000 { deep.push("]") }
-    let a = told("/a.json", deep, Ask { file: "" })?
-    assert a.notes.len() == 1 && a.notes[0].starts_with("What is nested more than 64 levels deep")
+    for (levels, zeros) in [(65u64, 2u64), (65, 1_200_000), (66, 2), (66, 1_200_000), (9_000, 2)] {
+        // A long list makes the file longer than a piece, so the levels around it stay open
+        let text = "${std.text.repeat("[", levels)}0${std.text.repeat(",0", zeros - 1)}${std.text.repeat("]", levels)}"
+        for above in if levels == 9_000 { [0u64] } else { [0u64, 1, 60] } {
+            let a = told("/a.json", text, Ask { file: "", key_path: std.text.repeat("[0]", above) })?
+            let whole = levels - above <= 65
+            assert a.notes == if whole { [] } else { ["What is nested more than 64 levels deep is not described."] }
+            assert a.text.ends_with(if whole { "  number, ${zeros}x: 0\n" } else { "[]  list, 1x\n" })
+        }
+    }
+    assert refused("/a.json", std.text.repeat("[", 1_000_000), Ask { file: "" })?.contains("expected at most 10000 objects and lists inside each other")
     let wide = "{\"k0\":0"
     for i in 1..100_000 { wide.push(",\"k$i\":$i") }
     wide.push("}")

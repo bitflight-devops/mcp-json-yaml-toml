@@ -291,7 +291,7 @@ priv fn Describe.entry(mut d: Describe, tape: jyt.tape.Tape, holder: u32, at: u6
 priv fn Describe.value(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64, depth: u64) {
     let row = tape.rows[at]
     d.count(node, row.kind)
-    if depth > MOST_DEPTH { d.deep = true; return }
+    if depth > MOST_DEPTH && row.kind.holds() { d.deep = d.deep || tape.after(at) > at + 1; return }
     match row.kind {
         .Object => { d.object(tape, node, at, depth) }
         .List => {
@@ -398,12 +398,19 @@ priv fn Describe.fits(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, 
     }
 }
 
+/// How many levels are open below the part that the key path names
+priv fn Describe.depth(d: Describe) -> u64 {
+    let above: u64 = 0
+    while above < d.spine.len() && d.spine[above].step != d.steps.len() { above += 1 }
+    d.spine.len() - above
+}
+
 /// A value of a node that the piece may end inside of
 priv fn Describe.arrive(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64) -> bool {
     let row = tape.rows[at]
     if row.next != jyt.tape.OPEN {
         d.rare = false
-        d.value(tape, node, at, d.spine.len())
+        d.value(tape, node, at, d.depth())
         if d.rare || d.parts.hold(tape.base + tape.place(at)) { d.sample.keep(tape, at, d.field) }
         return false
     }
@@ -450,7 +457,8 @@ pub fn Describe.feed(mut d: Describe, tape: jyt.tape.Tape) {
 /// An entry of an object or list that is in several pieces
 priv fn Describe.below(mut d: Describe, tape: jyt.tape.Tape, top: u64, at: u64) -> bool {
     let holder = d.spine[top].node
-    if holder == NONE || d.spine.len() > MOST_DEPTH { return d.lost(tape.rows[at]) }
+    if holder == NONE { return d.lost(tape.rows[at]) }
+    if d.depth() > MOST_DEPTH + 1 { d.deep = true; return d.lost(tape.rows[at]) }
     if !d.spine[top].object {
         let to = d.items_of(holder)
         return if to == NONE { d.lost(tape.rows[at]) } else { d.arrive(tape, to, at) }
