@@ -279,14 +279,25 @@ test "kinds are found at any length of a list, also if they take turns" {
     }
 }
 
-test "a long text is no name of a kind, and the objects with it are counted" {
-    let text = ""
-    for i in 0..60u64 { text.push(if i % 20 == 0 { "{\"type\": \"${std.text.repeat("x", 2_000)}$i\", \"more\": 1}\n" } else if i % 2 == 0 { "{\"type\": \"tool\", \"ms\": $i}\n" } else { "{\"type\": \"user\", \"text\": \"t$i\"}\n" }) }
-    for by in ["", ".type"] {
-        let whole = told("/a.jsonl", text, Ask { file: "", by: by.clone() })?.text
-        assert line(whole, ".").contains("2 kinds by .type")
-        assert line(whole, ".").contains("3 objects are not described, because their .type is longer than 1000 bytes")
-        assert line(whole, "select(.type == \"user\")") == "30x; holds: .text"
+test "a text names a kind up to 256 bytes, and the objects with a longer one are counted" {
+    for (size, kinds, more) in [(256u64, "3", ""), (257u64, "2", ". 3 objects are not described, because their .type takes more than 256 bytes in the file")] {
+        let long = std.text.repeat("x", size)
+        let text = ""
+        for i in 0..60u64 { text.push(if i % 20 == 0 { "{\"type\": \"$long\", \"more\": 1}\n" } else if i % 2 == 0 { "{\"type\": \"tool\", \"ms\": $i}\n" } else { "{\"type\": \"user\", \"text\": \"t$i\"}\n" }) }
+        for by in ["", ".type"] {
+            let whole = told("/a.jsonl", text, Ask { file: "", by: by.clone() })?.text
+            assert line(whole, ".").contains("$kinds kinds by .type")
+            assert line(whole, ".").ends_with("${if by.is_empty() { "which is a guess" } else { "as asked" }}$more")
+            assert line(whole, "select(.type == \"user\")") == "30x; holds: .text"
+        }
+    }
+}
+
+test "two spellings of a long text are never two kinds" {
+    for size in [200u64, 254, 255, 256, 300, 999] {
+        let a = std.text.repeat("a", size)
+        let text = told("/a.jsonl", "{\"type\": \"$a/\", \"x\": 1}\n{\"type\": \"$a\\/\", \"x\": 2}\n{\"type\": \"b\", \"y\": 2}\n", Ask { file: "", by: ".type" })?.text
+        assert !text.contains("$a\\/")
     }
 }
 

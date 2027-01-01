@@ -138,9 +138,9 @@ priv fn key_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -
     jyt.tape.Span { start: from + jyt.tape.SIDE, end: side.len().to_u32() + jyt.tape.SIDE }
 }
 
-/// A longer text is neither shown whole nor the name of a kind, and looking into each costs a sixth of
-/// the time for a log.
-priv const SPELLED: u64 = 256
+/// A longer text is neither shown whole nor the name of a kind, so its escapes stay as they are.
+/// Looking into each costs a sixth of the time for a log.
+pub const SPELLED: u64 = 256
 
 /// A text without its quotes. Most escapes have one spelling, but `\u00e9` and `\/` are `é` and `/`.
 priv fn text_span(bytes: [u8], start: u64, end: u64, mut side: std.bytes.Bytes) -> jyt.tape.Span {
