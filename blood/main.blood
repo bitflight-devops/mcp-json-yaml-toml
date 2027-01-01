@@ -41,8 +41,8 @@ priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.ou
     std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
 
-priv fn schema(move ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
-    let s = jyt.schema.show(move ask)?
+priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
+    let s = jyt.schema.show(ask)?
     let .Some(a) = s.outline else { return "{\"value\":${s.value}}" }
     std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
@@ -52,10 +52,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         try {
-            std.sys.Stdio.write_out(if args[0] == "schema" { schema(move ask)? } else { outline(ask)? })?
+            std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { outline(ask)? })?
             0
         } catch {
-            jyt.outline.Refused { text, .. } => { std.sys.Stdio.eprintln(text); 1 }
+            jyt.outline.Refused { text } => { std.sys.Stdio.eprintln(text); 1 }
             jyt.schema.Unusable { text } => { std.sys.Stdio.eprintln(text); 3 }
             _ => ?
         }

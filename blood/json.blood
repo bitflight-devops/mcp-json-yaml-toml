@@ -3,16 +3,13 @@
 /// A document needs memory for one piece, and not for all its values.
 namespace jyt.json
 
-/// Why a file, or a line of it, is not JSON.
-pub struct Broken { pub line: u64, pub what: str }
+/// Why a file, or a line of it, cannot be read. `second` says that JSON goes on behind its first value.
+pub struct Broken { pub line: u64, pub what: str, pub second: bool = false }
 
-/// The size of a piece, and of the longest value that is read whole.
-@derive(Copy)
-pub struct Sizes { pub piece: u64 = 1_048_576, pub longest: u64 = 67_108_864 }
+/// The longest value that is read whole
+priv const MOST_VALUE: u64 = 67_108_864
 
 priv const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
-/// What is wrong if a document is followed by something
-pub const MORE: str = "the end of the file after its first value"
 priv const NO_ROW: u32 = 0xffff_ffff
 priv const MOST_ROWS: u64 = 4_194_304
 
@@ -32,7 +29,6 @@ priv struct Expected { what: str, at: u64 }
 pub struct Reader {
     /// One value on each line, and no comments
     lines: bool
-    sizes: Sizes
     /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
     pub broken_count: u64
@@ -45,8 +41,8 @@ pub struct Reader {
     priv skip_line: bool
 }
 
-pub fn Reader.new(lines: bool, move sizes: Sizes) -> Reader {
-    Reader { lines, sizes, broken: [], broken_count: 0, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+pub fn Reader.new(lines: bool) -> Reader {
+    Reader { lines, broken: [], broken_count: 0, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -192,7 +188,7 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
         if r.ended {
             if depth > 0 && bytes[at] == ',' { at += 1; r.ended = false; r.comma = true; continue }
             if !whole && cut_off(bytes, at) { r.at = from; return }
-            fail Expected { what: if depth > 0 { "a comma" } else if r.lines { "the end of the line" } else { MORE }, at }
+            fail Expected { what: if depth > 0 { "a comma" } else if r.lines { "the end of the line" } else { "the end of the file after its first value" }, at }
         }
         let key = jyt.tape.Span { start: 0, end: 0 }
         if object {
@@ -289,8 +285,12 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
     read
 }
 
-/// Write the next piece. The answer is false when there is none.
-pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+/// Whether nothing comes behind this piece
+pub fn Reader.at_end(r: Reader, tape: jyt.tape.Tape) -> bool { r.end_of_file && r.at >= tape.text.len() }
+
+/// Write the next piece: `piece` bytes, or more if its first value is longer. The answer is false when
+/// there is none.
+pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
     let done = std.num.min(r.at, tape.text.len())
     tape.line += std.bytes.count_byte(tape.text.view_of()[0..done], '\n')
     tape.text.consume(done)
@@ -298,7 +298,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> boo
     tape.rows.clear()
     tape.side.clear()
     r.at = 0
-    let want = r.sizes.piece
+    let want = piece
     loop {
         while tape.text.len() < want && !r.end_of_file {
             let have = tape.text.len()
@@ -309,8 +309,8 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> boo
         if r.lines {
             if r.read_lines(mut tape) > 0 { return true }
             if r.end_of_file || tape.base + r.at >= r.until { return false }
-            if want >= r.sizes.longest {
-                r.leave_out(tape.line, "is longer than ${r.sizes.longest} bytes")
+            if want >= MOST_VALUE {
+                r.leave_out(tape.line, "is longer than ${MOST_VALUE} bytes")
                 r.skip_line = true
                 r.at = size
                 return true
@@ -318,12 +318,12 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, mut tape: jyt.tape.Tape) -> boo
         } else {
             let was = r.at
             try { run(tape.text.view_of(), mut r, r.end_of_file, mut tape.side, mut tape.rows)? } catch {
-                Expected { what, at } => { fail Broken { line: tape.line + std.bytes.count_byte(tape.text.view_of()[0..std.num.min(at, size)], '\n'), what: "expected $what" } }
+                Expected { what, at } => { fail Broken { line: tape.line + std.bytes.count_byte(tape.text.view_of()[0..std.num.min(at, size)], '\n'), what: "expected $what", second: r.ended && r.open.is_empty() } }
             }
             if r.end_of_file { return tape.rows.len() > 0 }
             r.cut(size, mut tape.rows)
             if r.at > was || tape.rows.len() > 0 { return true }
-            if want >= r.sizes.longest { fail Broken { line: tape.line, what: "a value is longer than ${r.sizes.longest} bytes" } }
+            if want >= MOST_VALUE { fail Broken { line: tape.line, what: "a value is longer than ${MOST_VALUE} bytes" } }
         }
         want *= 2
     }
