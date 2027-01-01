@@ -18,12 +18,13 @@ from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, follo
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
 from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit, decide
 from mcp_json_yaml_toml.schemas.manager import (
+    download_problem,
     name_problems,
     needs_download,
     shown_address,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
-from mcp_json_yaml_toml.schemas.refresh import refresh_saved
+from mcp_json_yaml_toml.schemas.refresh import WAY_OUT, refresh_saved
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
@@ -101,15 +102,22 @@ def handle_schema_add_catalog(
         saved_uri = schema_manager.add_custom_catalog(name, uri)
     except ValueError as e:
         raise InputError(str(e)) from e
-    loaded = schema_manager.load_catalog(saved_uri) is not None
+    message = "Custom catalog added"
+    catalog = schema_manager.load_catalog(saved_uri)
+    _, error = schema_manager.failed_catalog_requests.get(saved_uri, (0.0, None))
+    if catalog is None:
+        message += ", but it could not be loaded"
+    elif error:
+        message += (
+            ", but it could not be loaded now, so the saved copy counts: "
+            f"{download_problem(error)}"
+        )
     return {
         "success": True,
         "action": "add_catalog",
         "name": name,
         "uri": shown_address(saved_uri),
-        "message": "Custom catalog added"
-        if loaded
-        else "Custom catalog added, but it could not be loaded",
+        "message": message,
     }
 
 
@@ -343,7 +351,7 @@ def handle_schema_refresh(schema_manager: SchemaManager) -> dict[str, Any]:
         "action": "refresh",
         "new": by_address(answers, "new"),
         "unchanged": sum(answer.result == "unchanged" for answer in answers),
-    } | ({"not_fetched": not_fetched} if not_fetched else {})
+    } | ({"not_fetched": not_fetched, "message": WAY_OUT} if not_fetched else {})
 
 
 def by_address(answers: list[Answer], result: str) -> dict[str, str]:
@@ -452,8 +460,8 @@ def data_schema(
     - list: Show the saved settings. For schemas, use find
     - find: List the schemas that fit a file, or search the known schemas. The reply
       says where each link to the file is written, and how to view and assign a schema
-    - refresh: Fetch new versions of all schemas, lists, and shared repositories that are
-      saved on this computer. The reply says what is new and what could not be fetched
+    - refresh: Fetch new versions of all schemas, schema catalogs, and shared catalogs that
+      are saved on this computer. The reply says what is new and what could not be fetched
 
     Example calls:
       - action="validate", file_path="config.json"

@@ -16,7 +16,7 @@ The server makes these requests. Each one tells the other side your IP address a
 
 The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. For a Git repository, that time is one hour, and a full commit ID needs no new download. If the download fails, the server uses the saved copy. It does not delete a copy because of its age.
 
-If you run `mcp-json-yaml-toml refresh`, or an agent uses the action `refresh`, the server makes these requests at once for everything that it has a copy of, for all projects on this computer. A full commit ID needs no request then either. [Get new versions now](docs/schema-choice.md#get-new-versions-now) says how to take an address out.
+If you run `mcp-json-yaml-toml refresh`, or an agent uses the action `refresh`, the server asks at once for each copy that it saved with its address, for all projects on this computer. A full commit ID needs no request then either. To take an address from the web out, delete the copy and the `.url` file beside it. For a tag or branch of a Git repository, one file holds the address, and [the output names it](docs/schema-choice.md#get-new-versions-now) if the address cannot be fetched. A check that needs the address later saves it again.
 
 The check after each edit makes these requests too. Once the server runs, a check downloads nothing if all of these are true:
 
@@ -39,7 +39,7 @@ uv makes these requests:
 
 ## What the server keeps
 
-The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. Beside each copy is the address that it came from. If that address holds a login or a token, the file with the address holds it too. On Linux and macOS, only your user account can read that file. Of a commit in another Git repository, the server keeps the names and email addresses of the author and the committer, the message, the names of all files, and the contents of the files that it needed. If the Git server [cannot leave out files](docs/schema-choice.md#versions), the contents of all files in that commit are kept too. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. Beside each copy from the web is a `.url` file with the address that it came from. If that address holds a login or a token, the `.url` file holds it too. On Linux and macOS, only your user account can read the `.url` files. The settings in `schema_config.json` hold the addresses of the catalogs that you added and of the schemas that you associated, also with a login or a token. Other accounts on the computer may be able to read the settings. Of a commit in another Git repository, the server keeps the names and email addresses of the author and the committer, the message, the names of all files, and the contents of the files that it needed. If the Git server [cannot leave out files](docs/schema-choice.md#versions), the contents of all files in that commit are kept too. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
 
 ## Check it yourself
 

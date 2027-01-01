@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
 from mcp_json_yaml_toml.schemas.config_file import (
     change_config,
     file_exists,
+    identity,
     load_config,
     replace_file,
     retry_while_in_use,
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
 
     from strong_typing.core import Schema
 
+    from mcp_json_yaml_toml.schemas.config_file import FileIdentity
     from mcp_json_yaml_toml.schemas.models import Source
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,9 @@ DOWNLOAD_SECONDS = 10.0
 ADDRESS = ".url"
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
+
+# JSON data that can be neither a schema nor a schema catalog. Everything else is a number
+NO_SCHEMAS = {type(None): "null", str: "a JSON string", list: "a JSON array"}
 
 LISTED_SOURCES = frozenset({
     "project",
@@ -213,15 +218,23 @@ def names_part(url: str) -> bool:
     return "#" in text
 
 
-class NotACatalogError(ValueError):
-    """Raised when a URL gives JSON data that is not a schema catalog."""
+class WrongAnswerError(ValueError):
+    """Raised when a URL gives JSON data that is not what it has to be. Its text says why."""
+
+
+def is_catalog(data: Schema) -> bool:
+    """Tell a schema catalog from other JSON data."""
+    # Without the key, parse_catalog takes any object for an empty one
+    has_schemas = isinstance(data, dict) and "schemas" in data
+    return has_schemas and parse_catalog(data) is not None
 
 
 def download_json(url: str) -> Schema:
-    """Download JSON data, in whichever UTF encoding it uses.
+    """Download a schema or a schema catalog, in whichever UTF encoding it uses.
 
     Raises:
         DOWNLOAD_ERRORS: If the URL does not give JSON data in time.
+        WrongAnswerError: If the data is certainly neither of the two.
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
@@ -233,6 +246,11 @@ def download_json(url: str) -> Schema:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{url} took longer than {DOWNLOAD_SECONDS} seconds")
     data: Schema = load_json_with_comments(body.decode(json.detect_encoding(body)))
+    if not isinstance(data, dict | bool):
+        sent = NO_SCHEMAS.get(type(data), "a JSON number")
+        raise WrongAnswerError(
+            f"the server sent {sent}, which is not a schema and not a schema catalog"
+        )
     return data
 
 
@@ -263,7 +281,7 @@ def download_problem(error: Exception) -> str:
             return "the server took too long"
         case httpx.InvalidURL():  # Its text can quote a part of a password
             return "the web address is not valid"
-        case NotACatalogError():
+        case WrongAnswerError():
             return str(error)
         case ValueError():
             return "the server did not send valid JSON"
@@ -276,11 +294,11 @@ def download_catalog(url: str) -> Schema:
 
     Raises:
         DOWNLOAD_ERRORS: If the URL does not give JSON data in time.
-        NotACatalogError: If the data is not a schema catalog.
+        WrongAnswerError: If the data is not a schema catalog.
     """
     catalog = download_json(url)
-    if parse_catalog(catalog) is None:
-        raise NotACatalogError(NOT_A_CATALOG)
+    if not is_catalog(catalog):
+        raise WrongAnswerError(NOT_A_CATALOG)
     return catalog
 
 
@@ -292,8 +310,25 @@ def download_path(cache_dir: Path, url: str) -> Path:
     return cache_dir / f"{stem}-{digest(url)}.json"
 
 
-def save_download(path: Path, url: str, content: bytes) -> None:
+def save_download(
+    path: Path,
+    url: str,
+    content: bytes,
+    there: FileIdentity | None,
+    deadline: float = math.inf,
+) -> bool:
     """Save what was downloaded, with its address beside it.
+
+    Args:
+        path: The file for it.
+        url: Its address.
+        content: What the server sent.
+        there: The ``identity`` of the file from before the request. If it is another one
+            now, it stays, because it can hold a newer answer.
+        deadline: When ``time.monotonic`` reaches this, the file stays too.
+
+    Returns:
+        Whether the file has the content now.
 
     Raises:
         OSError: If it cannot be written.
@@ -301,7 +336,12 @@ def save_download(path: Path, url: str, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # First, so that each download that is saved can be asked for again
     replace_file(path.with_suffix(ADDRESS), url.encode(), holds_secret=True)
-    replace_file(path, content)
+    is_saved = replace_file(
+        path,
+        content,
+        only_if=lambda: time.monotonic() <= deadline and identity(path) == there,
+    )
+    return is_saved or retry_while_in_use(path.read_bytes) == content
 
 
 def read_saved(path: Path) -> Schema:
@@ -722,12 +762,13 @@ class SchemaManager:
 
         failed_at, _ = self.failed_catalog_requests.get(uri, (-math.inf, None))
         if time.monotonic() - failed_at > RETRY_SECONDS:
+            there = identity(catalog_path)
             try:
                 catalog = download_catalog(uri)
             except DOWNLOAD_ERRORS as e:
                 self.failed_catalog_requests[uri] = (time.monotonic(), e)
             else:
-                self.write_cache(catalog_path, uri, catalog)
+                self.write_cache(catalog_path, uri, catalog, there)
                 return catalog
 
         try:
@@ -741,10 +782,12 @@ class SchemaManager:
             return self.catalog_path
         return download_path(self.cache_dir, url)
 
-    def write_cache(self, path: Path, url: str, content: Schema | None) -> None:
-        """Write to the cache. A cache that cannot be written only costs a refetch."""
+    def write_cache(
+        self, path: Path, url: str, content: Schema | None, there: FileIdentity | None
+    ) -> None:
+        """Do what ``save_download`` does. If that fails, it only costs a refetch."""
         try:
-            save_download(path, url, dump_json(content).encode())
+            save_download(path, url, dump_json(content).encode(), there)
         except OSError as e:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
@@ -799,9 +842,10 @@ class SchemaManager:
             else:
                 return cached
 
+        there = identity(cache_path)
         try:
             schema = download_unless_failed(url, self.failed_downloads)
-            self.write_cache(cache_path, url, schema)
+            self.write_cache(cache_path, url, schema, there)
         except DOWNLOAD_ERRORS as e:
             if cache_path.exists():
                 try:
@@ -907,7 +951,7 @@ class SchemaManager:
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
-        # The next use then asks the server, and if that fails, the saved list counts
+        # The next use then asks the server, and if that fails, the saved copy counts
         with contextlib.suppress(OSError):
             os.utime(self.catalog_cache_path(uri), (0, 0))
         return uri

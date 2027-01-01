@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from mcp_json_yaml_toml.check import show_any_character
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.refresh import refresh_saved
+from mcp_json_yaml_toml.schemas.refresh import WAY_OUT, refresh_saved
 
 __all__ = ["refresh_schemas"]
 
@@ -22,6 +22,8 @@ def refresh_schemas() -> int:
         for answer in answers:
             if answer.result == result:
                 print(f"{start}: {answer.address}: {answer.about}")
+    if "not fetched" in results:
+        print(WAY_OUT)
     listed = ", ".join(
         f"{results.count(result)} {result}"
         for result in ("new", "unchanged", "not fetched")

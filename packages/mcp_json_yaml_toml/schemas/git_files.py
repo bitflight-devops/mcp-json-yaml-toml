@@ -525,14 +525,9 @@ class GitFiles:
     def refresh(
         self, base: Path, address: GitAddress, known: str, deadline: float
     ) -> str:
-        """Fetch the commit that a ref leads to now.
+        """Do what ``fetch_newest`` does for a check, unless that failed just now.
 
-        Args:
-            base: Folder of the repository.
-            address: Its ref is the one to ask for.
-            known: The commit that the ref led to before, or empty text. The files that
-                were read from it are fetched too.
-            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+        What the server was asked within the last hour counts.
         """
         return self.unless_failed(
             address.source,
@@ -561,20 +556,25 @@ class GitFiles:
         Args:
             pointer: What ``saved`` found.
             since: An answer counts only if the server was asked after this ``time.time``.
-            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped, and nothing
+                is saved any more.
+
+        Returns:
+            The commit that is saved now.
 
         Raises:
             OSError: If this computer cannot save it.
             UnusableSchemaError: If the repository cannot be read.
         """
-        address = split_address(pointer.source, "")
+        # Checked again, because the file can be damaged. A source names no path
+        address = parse_git_address(pointer.source, default_path="any")
+        if address is None:
+            raise UnusableSchemaError(NOT_AN_ADDRESS)
         # Not folder_for, because what is only there for this session is not saved
         base = self.cache / digest(address.repository)
-        commit = fetch_newest(base, address, pointer.commit, since, deadline)
-        with self.folder_lock:
-            # It is another one if nothing could be saved when this session began
-            self.folder = self.cache
-        return commit
+        return fetch_newest(
+            base, address, pointer.commit, since, deadline, save_until=deadline
+        )
 
     def read_file(
         self, base: Path, address: GitAddress, deadline: float
@@ -955,9 +955,17 @@ class Pointer:
         """Tell whether the server was asked after a time. The clock can have been ahead."""
         return since < self.asked <= time.time()
 
-    def keep_in(self, file: Path) -> None:
-        """Write it in one step."""
-        replace_file(file, f"{self.commit} {self.asked} {self.source}".encode())
+    def keep_in(self, file: Path, deadline: float = math.inf) -> bool:
+        """Write it in one step, unless ``time.monotonic`` has reached a deadline.
+
+        Returns:
+            Whether it was written.
+        """
+        return replace_file(
+            file,
+            f"{self.commit} {self.asked} {self.source}".encode(),
+            only_if=lambda: time.monotonic() <= deadline,
+        )
 
 
 def read_pointer(file: Path) -> Pointer:
@@ -971,9 +979,30 @@ def read_pointer(file: Path) -> Pointer:
 
 
 def fetch_newest(
-    base: Path, address: GitAddress, known: str, since: float, deadline: float
+    base: Path,
+    address: GitAddress,
+    known: str,
+    since: float,
+    deadline: float,
+    save_until: float = math.inf,
 ) -> str:
-    """Do what ``GitFiles.refresh`` does, unless the server was asked after ``since``."""
+    """Fetch the commit that a ref leads to now, and save that it does.
+
+    Args:
+        base: Folder of the repository.
+        address: Its ref is the one to ask for.
+        known: The commit that the ref led to before, or empty text. The files that were
+            read from it are fetched too.
+        since: The server is not asked if it was asked after this ``time.time``.
+        deadline: When ``time.monotonic`` reaches this, Git is stopped.
+        save_until: When it reaches this, the known commit stays.
+
+    Returns:
+        The commit that counts now. Another process can have asked later than this one.
+
+    Raises:
+        OutOfTimeError: If the time ended.
+    """
     file = base / digest(address.ref)
     # A slow server can need several searches until the files are there too
     unfinished = file.with_suffix(".next")
@@ -985,8 +1014,11 @@ def fetch_newest(
     keep_files_of(base, known, found.commit, deadline)
     # Last, so that the known commit counts until then. Another process can have asked
     # later and finished earlier
-    if not read_pointer(file).is_newer_than(found.asked):
-        found.keep_in(file)
+    saved = read_pointer(file)
+    if saved.is_newer_than(found.asked):
+        return saved.commit
+    if not found.keep_in(file, save_until):
+        raise OutOfTimeError(TOOK_TOO_LONG, 0)
     return found.commit
 
 
