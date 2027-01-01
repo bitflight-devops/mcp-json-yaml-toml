@@ -1,8 +1,8 @@
 /// Where the links of a schema lead to.
 namespace jyt.rules
 
-priv const OLD: str = "http://json-schema.org/draft-07/schema"
-priv const NEW: str = "https://json-schema.org/draft/2020-12/schema"
+/// The name by which a schema finds itself again from inside another one. No name in a schema can have a space
+priv const ITSELF: str = "the schema itself"
 
 /// A file that links can lead to
 priv struct Source { address: str, file: u32, missing: Option<str> }
@@ -39,7 +39,7 @@ priv fn load(mut b: Builder, source: u64) -> u32 {
     let node = b.schema.nodes.len().to_u32()
     b.bases.push(Base { address: address.clone(), node })
     // A schema that names no version has the one of the first file, or else the newest
-    if b.dialects.is_empty() { let _ = dialect(mut b, if entry(mut b, .{ file, row: 0 }, "$$schema") is .Some(row) { text_at(b, file, row) ?? NEW } else { NEW }) }
+    if b.dialects.is_empty() { let _ = dialect(mut b, if entry(mut b, .{ file, row: 0 }, "$$schema") is .Some(row) { text_at(b, file, row) ?? NEWEST } else { NEWEST }) }
     let _ = child(mut b, Node { from: 0, until: 0, place: .{ file, row: 0 }, to: node, base: b.bases.len().to_u32() - 1, dialect: 0, linked: false, tracks: false, shares: false }, 0)
     b.places.insert(move address, node)
     node
@@ -62,53 +62,16 @@ priv fn entry(mut b: Builder, place: Place, name: str) -> Option<u64> {
     if b.entries.lookup(std.hash.xxh64(std.bytes.of_str(name), object)) is .Some(i) { .Some(i.to_u64()) } else { .None }
 }
 
-/// The dialect that `$schema` names
-priv fn dialect(mut b: Builder, name: str) -> u32 {
-    let (address, _) = split(name)
-    if b.dialect_of.lookup_str(address) is .Some(k) { return k }
-    let d = Dialect { old: address == OLD, limits: true, applies: true, rest: true, problem: .None }
-    if !d.old && address != NEW {
-        d.problem = .Some(.Version(address.clone()))
-        let full = split(resolve(address, "")).0
-        for i in 0..b.sources.len() {
-            if b.sources[i].address != full || b.sources[i].file == NONE { continue }
-            let file = b.sources[i].file
-            if entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) { d = vocabularies(b.schema.files[file.to_u64()].tape, list) }
-            break
-        }
-    }
-    b.dialects.push(move d)
-    b.dialect_of.insert(address, b.dialects.len().to_u32() - 1)
-    b.dialects.len().to_u32() - 1
-}
-
-/// What a schema for schemas takes from the newest version
-priv fn vocabularies(t: jyt.tape.Tape, list: u64) -> Dialect {
-    let d = Dialect { old: false, limits: false, applies: false, rest: false, problem: .None }
-    let i = list + 1
-    while i < t.after(list) {
-        let name = std.text.from_utf8_lossy(t.key(i))
-        let parts = name.split("/")
-        match parts[parts.len() - 1] {
-            "validation" => { d.limits = true },
-            "applicator" => { d.applies = true },
-            "unevaluated" => { d.rest = true },
-            "core" | "meta-data" | "format-annotation" | "content" => {},
-            _ => { if t.rows[i].type is .Boolean && t.value(i)[0] == 't' { d.problem = .Some(.Vocabulary(move name)) } },
-        }
-        i = t.after(i)
-    }
-    d
-}
-
-/// The address and the name that `$id` gives a schema
-priv fn name_address(mut b: Builder, at: u32, mut n: Node, id: str, old: bool, hidden: bool) {
+/// Note the address or the name that a schema gives itself.
+priv fn name_address(mut b: Builder, at: u32, mut n: Node, hidden: bool) {
+    let named = text_of(b, n, .IdOrName)
+    let .Some(id) = if named.is_some() { named.clone() } else { text_of(b, n, .Id) } else { return }
     let (address, name) = split(resolve(b.bases[n.base.to_u64()].address, id))
     if !id.starts_with("#") {
         b.places.insert(address.clone(), at)
         if !hidden { b.bases.push(Base { address: address.clone(), node: at }); n.base = b.bases.len().to_u32() - 1 }
     }
-    if old && !name.is_empty() { b.places.insert("$address#$name", at) }
+    if named.is_some() && !name.is_empty() { b.places.insert("$address#$name", at) }
 }
 
 priv fn name_anchors(mut b: Builder, at: u32, n: Node) {
@@ -117,14 +80,23 @@ priv fn name_anchors(mut b: Builder, at: u32, n: Node) {
         b.places.insert("${b.bases[n.base.to_u64()].address}#$name", at)
         if word is .ByScope { b.by_scope.push_entry(move name, (n.base, at)) }
     }
+    if b.bases[n.base.to_u64()].node == at && has_flag(mut b, n, .Outermost) { b.by_scope.push_entry(ITSELF.clone(), (n.base, at)) }
 }
 
-priv fn read_link(mut b: Builder, n: Node, row: u64, by_scope: bool) {
+priv fn read_links(mut b: Builder, n: Node) {
+    if row_of_either(b, .Link, .LinkAlone) is .Some(i) { read_link(mut b, n, i, .Link) }
+    for word in [Word.LinkByScope, .LinkOutward] { if row_of(b, word) is .Some(i) { read_link(mut b, n, i, word) } }
+}
+
+priv fn read_link(mut b: Builder, n: Node, row: u64, word: Word) {
     let .Some(text) = text_at(b, n.place.file, row) else { undecided(mut b, row, .Wants(.Text)); return }
+    // What another value means is not defined
+    if word is .LinkOutward && text != "#" { undecided(mut b, row, .Wants(.Itself)); return }
     let base = b.bases[n.base.to_u64()].address
     // Most links stay in the same schema
     let (address, part) = if text.starts_with("#") { (base.clone(), text[1..].clone()) } else { split(resolve(base, text)) }
-    b.links.push(Link { step: b.schema.steps.len(), address: move address, part: move part, by_scope })
+    let by_scope: Option<str> = match word { .LinkByScope => .Some(part.clone()), .LinkOutward => .Some(ITSELF.clone()), _ => .None }
+    b.links.push(Link { step: b.schema.steps.len(), address: move address, part: move part, by_scope: move by_scope })
     push(mut b, .Link(NONE), row)
 }
 
@@ -137,7 +109,7 @@ priv fn follow_links(mut b: Builder) {
         let address = b.links[i].address.clone()
         let part = b.links[i].part.clone()
         let step = b.links[i].step
-        let by_scope = b.links[i].by_scope
+        let by_scope = b.links[i].by_scope.clone()
         i += 1
         let whole = "$address#$part"
         let node = known.lookup_str(whole) ?? NONE
@@ -150,7 +122,7 @@ priv fn follow_links(mut b: Builder) {
             known.insert(move whole, node)
         }
         b.schema.steps[step].rule = .Link(node)
-        if by_scope { scoped.push((step, node, move part)) }
+        if move by_scope is .Some(name) { scoped.push((step, node, move name)) }
     }
     for (step, node, name) in scoped { bind(mut b, step, node, name) }
     // A link by scope needs every schema on the way to it

@@ -66,7 +66,7 @@ test "draft 7 has no rules that are newer" {
 }
 
 test "a version that is not known leaves everything open" {
-    assert says(r#"{"$schema": "http://json-schema.org/draft-04/schema#", "type": "string"}"#, r#"1, "a""#) == "unsure\nunsure\n? /0 version http://json-schema.org/draft-04/schema (#)\n? /1 version http://json-schema.org/draft-04/schema (#)"
+    assert says(r#"{"$schema": "http://json-schema.org/draft-03/schema#", "type": "string"}"#, r#"1, "a""#) == "unsure\nunsure\n? /0 version http://json-schema.org/draft-03/schema (#)\n? /1 version http://json-schema.org/draft-03/schema (#)"
     // No version means the newest one
     assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]").starts_with("breaks")
 }

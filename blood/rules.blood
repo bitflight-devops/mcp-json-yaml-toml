@@ -18,10 +18,12 @@ pub const LIST: u8 = 8
 pub const NUMBER: u8 = 16
 pub const STRING: u8 = 32
 pub const INTEGER: u8 = 64
+/// Beside `INTEGER`: 1.0 and 1e2 are none, because they have a point or an exponent
+pub const AS_WRITTEN: u8 = 128
 
 /// What a rule of a schema takes
 @derive(Copy, std.Eq)
-pub enum Wanted { Schema, Schemas, Object, Type, List, Number, Count, Text, Boolean }
+pub enum Wanted { Schema, Schemas, Object, Type, List, Number, Count, Text, Boolean, Itself }
 
 /// Why nobody can say whether a rule is kept
 pub enum Why {
@@ -81,7 +83,8 @@ pub enum Rule {
     Names(u32),
     /// A part of `lists` for the first items, and the node for the others
     Items { from: u32, until: u32, rest: u32 },
-    Contains { node: u32, least: u32, most: u32 },
+    /// `marks` says that the items that fit count as looked at
+    Contains { node: u32, least: u32, most: u32, marks: bool },
     Link(u32),
     /// Where the link leads to if no schema around it has the name, which is a number here
     Dynamic { node: u32, name: u32 },

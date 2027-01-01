@@ -256,7 +256,7 @@ priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
         .Names(n) => if type is .Object { names(mut r, s, t, place, n, at) } else { .Fits },
         .When(n) => if type is .Object && find(t, at, s.files[place.file.to_u64()].tape.key(place.row.to_u64())) { node(mut r, s, t, n, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, s, t, from, until, rest, at) } else { .Fits },
-        .Contains { node, least, most } => if type is .List { contains(mut r, s, t, place, node, least, most, at) } else { .Fits },
+        .Contains { node, least, most, marks } => if type is .List { contains(mut r, s, t, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, s, t, n, at),
         .Type(types) if types & type_of(t, at) != 0 => .Fits,
         .Dynamic { node: n, name } => node(mut r, s, t, s.in_scope(r.scope, name, n), at),
@@ -435,14 +435,14 @@ priv fn items(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, unti
 }
 
 @inline(never)
-priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, least: u32, most: u32, at: u64) -> Answer {
+priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, n: u32, least: u32, most: u32, marks: bool, at: u64) -> Answer {
     let sure: u64 = 0
     let perhaps: u64 = 0
     let i = at + 1
     while i < t.after(at) {
         let answer = ask_inside(mut r, s, t, n, i)
         if answer is .Fits { sure += 1 } else if answer is .Unsure { perhaps += 1 }
-        if r.track > 0 && !(answer is .Breaks) { r.marks.push(if answer is .Fits { i.to_u32() } else { i.to_u32() | PERHAPS }) }
+        if marks && r.track > 0 && !(answer is .Breaks) { r.marks.push(if answer is .Fits { i.to_u32() } else { i.to_u32() | PERHAPS }) }
         i = t.after(i)
     }
     let limit = if most == NONE { std.u64.MAX } else { most.to_u64() }

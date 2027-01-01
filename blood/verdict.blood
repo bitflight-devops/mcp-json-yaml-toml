@@ -223,14 +223,9 @@ priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
 priv fn misfits(s: jyt.rules.Schema) -> Vec<str> {
     let t = s.files[0].tape
     let version = if t.rows[0].type is .Object && t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { std.json.key_str(t.value(i)) ?? "" } else { "https://json-schema.org/draft/2020-12/schema" }
-    let addresses: Vec<str> = [version.split("#")[0].clone()]
-    for name in ["applicator", "content", "core", "format-annotation", "meta-data", "unevaluated", "validation"] { addresses.push("https://json-schema.org/draft/2020-12/meta/$name") }
-    let documents: Vec<jyt.rules.Document> = []
-    for address in move addresses {
-        let .Some(text) = jyt.metaschemas.text(address) else { return [] }
-        documents.push(jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) })
-    }
-    let rules = jyt.rules.prepare(move documents)
+    let address = version.split("#")[0].clone()
+    let .Some(text) = jyt.metaschemas.text(address) else { return [] }
+    let rules = jyt.rules.prepare([jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }])
     let run = jyt.check.Run.new(rules)
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()

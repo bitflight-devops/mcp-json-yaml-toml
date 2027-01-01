@@ -1,0 +1,123 @@
+/// What differs between the versions of JSON Schema. The official tests cover what each one has.
+namespace jyt.check
+
+priv const NAMES: [str; 5] = ["http://json-schema.org/draft-04/schema#", "http://json-schema.org/draft-06/schema#", "http://json-schema.org/draft-07/schema#", "https://json-schema.org/draft/2019-09/schema", "https://json-schema.org/draft/2020-12/schema"]
+
+/// A schema, from its first rule on, in a version
+priv fn in(version: str, rules: str) -> str { "{\"$$schema\": \"$version\", $rules}" }
+
+/// The first line for each version: whether one value fits
+priv fn in_each(rules: str, value: str) -> str { std.text.join([says(in(v, rules), value).split("\n")[0].clone() for v in NAMES], " ") }
+
+test "a rule holds in the versions that have it, and is no rule in the others" {
+    for (rule, value, want) in [
+        (r#""const": 1"#, "2", "fits breaks breaks breaks breaks"),
+        (r#""contains": {"type": "string"}"#, "[2]", "fits breaks breaks breaks breaks"),
+        (r#""propertyNames": {"maxLength": 1}"#, r#"{"ab": 1}"#, "fits breaks breaks breaks breaks"),
+        (r#""if": {"minimum": 1}, "then": {"maximum": 2}"#, "3", "fits fits breaks breaks breaks"),
+        (r#""if": {"minimum": 1}, "else": {"maximum": -2}"#, "0", "fits fits breaks breaks breaks"),
+        (r#""dependencies": {"a": ["b"]}"#, r#"{"a": 1}"#, "breaks breaks breaks fits fits"),
+        (r#""dependencies": {"a": {"maxProperties": 1}}"#, r#"{"a": 1, "b": 1}"#, "breaks breaks breaks fits fits"),
+        (r#""dependentRequired": {"a": ["b"]}"#, r#"{"a": 1}"#, "fits fits fits breaks breaks"),
+        (r#""dependentSchemas": {"a": {"maxProperties": 1}}"#, r#"{"a": 1, "b": 1}"#, "fits fits fits breaks breaks"),
+        (r#""contains": {"type": "string"}, "minContains": 2"#, r#"["a"]"#, "fits fits fits breaks breaks"),
+        (r#""contains": {"type": "string"}, "maxContains": 1"#, r#"["a", "b"]"#, "fits fits fits breaks breaks"),
+        (r#""unevaluatedProperties": false"#, r#"{"a": 1}"#, "fits fits fits breaks breaks"),
+        (r#""unevaluatedItems": false"#, "[1]", "fits fits fits breaks breaks"),
+        (r#""prefixItems": [{"type": "string"}]"#, "[1]", "fits fits fits fits breaks"),
+        (r#""items": [{}], "additionalItems": {"type": "string"}"#, "[1, 2]", "breaks breaks breaks breaks unsure"),
+        (r##""$recursiveRef": "#", "maximum": 2"##, "1", "fits fits fits unsure fits"),
+        (r##""$dynamicRef": "#", "maximum": 2"##, "1", "fits fits fits fits unsure"),
+        // Items that `contains` found count as looked at only in the newest version
+        (r#""contains": {"type": "string"}, "unevaluatedItems": {"type": "null"}"#, r#"["a", null]"#, "fits fits fits breaks fits"),
+    ] { assert "$rule: ${in_each(rule, value)}" == "$rule: $want" }
+}
+
+test "in draft 4, a number with a point or an exponent is no integer" {
+    for value in ["1.0", "-1.0", "1e2", "1E2"] { assert in_each(r#""type": "integer""#, value) == "breaks fits fits fits fits" }
+    for value in ["1", "-1", "100000000000000000000000"] { assert in_each(r#""type": ["integer", "null"]"#, value) == "fits fits fits fits fits" }
+    assert in_each(r#""type": ["integer", "number"]"#, "1.0") == "fits fits fits fits fits"
+    assert in_each(r#""type": "integer""#, "1.5") == "breaks breaks breaks breaks breaks"
+    // It is still the same number as 1
+    assert in_each(r#""enum": [1]"#, "1.0") == "fits fits fits fits fits"
+    assert in_each(r#""anyOf": [{"type": "integer"}, {"type": "string"}]"#, "1.0") == "breaks fits fits fits fits"
+}
+
+test "in draft 4, a flag makes a limit one that is not allowed itself" {
+    let old = NAMES[0]
+    assert says(in(old, r#""minimum": 3, "exclusiveMinimum": true"#), "3, 4") == "breaks\nfits\n/0 above (#/minimum)"
+    assert says(in(old, r#""maximum": 3, "exclusiveMaximum": true"#), "3, 2") == "breaks\nfits\n/0 below (#/maximum)"
+    assert says(in(old, r#""minimum": 3, "exclusiveMinimum": false, "maximum": 3, "exclusiveMaximum": false"#), "3, 2, 4") == "fits\nbreaks\nbreaks\n/1 minimum (#/minimum)\n/2 maximum (#/maximum)"
+    // A flag says nothing about the other limit, and nothing alone
+    assert says(in(old, r#""minimum": 3, "maximum": 3, "exclusiveMinimum": true"#), "3, 4") == "breaks\nbreaks\n/0 above (#/minimum)\n/1 maximum (#/maximum)"
+    assert says(in(old, r#""exclusiveMinimum": true"#), "3") == "fits"
+    assert says(in(old, r#""minimum": 3, "exclusiveMinimum": 3"#), "4, 2") == "unsure\nbreaks\n/1 minimum (#/minimum)\n? /0 wants true or false (#/exclusiveMinimum)\n? /1 wants true or false (#/exclusiveMinimum)"
+    assert says(in(NAMES[1], r#""exclusiveMinimum": true"#), "3") == "unsure\n? /0 wants a number (#/exclusiveMinimum)"
+}
+
+test "an address stands at id in draft 4, and at $$id after it" {
+    for (i, name) in [(0u64, "id"), (1u64, "$$id")] {
+        for (j, other) in [(0u64, "id"), (1u64, "$$id")] {
+            let schema = in(NAMES[j], "\"properties\": {\"a\": {\"$$ref\": \"http://x.org/b\"}, \"c\": {\"$$ref\": \"#c\"}}, \"definitions\": {\"b\": {\"$name\": \"http://x.org/b\", \"type\": \"null\"}, \"c\": {\"$name\": \"#c\", \"type\": \"null\"}}")
+            assert "$other: ${says(schema, r#"{"a": 1}, {"c": 1}"#).split("\n")[0]}" == "$other: ${if i == j { "breaks" } else { "unsure" }}"
+        }
+    }
+    // From 2019-09 on, a name has a rule of its own
+    assert in_each(r##""allOf": [{"$ref": "#c"}], "$defs": {"c": {"$id": "#c", "type": "null"}}"##, "1") == "unsure breaks breaks unsure unsure"
+    assert in_each(r##""allOf": [{"$ref": "#c"}], "$defs": {"c": {"$anchor": "c", "type": "null"}}"##, "1") == "unsure unsure unsure breaks breaks"
+}
+
+test "up to draft 7, a link hides the rules beside it" { assert in_each(r##""properties": {"a": {"$ref": "#/definitions/b", "type": "string"}}, "definitions": {"b": {"minimum": 3}}"##, r#"{"a": 4}"#) == "fits fits fits breaks breaks" }
+
+test "a link to the schema itself leads to the outermost one that is open for it" {
+    let tree = r##"{"$id": "http://x.org/tree", "$recursiveAnchor": OPEN, "properties": {"n": {"$recursiveRef": "#"}}}"##
+    let strict = in(NAMES[3], r##""$id": "http://x.org/strict", "$recursiveAnchor": true, "$ref": "tree", "unevaluatedProperties": false, "$defs": {"t": TREE, "l": {"$id": "link", "$ref": "tree"}}"##)
+    let value = r#"{"n": {"n": {"x": 1}}}"#
+    assert says(strict.replace("TREE", tree.replace("OPEN", "true")), value) == "breaks\n/0/n/n/x unknown (#/unevaluatedProperties)"
+    assert says(strict.replace("TREE", tree.replace("OPEN", "false")), value) == "fits"
+    assert says(strict.replace("TREE", tree.replace("\"$$recursiveAnchor\": OPEN, ", "")), value) == "fits"
+    // Also past a schema that is not open
+    assert says(strict.replace("TREE", tree.replace("OPEN", "true")).replace("\"$$ref\": \"tree\", \"unev", "\"$$ref\": \"link\", \"unev"), value) == "breaks\n/0/n/n/x unknown (#/unevaluatedProperties)"
+    assert says(in(NAMES[3], r##""$recursiveRef": "#/$defs/a""##), "1") == "unsure\n? /0 wants itself (#/$$recursiveRef)"
+    assert says(in(NAMES[3], r##""$recursiveAnchor": "a""##), "1") == "unsure\n? /0 wants true or false (#/$$recursiveAnchor)"
+}
+
+test "schemas of several versions keep their own rules" {
+    let exact = r#"{"$schema": "http://json-schema.org/draft-04/schema#", "id": "http://x.org/4", "type": "integer", "const": 7}"#
+    let plain = r#"{"$schema": "http://json-schema.org/draft-06/schema#", "$id": "http://x.org/6", "type": "integer", "const": 7}"#
+    for version in NAMES {
+        let links = in(version, r#""properties": {"a": {"$ref": "http://x.org/4"}, "b": {"$ref": "http://x.org/6"}}"#)
+        for name in ["definitions", "$$defs"] {
+            assert says("${links[0..links.len() - 1]}, \"$name\": {\"c\": $exact, \"d\": $plain}}", r#"{"a": 1, "b": 7.0}, {"a": 7.0}, {"b": 1}"#) == "fits\nbreaks\nbreaks\n/1/a not integer (#/$name/c/type)\n/2/b const (#/$name/d/const)"
+        }
+        assert says_all([given("file:///a.json", links), given("http://x.org/4", exact), given("http://x.org/6", plain)], r#"{"a": 1, "b": 7.0}, {"a": 7.0}, {"b": 1}"#) == "fits\nbreaks\nbreaks\n/1/a not integer (1#/type)\n/2/b const (2#/const)"
+    }
+    // A schema without an address has the version around it, and a file without a version that of the first one
+    assert says(in(NAMES[4], r#""items": {"$schema": "http://json-schema.org/draft-04/schema#", "type": "integer"}"#), "[1.0]") == "fits"
+    assert says_all([given("file:///a.json", in(NAMES[0], r#""items": {"$ref": "b.json"}"#)), given("file:///b.json", r#"{"type": "integer"}"#)], "[1.0]") == "breaks\n/0/0 not integer (1#/type)"
+}
+
+test "a version has the same name with http and https" {
+    for name in NAMES {
+        let other = if name.starts_with("https") { name.replace("https", "http") } else { name.replace("http", "https") }
+        for v in [name.clone(), other] {
+            assert says(in(v, r#""items": [{"type": "integer"}]"#), "[1.5]").split("\n")[0] == if name == NAMES[4] { "unsure" } else { "breaks" }
+            assert says("{\"$$ref\": \"$v\"}", r#"{"minLength": -1}"#).split("\n")[0] == "breaks"
+        }
+    }
+}
+
+test "a schema for schemas takes its rules from one version" {
+    let own = r#"{"$id": "http://x.org/own", "$vocabulary": {"https://json-schema.org/draft/2019-09/vocab/core": true, "https://json-schema.org/draft/2019-09/vocab/applicator": true, MORE}}"#
+    for (more, value, want) in [
+        (r#""http://x.org/vocab/validation": false"#, r#"{"a": 1, "b": [1, 2]}"#, "breaks\n/0/b/1 never (#/properties/b/additionalItems)"),
+        (r#""http://x.org/vocab/validation": false"#, r#"{"a": "", "c": 1}"#, "breaks\n/0/c unknown (#/unevaluatedProperties)"),
+        (r#""https://json-schema.org/draft/2019-09/vocab/validation": true"#, r#"{"a": ""}"#, "breaks\n/0/a not integer (#/properties/a/type)"),
+        (r#""http://x.org/vocab/validation": true"#, "1", "unsure\n? /0 vocabulary http://x.org/vocab/validation (#)"),
+        (r#""https://json-schema.org/draft/2019-09/vocab/format": true"#, "1", "unsure\n? /0 vocabulary https://json-schema.org/draft/2019-09/vocab/format (#)"),
+        (r#""https://json-schema.org/draft/2020-12/vocab/validation": true"#, "1", "unsure\n? /0 vocabulary https://json-schema.org/draft/2020-12/vocab/validation (#)"),
+    ] {
+        let schema = in("http://x.org/own", r#""properties": {"a": {"type": "integer"}, "b": {"items": [true], "additionalItems": false}}, "unevaluatedProperties": false"#)
+        assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", more))], value) == want
+    }
+}

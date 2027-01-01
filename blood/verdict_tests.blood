@@ -37,6 +37,14 @@ test "a file is only valid if all of it was read and decided" {
     }
 }
 
+test "in draft 4, an integer is one in the spelling of each format" {
+    let schema = "{\"$$schema\": \"http://json-schema.org/draft-04/schema#\", \"additionalProperties\": {\"type\": \"integer\"}}"
+    for (name, text, verdict) in [
+        ("/a.toml", "a = 0xee\nb = 1_000\nc = +3\nd = 0o17\n", "valid"), ("/a.toml", "a = 1_0.0\n", "invalid"), ("/a.toml", "a = inf\n", "invalid"), ("/a.toml", "a = nan\n", "not checked"),
+        ("/a.yaml", "a: 0xEE\nb: -3\n", "valid"), ("/a.yaml", "a: 1e3\n", "invalid"), ("/a.yaml", "a: 3.\n", "invalid"),
+    ] { assert "$text ${checked(name, text, schema)?.verdict ?? ""}" == "$text $verdict" }
+}
+
 test "without a schema, or without a value, there is no verdict" {
     for (name, text, empty, broken) in [
         ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value."),
@@ -109,6 +117,9 @@ test "a schema that cannot be used is said before anything is checked" {
         (" ", "The schema cannot be used. The schema is empty."),
         ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", or \"string\"."),
         ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"required\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .required is true, and JSON Schema takes a list."),
+        ("{\"$$schema\": \"https://json-schema.org/draft-04/schema#\", \"exclusiveMinimum\": 1}", "The schema cannot be used, because it breaks the rules of JSON Schema.|The schema does not have \"minimum\", which JSON Schema requires beside \"exclusiveMinimum\".|Line 1 of the schema: .exclusiveMinimum is 1, and JSON Schema takes true or false."),
+        ("{\"$$schema\": \"http://json-schema.org/draft-06/schema#\", \"minimum\": 1, \"exclusiveMinimum\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .exclusiveMinimum is true, and JSON Schema takes a number."),
+        ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"properties\": {\"a\": {\"minLength\": -1}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .properties.a.minLength is -1, and JSON Schema takes a number of at least 0."),
     ] {
         let a = checked("/a.json", "{\"name\": 1}", schema)?
         assert a.verdict == .Some("not checked") && a.faults.is_empty()

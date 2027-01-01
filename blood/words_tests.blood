@@ -55,6 +55,19 @@ test "a sentence names the line, the path, the value, and what the schema takes"
     ] { assert of(rule, value)? == want }
 }
 
+test "a sentence is the same in every version" {
+    for (version, rule, value, want) in [
+        (4u64, "{\"minimum\": 1, \"exclusiveMinimum\": true}", "1", ".a is 1, and the schema takes a number above 1."),
+        (6u64, "{\"exclusiveMinimum\": 1}", "1", ".a is 1, and the schema takes a number above 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": true}", "1", ".a is 1, and the schema takes a number below 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": false}", "2", ".a is 2, and the schema takes a number of at most 1."),
+        (4u64, "{\"oneOf\": [{\"minimum\": 5, \"exclusiveMinimum\": true}, {\"maximum\": 1, \"exclusiveMaximum\": true}]}", "3", ".a is 3, and the schema takes a number above 5 or a number below 1."),
+        (4u64, "{\"not\": {\"maximum\": 5, \"exclusiveMaximum\": true}}", "4", ".a is 4, and the schema takes anything but a number below 5."),
+        (4u64, "{\"type\": [\"integer\", \"string\"]}", "1.0", ".a is 1.0, and the schema takes a string or a whole number."),
+        (4u64, "{\"items\": [{}], \"additionalItems\": false}", "[1, 2]", ".a[1] is not allowed by the schema."),
+    ] { assert said("{\"$$schema\": \"http://json-schema.org/draft-0$version/schema#\", \"properties\": {\"a\": $rule}}", "{\"a\": $value}")? == ["Line 1: $want"] }
+}
+
 test "two rules that ask for the same make one sentence" {
     assert of("{\"type\": \"object\", \"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
     assert said("{\"allOf\": [{\"items\": {\"minimum\": 1}}, {\"items\": {\"minimum\": 1}}]}", "[0, 0, 0, 0, 0]")?.len() == 4
@@ -172,7 +185,8 @@ test "a long value, pattern, path, or list of names is cut" {
 
 test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
-        ("{\"$$schema\": \"http://json-schema.org/draft-04/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-04/schema, and only draft 7 and 2020-12 are known here."),
+        ("{\"$$schema\": \"http://json-schema.org/draft-03/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-03/schema, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
+        ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
         (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which is not here."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
         (old_rule("{\"$$ref\": \"#/properties/a\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema leads back to itself without an end."),

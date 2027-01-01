@@ -1,0 +1,139 @@
+/// What each version of JSON Schema says: which names are rules, and what they mean.
+///
+/// Where a name means something else than in another version, it is another word here. So whoever reads the words
+/// never has to ask for the version.
+namespace jyt.rules
+
+/// What a name in a schema means
+@derive(Copy, std.Eq, std.arena.Ordinal)
+priv enum Word {
+    Version, Definitions, Defs,
+    /// An address. In older versions, `#a` gives a name instead
+    Id, IdOrName,
+    Anchor, ByScope,
+    /// A schema that links by scope can lead to, where links have no name
+    Outermost,
+    /// In older versions, a link hides everything beside it
+    Link, LinkAlone,
+    LinkByScope, LinkOutward,
+    /// In draft 4, 1.0 is no integer
+    Type, TypeAsWritten,
+    Const, Enum, Minimum, Above, Maximum, Below, Multiple, MinLength, MaxLength, MinItems, MaxItems, MinMembers, MaxMembers, Pattern, Unique,
+    /// In draft 4, this says that the limit itself is not allowed
+    AboveFlag, BelowFlag,
+    Members, ByPattern, MoreMembers, Required, Needs, When, Either, Names,
+    Prefix, Items,
+    /// A schema for all items, or a list with one for each of the first ones
+    ItemsOrList, MoreItems,
+    /// Whether `unevaluatedItems` leaves out an item that fits
+    Contains, ContainsSeen,
+    MinContains, MaxContains,
+    All, Any, One, Not, If, Then, Else, NoMoreItems, NoMoreMembers,
+}
+
+priv const WORDS: u64 = 56
+
+priv const DRAFT_4: u8 = 1
+priv const DRAFT_6: u8 = 2
+priv const DRAFT_7: u8 = 4
+priv const DRAFT_2019: u8 = 8
+priv const DRAFT_2020: u8 = 16
+priv const OLD: u8 = DRAFT_4 | DRAFT_6 | DRAFT_7
+priv const NEW: u8 = DRAFT_2019 | DRAFT_2020
+priv const EACH: u8 = OLD | NEW
+priv const FROM_6: u8 = EACH ^ DRAFT_4
+priv const FROM_7: u8 = FROM_6 ^ DRAFT_6
+priv const TO_2019: u8 = EACH ^ DRAFT_2020
+
+priv const NEWEST: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// The version with an address. Each is there with `http` and with `https`
+priv fn version_at(address: str) -> Option<u8> {
+    match jyt.metaschemas.without_scheme(address) {
+        "json-schema.org/draft-04/schema" => .Some(DRAFT_4), "json-schema.org/draft-06/schema" => .Some(DRAFT_6), "json-schema.org/draft-07/schema" => .Some(DRAFT_7),
+        "json-schema.org/draft/2019-09/schema" => .Some(DRAFT_2019), "json-schema.org/draft/2020-12/schema" => .Some(DRAFT_2020),
+        _ => .None,
+    }
+}
+
+/// The version and the group of a vocabulary. `format` of 2019-09 and `format-assertion` ask for a check of
+/// formats, which is not done here
+priv fn vocabulary(name: str) -> Option<(u8, str)> {
+    for (start, version, groups) in [
+        ("https://json-schema.org/draft/2019-09/vocab/", DRAFT_2019, ["core", "applicator", "validation", "meta-data", "content"].to_vec()),
+        ("https://json-schema.org/draft/2020-12/vocab/", DRAFT_2020, ["core", "applicator", "unevaluated", "validation", "meta-data", "format-annotation", "content"].to_vec()),
+    ] {
+        if !name.starts_with(start) { continue }
+        let group = name[start.len()..].clone()
+        return if groups.contains(group) { .Some((version, move group)) } else { .None }
+    }
+    .None
+}
+
+/// The words of a version, or only those of some groups
+priv fn words(version: u8, groups: Option<Vec<str>>) -> Map<str, Word> {
+    let m: Map<str, Word> = Map.new()
+    for (name, word, versions, group) in [
+        ("$$schema", Word.Version, EACH, "core"), ("definitions", .Definitions, EACH, "core"), ("$$defs", .Defs, EACH, "core"),
+        ("id", .IdOrName, DRAFT_4, "core"), ("$$id", .IdOrName, DRAFT_6 | DRAFT_7, "core"), ("$$id", .Id, NEW, "core"),
+        ("$$anchor", .Anchor, NEW, "core"), ("$$dynamicAnchor", .ByScope, DRAFT_2020, "core"), ("$$recursiveAnchor", .Outermost, DRAFT_2019, "core"),
+        ("$$ref", .LinkAlone, OLD, "core"), ("$$ref", .Link, NEW, "core"), ("$$dynamicRef", .LinkByScope, DRAFT_2020, "core"), ("$$recursiveRef", .LinkOutward, DRAFT_2019, "core"),
+
+        ("type", .TypeAsWritten, DRAFT_4, "validation"), ("type", .Type, FROM_6, "validation"), ("const", .Const, FROM_6, "validation"), ("enum", .Enum, EACH, "validation"),
+        ("minimum", .Minimum, EACH, "validation"), ("exclusiveMinimum", .AboveFlag, DRAFT_4, "validation"), ("exclusiveMinimum", .Above, FROM_6, "validation"),
+        ("maximum", .Maximum, EACH, "validation"), ("exclusiveMaximum", .BelowFlag, DRAFT_4, "validation"), ("exclusiveMaximum", .Below, FROM_6, "validation"), ("multipleOf", .Multiple, EACH, "validation"),
+        ("minLength", .MinLength, EACH, "validation"), ("maxLength", .MaxLength, EACH, "validation"), ("pattern", .Pattern, EACH, "validation"),
+        ("minItems", .MinItems, EACH, "validation"), ("maxItems", .MaxItems, EACH, "validation"), ("uniqueItems", .Unique, EACH, "validation"),
+        ("minProperties", .MinMembers, EACH, "validation"), ("maxProperties", .MaxMembers, EACH, "validation"), ("required", .Required, EACH, "validation"),
+        ("dependentRequired", .Needs, NEW, "validation"), ("minContains", .MinContains, NEW, "validation"), ("maxContains", .MaxContains, NEW, "validation"),
+
+        ("properties", .Members, EACH, "applicator"), ("patternProperties", .ByPattern, EACH, "applicator"), ("additionalProperties", .MoreMembers, EACH, "applicator"), ("propertyNames", .Names, FROM_6, "applicator"),
+        ("dependencies", .Either, OLD, "applicator"), ("dependentSchemas", .When, NEW, "applicator"),
+        ("items", .ItemsOrList, TO_2019, "applicator"), ("additionalItems", .MoreItems, TO_2019, "applicator"), ("prefixItems", .Prefix, DRAFT_2020, "applicator"), ("items", .Items, DRAFT_2020, "applicator"),
+        ("contains", .Contains, FROM_6 ^ DRAFT_2020, "applicator"), ("contains", .ContainsSeen, DRAFT_2020, "applicator"),
+        ("allOf", .All, EACH, "applicator"), ("anyOf", .Any, EACH, "applicator"), ("oneOf", .One, EACH, "applicator"), ("not", .Not, EACH, "applicator"),
+        ("if", .If, FROM_7, "applicator"), ("then", .Then, FROM_7, "applicator"), ("else", .Else, FROM_7, "applicator"),
+        ("unevaluatedItems", .NoMoreItems, DRAFT_2019, "applicator"), ("unevaluatedProperties", .NoMoreMembers, DRAFT_2019, "applicator"),
+        ("unevaluatedItems", .NoMoreItems, DRAFT_2020, "unevaluated"), ("unevaluatedProperties", .NoMoreMembers, DRAFT_2020, "unevaluated"),
+    ] { if versions & version != 0 && (if groups is .Some(some) { some.contains(group) } else { true }) { m.insert(name.clone(), word) } }
+    m
+}
+
+/// The version that a schema names, or what a schema for schemas makes of one
+priv struct Dialect { words: Map<str, Word>, problem: Option<Why> }
+
+/// The dialect that `$schema` names
+priv fn dialect(mut b: Builder, name: str) -> u32 {
+    let (address, _) = split(name)
+    if b.dialect_of.lookup_str(address) is .Some(k) { return k }
+    let d = if version_at(address) is .Some(version) { Dialect { words: words(version, .None), problem: .None } } else { Dialect { words: words(DRAFT_2020, .None), problem: .Some(.Version(address.clone())) } }
+    if d.problem is .Some(_) {
+        let full = split(resolve(address, "")).0
+        for i in 0..b.sources.len() {
+            if b.sources[i].address != full || b.sources[i].file == NONE { continue }
+            let file = b.sources[i].file
+            if entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) { d = vocabularies(b.schema.files[file.to_u64()].tape, list) }
+            break
+        }
+    }
+    b.dialects.push(move d)
+    b.dialect_of.insert(address, b.dialects.len().to_u32() - 1)
+    b.dialects.len().to_u32() - 1
+}
+
+/// What a schema for schemas takes from a version. One that it needs and that is not known, or is from another
+/// version than the first one, is a problem
+priv fn vocabularies(t: jyt.tape.Tape, list: u64) -> Dialect {
+    let version: u8 = 0
+    let groups: Vec<str> = ["core"]
+    let problem: Option<Why> = .None
+    let i = list + 1
+    while i < t.after(list) {
+        let name = std.text.from_utf8_lossy(t.key(i))
+        let known = false
+        if vocabulary(name) is .Some((from, group)) && (version == 0 || version == from) { version = from; known = true; groups.push(group.clone()) }
+        if !known && t.rows[i].type is .Boolean && t.value(i)[0] == 't' { problem = .Some(.Vocabulary(move name)) }
+        i = t.after(i)
+    }
+    Dialect { words: words(if version == 0 { DRAFT_2020 } else { version }, .Some(move groups)), problem: move problem }
+}
