@@ -154,7 +154,7 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     let text = std.bytes.Bytes.new()
     while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
     s.schema_named = jyt.header.schema_in(text, s.format is .Toml)
-    try { s.parse(text)? } catch { jyt.json.Broken { line, what } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
+    try { s.parse(mut text)? } catch { jyt.json.Broken { line, what } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
     if s.schema_named is .None { for i in 0..s.whole.len() { if s.holds[i] { s.schema_named = schema_key(s.whole[i]); break } } }
     if s.file.document is .Some(n) {
         if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
@@ -168,9 +168,11 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     s.loaded = true
 }
 
-priv fn Source.parse(mut s: Source, text: [u8]) fails { jyt.json.Broken } {
+priv fn Source.parse(mut s: Source, mut text: std.bytes.Bytes) fails { jyt.json.Broken } {
     if s.format is .Toml {
-        s.whole.push(jyt.toml.read(text)?)
+        let tape = jyt.toml.read(text)?
+        tape.text = std.mem.take(mut text)
+        s.whole.push(move tape)
         s.holds = [true]
     } else {
         let read = jyt.yaml.read(text)?

@@ -1,75 +1,182 @@
 /// Reads TOML into one object. Its tables can stand in any order, so the whole file is in memory.
+///
+/// The package refuses a file that breaks the rules of TOML, so what comes after that only has to find where
+/// each part starts and ends. It is done here because the tree of the package took 400 times the size of some
+/// files.
 namespace jyt.toml
 
-/// A table, a list, or a value with its place in the file. A value is always in the line of its key. A
-/// table has the line of its header, or of the first key that is in it if it has none.
-priv struct Node { type: jyt.tape.Type, names: Map<str, u64>, items: Vec<u64>, from: u64, until: u64, line: u32 }
+/// A table, a list, or a value. All of them are in one list, and know each other by their number there.
+@derive(Copy)
+priv struct Node {
+    type: jyt.tape.Type
+    /// Where its name stands in the file, or itself if it is in a list. A table with a header has that of its own
+    /// header, and else the first one that leads to it
+    at: u32
+    /// Where a value starts and ends in the file, or the first and the last part of a table or list
+    from: u32, until: u32
+    /// What stands behind it in the same table or list
+    next: u32
+}
 
-priv struct Tree { nodes: Vec<Node>, lines: jyt.tape.Lines }
+priv const NONE: u32 = 0xffff_ffff
 
+/// A table with more names is not looked through each time
+priv const FEW: u64 = 16
+
+priv struct Tree {
+    nodes: Vec<Node>
+    /// The parts of larger tables, by table and name
+    known: Map<u64, u32>
+    /// The last part of each of these that is in `known`
+    last: Map<u32, u32>
+}
+
+/// The rows point into `text`, which the caller puts into the answer.
 pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
-    let doc = toml.parse_cst_bytes_with(text, .V1_1) catch { toml.Error { line, msg, .. } => { fail jyt.json.Broken { line, what: msg } } }
-    let t = Tree { nodes: [], lines: jyt.tape.Lines.new() }
-    let root = t.new(.Object, 1)
-    for section in doc.sections {
-        let at = root
-        let line = t.lines.at(text, section.header_line_span.start)
-        for part in section.addr {
-            at = t.child(at, part.key, if part.aot_index is .Some(_) { .List } else { .Object }, line)
-            if part.aot_index is .Some(i) {
-                while t.nodes[at].items.len() <= i { let item = t.new(.Object, line); t.nodes[at].items.push(item) }
-                at = t.nodes[at].items[i]
-            }
-        }
-        // The header of a table can stand below those of the tables in it
-        if section.kind is .Table { t.nodes[at].line = line }
-        for item in section.items { if item is .Entry { entry } { t.entry(text, at, entry.keys, entry.value) } }
+    toml.check_bytes_with(text, .V1_1) catch { toml.Error { line, msg, .. } => { fail jyt.json.Broken { line, what: msg } } }
+    let t = Tree { nodes: [], known: Map.new(), last: Map.new() }
+    let root = t.new(.Object, 0)
+    let table = root
+    let at: u64 = if std.bytes.starts_with(text, jyt.json.BOM) { 3 } else { 0 }
+    loop {
+        blank(text, mut at)
+        if at == text.len { break }
+        if text[at] == '[' { table = t.header(text, root, mut at) } else { t.entry(text, table, mut at) }
     }
     let tape = jyt.tape.Tape.new()
-    t.write(text, root, "", mut tape)
+    t.write(text, root, .{ start: 0, end: 0 }, mut tape)
     tape
 }
 
-priv fn Tree.new(mut t: Tree, type: jyt.tape.Type, line: u32) -> u64 {
-    t.nodes.push(Node { type, names: Map.new(), items: [], from: 0, until: 0, line })
-    t.nodes.len() - 1
+/// Move past spaces, line breaks, and comments.
+priv fn blank(text: [u8], mut at: u64) {
+    while at < text.len && (text[at] <= ' ' || text[at] == '#') { at = if text[at] == '#' { std.bytes.find_byte(text, at, text.len, '\n') } else { at + 1 } }
 }
 
-/// What stands at a name of a table, new if nothing does
-priv fn Tree.child(mut t: Tree, table: u64, name: str, type: jyt.tape.Type, line: u32) -> u64 {
-    if t.nodes[table].names.lookup_str(name) is .Some(at) { return at }
-    let at = t.new(type, line)
-    t.nodes[table].names.insert(name.clone(), at)
+priv fn spaces(text: [u8], mut at: u64) { while at < text.len && (text[at] == ' ' || text[at] == '\t') { at += 1 } }
+
+/// Where a text in quotes ends that starts at `from`
+priv fn after_quotes(text: [u8], from: u64) -> u64 {
+    let quote = text[from]
+    let three = from + 2 < text.len && text[from + 1] == quote && text[from + 2] == quote
+    let at = from + if three { 3 } else { 1 }
+    loop {
+        if text[at] == '\\' && quote == '"' { at += 2; continue }
+        if text[at] != quote { at += 1; continue }
+        if !three { return at + 1 }
+        // One or two quotes can be a part of the text, also before the three that end it
+        let end = at
+        while end < text.len && end < at + 5 && text[end] == quote { end += 1 }
+        if end - at >= 3 { return end }
+        at = end
+    }
+}
+
+/// Where a name ends that starts at `from`
+priv fn after_name(text: [u8], from: u64) -> u64 {
+    if text[from] == '"' || text[from] == '\'' { return after_quotes(text, from) }
+    let at = from
+    while text[at] != '.' && text[at] != '=' && text[at] != ']' && text[at] > ' ' { at += 1 }
     at
 }
 
-priv fn Tree.entry(mut t: Tree, text: [u8], table: u64, keys: Vec<toml.KeySegment>, value: toml.CstValue) {
-    let at = table
-    let line = t.lines.at(text, keys[0].span.start)
-    for i in 0..keys.len() - 1 { at = t.child(at, keys[i].name, .Object, line) }
-    let new = t.value(text, value)
-    t.nodes[at].names.insert(keys[keys.len() - 1].name.clone(), new)
+/// The name that starts at `from`. `room` holds it if the file spells it in another way.
+priv fn name_at(text: [u8], from: u64, mut room: str) -> [u8] from { text, room } {
+    let raw = text[from..after_name(text, from)]
+    if raw[0] != '"' && raw[0] != '\'' { return raw }
+    if raw[0] == '\'' || std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { return raw[1..raw.len - 1] }
+    room = plain(raw)
+    room
 }
 
-priv fn Tree.value(mut t: Tree, text: [u8], value: toml.CstValue) -> u64 {
-    match value {
-        .Scalar { span } => {
-            let at = t.new(type_of(text[span.start..span.end]), t.lines.at(text, span.start))
-            t.nodes[at].from = span.start
-            t.nodes[at].until = span.end
-            at
-        },
-        .Array { arr } => {
-            let at = t.new(.List, t.lines.at(text, arr.span.start))
-            for item in arr.items { let new = t.value(text, item.value); t.nodes[at].items.push(new) }
-            at
-        },
-        .InlineTable { table } => {
-            let at = t.new(.Object, t.lines.at(text, table.span.start))
-            for entry in table.entries { t.entry(text, at, entry.keys, entry.value) }
-            at
-        },
+priv fn Tree.new(mut t: Tree, type: jyt.tape.Type, at: u64) -> u64 {
+    t.nodes.push(Node { type, at: at.to_u32(), from: NONE, until: NONE, next: NONE })
+    t.nodes.len() - 1
+}
+
+/// Put a new part behind those that a table or list has.
+priv fn Tree.add(mut t: Tree, holder: u64, type: jyt.tape.Type, at: u64) -> u64 {
+    let new = t.new(type, at)
+    let last = t.nodes[holder].until
+    if last == NONE { t.nodes[holder].from = new.to_u32() } else { t.nodes[last.to_u64()].next = new.to_u32() }
+    t.nodes[holder].until = new.to_u32()
+    new
+}
+
+/// The part of a table that has the name at `at`, or nothing
+priv fn Tree.find(mut t: Tree, text: [u8], table: u64, at: u64) -> Option<u64> {
+    let (one, two) = ("", "")
+    let name = name_at(text, at, mut one)
+    let i = t.nodes[table].from
+    for _ in 0..FEW {
+        if i == NONE { return .None }
+        if std.bytes.eq(name_at(text, t.nodes[i.to_u64()].at.to_u64(), mut two), name) { return .Some(i.to_u64()) }
+        i = t.nodes[i.to_u64()].next
     }
+    i = if t.last.lookup(table.to_u32()) is .Some(last) { t.nodes[last.to_u64()].next } else { t.nodes[table].from }
+    while i != NONE {
+        t.known.insert(std.hash.xxh64(name_at(text, t.nodes[i.to_u64()].at.to_u64(), mut two), table), i)
+        i = t.nodes[i.to_u64()].next
+    }
+    t.last.insert(table.to_u32(), t.nodes[table].until)
+    if t.known.lookup(std.hash.xxh64(name, table)) is .Some(known) { .Some(known.to_u64()) } else { .None }
+}
+
+/// Go to the table that a header names, which starts at `at`.
+priv fn Tree.header(mut t: Tree, text: [u8], root: u64, mut at: u64) -> u64 {
+    let listed = text[at + 1] == '['
+    at += if listed { 2 } else { 1 }
+    let table = root
+    loop {
+        spaces(text, mut at)
+        let name = at
+        at = after_name(text, at)
+        spaces(text, mut at)
+        let last = text[at] != '.'
+        at += if last && listed { 2 } else { 1 }
+        let found = t.find(text, table, name)
+        let part = found ?? t.add(table, if last && listed { .List } else { .Object }, name)
+        if last && listed { return t.add(part, .Object, name) }
+        // The header of a table can stand below those of the tables in it
+        if last { t.nodes[part].at = name.to_u32(); return part }
+        table = if t.nodes[part].type is .List { t.nodes[part].until.to_u64() } else { part }
+    }
+}
+
+/// Add a name with its value.
+priv fn Tree.entry(mut t: Tree, text: [u8], holder: u64, mut at: u64) {
+    let table = holder
+    loop {
+        let name = at
+        at = after_name(text, at)
+        spaces(text, mut at)
+        at += 1
+        if text[at - 1] == '=' { spaces(text, mut at); return t.value(text, table, name, mut at) }
+        spaces(text, mut at)
+        table = t.find(text, table, name) ?? t.add(table, .Object, name)
+    }
+}
+
+priv fn Tree.value(mut t: Tree, text: [u8], holder: u64, name: u64, mut at: u64) {
+    let from = at
+    if text[at] == '[' || text[at] == '{' {
+        let list = text[at] == '['
+        let part = t.add(holder, if list { .List } else { .Object }, name)
+        at += 1
+        loop {
+            blank(text, mut at)
+            if text[at] == ',' { at += 1; continue }
+            if text[at] == ']' || text[at] == '}' { at += 1; return }
+            if list { let item = at; t.value(text, part, item, mut at) } else { t.entry(text, part, mut at) }
+        }
+    }
+    if text[at] == '"' || text[at] == '\'' { at = after_quotes(text, at) } else {
+        while at < text.len && text[at] != ',' && text[at] != ']' && text[at] != '}' && text[at] != '#' && text[at] != '\n' { at += 1 }
+        while text[at - 1] <= ' ' { at -= 1 }
+    }
+    let part = t.add(holder, type_of(text[from..at]), name)
+    t.nodes[part].from = from.to_u32()
+    t.nodes[part].until = at.to_u32()
 }
 
 /// JSON has no type for dates and times, so they are texts.
@@ -80,28 +187,53 @@ priv fn type_of(text: [u8]) -> jyt.tape.Type {
     .Number
 }
 
-/// A text without its quotes. Only Blood's reader knows all rules for backslashes and line breaks.
-priv fn plain(text: [u8]) -> str {
-    if text[0] != '"' && text[0] != '\'' { return std.text.from_utf8_lossy(text) }
-    let three = text.len >= 6 && text[1] == text[0] && text[2] == text[0]
-    if !three && std.bytes.find_byte(text, 0, text.len, '\\') == text.len { return std.text.from_utf8_lossy(text[1..text.len - 1]) }
+/// A text without its quotes. Only the package knows all rules for backslashes and line breaks.
+priv fn plain(raw: [u8]) -> str {
+    let n = quotes(raw)
+    if n == 1 && (raw[0] == '\'' || std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len) { return std.text.from_utf8_lossy(raw[1..raw.len - 1]) }
     let line = std.bytes.of_str("v = ")
-    line.push_bytes(text)
-    let .Some(table) = try { .Some(toml.parse_bytes(line)?) } catch { toml.Error { .. } => .None } else { return std.text.from_utf8_lossy(text) }
+    line.push_bytes(raw)
+    let .Some(table) = try { .Some(toml.parse_bytes(line)?) } catch { toml.Error { .. } => .None } else { return std.text.from_utf8_lossy(raw) }
     table.get_str("v") ?? ""
 }
 
-priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.Tape) {
+/// How many quotes a text starts with
+priv fn quotes(raw: [u8]) -> u64 { if raw.len >= 6 && raw[1] == raw[0] && raw[2] == raw[0] { 3 } else { 1 } }
+
+/// Write a part as rows. `key` is its name.
+priv fn Tree.write(t: Tree, text: [u8], at: u64, key: jyt.tape.Span, mut tape: jyt.tape.Tape) {
     let n = t.nodes[at]
-    if !n.type.holds() {
-        let text = file[n.from..n.until]
-        if n.type is .String && text[0] != '"' && text[0] != '\'' { tape.odd.insert(tape.rows.len(), .Date) }
-        if n.type is .String { tape.simple(.String, key, plain(text), n.line) } else { tape.simple(n.type, key, text, n.line) }
+    let row = tape.rows.len()
+    if n.type.holds() {
+        tape.rows.push(jyt.tape.Row { type: n.type, key, text: .{ start: n.at, end: n.at }, next: jyt.tape.OPEN })
+        let i = n.from
+        while i != NONE {
+            let part = t.nodes[i.to_u64()]
+            t.write(text, i.to_u64(), if n.type is .Object { key_span(text, part.at.to_u64(), mut tape.side) } else { .{ start: 0, end: 0 } }, mut tape)
+            i = part.next
+        }
+        tape.end(row)
         return
     }
-    let row = tape.begin(n.type, key, n.line)
-    for item in n.items { t.write(file, item, "", mut tape) }
-    let names = n.names.keys_view()
-    for i in 0..names.len { t.write(file, n.names.values_view()[i], names[i], mut tape) }
-    tape.end(row)
+    let span = jyt.tape.Span { start: n.from, end: n.until }
+    if n.type is .String {
+        let raw = text[n.from.to_u64()..n.until.to_u64()]
+        if raw[0] != '"' && raw[0] != '\'' { tape.odd.insert(row, .Date) } else { span = text_span(raw, n.from, mut tape.side) }
+    }
+    tape.rows.push(jyt.tape.Row { type: n.type, key, text: span, next: row.to_u32() + 1 })
+}
+
+priv fn key_span(text: [u8], at: u64, mut side: jyt.tape.Side) -> jyt.tape.Span {
+    let room = ""
+    let name = name_at(text, at, mut room)
+    if !room.is_empty() { return side.put(name, at) }
+    let start = (if text[at] == '"' || text[at] == '\'' { at + 1 } else { at }).to_u32()
+    jyt.tape.Span { start, end: start + name.len.to_u32() }
+}
+
+/// A text as JSON, without its quotes. Most texts are spelled the same there.
+priv fn text_span(raw: [u8], at: u32, mut side: jyt.tape.Side) -> jyt.tape.Span {
+    let n = quotes(raw)
+    for c in raw[n..raw.len - n] { if c < ' ' || c == '"' || c == '\\' { return side.spell(plain(raw), at.to_u64()) } }
+    jyt.tape.Span { start: at + n.to_u32(), end: at + (raw.len - n).to_u32() }
 }

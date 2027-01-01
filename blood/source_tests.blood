@@ -68,6 +68,23 @@ test "each key of TOML has its own line, also in tables that stand in another or
     assert lines_in("/a.toml", text)? == ":1 a:1 t:12 u:3 b:4 c:4 :5 :6 :6 :6 d:6 e:7 g:13 list:8 :8 f:9 :14 sub:15 \\:16"
 }
 
+test "a header of TOML leads to the same table in every spelling, also among many" {
+    let many = ["[t.n$i]\nv = $i\n" for i in 0..40]
+    let text = "${std.text.join(many, "")}[t.\"n\\u0033\".sub]\nw = 1\n[t.'n30'.sub]\nw.x = 2\nw . y = 3\n"
+    let names = ["n$i:${2 * i + 1} v:${2 * i + 2}${if i == 3 { " sub:81 w:82" } else if i == 30 { " sub:83 w:84 x:84 y:85" } else { "" }}" for i in 0..40]
+    assert lines_in("/a.toml", text)? == ":1 t:1 ${std.text.join(names, " ")}"
+}
+
+/// Each text in a file as JSON, without its quotes
+priv fn texts_in(name: str, text: str) -> Vec<str> fails { Fault, std.sys.IoError } {
+    first_piece(name, text) { s => std.text.join([std.text.from_utf8_lossy(s.tape.value(i)) for i in 0..s.tape.rows.len() if s.tape.rows[i].type is .String], "|") }?.split("|")
+}
+
+test "a text of TOML ends where its quotes end, and is read as JSON spells it" {
+    let text = r#"a = ['C:\x\', "\u00e9\"", """~\~  one""""", ''''two'''', "", "]# é", """""", "→"] # "~b = "last""#.replace("~", "\n").replace("→", "\t")
+    assert texts_in("/a.toml", text)? == [r#"C:\\x\\"#, r#"é\""#, r#"one\"\""#, "'two'", "", "]# é", "", r#"\t"#, "last"]
+}
+
 test "a key of YAML has its own line, and a value without a key has its line if it stands in the file as it is" {
     let text = "# one\na:\n  'b' : 1\n\n  c: |\n    text\n  d:\n    - 1\n    -\n      e: 2\n      f: [x,\n        \"y\"]\n---\n- - z\n- {\n  g: 3}\n- \"\\n\"\n- |\n  long\n- ''\n- h\n"
     for end in ["\n", "\r\n", "\r"] { assert lines_in("/a.yaml", text.replace("\n", end))? == ":2 a:2 b:3 c:5 d:7 :8 :10 e:10 f:11 :11 :12 :0 :0 :14 :0 g:16 :0 :0 :0 :21" }
