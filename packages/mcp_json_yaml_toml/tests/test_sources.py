@@ -232,10 +232,12 @@ def test_source_when_it_is_missing_and_shared_catalogs_have_it_then_they_are_nam
     ) in message
 
 
-def test_source_when_its_start_has_a_port_and_an_at_sign_then_it_fits(
-    shop: Path, web: dict[str, str]
+@pytest.mark.parametrize(
+    "start", ["http://localhost:4873/@acme/schemas/", "http://[::1]:8080/schemas/"]
+)
+def test_source_when_its_start_has_a_port_then_it_fits(
+    shop: Path, web: dict[str, str], start: str
 ) -> None:
-    start = "http://localhost:4873/@acme/schemas/"
     web[f"{start}order.json"] = id_is("integer")
     write(shop / "contracts/order.json", id_is("string"))
     add_source(shop, start=start)

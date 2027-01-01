@@ -44,12 +44,12 @@
       },
       "propertyNames": {
         "if": {
-          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:]+(:[0-9]+)?(/[^?#]*)?$"
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(\\[[^/?#@]+\\]|[^/?#@:]+)(:[0-9]+)?(/[^?#]*)?$"
         },
         "else": { "const": "https://schemas.example.com/product/contracts/" }
       },
       "patternProperties": {
-        "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:]+(:[0-9]+)?(/[^?#]*)?$": {
+        "^[Hh][Tt][Tt][Pp][Ss]?://(\\[[^/?#@]+\\]|[^/?#@:]+)(:[0-9]+)?(/[^?#]*)?$": {
           "description": "The path of a folder. It starts in the folder of this file, so ../contracts/ is beside .schemas. In a shared catalog, that is the folder in the other repository. The path cannot lead out of its repository.",
           "if": { "type": "string", "pattern": "^[^/:#\\\\][^:#\\\\]*$" },
           "else": { "const": "../contracts/" }
