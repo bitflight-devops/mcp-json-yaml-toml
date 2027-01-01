@@ -553,7 +553,7 @@
       },
       "file": "app.json",
       "expected": {
-        "check": "not checked",
+        "check": "invalid",
         "schema": ".schemas/shop.json"
       }
     },

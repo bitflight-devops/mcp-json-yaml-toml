@@ -15,7 +15,7 @@ test "forms inside forms are decided at any depth, and a fault is always said" {
 
 test "what is open in forms inside forms is said at any depth" {
     let schema = r##"{"$defs": {"n": {"anyOf": [{"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}, "required": ["b"]}, {"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}}, {"$ref": "b.json"}]}}, "allOf": [{"$ref": "#/$defs/n"}]}"##
-    for levels in [12u64, 24, 90] { assert says(schema, nested(levels, "1", "")).contains("\n? /0${"/a".repeat(levels)} not given: file:///b.json (") }
+    for levels in [12u64, 24, 90] { assert says(schema, nested(levels, "1", "")).contains("\n? /0${"/a".repeat(levels)} missing: file:///b.json, no such file (") }
 }
 
 /// A list that takes more steps to check than the program takes to look an answer up
@@ -25,7 +25,7 @@ test "a value that breaks rules inside rules is walked through once, to say what
     let schema = r##"{"$ref": "#/$defs/n", "$defs": {"n": {"type": ["object", "integer"], "allOf": [{"properties": {"a": {"$ref": "#/$defs/n"}}}, {"properties": {"a": {"$ref": "#/$defs/n"}}}]}}}"##
     for levels in [12u64, 24, 60] { assert says(schema, nested(levels, "\"x\"", "")) == "breaks\n/0${"/a".repeat(levels)} not object integer (#/$$defs/n/type)" }
     let open = schema.replace("\"type\": [\"object\", \"integer\"]", "\"patternProperties\": {\"b\": {\"$$ref\": \"b.json\"}}")
-    for levels in [12u64, 24, 60] { assert says(open, nested(levels, "{\"b\": 1}", "")) == "unsure\n? /0${"/a".repeat(levels)}/b not given: file:///b.json (#/$$defs/n/patternProperties/b/$$ref)" }
+    for levels in [12u64, 24, 60] { assert says(open, nested(levels, "{\"b\": 1}", "")) == "unsure\n? /0${"/a".repeat(levels)}/b missing: file:///b.json, no such file (#/$$defs/n/patternProperties/b/$$ref)" }
 }
 
 /// Rules that take more steps than the program takes to look an answer up
@@ -46,10 +46,10 @@ test "answers stay known for a value with many parts, as long as a rule can ask 
 test "what is known of one value is not taken for another one" {
     // The first value of each line stands in the same row, and so do names, which are checked like texts
     let short = "{\"$$ref\": \"#/$$defs/n\", \"$$defs\": {\"n\": {${costly()}, \"maxLength\": 2}}}"
-    assert says_lines(short, ["\"ab\"", "\"abc\"", "\"ab\""]) == "fits\nbreaks\n max length (#/$$defs/n/maxLength)\nfits"
-    assert says_lines(short.replace("maxLength", "maxItems"), ["[1, 2]", "[1, 2, 3]"]) == "fits\nbreaks\n max items (#/$$defs/n/maxItems)"
+    assert says_lines(short, ["\"ab\"", "\"abc\"", "\"ab\""])? == "fits\nbreaks\n max length (#/$$defs/n/maxLength)\nfits"
+    assert says_lines(short.replace("maxLength", "maxItems"), ["[1, 2]", "[1, 2, 3]"])? == "fits\nbreaks\n max items (#/$$defs/n/maxItems)"
     let names = "{\"allOf\": [{\"properties\": {\"ab\": {\"$$ref\": \"#/$$defs/n\"}}}, {\"$$ref\": \"#/$$defs/n\"}, {\"propertyNames\": {\"$$ref\": \"#/$$defs/n\"}}], \"$$defs\": {\"n\": {${costly()}, \"maxLength\": 2}}}"
-    assert says_lines(names, [r#"{"ab": 1}"#, r#"{"ab": 1, "abc": 1}"#, r#"{"abc": 1, "ab": 1}"#]).split("\n/abc its name [").len() == 3
+    assert says_lines(names, [r#"{"ab": 1}"#, r#"{"ab": 1, "abc": 1}"#, r#"{"abc": 1, "ab": 1}"#])?.split("\n/abc its name [").len() == 3
 }
 
 test "a schema that was put to a value before is put to it again if a rule asks what it looked at" {
@@ -77,4 +77,8 @@ test "a value that takes too many steps is open, and the findings say so" {
     let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$defs": {"b": {"$id": "b", "$dynamicAnchor": "n"}}, "allOf": [{"properties": {"a": {"$dynamicRef": "#n"}}}, {"properties": {"a": {"$dynamicRef": "#n"}}}]}"##
     assert says(schema, nested(12, "1", "")) == "fits"
     assert says(schema, nested(60, "1", "")).contains(" long (#")
+    // The rule for "b" gets no step then, and it is still no name that is left over
+    let schema = "{\"allOf\": [{\"properties\": {\"a\": $schema}}, {\"properties\": {\"b\": true}}], \"unevaluatedProperties\": false}"
+    assert says(schema, "{\"a\": ${nested(60, "1", "")}, \"b\": 1}").contains("\n? /0/b unseen (#/unevaluatedProperties)")
+    assert says(schema, "{\"a\": ${nested(12, "1", "")}, \"b\": 1}") == "fits"
 }

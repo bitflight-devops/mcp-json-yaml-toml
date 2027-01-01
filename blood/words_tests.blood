@@ -8,6 +8,7 @@ priv fn said(schema: str, data: str, name: str = "/a.json", linked: str = "") ->
         std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?
         let ask = jyt.verdict.Ask { file: name.clone(), schema: .Some("/s.json"), address: "http://x.y/s.json" }
         if !linked.is_empty() { std.sys.Fs.write("/l.json", std.bytes.of_str(linked))?; ask.linked.push(("http://x.y/l.json", "/l.json")) }
+        ask.missing.push(("http://x.y/z.json", "no answer"))
         let a = jyt.verdict.check(ask)?
         assert (a.verdict ?? "") == if !a.faults.is_empty() { "invalid" } else if a.undecided.is_empty() { "valid" } else { "not checked" }
         a.faults.append_move(a.undecided.clone())
@@ -55,6 +56,19 @@ test "a sentence names the line, the path, the value, and what the schema takes"
     ] { assert of(rule, value)? == want }
 }
 
+test "a sentence is the same in every version" {
+    for (version, rule, value, want) in [
+        (4u64, "{\"minimum\": 1, \"exclusiveMinimum\": true}", "1", ".a is 1, and the schema takes a number above 1."),
+        (6u64, "{\"exclusiveMinimum\": 1}", "1", ".a is 1, and the schema takes a number above 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": true}", "1", ".a is 1, and the schema takes a number below 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": false}", "2", ".a is 2, and the schema takes a number of at most 1."),
+        (4u64, "{\"oneOf\": [{\"minimum\": 5, \"exclusiveMinimum\": true}, {\"maximum\": 1, \"exclusiveMaximum\": true}]}", "3", ".a is 3, and the schema takes a number above 5 or a number below 1."),
+        (4u64, "{\"not\": {\"maximum\": 5, \"exclusiveMaximum\": true}}", "4", ".a is 4, and the schema takes anything but a number below 5."),
+        (4u64, "{\"type\": [\"integer\", \"string\"]}", "1.0", ".a is 1.0, and the schema takes a string or a whole number."),
+        (4u64, "{\"items\": [{}], \"additionalItems\": false}", "[1, 2]", ".a[1] is not allowed by the schema."),
+    ] { assert said("{\"$$schema\": \"http://json-schema.org/draft-0$version/schema#\", \"properties\": {\"a\": $rule}}", "{\"a\": $value}")? == ["Line 1: $want"] }
+}
+
 test "two rules that ask for the same make one sentence" {
     assert of("{\"type\": \"object\", \"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
     assert said("{\"allOf\": [{\"items\": {\"minimum\": 1}}, {\"items\": {\"minimum\": 1}}]}", "[0, 0, 0, 0, 0]")?.len() == 4
@@ -69,9 +83,11 @@ test "a name that the schema does not take comes with the ones that it takes" {
         ("{\"properties\": {\"b\": {}}, \"unevaluatedProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, in which no rule is about this name."),
         ("{\"propertyNames\": {\"pattern\": \"^[a-z]+$$\"}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only a name that matches ^[a-z]+$$."),
         ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only the name \"b\" or \"c\"."),
+        ("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"enum\": [\"c\"]}, {\"minLength\": 2}]}}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes only the name \"c\", a name that matches ^b, or a name with at least 2 characters."),
         ("{\"propertyNames\": {\"not\": {\"const\": \"b\"}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but \"b\"."),
         ("{\"propertyNames\": {\"not\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"maxLength\": 2}]}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but a name that matches ^b or a name with at most 2 characters."),
     ] { assert of(rule, value)? == want }
+    assert of("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"oneOf\": [{\"const\": \"c\"}, {\"minLength\": 2}]}]}}", "{\"d\": 1}")?.starts_with(".a.d is not allowed by the schema, which takes only ")
 }
 
 test "of many names or values, those that are spelled most like the one in the file" {
@@ -161,6 +177,22 @@ test "a value that fits several forms is told which ones" {
 /// A schema for objects that need 50 long names
 priv fn needy(c: str) -> str { "{\"required\": [${std.text.join(["\"${c.repeat(40)}$i\"" for i in 0..50], ", ")}]}" }
 
+test "a name or a limit is listed once, also if several rules ask for it" {
+    let (b, bc, no_b) = ("{\"required\": [\"b\"]}", "{\"required\": [\"b\", \"c\"]}", "{\"not\": {\"required\": [\"b\"]}}")
+    for (rule, value, want) in [
+        ("{\"oneOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"d\"]}]}", "{\"b\": 1, \"c\": 1, \"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object with \"b\" and \"c\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"allOf\": [$no_b, $no_b]}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"not\": {\"allOf\": [$b, $b]}}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"x\", \"y\", \"z\"]}]}", "{}", ".a lacks names, and the schema requires \"b\" and \"c\" or \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $b]}, {\"allOf\": [{\"required\": [\"c\"]}, {\"required\": [\"c\"]}]}]}", "{}", ".a has none of \"b\" and \"c\", and the schema requires one of them."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc], \"minProperties\": 1}, {\"required\": [\"x\", \"y\", \"z\"], \"minProperties\": 1}]}", "{}", ".a is an object, and the schema takes an object with \"b\" and \"c\" or an object with \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"additionalProperties\": false, \"allOf\": [{\"additionalProperties\": false}]}, {\"required\": [\"x\", \"y\"]}]}", "{\"b\": 1}", ".a is an object, and the schema takes an object without \"b\" or an object with \"x\" and \"y\"."),
+        ("{\"anyOf\": [{\"allOf\": [{\"required\": [\"w\"]}, {\"properties\": {\"k\": $b}}, {\"properties\": {\"k\": $b}}]}, {\"required\": [\"v\"], \"properties\": {\"k\": {\"required\": [\"y\", \"z\"]}}}]}", "{\"k\": {}}", ".a is an object, and the schema takes an object with \"w\" and with \"b\" in .k or an object with \"v\" and with \"y\" in .k and with \"z\" in .k."),
+        ("{\"anyOf\": [{\"allOf\": [{\"minLength\": 3}, {\"minLength\": 3}]}, {\"allOf\": [{\"maxLength\": 1}, {\"maxLength\": 1}]}]}", "\"xy\"", ".a is \"xy\", and the schema takes a string with at least 3 characters or a string with at most 1 character."),
+        ("{\"not\": {\"required\": [\"b\"], \"$$ref\": \"#/properties/n\"}}, \"n\": $b", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
+    ] { assert of(rule, value)? == want }
+}
+
 test "a schema that asks for a lot still gets a sentence that somebody can read" {
     let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}]}", "{}")?
     assert text.contains("bb9\", and 10 more and 30 other changes or an object with \"cc") && text.ends_with("cc9\", and 10 more and 30 other changes.")
@@ -197,8 +229,9 @@ test "a long value, pattern, path, or list of names is cut" {
 
 test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
-        ("{\"$$schema\": \"http://json-schema.org/draft-04/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-04/schema, and only draft 7 and 2020-12 are known here."),
-        (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which is not here."),
+        ("{\"$$schema\": \"http://json-schema.org/draft-03/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-03/schema, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
+        ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
+        (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
         (old_rule("{\"$$ref\": \"#/properties/a\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema leads back to itself without an end."),
         (old_rule("{\"$$ref\": \"l.json\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: .minimum in the schema at http://x.y/l.json is \"1\", and JSON Schema takes a number there."),

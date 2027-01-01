@@ -2,7 +2,7 @@
 namespace jyt.check
 
 /// What the lines of a file say wrongly, and how many tests it has
-priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound, jyt.rules.Needed } {
     let wrong: Vec<str> = []
     let documents: Vec<jyt.rules.Document> = []
     let prepared: Option<jyt.rules.Schema> = .None
@@ -16,7 +16,7 @@ priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sy
             "schema" => { documents = [given("file:///schema.json", rest)]; prepared = .None },
             "other" => { let other = rest.split_once(" ")?; documents.push(given(other.before, other.after)) },
             "fits" | "breaks" => {
-                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))) }
+                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))?) }
                 let .Some(s) = prepared else { continue }
                 count += 1
                 let run = Run.new(s)
@@ -35,10 +35,28 @@ priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sy
     (std.text.join(wrong, "\n"), count)
 }
 
+test "every required test of draft 4 has the right answer" {
+    let (wrong, count) = provide { std.sys.Host } { wrong_lines("draft-04.txt")? }
+    assert wrong == ""
+    assert count == 723
+}
+
+test "every required test of draft 6 has the right answer" {
+    let (wrong, count) = provide { std.sys.Host } { wrong_lines("draft-06.txt")? }
+    assert wrong == ""
+    assert count == 942
+}
+
 test "every required test of draft 7 has the right answer" {
     let (wrong, count) = provide { std.sys.Host } { wrong_lines("draft-07.txt")? }
     assert wrong == ""
     assert count == 1_036
+}
+
+test "every required test of 2019-09 has the right answer" {
+    let (wrong, count) = provide { std.sys.Host } { wrong_lines("2019-09.txt")? }
+    assert wrong == ""
+    assert count == 1_372
 }
 
 test "every required test of 2020-12 has the right answer" {

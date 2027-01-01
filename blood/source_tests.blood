@@ -5,7 +5,7 @@ namespace jyt.source
 priv fn first_piece(name: str, text: str, use: (Source) -> str) -> str fails { Fault, std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.write(name, std.bytes.of_str(text))?
-        read(File { path: name.clone() }) { mut s => try { let _ = s.next()?; .Ok(use(s)) } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+        read(File { path: name.clone() }) { mut s => let _ = s.next()?; use(s) }?
     }
 }
 
@@ -40,13 +40,13 @@ test "a tag that YAML defines, a date in YAML, and a tag of a key say nothing" {
 priv fn lines_in(name: str, text: str, piece: u64 = 1_000) -> str fails { Fault, std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.write(name, std.bytes.of_str(text))?
-        read(File { path: name.clone() }) { mut s => try {
+        read(File { path: name.clone() }) { mut s =>
             let out: Vec<str> = []
             while s.next(piece)? {
                 for i in 0..s.tape.rows.len() { if !(s.tape.rows[i].type is .Leave) { out.push("${std.text.from_utf8_lossy(s.tape.key(i))}:${s.tape.line_of(i)}") } }
             }
-            .Ok(std.text.join(out, " "))
-        } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+            std.text.join(out, " ")
+        }?
     }
 }
 
@@ -89,7 +89,7 @@ test "lines that YAML 1.2 wants to start further right keep their numbers" {
 priv fn outside_json(text: str, piece: u64) -> (u64, u64) fails { Fault, std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/a.json", std.bytes.of_str(text))?
-        read(File { path: "/a.json" }) { mut s => try { while s.next(piece)? {}; .Ok((s.comment, s.trailing_comma)) } catch { Fault { text: why } => .Err(Fault { text: why }) } }?
+        read(File { path: "/a.json" }) { mut s => while s.next(piece)? {}; (s.comment, s.trailing_comma) }?
     }
 }
 
@@ -100,5 +100,21 @@ test "the first comment and the first trailing comma of JSON are named with thei
         ("[\n[1,\n\n], [2,]]", 0, 2), ("{\"a\": 1,\n}", 0, 1), ("{\"a\": 1}\n{\"b\": 2}\n[1,]\n// one\n", 0, 0), ("[1\n,\n// one\n/* two */\n{},\n\n/* three */\n]", 3, 5)
     ] {
         for piece in [1_000u64, 16, 6, 3] { assert outside_json(text, piece)? == (comment, comma) }
+    }
+}
+
+test "whether a file named .json has a value on each line is known before it is read" {
+    let long = "[${"1,".repeat(700_000)}1]"
+    for (text, lines) in [
+        ("{\"a\": 1}\n{\"a\": 2}", true), ("1\n\r\n  \n2\n{", true), ("\u{feff}[]\r\n[]\r\n", true), ("$long\n1\n", true), ("1${"\n".repeat(1_100_000)}2", true)
+        ("", false), ("\n\n", false), ("\u{feff}\n1\n", false), ("{\"a\": 1}", false), ("1\n\n", false), ("{\"a\":\n1}\n", false), ("1 2\n3\n", false), ("1\n2 3\n", false), ("1\n{\n", false), ("1,\n2\n", false), ("// one\n1\n2\n", false), ("1\n// one\n2\n", false), ("$long x\n1\n", false)
+    ] {
+        provide { std.sys.MemFs } {
+            for name in ["/a.json", "/a.jsonl"] {
+                std.sys.Fs.write(name, std.bytes.of_str(text))?
+                assert read(File { path: name.clone() }) { s => s.format is .Lines }? == (lines || name == "/a.jsonl")
+                assert !(read(File { path: name.clone(), schema: true }) { s => s.format is .Lines }?)
+            }
+        }
     }
 }

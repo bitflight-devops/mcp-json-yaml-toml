@@ -24,7 +24,10 @@ COMMIT = "b66285956f2f5aa6115e2a320061a6151672c0c6"
 SOURCE = f"https://codeload.github.com/json-schema-org/JSON-Schema-Test-Suite/tar.gz/{COMMIT}"
 TARGET = Path(__file__).parent.parent / "blood" / "json_schema_tests"
 DRAFTS = {
+    4: ("draft-04.txt", "http://json-schema.org/draft-04/schema#"),
+    6: ("draft-06.txt", "http://json-schema.org/draft-06/schema#"),
     7: ("draft-07.txt", "http://json-schema.org/draft-07/schema#"),
+    2019: ("2019-09.txt", "https://json-schema.org/draft/2019-09/schema"),
     2020: ("2020-12.txt", "https://json-schema.org/draft/2020-12/schema"),
 }
 # Stands around a number, which a text in the tests never has

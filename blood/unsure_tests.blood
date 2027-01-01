@@ -7,7 +7,7 @@ priv fn open_cases() -> Vec<(str, str, str)> {
         (r#"{"minLength": 3}"#, r#""!date""#, "date"),
         (r#"{"type": "integer"}"#, r#""!tag !env""#, "tag !env"),
         (r#"{"pattern": "a\\Z"}"#, r#""a""#, "pattern a\\Z: escape Z"),
-        (r#"{"$ref": "b.json"}"#, "1", "not given: file:///b.json"),
+        (r#"{"$ref": "b.json"}"#, "1", "missing: file:///b.json"),
         (r#"{"multipleOf": 0}"#, "1", "divisor"),
         (r##"{"$ref": "#/$defs/list"}"##, "${"[".repeat(400)}${"]".repeat(400)}", "deep"),
         (r##"{"$ref": "#/$defs/circle"}"##, "1", "endless"),
@@ -36,7 +36,7 @@ test "a value that is open stays open behind every rule that asks for its answer
 test "every rule that is open for the same value is said" {
     for rule in [r#""if": {"$ref": "b.json"}, "then": {"$ref": "c.json"}"#, r#""if": {"$ref": "b.json"}, "else": {"$ref": "c.json"}"#, r#""anyOf": [{"$ref": "b.json"}, {"$ref": "c.json"}]"#] {
         let said = says("{$rule}", "1")
-        assert said.contains("\n? /0 not given: file:///b.json (") && said.contains("\n? /0 not given: file:///c.json (")
+        assert said.contains("\n? /0 missing: file:///b.json, no such file (") && said.contains("\n? /0 missing: file:///c.json, no such file (")
     }
     assert says(r#"{"if": {"$ref": "b.json"}, "then": false, "else": false}"#, "1") == "breaks\n/0 never (#/then, the closest of 2)"
 }
@@ -86,18 +86,36 @@ test "what an open rule looked at is open for the rest" {
     assert says(schema, r#"{"a": 1}"#) == "fits"
     assert says(schema, r#"{"a": 1, "c": 1}"#) == "breaks\n/0/c unknown (#/unevaluatedProperties)"
     assert says(schema, r#"{"a": 1, "k": 1}"#).contains("? /0/a unseen (#/unevaluatedProperties)")
-    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k not given: file:///b.json (#/anyOf/0/properties/k/$$ref)"
+    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k missing: file:///b.json, no such file (#/anyOf/0/properties/k/$$ref)"
     assert says(r#"{"patternProperties": {"a\\Z": true}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
     assert says(r#"{"if": {"$ref": "b.json"}, "then": {"properties": {"a": true}}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
     // Nobody knows at which names or items a schema looks that is not there
     for (link, from) in [("\"$$ref\": \"b.json\"", ""), ("\"allOf\": [{\"$$ref\": \"b.json\"}]", "allOf/0/")] {
-        let gone = "not given: file:///b.json (#/$from$$ref)"
+        let gone = "missing: file:///b.json, no such file (#/$from$$ref)"
         assert says("{$link, \"unevaluatedProperties\": false}", "{\"a\": 1}") == "unsure\n? /0 $gone\n? /0/a unseen (#/unevaluatedProperties)"
         assert says("{$link, \"unevaluatedItems\": false}", "[1]") == "unsure\n? /0 $gone\n? /0/0 unseen (#/unevaluatedItems)"
     }
 }
 
+test "a name or an item is left over only if each rule that could look at it was put to the value" {
+    let deep = "${"{\"allOf\": [".repeat(310)}true${"]}".repeat(310)}"
+    for rule in [
+        "\"$$ref\": \"b.json\"", "\"$$ref\": \"#/$$defs/none\"", "\"$$ref\": \"#\"", "\"allOf\": [{\"$$ref\": \"#\"}]", "\"anyOf\": [true, {\"$$ref\": \"#\"}]", "\"dependentSchemas\": {\"a\": {\"$$ref\": \"b.json\"}}, \"contains\": {\"$$ref\": \"b.json\"}",
+        "\"$$ref\": \"#/$$defs/n\", \"$$defs\": {\"n\": {\"type\": [\"object\", \"array\"], \"$$ref\": \"#/$$defs/n\"}}", "\"allOf\": [$deep]",
+    ] {
+        for (data, one) in [("{\"a\": 1}", "/0/a"), ("[1]", "/0/0")] {
+            let schema = "{$rule, \"unevaluatedProperties\": LEFT, \"unevaluatedItems\": LEFT}"
+            let said = says(schema.replace("LEFT", "false"), data)
+            assert "${said.starts_with("unsure")} ${said.contains("\n? $one unseen")} $rule" == "true true $rule"
+            // What is left over has to be a number, and it is one
+            assert !says(schema.replace("LEFT", "{\"type\": \"number\"}"), data).contains("unseen")
+            // Another rule is sure to look at it
+            assert !says("{\"properties\": {\"a\": true}, \"prefixItems\": [true], ${schema.replace("LEFT", "false")[1..]}", data).contains("unseen")
+        }
+    }
+}
+
 test "the same reason for many values is counted" {
     let items = ["$i" for i in 0..10]
-    assert says(r#"{"items": {"$ref": "b.json"}}"#, "[${std.text.join(items, ", ")}]") == "unsure\n? /0/0 not given: file:///b.json (#/items/$$ref)\n? /0/1 not given: file:///b.json (#/items/$$ref)\n? /0/2 not given: file:///b.json (#/items/$$ref) x8"
+    assert says(r#"{"items": {"$ref": "b.json"}}"#, "[${std.text.join(items, ", ")}]") == "unsure\n? /0/0 missing: file:///b.json, no such file (#/items/$$ref)\n? /0/1 missing: file:///b.json, no such file (#/items/$$ref)\n? /0/2 missing: file:///b.json, no such file (#/items/$$ref) x8"
 }

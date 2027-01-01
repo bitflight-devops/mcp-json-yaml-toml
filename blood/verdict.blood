@@ -16,34 +16,35 @@ pub struct Ask {
     pub document: Option<u64> = .None
 }
 
-/// Every list is short, and its last sentence counts what is left out
+/// Every list of sentences is short, and its last one counts what is left out
 @derive(std.Json)
 pub struct Answer {
     /// See `jyt.source.Source`
-    pub schema_named: Option<str>
+    pub schema_named: Option<str> = .None
     /// The file has no value at all
-    pub empty: bool
+    pub empty: bool = false
     /// Why the file cannot be read, or which lines cannot
-    pub broken: Vec<str>
+    pub broken: Vec<str> = []
     /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
     /// the file has none or nothing of it can be read
-    pub verdict: Option<str>
+    pub verdict: Option<str> = .None
     /// How many lines or documents do not fit, and what is not listed because the older version had it
-    pub summary: str
-    pub faults: Vec<str>
+    pub summary: str = ""
+    pub faults: Vec<str> = []
     /// What could not be checked, and why
-    pub undecided: Vec<str>
-    /// Addresses of linked schemas that are needed
-    pub needs: Vec<str>
+    pub undecided: Vec<str> = []
+    /// Addresses of all schemas that the schema links to, and those link to, and that the call did not give. If there
+    /// is one, the file was not opened, and the other fields say nothing
+    pub needs: Vec<str> = []
     /// Something is undecided for another reason than a value that JSON has no type for, such as a date
-    pub gap: bool
+    pub gap: bool = false
     /// Lines of a `.json` file whose schema does not allow it
-    pub comment: Option<u64>
-    pub comma: Option<u64>
+    pub comment: Option<u64> = .None
+    pub comma: Option<u64> = .None
     /// What is odd about the file
-    pub notes: Vec<str>
+    pub notes: Vec<str> = []
     /// The same for the same findings, also if they move to other lines
-    pub print: str
+    pub print: str = ""
 }
 
 /// Why there is no answer, as a sentence
@@ -94,7 +95,7 @@ priv fn Seen.new() -> Seen {
     Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], twice: [], twice_count: 0, too_many: "", others: 0, faults: [], open: [] }
 }
 
-/// A schema that is ready, and what it found
+/// A schema that is ready, and what it found. Without one that can be used, `given` is false, and nothing is checked
 priv struct Check { schema: jyt.rules.Schema, run: jyt.check.Run, given: bool }
 
 /// Keys that stand twice in one object
@@ -232,6 +233,10 @@ priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
     std.text.join(out, " ")
 }
 
+/// What the schema allows in a `.json` file, although JSON does not
+@derive(Copy)
+priv struct Allowed { comment: bool, comma: bool }
+
 /// What the schema says about comments or commas, at its top or else in `allOf`. VS Code reads these names.
 priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
     if !(t.rows[at].type is .Object) { return .None }
@@ -244,22 +249,18 @@ priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
 }
 
 /// Why the schema cannot be used: it breaks the rules for schemas of its own version
-priv fn misfits(s: jyt.rules.Schema) -> Vec<str> {
-    let t = s.files[0].tape
+priv fn misfits(t: jyt.tape.Tape) -> Vec<str> {
     let version = if t.rows[0].type is .Object && t.find(0, ["$$schema"]) is .Some(i) && t.rows[i].type is .String { std.json.key_str(t.value(i)) ?? "" } else { "https://json-schema.org/draft/2020-12/schema" }
-    let addresses: Vec<str> = [version.split("#")[0].clone()]
-    for name in ["applicator", "content", "core", "format-annotation", "meta-data", "unevaluated", "validation"] { addresses.push("https://json-schema.org/draft/2020-12/meta/$name") }
-    let documents: Vec<jyt.rules.Document> = []
-    for address in move addresses {
-        let .Some(text) = jyt.metaschemas.text(address) else { return [] }
-        documents.push(jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) })
-    }
-    let rules = jyt.rules.prepare(move documents)
+    let address = version.split("#")[0].clone()
+    let .Some(text) = jyt.metaschemas.text(address) else { return [] }
+    let rules = jyt.rules.prepare([jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }]) catch { jyt.rules.Needed { .. } => { return [] } }
     let run = jyt.check.Run.new(rules)
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()
     seen.faults = jyt.words.of_faults(rules, t, 0, .Schema, run.found.faults[0..], 0)
-    faults_of(seen, run.found)
+    let out = ["The schema cannot be used, because it breaks the rules of JSON Schema."].to_vec()
+    out.append_move(faults_of(seen, run.found))
+    out
 }
 
 /// What the older version of a file had
@@ -286,16 +287,14 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             old.lines.begin(stage)
             c.run.begin(stage)
             s.exchange(mut old.lines)
-            let fault = try { walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?; Option<jyt.source.Fault>.None } catch { jyt.source.Fault { text, id } => .Some(jyt.source.Fault { text, id }) }
+            walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?
             s.exchange(mut old.lines)
-            if move fault is .Some(f) { return .Err(move f) }
             // Under another schema, the older version may have been right
             if stage is .Same && seen.schema_named != old.schema_named {
                 c.run.found.since = jyt.since.Since.new()
                 old.unclear = "names another schema"
             }
         }
-        .Ok(())
     }?
 }
 
@@ -315,26 +314,26 @@ priv fn compare(path: str, document: Option<u64>, mut c: Check, mut old: Old) ->
 }
 
 pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
+    let any = jyt.json.read("true") ?? jyt.tape.Tape.new()
     let undecided: Vec<str> = []
-    let documents: Vec<jyt.rules.Document> = []
+    let own = any.clone()
     if ask.schema is .Some(path) {
-        try { documents.push(jyt.rules.Document { address: ask.address.clone(), given: .Tape(jyt.schema.read(path)?) }) }
-        catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
+        try { own = jyt.schema.read(path)?; undecided = misfits(own) } catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
     }
-    if documents.is_empty() { documents.push(jyt.rules.Document { address: "", given: .Tape(jyt.json.read("true") ?? jyt.tape.Tape.new()) }) }
+    let given = ask.schema is .Some(_) && undecided.is_empty()
+    let allowed = Allowed { comment: allows(own, 0, ["allowComments"]) == .Some(true), comma: allows(own, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
+    let documents: Vec<jyt.rules.Document> = []
+    documents.push(jyt.rules.Document { address: ask.address.clone(), given: .Tape(if given { move own } else { move any }) })
     for (address, path) in ask.linked {
         documents.push(jyt.rules.Document { address: address.clone(), given: try { jyt.rules.Given.Tape(jyt.schema.read(path)?) } catch { jyt.schema.Unusable { text } => .Missing(text[0..text.len() - 1].clone()) } })
     }
     for (address, why) in ask.missing { documents.push(jyt.rules.Document { address: address.clone(), given: .Missing(why.clone()) }) }
-    let schema = jyt.rules.prepare(move documents)
-    if ask.schema is .Some(_) && undecided.is_empty() {
-        let wrong = misfits(schema)
-        if !wrong.is_empty() { undecided.push("The schema cannot be used, because it breaks the rules of JSON Schema."); undecided.append_move(move wrong) }
-        // Such as the answer of a server that has no schema at the address
-        else if schema.allows_all(0) { undecided.push("The schema cannot be used. It has no rule that a file could break.") }
-    }
+    let schema = jyt.rules.prepare(move documents) catch { jyt.rules.Needed { addresses } => { return Answer { needs: move addresses } } }
+    // Such as the answer of a server that has no schema at the address
+    let empty = given && schema.allows_all(0)
+    if empty { undecided.push("The schema cannot be used. It has no rule that a file could break.") }
     let run = jyt.check.Run.new(schema)
-    let c = Check { schema: move schema, run: move run, given: ask.schema is .Some(_) && undecided.is_empty() }
+    let c = Check { schema: move schema, run: move run, given: given && !empty }
     let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, twice_count: 0, notes: 0, too_many: false, unclear: "" }
     let stages: Vec<jyt.since.Stage> = if ask.before is .Some(path) { compare(path, ask.document, mut c, mut old) } else { [.Alone] }
     let seen = Seen.new()
@@ -343,11 +342,11 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         seen = Seen.new()
         seen.fault = .Some(jyt.source.Fault { text, id })
     } }
-    answer(ask, c, seen, old, move undecided)
+    answer(ask, c, seen, old, allowed, move undecided)
 }
 
 @overflow(wrap)
-priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str>) -> Answer {
+priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move undecided: Vec<str>) -> Answer {
     let found = c.run.found
     let broken = short(seen.unread)
     if seen.unread_count > broken.len() { broken.push("${counted(seen.unread_count - broken.len(), "more line", "more lines")} cannot be read.") }
@@ -372,10 +371,9 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
     undecided.append_move(open_of(seen, found))
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
-    let t = c.schema.files[0].tape
-    let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allows(t, 0, ["allowComments"]) == .Some(true) { .None } else { .Some(seen.comment) }
-    let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allows(t, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) { .None } else { .Some(seen.comma) }
+    let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allowed.comment { .None } else { .Some(seen.comment) }
+    let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allowed.comma { .None } else { .Some(seen.comma) }
     let whole = "${verdict ?? ""} $empty $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
     print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, needs: found.needs.clone(), comment, comma, notes: move notes, print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: move notes, print: "$print" }
 }

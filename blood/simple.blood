@@ -17,6 +17,12 @@ priv fn is_whole(text: [u8]) -> Option<bool> {
     .Some(n.whole())
 }
 
+/// Whether a whole number has no point and no exponent. In the digits of 0x1e, an e is something else
+priv fn is_written_whole(text: [u8]) -> bool {
+    for c in text { if c == 'x' || c == 'X' { return true }; if c == '.' || c == 'e' || c == 'E' { return false } }
+    true
+}
+
 pub fn characters(text: [u8]) -> u64 {
     if std.bytes.find_non_ascii(text, 0, text.len) == text.len { return text.len }
     let n: u64 = 0
@@ -58,12 +64,12 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
     let type = t.rows[at].type
     let (kept, broken): (bool, Broken) = match rule {
         .Never => (false, .Never),
-        .Undecided(k) => { return if r.mode is .Ask | .Weigh { .Unsure } else { doubt(mut r, t, at, place, s.whys[k.to_u64()].clone()) } },
+        .Undecided(k) => { return skipped(mut r, t, at, place, s.whys[k.to_u64()]) },
         .Type(types) => {
             let kept = types & type_of(t, at) != 0
             if !kept && type is .Number && types & jyt.rules.INTEGER != 0 {
                 let .Some(whole) = is_whole(t.value(at)) else { return doubt(mut r, t, at, place, .Number) }
-                kept = whole
+                kept = whole && (types & jyt.rules.AS_WRITTEN == 0 || is_written_whole(t.value(at)))
             }
             (kept, .Type(types))
         },
