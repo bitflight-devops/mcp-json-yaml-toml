@@ -21,14 +21,7 @@ In OMP, the setting `edit.mode` has two gaps:
 
 A file that Git ignores, or that is outside a repository, is not part of a commit. If a shell command changes it, neither of the two checks reads it. The agent can still check it with [`validate`](tools.md#validate).
 
-The check does not read a file over these limits. It says so once, and names the call that checks the file:
-
-| Format                     | Limit |
-| -------------------------- | ----- |
-| JSON                       | 10 MB |
-| JSON Lines, TOML, and YAML | 1 MB  |
-
-The check reads YAML with yq. If yq does not work, for example because it could not be downloaded, the check names the file and gives the reason. [The yq program that the server runs](yq-wrapper.md) describes how the server gets yq.
+The check uses the same program as `validate`, and says the same about a file. If that program does not run on the computer, the check says so once for each file.
 
 ## How it finds what an edit changed
 
@@ -40,21 +33,20 @@ Outside a Git repository, every file counts as new.
 
 A broken file cannot be parsed. The check needs no schema for it:
 
-| In the last commit       | When the check reports the file                                                         |
-| ------------------------ | --------------------------------------------------------------------------------------- |
-| The file could be parsed | It is broken now.                                                                       |
-| The file did not exist   | It is broken.                                                                           |
-| The file was broken      | It is still broken. A YAML file in which a repeated key is the first fault is left out. |
-| The file had content     | It is empty now.                                                                        |
+| In the last commit       | When the check reports the file                                                 |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| The file could be parsed | It is broken now.                                                               |
+| The file did not exist   | It is broken.                                                                   |
+| The file was broken      | It is still broken. A YAML file whose only fault is a repeated key is left out. |
+| The file had content     | It is empty now.                                                                |
 
 These rules complete the table:
 
 - The text and the folder of a file make no difference. A template that does not parse is broken too.
 - In JSON Lines, each line counts on its own. The check leaves out a broken line that stands unchanged in the last commit.
-- A JSON, YAML, or TOML file with text that is not UTF-8 is broken too. The check reports it only if the last commit had UTF-8 text or no such file.
+- A file with text that is not UTF-8 is broken too.
 
 Comments and trailing commas do not break a JSON file, but they do break a line of JSON Lines.
-Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
 
 If an edit brings the first comment or the first trailing comma into a `.json` file, the check sends a note about it once. [JSON with comments](tools.md#json-with-comments) describes the note.
 
@@ -62,29 +54,31 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 
 If the file has a schema, the check reports what breaks it. It leaves out the errors that the last commit had too, unless the file now names another schema. [How a schema is chosen](schema-choice.md) describes how the server finds the schema.
 
-| What the server knows about the schema                                                                                                                  | What the check reports                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| It is explicit                                                                                                                                          | The errors                                                                                               |
-| It is implied                                                                                                                                           | The errors, below [lines about the schema](schema-choice.md#what-a-message-says-about-an-implied-schema) |
-| Several schemas fit equally                                                                                                                             | The list of schemas. The file is not checked.                                                            |
-| An explicit schema is a file on this machine that is missing or not a valid schema                                                                      | The reason. The file is not checked.                                                                     |
-| `.schemas/catalog.json` is broken                                                                                                                       | The reason. The file is not checked, unless it names its schema itself.                                  |
-| `.schemas/config.json`, the [side file](schema-choice.md#schemas-in-other-repositories), is broken                                                      | The reason. The file is not checked, unless its schema needs no side file and has no web address.        |
-| The catalog or the schema is in [another repository](schema-choice.md#schemas-in-other-repositories) that cannot be reached, and the server has no copy | The reason. The file is not checked.                                                                     |
-| That repository cannot be reached, and the server has saved what it needs from it                                                                       | The errors                                                                                               |
-| The side file has a key that the server does not know                                                                                                   | The errors, and the key. Nothing if there are no errors.                                                 |
-| Something [outside the project](schema-choice.md#the-order) assigns it, such as a user schema association or a catalog in the home folder               | The errors, and that the commit check leaves the assignment out. Nothing if there are no errors.         |
-| Its content is from a [local copy](schema-choice.md#what-a-reply-says-about-a-copy)                                                                     | The errors, the copy, and whether the commit check leaves the copy out. Nothing if there are no errors.  |
-| The file with the user schema associations is broken                                                                                                    | The reason. The file is not checked, unless the file itself or the project names its schema.             |
-| An implied schema, or one from the web, cannot be downloaded or is not a valid schema                                                                   | The reason. The file is not checked.                                                                     |
-| The schema cannot check a part of the file, for example because a link in the schema cannot be resolved                                                 | The reason. The file is not fully checked.                                                               |
-| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes                                     | Nothing about that value                                                                                 |
-| No schema fits, but a list of schemas could not be loaded, such as the one of SchemaStore                                                               | The reason. The file is not checked.                                                                     |
-| No schema fits, and every list was searched                                                                                                             | Nothing                                                                                                  |
-| No explicit schema fits, and a side file lets [no implied one](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count                   | Nothing                                                                                                  |
-| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and no other one is explicit                                      | Nothing                                                                                                  |
+| What the server knows about the schema                                                                                                                  | What the check reports                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| It is explicit                                                                                                                                          | The errors                                                                                                        |
+| It is implied                                                                                                                                           | The errors, and below them [lines about the schema](schema-choice.md#what-a-message-says-about-an-implied-schema) |
+| Several schemas fit equally                                                                                                                             | The list of schemas. The file is not checked.                                                                     |
+| An explicit schema is a file on this machine that is missing or not a valid schema                                                                      | The reason. The file is not checked.                                                                              |
+| `.schemas/catalog.json` is broken                                                                                                                       | The reason. The file is not checked, unless it names its schema itself.                                           |
+| `.schemas/config.json`, the [side file](schema-choice.md#schemas-in-other-repositories), is broken                                                      | The reason. The file is not checked, unless its schema needs no side file and has no web address.                 |
+| The catalog or the schema is in [another repository](schema-choice.md#schemas-in-other-repositories) that cannot be reached, and the server has no copy | The reason. The file is not checked.                                                                              |
+| That repository cannot be reached, and the server has saved what it needs from it                                                                       | The errors                                                                                                        |
+| The side file has a key that the server does not know                                                                                                   | The errors, and the key. Nothing if there are no errors.                                                          |
+| Something [outside the project](schema-choice.md#the-order) assigns it, such as a user schema association or a catalog in the home folder               | The errors, and that the commit check leaves the assignment out. Nothing if there are no errors.                  |
+| Its content is from a [local copy](schema-choice.md#what-a-reply-says-about-a-copy)                                                                     | The errors, the copy, and whether the commit check leaves the copy out. Nothing if there are no errors.           |
+| The file with the user schema associations is broken                                                                                                    | The reason. The file is not checked, unless the file itself or the project names its schema.                      |
+| An implied schema, or one from the web, cannot be downloaded or is not a valid schema                                                                   | The reason. The file is not checked.                                                                              |
+| The schema cannot check a part of the file, for example because a link in the schema cannot be resolved                                                 | The reason. The file is not fully checked.                                                                        |
+| The schema [cannot decide](tools.md#validate) about a value, such as `!Ref x` in YAML or a TOML date without quotes                                     | Nothing if there are no errors. Otherwise, the value and the reason below the errors.                             |
+| No schema fits, but a list of schemas could not be loaded, such as the one of SchemaStore                                                               | The reason. The file is not checked.                                                                              |
+| No schema fits, and every list was searched                                                                                                             | Nothing                                                                                                           |
+| No explicit schema fits, and a side file lets [no implied one](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count                   | Nothing                                                                                                           |
+| The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and no other one is explicit                                      | Nothing                                                                                                           |
 
-A JSON, JSON Lines, or YAML file without data has nothing to compare with a schema, so the check reports nothing from this table for it. An example is a YAML file that holds only comments. A new TOML file that is empty counts as an empty table and is compared.
+A JSON file without data is broken. A YAML file without data, such as one that holds only comments, counts as `null`, and a TOML file without data as an empty table. A JSON Lines file without data has nothing to compare with a schema.
+
+The check does not compare the side file itself with the last commit, so it also reports what was wrong there before.
 
 ## Turn the check off for a file
 
@@ -119,21 +113,21 @@ With this line, the check reports no real mistake in that folder either.
 
 ## Repeated reports
 
-The first report on a file lists up to 20 errors, and says how many more there are. After a later edit of the same file, the check compares its new result with that report:
+The first report on a file lists the faults as [`validate`](tools.md#validate) does: up to 3 of the same kind, up to 20 in all, and how many more there are. After a later edit of the same file, the check compares its new result with that report:
 
-| New result                                                                          | What the check sends                                                                  |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Something is different, such as the line of a fault                                 | The full report again                                                                 |
-| The same faults, or the same errors from an explicit schema                         | A reminder of up to 300 characters, with the first error and the number of the others |
-| The same errors from an implied schema, also if the number of other schemas changed | Nothing                                                                               |
-| The same reason why the file was not checked                                        | Nothing                                                                               |
-| Nothing is wrong                                                                    | Nothing                                                                               |
+| New result                                                                                       | What the check sends                                                                           |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Other faults than before, or the same one with another value                                     | The full report again                                                                          |
+| The same faults in a broken file or from an explicit schema, also if they are on other lines now | A reminder of up to 300 characters, with the first fault, and whether the last report had more |
+| The same errors from an implied schema, also if the number of other schemas changed              | Nothing                                                                                        |
+| The same reason why the file was not checked                                                     | Nothing                                                                                        |
+| Nothing is wrong                                                                                 | Nothing                                                                                        |
 
 The server process keeps what the check reported. A session that starts a new process, also when you resume it, gets the full report again.
 
 ## Limits of one check
 
-A report has up to 3,000 characters for one file and 9,000 for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it stops reading and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters.
+A report lists up to 3,000 characters of faults for one file, and has up to 9,000 characters for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it begins no other file and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters. A check ends after 22 seconds. A file that is not finished by then is not checked, and the check says so.
 
 Each client also stops a check that takes too long:
 

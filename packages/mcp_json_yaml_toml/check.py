@@ -18,11 +18,14 @@ from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.messages import SEARCH_NOTES, place_of
+from mcp_json_yaml_toml.schemas.messages import SEARCH_NOTES
 from mcp_json_yaml_toml.schemas.scanning import SCHEMA_STORE_CATALOG_URL
 from mcp_json_yaml_toml.services.file_check import check_data_file
-from mcp_json_yaml_toml.services.file_versions import way_to_ignore
-from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_attribute
+from mcp_json_yaml_toml.services.git_reads import (
+    EDIT_CHECK_ATTRIBUTE,
+    read_attribute,
+    way_to_ignore,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -152,6 +155,6 @@ def judge_schema(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome
     counted_as = f"{result} for an implied schema" if schema.implied else result
     if result == "valid":
         return Outcome(counted_as)
-    place = f"schema ({place_of(schema.url, schema.file)})"
-    breaks = f"breaks its {'implied schema' if schema.implied else place}: {message}"
-    return Outcome(counted_as, (breaks,), fails=not schema.implied)
+    return Outcome(
+        counted_as, (f"{checked.breach}: {message}",), fails=not schema.implied
+    )

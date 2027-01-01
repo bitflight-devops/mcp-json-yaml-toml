@@ -437,7 +437,7 @@ If a file whose name ends in `.json` has them, `validate` adds a `note`. The not
 - The schema of the file allows them, at its top or in its `allOf`. `allowComments: true` allows comments. `allowTrailingCommas: true` and `allowsTrailingCommas: true` allow trailing commas.
 - The file does not parse. `parse_error` gives the reason.
 
-The [check after each edit](after-edit-check.md) sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check or in the last Git commit. It skips a file whose extension has capital letters, such as `.JSON`.
+The [check after each edit](after-edit-check.md) sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check, or in the last Git commit if the file could be parsed there. It skips a file whose extension has capital letters, such as `.JSON`.
 
 ## JSON Lines
 

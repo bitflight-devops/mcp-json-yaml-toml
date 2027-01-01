@@ -163,7 +163,7 @@ def test_source_when_it_has_the_file_then_every_caller_uses_it(
     assert exit_code == 1
     start = f"breaks its schema ({ADDRESS}, in {file}): "
     assert f"{start}{breaks('string')}" in capsys.readouterr().out
-    assert f"{start}$.id: 7 is not of type 'string'" in hook_report(shop)
+    assert f"{start}{breaks('string')}" in hook_report(shop)
     write(shop / "data/orders/a.json", '{"id": "7"}')
     assert not hook_report(shop)
 
@@ -588,7 +588,7 @@ def test_shared_schema_when_its_id_is_the_address_then_both_repositories_get_the
         assert exit_code == 1
         start = f"breaks its schema ({address}, in {place}): "
         assert f"{start}{breaks('string')}" in capsys.readouterr().out
-        assert f"{start}$.id: 7 is not of type 'string'" in hook_report(project)
+        assert f"{start}{breaks('string')}" in hook_report(project)
 
 
 @pytest.mark.parametrize("broken", ["order", "template"])

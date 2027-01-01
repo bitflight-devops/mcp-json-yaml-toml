@@ -185,7 +185,7 @@ def test_validate_when_links_take_too_long_then_answers_and_the_next_call_goes_o
     for result in first, second:
         # What was there in time still counts
         assert result["schema_check"] == "invalid"
-        assert "12 seconds for a check were over" in result["schema_message"]
+        assert "the time for a check was over" in result["schema_message"]
 
 
 def test_validate_when_the_cache_cannot_be_written_then_uses_every_linked_schema(

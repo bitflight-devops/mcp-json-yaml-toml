@@ -164,5 +164,5 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> No
 
     result = check_changed_files(str(log.parents[1]), str(log))
 
-    assert "line 4: $.ms: " in result
-    assert "'x' is not of type 'integer'" in result
+    found = json.loads(result)["hookSpecificOutput"]["additionalContext"]
+    assert 'Line 4: .ms is "x", and the schema takes a whole number.' in found

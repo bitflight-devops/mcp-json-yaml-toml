@@ -255,8 +255,8 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
     }
     assert exit_code == 1
     printed = capsys.readouterr().out
-    assert f"breaks its schema ({url}): {breaks('string')}" in printed
-    assert f"breaks its schema ({url}): $.id: 7 is not" in hook_report(shop)
+    for text in (printed, hook_report(shop)):
+        assert f"breaks its schema ({url}): {breaks('string')}" in text
     assert passed_on["schema_message"] == breaks("string")
 
 
@@ -896,7 +896,7 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_the_second_one_is
     assert validate(shop)["schemas_found"] == 0
 
 
-def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown_key(
+def test_hook_when_a_schema_is_implied_then_names_what_implies_it_and_an_unknown_key(
     shop: Path, manager: SchemaManager
 ) -> None:
     place = write(shop / SIDE_FILE, '{"future": true}')
@@ -904,11 +904,11 @@ def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown
     write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
     path = shop / "data/orders/a.json"
 
-    first, *_, unknown_key, errors = hook_report(shop).splitlines()
+    told = hook_report(shop)
 
-    assert first.startswith(f"The file {path} associated schema Public is implied by")
-    assert unknown_key == f"{NO_EFFECT}{place}: $.future."
-    assert errors.startswith(f"{path} breaks its implied schema: ")
+    assert told.startswith(f"{path}: breaks its implied schema: {breaks('string')}\n")
+    assert f"The file {path} associated schema Public is implied by" in told
+    assert f"{NO_EFFECT}{place}: $.future." in told
 
 
 def test_refresh_when_it_fails_and_the_saved_commit_lacks_the_file_then_says_which_it_is(
@@ -977,11 +977,11 @@ def test_refresh_when_it_fails_and_two_schemas_fit_then_the_saved_commit_is_name
 @pytest.mark.parametrize(
     ("schema", "state"),
     [
-        ("[", "was not checked"),
-        ('{"$ref": "other.json"}', "was not fully checked"),
+        ("[", "The schema cannot be used. "),
+        ('{"$ref": "other.json"}', "The file was not fully checked: "),
         (
             '{"properties": {"id": {"type": "string"}, "by": {"$ref": "other.json"}}}',
-            "is not of type 'string'",
+            ".id is 7, and the schema takes a string.",
         ),
     ],
 )
@@ -1566,11 +1566,13 @@ def test_git_error_when_nothing_answers_then_it_is_the_same_at_each_try(
 def test_hook_when_there_are_many_errors_then_the_note_about_an_unknown_key_is_not_cut(
     host: GitHost, shop: Path
 ) -> None:
-    items = json.dumps({"items": {"type": "string", "description": "x" * 400}})
-    host.publish("orders", {**ORDERS, "contracts/order.schema.json": items})
+    keys = [f"{n}{'x' * 300}" for n in range(30)]
+    texts = {key: {"type": "string"} for key in keys}
+    schema = json.dumps({"properties": texts})
+    host.publish("orders", {**ORDERS, "contracts/order.schema.json": schema})
     content = {"extends": [f"git+{HOST}/orders.git"], "future": True}
     place = write(shop / SIDE_FILE, json.dumps(content))
-    write(shop / "data/orders/a.json", json.dumps([{"id": "x" * 300}] * 30))
+    write(shop / "data/orders/a.json", json.dumps(dict.fromkeys(keys, 1)))
 
     told = hook_report(shop)
 
@@ -1726,7 +1728,8 @@ def test_hook_when_many_repositories_have_long_unknown_keys_then_the_error_is_no
 
     assert f"{NO_EFFECT}git+{HOST}/00-" in told
     assert "; and 10 more." in told
-    assert told.endswith("$.id: 7 is not of type 'string'.")
+    assert f"{shop / 'data/orders/a.json'}: breaks its schema (" in told
+    assert breaks("string") in told
 
 
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
@@ -1957,7 +1960,7 @@ def test_edit_when_it_changes_several_files_then_their_repositories_share_the_ti
     told = check_changed_files(str(shop), command=patch(*(f"{n}.json" for n in names)))
 
     assert time.monotonic() - started < 4
-    assert told.count("was not checked") == len(names)
+    assert told.count("took too long") == len(names)
 
 
 def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_together(

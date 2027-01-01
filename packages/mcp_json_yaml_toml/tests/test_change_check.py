@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from mcp_json_yaml_toml import runtime
+from mcp_json_yaml_toml.backends.core import CORE_PATH
 from mcp_json_yaml_toml.schemas.models import SchemaInfo
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
@@ -98,12 +99,14 @@ def report(result: str) -> str:
 
 
 def test_check_when_an_edit_tool_broke_the_schema_then_reports_the_allowed_values(
-    config: Path,
+    config: Path, schema_url: str
 ) -> None:
     result = report(check_changed_files(str(config.parent), file_path=str(config)))
 
-    assert "'turbo' is not one of ['fast', 'slow']" in result
-    assert "wrong one" not in result
+    assert result == (
+        f"{config}: breaks its schema ({schema_url}): "
+        'Line 1: .mode is "turbo", and the schema takes "fast" or "slow".'
+    )
 
 
 @pytest.mark.parametrize(
@@ -136,6 +139,8 @@ NEW = None
 FINE = "a:\n  b: 1\n"
 BROKEN = 'a:\n  b: "1\n'
 REPEATED = "a: 1\na: 2\n"
+REPEATED_KEY = ".a is there twice in one object: see line 2."
+EMPTIED = "The file is empty, and the last commit had content."
 # The last table is the one that the first line already filled
 TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n"
 
@@ -143,28 +148,29 @@ TABLE_TWICE = "tool.black = 1\n[tool.ruff]\nline-length = 88\n[tool]\nmypy = 2\n
 @pytest.mark.parametrize(
     ("name", "before", "after", "expected"),
     [
-        pytest.param("a.json", '{"a": 1}', '{"a": 1 "b"}', "line 1", id="json"),
-        pytest.param("a.yaml", FINE, BROKEN, "L2.C6", id="yaml"),
-        pytest.param("a.toml", "a = 1\n", "a = 1\nb = \n", "line 2", id="toml"),
-        pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "twice", id="toml-table-twice"),
-        pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "line 1", id="toml-form-feed"),
-        pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "line 1", id="toml-return"),
-        pytest.param("a.yaml", NEW, BROKEN, "L2.C6", id="new"),
-        pytest.param("a.yaml", NEW, REPEATED, "duplicate key 'a'", id="new-repeated"),
-        pytest.param("a.yaml", NEW, "a: {{ x }}/b\n", "L1.C1", id="new-with-braces"),
-        pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "L2.C6", id="still-broken"),
+        pytest.param("a.json", '{"a": 1}', '{"a": 1 "b"}', "Line 1", id="json"),
+        pytest.param("a.yaml", FINE, BROKEN, "Line 3", id="yaml"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\nb = \n", "Line 2", id="toml"),
+        pytest.param("a.toml", "a = 1\n", TABLE_TWICE, "Line 4", id="toml-table-twice"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\x0c\n", "Line 1", id="toml-form-feed"),
+        pytest.param("a.toml", "a = 1\n", "a = 1\rb = 2\n", "Line 1", id="toml-return"),
+        pytest.param("a.yaml", NEW, BROKEN, "Line 3", id="new"),
+        pytest.param("a.yaml", NEW, REPEATED, REPEATED_KEY, id="new-repeated"),
+        pytest.param("a.yaml", NEW, "a: {{ x }}/b\n", "Line 1", id="new-with-braces"),
+        pytest.param("a.yaml", BROKEN, f"{BROKEN}c: 1\n", "Line 4", id="still-broken"),
         pytest.param("a.yaml", REPEATED, f"{REPEATED}b: 1\n", "", id="still-repeated"),
-        # Without a last line break, tomllib places the fault at the end of the file
-        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "overwrite", id="repeated-toml"),
-        pytest.param(
-            "a.toml", "a=1\n", "a=1\na=3\n", "line 2", id="repeated-toml-line"
-        ),
-        pytest.param("a.json", '{"a": 1}', "", "is empty,", id="json-emptied"),
-        pytest.param("a.yaml", FINE, "\n", "is empty,", id="yaml-emptied"),
+        pytest.param("a.toml", "a=1\na=2", "a=1\na=3", "Line 2", id="repeated-toml"),
+        pytest.param("a.json", '{"a": 1}', "", EMPTIED, id="json-emptied"),
+        pytest.param("a.yaml", FINE, "\n", EMPTIED, id="yaml-emptied"),
+        pytest.param("a.toml", "a = 1\n", "", EMPTIED, id="toml-emptied"),
+        pytest.param("a.jsonl", "1\n", "", EMPTIED, id="jsonl-emptied"),
+        pytest.param("a.yaml", BROKEN, "", EMPTIED, id="broken-emptied"),
         pytest.param("a.yaml", NEW, "", "", id="new-empty-yaml"),
-        pytest.param("a.json", '{"a": 1}', '{"a": "\xe9"}', "not UTF-8", id="latin-1"),
-        pytest.param("a.json", NEW, '{"a": "\xe9"}', "not UTF-8", id="new-latin-1"),
-        pytest.param("a.json", '"\xe9"', '"\xe8"', "", id="still-latin-1"),
+        pytest.param("a.yaml", "\n", "# x\n", "", id="still-empty-yaml"),
+        pytest.param("a.json", NEW, "", "The file is empty.", id="new-empty-json"),
+        pytest.param("a.json", '{"a": 1}', '{"a": "\xe9"}', "UTF-8", id="latin-1"),
+        pytest.param("a.json", NEW, '{"a": "\xe9"}', "UTF-8", id="new-latin-1"),
+        pytest.param("a.json", '"\xe9"', '"\xe8"', "UTF-8", id="still-latin-1"),
     ],
 )
 def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
@@ -183,8 +189,16 @@ def test_check_when_a_file_cannot_be_parsed_then_reports_what_the_change_broke(
     if not expected:
         assert result == "{}"
         return
-    assert report(result).startswith(f"{path} ")
-    assert expected in result
+    assert report(result).startswith(f"{path}: ")
+    assert expected in report(result)
+
+
+def test_check_when_the_path_is_no_file_then_says_nothing(tmp_path: Path) -> None:
+    folder = tmp_path / "parts.json"
+    folder.mkdir()
+
+    for path in (folder, tmp_path / "gone.json"):
+        assert check_changed_files(str(tmp_path), file_path=str(path)) == "{}"
 
 
 def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
@@ -194,7 +208,7 @@ def test_check_when_there_is_no_repository_then_a_broken_file_counts_as_new(
 
     result = check_changed_files(str(tmp_path), file_path="a.yaml")
 
-    assert "cannot be parsed" in result
+    assert "cannot be read" in result
     assert ".gitattributes" not in result
 
 
@@ -208,7 +222,7 @@ def test_check_when_a_renamed_file_changes_then_judges_it_as_a_new_one(
 
     result = check_changed_files(str(tmp_path), file_path="b.yaml")
 
-    assert "duplicate key 'a'" in report(result)
+    assert REPEATED_KEY in report(result)
 
 
 def test_check_when_another_branch_is_checked_out_then_compares_with_its_version(
@@ -227,7 +241,7 @@ def test_check_when_another_branch_is_checked_out_then_compares_with_its_version
 
     assert check("c: 1") == "{}"
     git(tmp_path, "checkout", "-qf", "plain")
-    assert "cannot be parsed" in report(check("c: 2"))
+    assert REPEATED_KEY in report(check("c: 2"))
 
 
 def test_check_when_a_broken_file_was_committed_then_still_reports_it(
@@ -241,9 +255,9 @@ def test_check_when_a_broken_file_was_committed_then_still_reports_it(
         path.write_text(content, "utf-8")
         return report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert "line 1" in check('a = "1\n')
+    assert "Line 1 cannot be read" in check('a = "1\n')
     commit(tmp_path)
-    assert "line 3" in check('b = 2\n\na = "1\n')
+    assert "Line 3 cannot be read" in check('b = 2\n\na = "1\n')
 
 
 def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
@@ -260,10 +274,10 @@ def test_check_when_a_log_gets_a_bad_line_then_reports_only_that_one(
 
     assert check('{"a": 2}') == "{}"
     result = report(check('{"b": '))
-    assert "cannot be parsed as JSON Lines: line 4: " in result
-    assert "line 2" not in result
+    assert result.startswith(f"{log}: Line 4 cannot be read: ")
+    assert "Line 2" not in result
     # The same text as the bad line in the commit
-    assert "line 5: " in report(check('{"a": '))
+    assert "Line 5 cannot be read: " in report(check('{"a": '))
 
 
 def test_check_when_a_log_line_is_not_utf_8_then_names_that_line(
@@ -274,8 +288,7 @@ def test_check_when_a_log_line_is_not_utf_8_then_names_that_line(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(log)))
 
-    assert result.startswith(f"{log} cannot be parsed as JSON Lines: line 2: ")
-    assert "0xff" in result
+    assert result.startswith(f"{log}: Line 2 cannot be read: ")
 
 
 def test_check_when_a_log_already_had_a_line_that_is_not_utf_8_then_reports_a_new_one(
@@ -290,72 +303,110 @@ def test_check_when_a_log_already_had_a_line_that_is_not_utf_8_then_reports_a_ne
 
     result = report(check_changed_files(str(tmp_path), file_path=str(log)))
 
-    assert "cannot be parsed as JSON Lines: line 3: " in result
-    assert "line 2" not in result
+    assert result.startswith(f"{log}: Line 3 cannot be read: ")
+    assert "Line 2" not in result
 
 
 @pytest.mark.parametrize("there_is_a_file", [True, False])
-def test_check_when_yq_does_not_work_then_says_once_why_the_file_was_not_checked(
+def test_check_when_the_program_does_not_run_then_says_once_why_nothing_was_checked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, there_is_a_file: bool
 ) -> None:
-    not_a_program = tmp_path / "yq"
+    not_a_program = tmp_path / "jyt-core"
     if there_is_a_file:
         not_a_program.touch(mode=0o644)
-    monkeypatch.setenv("YQ_BINARY_PATH", str(not_a_program))
+    monkeypatch.setattr("mcp_json_yaml_toml.backends.core.CORE_PATH", not_a_program)
     path = tmp_path / "a.yaml"
-    path.write_text(FINE, "utf-8")
+    path.write_text(BROKEN, "utf-8")
 
     first = report(check_changed_files(str(tmp_path), file_path="a.yaml"))
     path.touch()
     second = check_changed_files(str(tmp_path), file_path="a.yaml")
 
-    assert first.startswith(f"{path} was not checked. ")
+    assert first.startswith(f"{path}: could not be checked: ")
     assert str(not_a_program) in first
     assert second == "{}"
 
 
-@pytest.mark.parametrize(
-    ("name", "text", "limit"),
-    [
-        ("a.jsonl", '{"a": "%s"}\n', 1),
-        ("a.toml", 'a = "%s"\n', 1),
-        ("a.yaml", 'a: "%s"\n', 1),
-        ("a.json", '{"a": "%s"}', 10),
-    ],
-)
-def test_check_when_a_file_is_too_large_then_says_once_how_to_check_it(
-    tmp_path: Path, name: str, text: str, limit: int
+def test_check_when_it_takes_too_long_then_says_once_that_the_file_was_not_checked(
+    config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    path = tmp_path / name
-    path.write_text(text % ("x" * limit * 1_000_000), "utf-8")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.ANSWER_SECONDS", 0)
 
-    first = report(check_changed_files(str(tmp_path), file_path=str(path)))
-    path.touch()
-    second = check_changed_files(str(tmp_path), file_path=str(path))
+    first = report(check_changed_files(str(config.parent), file_path=str(config)))
+    config.touch()
+    second = check_changed_files(str(config.parent), file_path=str(config))
 
-    assert first == (
-        f"{path} was not checked. It is over {limit} MB. "
-        'Check it with data_schema action="validate".'
+    assert first.startswith(
+        f"{config}: The file was not checked, because that takes more than "
     )
     assert second == "{}"
 
 
-def test_check_when_a_file_that_is_too_large_is_not_utf_8_then_says_only_the_size(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.jsonl", '{"a": "%s"}\n{'),
+        ("a.toml", 'a = "%s"\nb ='),
+        ("a.yaml", 'a: "%s"\nb: "'),
+        ("a.json", '{"a": "%s",\n'),
+    ],
+)
+def test_check_when_a_file_has_megabytes_then_still_finds_the_fault(
+    tmp_path: Path, name: str, text: str
 ) -> None:
-    """Making the text of a file costs several times its size, so the size comes first."""
-    path = tmp_path / "a.jsonl"
-    path.write_bytes(b'{"a": "' + b"x" * 1_000_001 + b'\xff"}\n')
+    path = tmp_path / name
+    path.write_text(text % ("x" * 11_000_000), "utf-8")
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert result == (
-        f"{path} was not checked. It is over 1 MB. "
-        'Check it with data_schema action="validate".'
+    assert result.startswith(f"{path}: Line 2 cannot be read: ")
+
+
+# Stands in for the program, and notes what it is given as the older version
+WATCHES = """#!{python}
+import json, os, sys
+from pathlib import Path
+if "--before" in sys.argv:
+    older = Path(sys.argv[sys.argv.index("--before") + 1])
+    modes = [place.stat().st_mode & 0o077 for place in (older, older.parent)]
+    Path("{seen}").write_text(json.dumps([str(older), older.read_text(), modes]))
+    if {fails}:
+        sys.stderr.write("no answer")
+        sys.exit(9)
+os.execv("{core}", sys.argv)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows runs no script as a program")
+@pytest.mark.parametrize("fails", [False, True])
+def test_check_when_it_reads_the_last_commit_then_nobody_else_can_and_it_is_gone(
+    tmp_path: Path,
+    config: Path,
+    schema_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fails: bool,
+) -> None:
+    """The last commit can hold a secret that the file has no more."""
+    commit(config.parent)
+    save(config, schema_url, mode="hyper")
+    seen, program = tmp_path / "seen", tmp_path / "jyt-core"
+    program.write_text(
+        WATCHES.format(python=sys.executable, seen=seen, fails=fails, core=CORE_PATH)
     )
+    program.chmod(0o755)
+    monkeypatch.setattr("mcp_json_yaml_toml.backends.core.CORE_PATH", program)
+
+    result = report(check_changed_files(str(config.parent), file_path=str(config)))
+
+    older, content, modes_for_others = json.loads(seen.read_text("utf-8"))
+    assert "turbo" in content
+    assert modes_for_others == [0, 0]
+    assert not Path(older).parent.exists()
+    assert ("no answer" if fails else "hyper") in result
 
 
-def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
+def test_check_when_many_lines_are_broken_then_names_five_and_counts_the_rest(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "a.jsonl"
@@ -363,9 +414,8 @@ def test_check_when_many_lines_are_broken_then_names_twenty_and_counts_the_rest(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert "line 20:" in result
-    assert "line 21:" not in result
-    assert "and 992 more" in result
+    assert "Line 5 cannot be read" in result
+    assert "1007 more lines cannot be read." in result
 
 
 def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
@@ -382,7 +432,7 @@ def test_check_when_there_is_no_time_left_then_names_the_files_that_it_left_out(
     with monkeypatch.context() as patched:
         patched.setattr("mcp_json_yaml_toml.tools.hook.CHECK_SECONDS", -1)
         assert check() == "2 files need a look: a.yaml, b.yaml"
-    assert check().count("cannot be parsed") == 2
+    assert check().count("cannot be read") == 2
 
 
 def test_check_when_one_file_is_left_out_then_asks_for_a_look_at_that_one(
@@ -436,8 +486,7 @@ def test_check_when_an_edit_broke_the_project_catalog_then_reports_it(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(project_catalog)))
 
-    assert result.startswith(f"{project_catalog} cannot be parsed as JSON")
-    assert "line 1 column 14" in result
+    assert result.startswith(f"{project_catalog}: Line 1 cannot be read: ")
 
 
 @pytest.mark.parametrize("chosen_in", ["file", "user", "project"])
@@ -445,10 +494,10 @@ def test_check_when_an_edit_broke_the_project_catalog_then_reports_it(
     ("schema", "problem"),
     [
         (None, "no such file"),
-        ("{", "Failed to load schema"),
+        ("{", "Line 1 cannot be read"),
         ("[]", "is not a schema"),
-        ('{"mode": "fast"}', "it is not a schema"),
-        ('{"type": "txt"}', "Invalid schema"),
+        ('{"mode": "fast"}', "It has no rule that a file could break"),
+        ('{"type": "txt"}', '.type is "txt"'),
     ],
 )
 def test_check_when_the_chosen_schema_is_missing_or_broken_then_reports_it(
@@ -469,7 +518,8 @@ def test_check_when_the_chosen_schema_is_missing_or_broken_then_reports_it(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(config)))
 
-    assert f"{config} was not checked" in result
+    cannot_be_used = "The schema" if schema else "A schema for this file"
+    assert result.startswith(f"{config}: {cannot_be_used} c")
     assert "rules/app.schema.json" in result
     assert problem in result
 
@@ -483,7 +533,7 @@ def test_check_when_a_moved_schema_is_back_then_checks_the_file_again(
     def check() -> str:
         return check_changed_files(str(config.parent), file_path=str(config))
 
-    assert "was not checked" in report(check())
+    assert "The schema cannot be used" in report(check())
     assert check() == "{}"
     moved.rename(schema)
     assert "turbo" in report(check())
@@ -501,7 +551,9 @@ def test_check_when_an_editor_brings_a_broken_schema_then_says_so(
         lambda: [(implied, ["app.json"])],
     )
 
-    assert "app.json was not checked. Its implied" in edit("app.json", '{"mode": 1}')
+    found = edit("app.json", '{"mode": 1}')
+    assert "app.json: The schema cannot be used" in found
+    assert "associated schema widget is implied by the pattern app.json" in found
 
 
 def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
@@ -516,8 +568,8 @@ def test_check_when_the_last_commit_had_errors_then_reports_only_new_ones(
 
     save(config, schema_url, **{**old, "ports": [1, "a", "b"]})
     result = report(check_changed_files(str(config.parent), file_path=str(config)))
-    assert "'b' is not of type 'integer'" in result
-    assert "'a'" not in result
+    assert '.ports[2] is "b", and the schema takes a whole number.' in result
+    assert '"a"' not in result
     assert "turbo" not in result
 
 
@@ -540,7 +592,7 @@ def test_check_when_another_hook_commits_the_edit_first_then_reports_it(
     )
 
     assert ("turbo" in result) is reported
-    assert "'a'" not in result
+    assert ".ports" not in result
 
 
 @pytest.mark.parametrize("old_schema", [None, "https://a.example/old.json"])
@@ -600,11 +652,11 @@ def test_check_when_a_price_is_written_then_reports_only_a_part_of_a_cent(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert "$.pen: 19.995 is not a multiple of 0.01" in result
-    assert "$.book" not in result
+    assert "Line 3: .pen is 19.995, and the schema takes a multiple of 0.01." in result
+    assert ".book" not in result
 
 
-def test_check_when_toml_has_infinity_or_nan_then_they_are_no_multiples(
+def test_check_when_toml_has_infinity_then_it_is_no_multiple_and_nan_is_left_open(
     tmp_path: Path,
 ) -> None:
     schema = tmp_path / "s.json"
@@ -615,9 +667,41 @@ def test_check_when_toml_has_infinity_or_nan_then_they_are_no_multiples(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert result.endswith(
-        " $.b: inf is not a multiple of 0.1; $.c: -inf is not a multiple of 0.1; "
-        "$.d: nan is not a multiple of 0.1."
+    assert [line.strip() for line in result.splitlines()[1:]] == [
+        "Line 4: .c is -inf, and the schema takes a multiple of 0.1.",
+        (
+            "Line 5: .d was not fully checked: nan is a number that cannot be compared "
+            "exactly here."
+        ),
+    ]
+    assert result.splitlines()[0].endswith(
+        "Line 3: .b is inf, and the schema takes a multiple of 0.1."
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "start", "value", "wrong"),
+    [
+        ("a.toml", '"$schema" = "URL"', "day = 2024-01-02", "count = 'x'"),
+        ("a.yaml", "$schema: URL", "day: !Ref a", "count: x"),
+    ],
+)
+def test_check_when_json_has_no_type_for_a_value_then_only_a_fault_is_news(
+    tmp_path: Path,
+    edit: Callable[..., str],
+    name: str,
+    start: str,
+    value: str,
+    wrong: str,
+) -> None:
+    rules = {"day": {"type": "string"}, "count": {"type": "integer"}}
+    schema = tmp_path / "rules.json"
+    schema.write_text(json.dumps({"properties": rules}), "utf-8")
+    text = f"{start.replace('URL', schema.as_uri())}\n{value}\n"
+
+    assert not edit(name, text)
+    assert 'Line 3: .count is "x", and the schema takes a whole number.' in edit(
+        name, f"{text}{wrong}\n"
     )
 
 
@@ -630,8 +714,8 @@ def test_check_when_an_error_is_replaced_or_repeated_then_reports_it(
 
     result = report(check_changed_files(str(config.parent), file_path=str(config)))
 
-    assert "'hyper'" in result
-    assert result.count("'a' is not of type") == 1
+    assert '"hyper"' in result
+    assert result.count('is "a", and the schema takes a whole number') == 1
 
 
 def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_later(
@@ -647,26 +731,26 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
 
     assert len(result) < 10_000
     assert "more files need a look:" in result
-    assert "1.json breaks its schema" in result
+    assert "1.json: breaks its schema" in result
     assert "39.json" in result.splitlines()[-1]
     later = check_changed_files(str(tmp_path), file_path=str(paths[-1]))
-    assert "39.json breaks its schema" in report(later)
+    assert "39.json: breaks its schema" in report(later)
 
 
 def test_check_when_one_file_has_many_errors_then_its_report_is_cut(
     tmp_path: Path,
 ) -> None:
     schema = tmp_path / "s.json"
-    schema.write_text(
-        json.dumps({"properties": {"ids": {"items": {"pattern": "a" * 500}}}}), "utf-8"
-    )
+    names = [f"{letter * 300}" for letter in "abcdefghijklmnopqrst"]
+    integers = {name: {"type": "integer"} for name in names}
+    schema.write_text(json.dumps({"properties": integers}), "utf-8")
     path = tmp_path / "app.json"
-    save(path, schema.as_uri(), ids=[f"id{number}" for number in range(20)])
+    save(path, schema.as_uri(), **dict.fromkeys(names, "x"))
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
     assert result.endswith("(cut)")
-    assert len(result) < 3100
+    assert len(result) < 3000 + len(f"{path}{schema}") + 100
 
 
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
@@ -684,7 +768,8 @@ def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
 
     result = check_changed_files(str(tmp_path), file_path=str(path))
 
-    assert "document 1: $.n: 'a' is not of type 'integer'" in report(result)
+    assert '.n is "a", and the schema takes a whole number.' in report(result)
+    assert ".x was not fully checked: the schema links to " in report(result)
 
 
 def test_check_when_one_yaml_document_is_wrong_then_names_it_and_the_value(
@@ -696,8 +781,8 @@ def test_check_when_one_yaml_document_is_wrong_then_names_it_and_the_value(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert "document 1: $.mode: 'turbo' is not one of" in result
-    assert "document 2" not in result
+    assert 'Document 1, line 4: .mode is "turbo"' in result
+    assert "Document 2" not in result
 
 
 def test_check_when_nothing_changed_since_the_report_then_does_not_repeat_it(
@@ -734,18 +819,21 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
     head = f"# yaml-language-server: $schema={schema_url}\nmode: turbo\n"
     path = tmp_path / "app.yaml"
     left = (
-        f"{path} still breaks its schema: $.mode: 'turbo' is not one of "
-        "['fast', 'slow'] (and 2 more)."
+        f"{path}: still breaks its schema, as in the last report: Line 3: .mode is "
+        '"turbo", and the schema takes "fast" or "slow". The rest of that report still '
+        "holds, too."
     )
 
     first = edit("app.yaml", f"{head}ports: [a, b]\n")
-    assert first.startswith(f"{path} breaks its schema ({schema_url}): ")
-    assert first.count(" is not ") == 3
+    assert first.startswith(f"{path}: breaks its schema ({schema_url}): ")
+    assert first.count(" and the schema takes ") == 3
 
-    assert edit("app.yaml", f"{head}ports: [a, b]\nmodes: fast\n") == left
-    assert edit("app.yaml", f"{head}ports: [a, b]\nMode: fast\n") == left
+    # The line of each fault is another one now
+    modes = head.replace("mode:", "modes: fast\nmode:") + "ports: [a, b]\n"
+    assert edit("app.yaml", modes) == left
+    assert edit("app.yaml", modes.replace("modes", "Mode")) == left
     changed = edit("app.yaml", f"{head}ports: [1, b]\n")
-    assert changed.startswith(f"{path} breaks its schema ({schema_url}): ")
+    assert changed.startswith(f"{path}: breaks its schema ({schema_url}): ")
     assert not edit("app.yaml", "mode: fast\n")
 
 
@@ -755,13 +843,17 @@ def test_check_when_a_fix_leaves_an_error_then_reminds_of_it_until_it_is_gone(
         (
             "a.toml",
             ["a = 1\nb = \n", "a = 2\nb = \n"],
-            "a.toml still cannot be parsed as TOML: ",
+            "a.toml: still broken, as in the last report: Line 2 ",
         ),
-        ("a.json", ["", " "], "a.json still is empty."),
+        (
+            "a.json",
+            ["", " "],
+            "a.json: still broken, as in the last report: The file is",
+        ),
         (
             "a.jsonl",
             ["{\n[\n1\n", "{\n[\n2\n"],
-            "a.jsonl still cannot be parsed as JSON Lines: line 1: ",
+            "a.jsonl: still broken, as in the last report: Line 1 ",
         ),
     ],
 )
@@ -787,7 +879,7 @@ def test_check_when_edits_alternate_between_two_files_then_reminds_of_each(
     for name in ("a.yaml", "b.yaml"):
         assert "breaks its schema" in edit(name, head)
     for name in ("a.yaml", "b.yaml"):
-        assert f"{name} still breaks its schema" in edit(name, f"{head}x: 1\n")
+        assert f"{name}: still breaks its schema" in edit(name, f"{head}x: 1\n")
 
 
 def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
@@ -798,8 +890,8 @@ def test_check_when_an_error_that_is_not_shown_changes_then_it_is_no_reminder(
     first = edit("app.yaml", f"{head}b]\n")
     changed = edit("app.yaml", f"{head}c]\n")
 
-    assert "and 1 more" in first
-    assert "'b'" not in first
+    assert "18 more faults of the same kinds are not listed." in first
+    assert '"b"' not in first
     assert changed == first
 
 
@@ -809,7 +901,7 @@ def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_error
     edit("warm_up.jsonl", "{\n")
     tracemalloc.start()
     try:
-        assert "and 19,980 more" in edit("a.jsonl", "{\n" * 20_000)
+        assert "19995 more lines" in edit("a.jsonl", "{\n" * 20_000)
         gc.collect()
         kept, _ = tracemalloc.get_traced_memory()
     finally:
@@ -818,7 +910,7 @@ def test_check_when_every_line_is_broken_then_the_server_does_not_keep_the_error
     assert kept < 200_000
 
 
-def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
+def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_is_for_both(
     tmp_path: Path, schema_url: str, edit: Callable[..., str]
 ) -> None:
     write_project_catalog(tmp_path, schema_url)
@@ -831,11 +923,11 @@ def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_counts_both(
     first = edit("app.jsonl", log)
     again = edit("app.jsonl", f'{log}{{"mode": "fast"}}\n')
 
-    assert "line 1: " in first
-    assert "line 2: $.mode: 'turbo'" in first
+    assert "Line 1 cannot be read: " in first
+    assert 'Line 2: .mode is "turbo"' in first
     assert len(again.splitlines()) == 1
-    assert again.startswith(f"{tmp_path / 'app.jsonl'} still cannot be parsed")
-    assert again.endswith("(and 2 more).")
+    assert again.startswith(f"{tmp_path / 'app.jsonl'}: still broken")
+    assert again.endswith("The rest of that report still holds, too.")
 
 
 def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_short(
@@ -849,8 +941,8 @@ def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_shor
     again = edit(name, f"{text}more: 1\n")
 
     assert len(again) <= 300
-    assert "app.yaml still breaks its schema: $.mode: 'xxx" in again
-    assert again.endswith("(and 8 more).")
+    assert "app.yaml: still breaks its schema, as in the last report: Line 2: " in again
+    assert again.endswith("The rest of that report still holds, too.")
 
 
 def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
@@ -868,9 +960,9 @@ def test_check_when_the_schema_is_implied_then_reports_an_error_only_once(
 
     assert "breaks its implied schema" in edit("app.json", '{"mode": "turbo"}')
     assert not edit("app.json", '{"mode": "turbo", "a": 1}')
-    assert "'hyper'" in edit("app.json", '{"mode": "hyper"}')
-    edit("app.json", '{"mode": "hyper"')
-    assert "still cannot be parsed" in edit("app.json", '{"mode": "hyped"')
+    assert '"hyper"' in edit("app.json", '{"mode": "hyper"}')
+    edit("app.json", '{"a": 1,\n"mode": "hyper"')
+    assert "still broken" in edit("app.json", '{"a": 2,\n"mode": "hyper"')
 
 
 def test_check_when_a_file_still_cannot_be_checked_then_does_not_remind_of_it(
@@ -878,7 +970,7 @@ def test_check_when_a_file_still_cannot_be_checked_then_does_not_remind_of_it(
 ) -> None:
     text = "#:schema missing.json\na = 1\n"
 
-    assert "was not checked" in edit("a.toml", text)
+    assert "The file is not checked until" in edit("a.toml", text)
     assert not edit("a.toml", f"{text}b = 1\n")
 
 
@@ -931,11 +1023,11 @@ def test_check_when_it_is_off_for_a_folder_then_a_later_line_takes_a_file_back_i
 
     assert not edit("chart/templates/web.yaml", BROKEN)
     assert not edit("chart/templates/sub/keep.yaml", BROKEN)
-    assert "cannot be parsed" in edit("chart/values.yaml", BROKEN)
+    assert "cannot be read" in edit("chart/values.yaml", BROKEN)
 
     attributes.write_text(f"{folder}chart/templates/sub/keep.yaml {value}\n", "utf-8")
     found = edit("chart/templates/sub/keep.yaml", BROKEN)
-    assert "cannot be parsed" in found
+    assert "cannot be read" in found
     assert ".gitattributes" not in found
 
 
@@ -954,7 +1046,7 @@ def test_check_when_the_line_in_the_report_is_added_then_only_that_file_is_ignor
     Path(attributes).write_text(f"{line}\n", "utf-8")
 
     assert not edit(name, REPEATED)
-    assert "cannot be parsed" in edit(f"other/{Path(name).name}", BROKEN)
+    assert "cannot be read" in edit(f"other/{Path(name).name}", BROKEN)
 
 
 @pytest.mark.parametrize("name", ["a.yaml", "a.json"])
@@ -986,8 +1078,7 @@ def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
     closer = threading.Timer(20, os.close, [writer])
     closer.start()
 
-    assert "cannot be parsed" in edit("a.yaml", BROKEN)
-    # The first check also downloads yq, so its time says nothing about the pipe
+    assert "cannot be read" in edit("a.yaml", BROKEN)
     assert closer.is_alive()
     closer.cancel()
     os.close(writer)
@@ -999,7 +1090,6 @@ def test_check_when_gitattributes_leads_to_a_pipe_then_does_not_wait_for_it(
         pytest.param(NEW, id="new"),
         pytest.param(BROKEN, id="broken-before"),
         pytest.param(FINE, id="parsed-before"),
-        pytest.param(f'a: "{"x" * 1_000_000}"\n', id="too-large-before"),
     ],
 )
 def test_check_when_a_file_is_broken_then_only_the_first_report_names_the_line(
@@ -1014,7 +1104,7 @@ def test_check_when_a_file_is_broken_then_only_the_first_report_names_the_line(
     again = edit("a.yaml", f"{BROKEN}c: 2\n")
 
     assert "`/a.yaml -check-data`" in first
-    assert "still cannot be parsed" in again
+    assert "still broken" in again
     assert ".gitattributes" not in again
 
 
@@ -1029,7 +1119,7 @@ def test_check_when_a_helm_template_was_broken_before_then_names_the_line_for_it
 
     found = edit("chart/templates/web.yaml", f"{text}db: 1\n")
 
-    assert found.startswith(f"{template} cannot be parsed as YAML: ")
+    assert found.startswith(f"{template}: Line 2 cannot be read: ")
     assert "`chart/templates/web.yaml -check-data`" in found
 
 
@@ -1300,8 +1390,8 @@ def test_extension_when_a_data_file_is_changed_then_adds_the_report(
     )
 
     *checked, broken = played["texts"]
-    assert "app.json cannot be parsed as JSON" in broken
-    reported = [re.findall(r"(\w+)\.json breaks its schema", text) for text in checked]
+    assert "app.json: Line 2 cannot be read" in broken
+    reported = [re.findall(r"(\w+)\.json: breaks its schema", text) for text in checked]
     assert reported == [[], ["app"], ["b"], ["c"], ["d", "e"], ["f"], [], [], ["app"]]
     assert all(text.startswith("old ") for text in checked if text)
 
@@ -1345,7 +1435,7 @@ def test_extension_when_another_uvx_is_first_on_path_then_starts_the_one_that_wo
         WORKS, write(config.name), first_on_path=first, waitMs=30_000
     )
 
-    assert "'turbo' is not one of" in played["texts"][0]
+    assert '.mode is "turbo"' in played["texts"][0]
     assert not (config.parent / "ran").exists()
 
 
@@ -1457,5 +1547,5 @@ def test_check_when_a_log_had_wrong_lines_then_reports_only_the_new_one(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(log)))
 
-    assert "line 3: $.mode: 'warp'" in result
+    assert 'Line 3: .mode is "warp"' in result
     assert "turbo" not in result

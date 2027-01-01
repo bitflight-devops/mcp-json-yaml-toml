@@ -295,7 +295,7 @@ def test_outside_when_it_has_a_schema_then_this_computer_uses_it_and_check_names
     assert checked["schema_message"] == breaks("string")
     assert checked["schema_info"]["source"] == "computer"
     assert checked["outside_the_project"] == {url: f"named by {named_by}"}
-    assert hook_report(shop).startswith(f"{OUTSIDE}{url}: named by {named_by}.\n")
+    assert hook_report(shop).endswith(f"\n  {OUTSIDE}{url}: named by {named_by}.")
     assert told == left_out(shop, f"{url}, named by {named_by}") + for_others[1]
     assert exit_code == for_others[0] == 0
 

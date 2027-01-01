@@ -14,7 +14,6 @@ import httpx
 import pytest
 
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
-from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tests.test_change_check import commit
 from mcp_json_yaml_toml.tools import hook
 
@@ -34,6 +33,7 @@ STORE = {
     ]
 }
 LINES = {"fileMatch": ["*.jsonl"]}
+TURBO = '.mode is "turbo", and the schema takes "fast" or "slow".'
 
 
 class Web:
@@ -66,7 +66,6 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Web:
     manager = SchemaManager(cache_dir=web.cache)
     monkeypatch.setattr(manager.ide_provider, "schemas", list)
     monkeypatch.setattr(hook, "schema_manager", manager)
-    monkeypatch.setattr(schema_validation, "schema_manager", manager)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", web.answer)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.RETRY_SECONDS", -1)
     return web
@@ -92,32 +91,32 @@ def test_check_when_the_list_of_schemas_cannot_be_loaded_then_says_so_for_each_f
 
     told = edit("app.json", mode="turbo")
 
-    assert told.startswith(f"{tmp_path / 'app.json'} was not checked")
+    assert told.startswith(f"{tmp_path / 'app.json'}: The file was not checked, and ")
     assert f"{SCHEMA_STORE_CATALOG_URL}: no route to the server" in told
     assert told.endswith(f'action="find", file_path="{tmp_path / "app.json"}"')
     assert "valid" not in told.replace("validate", "")
     assert not edit("app.json", mode="turbo", a=1)
-    assert "other.json was not checked" in edit("other.json", a=1)
+    assert "other.json: The file was not checked" in edit("other.json", a=1)
 
 
 def test_check_when_the_list_fails_again_after_it_worked_then_says_so_again(
     web: Web, edit: Callable[..., str]
 ) -> None:
     web.change(SCHEMA_STORE_CATALOG_URL, None)
-    assert "was not checked" in edit("app.json", mode="turbo")
+    assert "The file was not checked" in edit("app.json", mode="turbo")
 
     web.change(SCHEMA_STORE_CATALOG_URL, STORE)
-    assert "'turbo' is not one of" in edit("app.json", mode="turbo")
+    assert TURBO in edit("app.json", mode="turbo")
     web.change(SCHEMA_STORE_CATALOG_URL, None)
 
-    assert "was not checked" in edit("app.json", mode="turbo")
+    assert "The file was not checked" in edit("app.json", mode="turbo")
 
 
 @pytest.mark.parametrize(
-    ("url", "in_file", "called"),
+    ("url", "in_file"),
     [
-        pytest.param(CHOSEN, {"$schema": CHOSEN}, "Its schema", id="chosen"),
-        pytest.param(IMPLIED, {}, "Its implied schema", id="implied"),
+        pytest.param(CHOSEN, {"$schema": CHOSEN}, id="chosen"),
+        pytest.param(IMPLIED, {}, id="implied"),
     ],
 )
 @pytest.mark.parametrize(
@@ -132,7 +131,6 @@ def test_check_when_a_schema_from_the_web_cannot_be_used_then_says_so(
     edit: Callable[..., str],
     url: str,
     in_file: dict[str, str],
-    called: str,
     page: Any,
     why: str,
 ) -> None:
@@ -140,17 +138,17 @@ def test_check_when_a_schema_from_the_web_cannot_be_used_then_says_so(
 
     told = edit("app.json", **in_file, mode="turbo")
 
-    assert "app.json was not checked" in told
-    assert called in told
+    assert "schema for this file could not be used" in told or "cannot be used" in told
+    assert ("is implied by" in told) is (url == IMPLIED)
     assert url in told
     assert why in told
     assert told.count('data_schema action="find"') == 1
     assert not edit("app.json", **in_file, mode="turbo", a=1)
 
     web.change(url, SCHEMA)
-    assert "'turbo' is not one of" in edit("app.json", **in_file, mode="turbo")
+    assert TURBO in edit("app.json", **in_file, mode="turbo")
     web.change(url, page)
-    assert "app.json was not checked" in edit("app.json", **in_file, mode="turbo")
+    assert why in edit("app.json", **in_file, mode="turbo")
 
 
 def test_check_when_a_link_in_the_schema_cannot_be_resolved_then_says_so(
@@ -158,13 +156,15 @@ def test_check_when_a_link_in_the_schema_cannot_be_resolved_then_says_so(
 ) -> None:
     told = edit("app.json", linked=1)
 
-    assert "app.json was not fully checked" in told
+    assert (
+        "app.json: Line 1: .linked was not fully checked: the schema links to" in told
+    )
     assert LINKED in told
     assert not edit("app.json", linked=2)
     assert not edit("app2.json", mode="fast")
 
     web.change(LINKED, {"type": "string"})
-    assert "2 is not of type 'string'" in edit("app.json", linked=2)
+    assert ".linked is 2, and the schema takes a string." in edit("app.json", linked=2)
 
 
 def test_check_when_only_an_old_error_is_left_then_still_names_what_was_not_checked(
@@ -175,7 +175,7 @@ def test_check_when_only_an_old_error_is_left_then_still_names_what_was_not_chec
 
     told = edit("app.json", mode="turbo", linked=2)
 
-    assert "app.json was not fully checked" in told
+    assert ".linked was not fully checked" in told
     assert "turbo" not in told
 
 
@@ -190,9 +190,9 @@ def test_check_when_a_line_has_an_old_error_then_still_names_what_was_not_checke
 
     told = hook.check_changed_files(str(tmp_path), "log.jsonl")
 
-    assert "log.jsonl was not fully checked" in told
+    assert "Line 2: .linked was not fully checked" in told
     assert "turbo" not in told
-    assert "line 1: $.mode: 'slowly' is not one of" in told
+    assert "Line 1: .mode is " in told
 
 
 def test_check_when_an_old_line_has_an_error_and_a_gap_then_still_checks_the_next_line(
@@ -207,7 +207,7 @@ def test_check_when_an_old_line_has_an_error_and_a_gap_then_still_checks_the_nex
 
     told = hook.check_changed_files(str(tmp_path), "log.jsonl")
 
-    assert "line 2: $.mode: 'slowly' is not one of" in told
+    assert "Line 2: .mode is " in told
 
 
 def test_check_when_the_old_file_was_broken_then_reports_an_error_in_the_repaired_one(
@@ -221,7 +221,7 @@ def test_check_when_the_old_file_was_broken_then_reports_an_error_in_the_repaire
 
     told = hook.check_changed_files(str(tmp_path), "app.json")
 
-    assert "'ok' was expected" in told
+    assert "and the schema takes " in told
 
 
 def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
@@ -235,32 +235,18 @@ def test_check_when_a_line_is_not_text_then_still_says_that_a_list_is_missing(
     assert "a list of schemas could not be loaded" in told
 
 
-@pytest.mark.parametrize("wrong", [1, 90], ids=["short", "cut"])
 def test_check_when_only_one_document_needs_the_link_then_says_both(
-    tmp_path: Path, wrong: int
+    tmp_path: Path,
 ) -> None:
     (tmp_path / "app.yaml").write_text(
-        "linked: 1\n" + "---\nmode: turbo\n" * wrong, "utf-8"
+        "linked: 1\n" + "---\nmode: turbo\n" * 90, "utf-8"
     )
 
     told = hook.check_changed_files(str(tmp_path), "app.yaml")
 
-    assert "document 1: $.mode: 'turbo' is not one of" in told
-    assert "app.yaml was not fully checked" in told
-
-
-def test_check_when_yq_cannot_read_a_yaml_schema_then_says_so(
-    tmp_path: Path, edit: Callable[..., str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "s.yaml").write_text("properties: {mode: {enum: [fast]}}\n", "utf-8")
-    missing = str(tmp_path / "yq")
-    monkeypatch.setenv("YQ_BINARY_PATH", missing)
-
-    told = edit("a.json", **{"$schema": "s.yaml"}, mode="turbo")
-
-    assert "a.json was not checked" in told
-    assert missing in told
-    assert "Failed to load schema" not in told
+    assert "Document 1, line 3: .mode is " in told
+    assert "87 more faults of the same kinds are not listed." in told
+    assert "Document 0, line 1: .linked was not fully checked" in told
 
 
 @pytest.mark.parametrize(
@@ -268,7 +254,6 @@ def test_check_when_yq_cannot_read_a_yaml_schema_then_says_so(
     [
         ("s.json", '{"properties": {"day": {"enum": ["2024-01-02"]},},} // days'),
         ("s.yaml", "properties: {day: {enum: [2024-01-02]}}\n"),
-        ("s.toml", "[properties.day]\nenum = [2024-01-02]\n"),
     ],
 )
 def test_check_when_a_schema_is_in_another_format_then_its_dates_are_text(
@@ -278,7 +263,7 @@ def test_check_when_a_schema_is_in_another_format_then_its_dates_are_text(
 
     assert edit("a.json", **{"$schema": name}, day="2024-01-02") == ""
     told = edit("a.json", **{"$schema": name}, day="2024-01-03")
-    assert "'2024-01-03' is not one of ['2024-01-02']" in told
+    assert '.day is "2024-01-03", and the schema takes "2024-01-02".' in told
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes")
@@ -295,13 +280,13 @@ def test_check_when_the_schema_is_a_pipe_then_does_not_wait_for_it(
 
     told = edit("a.json", **{"$schema": pipe.as_uri()}, mode="turbo")
 
-    assert "a.json was not checked" in told
+    assert "a.json: The schema cannot be used. " in told
     assert closer.is_alive()
     closer.cancel()
     os.close(writer)
 
 
-def test_check_when_the_reason_holds_the_whole_schema_then_cuts_it(
+def test_check_when_a_link_leads_to_nothing_then_names_it_without_the_schema(
     web: Web, edit: Callable[..., str]
 ) -> None:
     unused = {f"unused{number}": {"type": "string"} for number in range(200)}
@@ -309,7 +294,7 @@ def test_check_when_the_reason_holds_the_whole_schema_then_cuts_it(
 
     told = edit("app.json", mode="fast")
 
-    assert "app.json was not fully checked" in told
+    assert f"links to {IMPLIED}#/$defs/missing, and nothing is there" in told
     assert len(told) < 1000
 
 
@@ -327,13 +312,7 @@ def test_check_when_a_missing_catalog_was_replaced_elsewhere_then_forgets_it(
 
 
 @pytest.mark.parametrize(
-    ("name", "text"),
-    [
-        ("app.yaml", ""),
-        ("app.yaml", "a: 1\na: 2\n"),
-        ("log.jsonl", ""),
-        ("log.jsonl", "{"),
-    ],
+    ("name", "text"), [("app.yaml", ""), ("log.jsonl", ""), ("log.jsonl", "{")]
 )
 def test_check_when_there_is_nothing_to_compare_then_does_not_blame_the_schema(
     tmp_path: Path, web: Web, name: str, text: str
@@ -351,9 +330,7 @@ def test_check_when_the_search_worked_and_no_schema_fits_then_says_nothing(
     assert not edit("other.json", a=1)
 
 
-@pytest.mark.parametrize(
-    "text", ["# $schema: none\na: 1\n", "", "a: 1\na: 2\n"], ids=["off", "empty", "bad"]
-)
+@pytest.mark.parametrize("text", ["# $schema: none\na: 1\n", ""], ids=["off", "empty"])
 def test_check_when_a_list_would_not_help_the_file_then_says_nothing(
     tmp_path: Path, web: Web, edit: Callable[..., str], text: str
 ) -> None:
@@ -362,7 +339,7 @@ def test_check_when_a_list_would_not_help_the_file_then_says_nothing(
     commit(tmp_path)
     web.change(SCHEMA_STORE_CATALOG_URL, None)
 
-    assert "was not checked" in edit("app.json", mode="turbo")
+    assert "The file was not checked" in edit("app.json", mode="turbo")
 
     path.write_text(f"{text}# changed\n", "utf-8")
 

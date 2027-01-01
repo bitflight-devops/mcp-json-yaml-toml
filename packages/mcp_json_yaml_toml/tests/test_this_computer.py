@@ -116,7 +116,7 @@ def test_file_when_the_project_and_this_computer_name_a_schema_then_the_project_
     checked = validate(shop)
     assert checked["schema_message"] == breaks("string")
     assert "outside_the_project" not in checked
-    assert "$.id: 7 is not of type 'string'" in hook_report(shop)
+    assert breaks("string") in hook_report(shop)
     assert run_check(capsys, shop) == for_others
     assert for_others[0] == 1
     listed = data_schema("find", str(shop / NAME))["schemas"]
@@ -273,7 +273,8 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
         told = hook_report(shop)
 
         assert validate(shop)["outside_the_project"] == {url: place}
-        assert told.startswith(f"{words}{place}.\n{shop / NAME} breaks its schema")
+        assert told.startswith(f"{shop / NAME}: breaks its schema")
+        assert told.endswith(f"\n  {words}{place}.")
         for part in ("data", "schema"):
             shown = to_jsonable_python(data(str(shop / NAME), data_type=part))
             assert f"{words}{place}." in str(shown)
@@ -503,9 +504,10 @@ def test_validate_when_only_this_computer_has_a_copy_then_each_reply_names_it(
     checked = validate(people)
 
     words = f"{COPY_ONLY_HERE}{copy}: {PERSON}."
-    assert told.startswith(f"{words}\n{people / NAME} breaks its schema")
-    assert f"({PERSON}, in {copy})" in told
-    assert "$.age: 'eighty' is not of type 'array'" in told
+    assert told == (
+        f"{people / NAME}: breaks its schema ({PERSON}, in {copy}): {NOT_A_LIST}\n"
+        f"  {words}"
+    )
     assert checked["copies_only_on_this_computer"] == {copy: PERSON}
     assert checked["schema_info"]["file"] == checked["schema_file"] == copy
     assert checked["schema_message"] == NOT_A_LIST
@@ -539,7 +541,7 @@ def test_copy_when_it_is_in_a_cache_dir_then_it_counts_everywhere_and_is_named(
     )
     assert checked["copies_from_cache_dirs"] == {copy: PERSON}
     assert "copies_only_on_this_computer" not in checked
-    assert hook_report(people).startswith(f"{words}.\n")
+    assert hook_report(people).endswith(f"\n  {words}.")
 
 
 def test_check_when_a_file_fits_a_copy_from_a_cache_dir_then_names_the_copy(
@@ -648,7 +650,7 @@ def test_check_when_a_folder_for_copies_cannot_be_examined_then_it_is_ignored(
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
     refuse_access(monkeypatch, Path(copy).parent)
 
-    assert f"breaks its schema ({PERSON}): $.age: 'eighty' is" in hook_report(people)
+    assert f"breaks its schema ({PERSON}): {NOT_A_NUMBER}" in hook_report(people)
 
 
 def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(

@@ -22,6 +22,7 @@ pytestmark = pytest.mark.usefixtures("empty_schema_store")
 
 COMMENTS = '{\n  "url": "https://a//b",\n  // why\n  "mode": "fast"\n}\n'
 COMMAS = '{\n  "mode": "fast",\n  "ports": [1, 2,]\n}\n'
+REPEATED_KEY = ".mode is there twice in one object: see line 2."
 BOTH = '{\n  "mode": "fast",\n  // why\n  "ports": [1, 2,],\n}\n'
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -242,7 +243,7 @@ def test_schema_when_all_of_is_not_a_list_then_says_that_the_schema_is_invalid(
 
     assert result["schema_check"] == "not checked"
     assert ".allOf is" in result["schema_message"]
-    assert "Invalid schema: " in edit(path, text)
+    assert ".allOf is" in edit(path, text)
 
 
 def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
@@ -442,51 +443,40 @@ def test_check_when_the_edit_with_the_comment_broke_the_file_then_the_repair_nam
 ) -> None:
     path = committed('{"mode": "fast"}\n')
 
-    assert "cannot be parsed" in edit(path, COMMENTS.replace('"fast"', ""))
+    assert "cannot be read" in edit(path, COMMENTS.replace('"fast"', ""))
     assert "has comments" in edit(path, COMMENTS)
 
 
-def test_check_when_there_is_no_yq_then_names_the_new_comma_and_the_wrong_value(
-    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_check_when_an_edit_repeats_a_key_then_says_so_once(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    twice = '{"mode": "fast",\n"mode": "slow"}\n'
+
+    assert edit(path, twice) == f"{path}: {REPEATED_KEY}"
+    assert not edit(path, twice.replace("fast", "slow"))
+    assert not edit(path, '{"mode": "fast"}\n')
+    assert edit(path, twice) == f"{path}: {REPEATED_KEY}"
+
+
+def test_check_when_the_last_commit_had_a_key_twice_then_says_nothing(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast", "mode": "slow"}\n')
+
+    assert not edit(path, '{"mode": "fast",\n"mode": "slow", "a": 1}\n')
+
+
+def test_check_when_an_edit_brings_a_comma_and_a_wrong_value_then_names_both(
+    committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
     schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
     path = committed('{"mode": "fast"}\n')
-    monkeypatch.setenv("YQ_BINARY_PATH", str(tmp_path / "no-yq"))
 
     found = edit(path, f'{{\n  "$schema": "{schema}",\n  "mode": "turbo",\n}}\n')
 
-    assert "'turbo' is not one of ['fast', 'slow']" in found
+    assert '.mode is "turbo", and the schema takes "fast" or "slow".' in found
     assert "has trailing commas (first on line 3)." in found
-    assert "was not checked" not in found
-
-
-def test_check_when_the_file_was_too_large_for_a_time_then_the_note_is_not_sent_again(
-    committed: Callable[[str], Path],
-) -> None:
-    path = committed('{"mode": "fast"}\n')
-    large = COMMENTS.replace("fast", "x" * 10_000_000)
-
-    assert "has comments" in edit(path, COMMENTS)
-    assert "has comments" not in edit(path, large)
-    assert not edit(path, COMMENTS)
-
-
-def test_check_when_the_committed_version_was_too_large_then_does_not_search_it(
-    committed: Callable[[str], Path],
-) -> None:
-    path = committed(COMMENTS.replace("fast", "x" * 10_000_000))
-
-    assert "has comments" in edit(path, COMMENTS)
-
-
-@pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
-@pytest.mark.parametrize("broken", ["", '"fast', "fast"])
-def test_check_when_the_last_commit_did_not_parse_then_old_ones_are_not_blamed(
-    committed: Callable[[str], Path], text: str, broken: str
-) -> None:
-    path = committed(text.replace('"fast"', broken))
-
-    assert not edit(path, text)
 
 
 def test_check_when_the_last_commit_did_not_parse_then_new_ones_are_named(

@@ -547,7 +547,7 @@ def test_file_when_a_short_schema_comment_names_a_schema_then_it_is_checked_with
     path = write(tmp_path / "docker-compose.yml", f"{comment}\nv: 1\n")
 
     assert data_schema("validate", path)["schema_check"] == "invalid"
-    assert "'port' is a required property" in hook_report(path)
+    assert 'does not have "port", which the schema requires' in hook_report(path)
 
 
 def test_file_when_a_short_schema_comment_says_none_then_no_schema_is_used(

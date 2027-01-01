@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.schemas.messages import (
     address_of,
     implied_note,
     no_schema_message,
+    place_of,
     several_schemas_message,
     unchecked_schema_message,
     unread_state,
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
-__all__ = ["FileCheck", "check_against", "check_data_file"]
+__all__ = ["FileCheck", "check_data_file", "leave_out_older"]
 
 T = TypeVar("T")
 
@@ -61,7 +62,12 @@ class FileCheck:
         found: What the search for its schema found. Nothing if the call named a schema
             file, or if the file has no value to check.
         schema_file: The schema that the file was checked with.
+        address: The web address of that schema, which its links start from.
+        linked: The schemas that it links to, by address: each file, or the reason why
+            there is none.
+        document: The only document of a YAML file that was checked, from 0.
         problem: Why the only schema that was found could not be used.
+        seconds: How long the check could take.
         timed_out: Whether the time ended before the last answer.
     """
 
@@ -69,7 +75,11 @@ class FileCheck:
     report: FileReport | None = None
     found: FoundSchemas = field(default_factory=lambda: FoundSchemas([]))
     schema_file: Path | None = None
+    address: str = ""
+    linked: dict[str, Path | str] = field(default_factory=dict)
+    document: int | None = None
     problem: str = ""
+    seconds: float = 0
     timed_out: bool = False
 
     @property
@@ -92,7 +102,7 @@ class FileCheck:
         """What there is to say about the schema, and about the check with it."""
         if self.timed_out:
             return (
-                f"The file was not checked, because that takes more than {CHECK_SECONDS} "
+                f"The file was not checked, because that takes more than {self.seconds:.0f} "
                 "seconds. What was downloaded until then is kept for the next check."
             )
         if self.report and not self.report.verdict:
@@ -114,6 +124,14 @@ class FileCheck:
             )
         return "\n".join(filter(None, (*self.findings(), note)))
 
+    @property
+    def breach(self) -> str:
+        """That the file breaks its schema, as words that follow its name."""
+        if not self.schema or self.schema.implied:
+            return "breaks its implied schema"
+        place = place_of(self.schema.url, self.schema.file)
+        return f"breaks its schema ({place})"
+
     def findings(self) -> Iterable[str]:
         """Say what the check with the schema found.
 
@@ -122,7 +140,8 @@ class FileCheck:
         """
         if not self.report:
             return
-        yield self.report.summary
+        if self.report.summary:
+            yield self.report.summary
         yield from self.report.faults
         yield from self.report.undecided
         is_valid = self.report.verdict == "valid"
@@ -148,6 +167,8 @@ def check_data_file(
     schema_file: Path | None = None,
     document: int | None = None,
     for_everyone: bool = False,
+    deadline: float | None = None,
+    git_deadline: float | None = None,
 ) -> FileCheck:
     """Find out whether a file can be read, and whether it fits its schema.
 
@@ -159,23 +180,30 @@ def check_data_file(
         document: The only document of a YAML file to check, from 0.
         for_everyone: Whether what is outside the project is left out, and each copy of a
             schema that only this computer has.
+        deadline: When ``time.monotonic`` reaches this, the check ends. Without it, the
+            check has CHECK_SECONDS.
+        git_deadline: The same for the search in Git repositories, as in ``find_schemas``.
 
     Raises:
         RefusedError: If the file cannot be opened, is of no known format, or does not
             have the document.
         CoreError: If the program gives no answer.
     """
-    deadline = time.monotonic() + CHECK_SECONDS
-    known = FileCheck(path, schema_file=schema_file)
+    now = time.monotonic()
+    if deadline is None:
+        deadline = now + CHECK_SECONDS
+    known = FileCheck(
+        path, schema_file=schema_file, document=document, seconds=deadline - now
+    )
+    search = partial(
+        schema_manager.find_schemas,
+        schema_url=schema_url,
+        git_deadline=git_deadline,
+        looks_for_catalogs=True,
+        for_everyone=for_everyone,
+    )
     try:
-        learn(
-            known,
-            schema_manager,
-            deadline,
-            schema_url,
-            document,
-            for_everyone=for_everyone,
-        )
+        learn(known, schema_manager, search, deadline)
     # What was known before an error still counts
     except UnusableSchemaError as e:
         known.problem = str(e)
@@ -187,85 +215,86 @@ def check_data_file(
 def learn(
     known: FileCheck,
     schema_manager: SchemaManager,
+    search: Callable[[Path, str | None], FoundSchemas],
     deadline: float,
-    schema_url: str | None,
-    document: int | None,
-    *,
-    for_everyone: bool,
 ) -> None:
     """Fill in what is known about a file, as ``check_data_file`` does, step by step.
+
+    Args:
+        known: Gets what each step finds.
+        schema_manager: Gets what has to be downloaded.
+        search: Finds the schema from the path and from what the file names itself.
+        deadline: When the check ends.
 
     Raises:
         UnusableSchemaError: If the only schema cannot be used.
         TooSlowError: If a step does not end in time.
         CoreError: If the program gives no answer.
     """
-    address = ""
     if not known.schema_file:
-        known.report = check(
-            known.path, seconds=deadline - time.monotonic(), document=document
-        )
+        known.report = ask(known, deadline)
         if not known.report.verdict:
             return
-        search = partial(
-            schema_manager.find_schemas,
-            known.path,
-            known.report.schema_named,
-            schema_url,
-            looks_for_catalogs=True,
-            for_everyone=for_everyone,
+        known.found = in_time(
+            partial(search, known.path, known.report.schema_named), deadline
         )
-        known.found = in_time(search, deadline)
         if not known.schema:
-            return
-        if known.schema.url == SIDE_FILE_SCHEMA.as_uri():
-            # Its reader decides whether it counts, and has a rule of its own. The
-            # program would repeat a login that somebody wrote into an address
-            faults = side_file_faults(known.path.read_bytes())
-            known.report = replace(
-                known.report, verdict="invalid" if faults else "valid", faults=faults
-            )
-            known.schema_file = SIDE_FILE_SCHEMA
             return
         fetch = partial(schema_manager.get_schema_path, known.schema)
         known.schema_file = in_time(fetch, deadline)
         if is_web_address(known.schema.url):
-            address = known.schema.url
-    known.report = check_against(
-        known.path, known.schema_file, address, schema_manager, deadline, document
-    )
+            known.address = known.schema.url
+    # The links of a schema only show when it is there, so this asks until the program
+    # needs no more. One that cannot be fetched, or not in time, leaves open what it says
+    while True:
+        report = ask(known, deadline)
+        missing = [url for url in report.needs if url not in known.linked]
+        if not missing:
+            known.report = report
+            return
+        known.linked |= fetch_links(missing, schema_manager, deadline - ANSWER_SECONDS)
 
 
-def check_against(
-    path: Path,
-    schema_file: Path,
-    address: str,
-    schema_manager: SchemaManager,
-    deadline: float,
-    document: int | None = None,
-) -> FileReport:
-    """Check a file against a schema, with all schemas that it links to.
+def leave_out_older(known: FileCheck, older: Path, deadline: float) -> None:
+    """Leave out of the report on a file what an older version of it has too.
 
-    The links of a schema only show when it is there, so this asks the program until it
-    needs no more. A link that cannot be fetched, or not in time, leaves open what it says.
+    Args:
+        known: What is known about the file.
+        older: The older version, in a file with the same name.
+        deadline: When the check ends.
 
     Raises:
         CoreError: If the program gives no answer.
     """
-    linked: dict[str, Path | str] = {}
-    while True:
-        report = check(
-            path,
-            seconds=deadline - time.monotonic(),
-            schema=schema_file,
-            address=address,
-            linked=linked,
-            document=document,
-        )
-        missing = [url for url in report.needs if url not in linked]
-        if not missing:
-            return report
-        linked |= fetch_links(missing, schema_manager, deadline - ANSWER_SECONDS)
+    try:
+        known.report = ask(known, deadline, older)
+    except TooSlowError:
+        known.timed_out = True
+
+
+def ask(known: FileCheck, deadline: float, older: Path | None = None) -> FileReport:
+    """Ask the program about a file, with what is known about its schema.
+
+    Raises:
+        TooSlowError: If the time ends before the answer.
+        CoreError: If the program gives no other answer.
+    """
+    is_side_file = known.schema_file == SIDE_FILE_SCHEMA
+    report = check(
+        known.path,
+        seconds=deadline - time.monotonic(),
+        schema=None if is_side_file else known.schema_file,
+        address=known.address,
+        linked=known.linked,
+        document=known.document,
+        before=older,
+    )
+    if not is_side_file:
+        return report
+    # Its reader decides whether it counts, and has a rule of its own. The program would
+    # repeat a login that somebody wrote into an address
+    faults = side_file_faults(known.path.read_bytes())
+    return replace(report, verdict="invalid" if faults else "valid", faults=faults)
 
 
 def fetch_links(
@@ -284,8 +313,8 @@ def fetch_links(
             places[url] = str(e)
         except TooSlowError:
             places[url] = (
-                f"the {CHECK_SECONDS} seconds for a check were over before it was there. "
-                "The next check goes on from here"
+                "the time for a check was over before it was there. The next check goes "
+                "on from here"
             )
     return places
 

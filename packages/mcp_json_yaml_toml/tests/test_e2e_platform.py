@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -128,49 +127,6 @@ def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
     assert str(unusable) in str(error.value)
     assert f"{HOME} set to a folder" in str(error.value)
     assert checked["schema_check"] == "invalid"
-
-
-def test_first_edit_when_two_servers_have_no_yq_then_home_holds_one(
-    home: Path, start_server: Callable[..., MCPClient]
-) -> None:
-    (home / "app.yaml").write_text("port: [80\n", encoding="utf-8")
-    path_without_yq = os.pathsep.join(
-        directory
-        for directory in os.environ["PATH"].split(os.pathsep)
-        if not shutil.which("yq", path=directory)
-    )
-    servers = [
-        start_server(
-            "--hook",
-            PATH=path_without_yq,
-            YQ_BINARY_PATH="",
-            YQ_VERSION="",
-            # A checkout asks git for its version, but git may share a directory with yq
-            SETUPTOOLS_SCM_PRETEND_VERSION="0",
-        )
-        for _ in range(2)
-    ]
-
-    def report(server: MCPClient) -> str:
-        edited = {"cwd": str(home), "file_path": "app.yaml"}
-        return str(server.call_tool("check_changed_files", edited))
-
-    with ThreadPoolExecutor() as pool:
-        for said in pool.map(report, servers):
-            assert "cannot be parsed as YAML" in said
-
-    # Windows cannot delete the lock file while the other server has it open
-    ignored = ".lock" if os.name == "nt" else None
-    installed = [
-        file.name
-        for file in (home / ".local" / "bin").iterdir()
-        if file.suffix != ignored
-    ]
-    extension = r"\.exe" if os.name == "nt" else ""
-    assert len(installed) == 1
-    assert re.fullmatch(
-        rf"yq-{platform.system().lower()}-\w+-v[\d.]+{extension}", installed[0]
-    )
 
 
 def test_install_when_yq_is_running_then_leaves_one_working_copy(
@@ -387,11 +343,11 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
         return answer["hookSpecificOutput"]["additionalContext"]
 
     missing = check()
-    assert f"{recipe} was not checked" in missing
+    assert missing.startswith(f"{recipe}: A schema for this file could not be used")
     assert "/home/schemas/recipe.json, named by " in missing
 
     schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
-    assert "80 is not of type 'string'" in check()
+    assert "Line 1: .port is 80, and the schema takes a string." in check()
 
 
 def test_hook_when_an_edit_breaks_a_committed_file_then_says_so(
@@ -421,8 +377,7 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so(
         return answer["hookSpecificOutput"]["additionalContext"]
 
     broken = check(b"web:\r\n  port: 80\r\n   host: a\r\n")
-    assert broken.startswith(f"{config} cannot be parsed as YAML: ")
-    assert "L3.C" in broken
+    assert broken.startswith(f"{config}: Line 3 cannot be read: ")
     assert "is empty," in check(b"")
 
 
@@ -483,11 +438,13 @@ def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_unchanged(
         return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
 
     config.write_text(head, encoding="utf-8")
-    assert check().startswith(f"{config} breaks its schema (")
+    assert check().startswith(f"{config}: breaks its schema (")
     assert not check()
     config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
-    left = "$.port: 80 is not of type 'string'."
-    assert check().endswith(f" still breaks its schema: {left}")
+    left = "Line 2: .port is 80, and the schema takes a string."
+    assert check() == (
+        f"{config}: still breaks its schema, as in the last report: {left}"
+    )
 
 
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
