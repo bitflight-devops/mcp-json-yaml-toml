@@ -12,6 +12,7 @@ import pytest
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, loading
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -109,7 +110,6 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
     for folder in folders:
         winners.append(reply_for(home, URL).title)
         (folder / "copy.json").unlink()
-        manager.get_cache_path_for_url(URL).unlink(missing_ok=True)
 
     assert winners == [str(folder) for folder in folders]
 
@@ -143,10 +143,33 @@ def test_validate_when_a_copy_is_edited_then_uses_the_new_text(
     assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
 
 
+def test_validate_when_a_file_gets_another_id_then_it_is_a_copy_from_then_on(
+    home: Path, config: Path
+) -> None:
+    other = {"$id": "https://acme.example/other.json", "type": "array"}
+    copy = save(home / "added" / "copy.json", other)
+    before = data_schema("validate", str(config))
+    save(copy, {"$id": URL, "type": "array"})
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("valid", "invalid")
+
+
 def test_validate_when_a_copy_is_deleted_then_uses_the_download(
     home: Path, config: Path
 ) -> None:
     copy = save(home / "added" / "copy.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
+    copy.unlink()
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
+
+
+def test_validate_when_the_extension_with_a_copy_is_gone_then_uses_the_download(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / EXTENSION / "bundled.json", {"$id": URL, "type": "array"})
     before = data_schema("validate", str(config))
     copy.unlink()
     after = data_schema("validate", str(config))
@@ -174,7 +197,7 @@ def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire
     home: Path,
 ) -> None:
     manager = SchemaManager()
-    old = save(manager.get_cache_path_for_url(URL), {**LOCAL, "$id": URL})
+    old = save(download_path(manager.cache_dir, URL), {**LOCAL, "$id": URL})
     os.utime(old, (0, 0))
     manager.scan_for_schema_dirs([home])
 
@@ -222,15 +245,6 @@ def test_schema_when_a_missing_file_is_named_then_only_a_bare_name_finds_another
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
     assert schema_for(home, path) == (schema if used else None)
-
-
-def test_schema_when_an_older_version_saved_a_copy_for_a_missing_path_then_not_used(
-    home: Path,
-) -> None:
-    path = "../missing/config.schema.json"
-    save(SchemaManager().get_cache_path_for_url(path), LOCAL)
-
-    assert schema_for(home, path) is None
 
 
 @pytest.mark.parametrize(

@@ -1,8 +1,9 @@
-"""Tests for the schemas that only one computer has: saved for a file, or in an added catalog."""
+"""Tests for what only one computer has: saved schemas, added catalogs, and copies of schemas."""
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,8 @@ import pytest
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas.manager import download_path
+from mcp_json_yaml_toml.schemas.scanning import schema_cache_dir
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
     SIDE_FILE,
@@ -386,3 +389,374 @@ def test_find_when_a_schema_is_saved_then_an_entry_that_follows_it_counts(
     associate(shop, step["entry"] | {"url": address(shop, "string")})
 
     assert validate(shop)["schema_info"]["source"] == "project"
+
+
+PERSON = "https://acme.example/person.json"
+NOT_A_NUMBER = "$.age: 'eighty' is not of type 'integer'"
+NOT_A_LIST = "$.age: 'eighty' is not of type 'array'"
+
+
+def age_is(value_type: str, address: str = PERSON) -> str:
+    return json.dumps({"$id": address, "properties": {"age": {"type": value_type}}})
+
+
+@pytest.fixture
+def web(mocker: MockerFixture) -> dict[str, str]:
+    """Make a web that has only these texts, by their addresses."""
+    pages: dict[str, str] = {}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        text = pages.get(str(request.url))
+        return httpx.Response(404) if text is None else httpx.Response(200, text=text)
+
+    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=respond)
+    return pages
+
+
+@pytest.fixture
+def people(
+    shop: Path, manager: SchemaManager, web: dict[str, str], mocker: MockerFixture
+) -> Path:
+    """Make a project whose catalog gives a file a schema at a web address."""
+    mocker.patch.object(Path, "home", return_value=shop.parent / "home")
+    manager.config_path = schema_cache_dir() / "schema_config.json"
+    web[PERSON] = age_is("integer")
+    write(shop / NAME, '{"age": "eighty"}')
+    associate(shop, entry("Person", PERSON, "data/orders/*"))
+    return shop
+
+
+def copy_in_an_added_folder(shop: Path, content: str) -> str:
+    copy = write(shop.parent / "added/person.json", content)
+    data_schema("add_dir", path=str(Path(copy).parent))
+    return copy
+
+
+def copy_in_a_scanned_folder(shop: Path, content: str) -> str:
+    copy = write(shop.parent / "other/schemas/person.json", content)
+    data_schema("scan", search_paths=[str(shop.parent / "other")])
+    return copy
+
+
+def copy_of_an_extension(_shop: Path, content: str) -> str:
+    return write(Path.home() / ".vscode/extensions/acme.tool-1.0.0/p.json", content)
+
+
+ON_THIS_COMPUTER = pytest.mark.parametrize(
+    "keep_copy",
+    [copy_in_an_added_folder, copy_in_a_scanned_folder, copy_of_an_extension],
+)
+COPY_ONLY_HERE = (
+    "Only this computer has the copy that gives a schema its content, and the commit "
+    "check leaves that copy out: "
+)
+COPY_IN_CACHE_DIRS = "A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content: "
+
+
+@ON_THIS_COMPUTER
+def test_check_when_only_this_computer_has_a_copy_then_checks_against_the_address(
+    people: Path,
+    keep_copy: Callable[[Path, str], str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    keep_copy(people, age_is("string"))
+
+    assert run_check(capsys, people) == (
+        1,
+        (
+            f"{people / NAME}: breaks its schema ({PERSON}): {NOT_A_NUMBER}\n"
+            "1 file: 1 invalid.\n"
+        ),
+    )
+
+
+@ON_THIS_COMPUTER
+def test_check_when_the_address_is_offline_then_names_the_copy_that_it_leaves_out(
+    people: Path,
+    web: dict[str, str],
+    keep_copy: Callable[[Path, str], str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    web.clear()
+    copy = keep_copy(people, age_is("integer"))
+
+    exit_code, told = run_check(capsys, people)
+
+    assert exit_code == 0
+    assert "1 file: 1 not checked." in told
+    assert (
+        f"has this address in {people / '.schemas'}. The check leaves out {copy}, a copy "
+        "that only this computer has. The file is not checked until" in told
+    )
+
+
+@ON_THIS_COMPUTER
+def test_validate_when_only_this_computer_has_a_copy_then_each_reply_names_it(
+    people: Path, keep_copy: Callable[[Path, str], str]
+) -> None:
+    copy = keep_copy(people, age_is("array"))
+
+    told = hook_report(people)
+    checked = validate(people)
+
+    words = f"{COPY_ONLY_HERE}{copy}: {PERSON}."
+    assert told.startswith(f"{words}\n{people / NAME} breaks its schema")
+    assert f"({PERSON}, in {copy})" in told
+    assert NOT_A_LIST in told
+    assert checked["copies_only_on_this_computer"] == {copy: PERSON}
+    assert checked["schema_info"]["file"] == checked["schema_file"] == copy
+    assert checked["schema_message"] == NOT_A_LIST
+    for part in ("data", "schema"):
+        shown = to_jsonable_python(data(str(people / NAME), data_type=part))
+        assert words in str(shown)
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_copy_when_it_is_in_a_cache_dir_then_it_counts_everywhere_and_is_named(
+    people: Path,
+    web: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    online: bool,
+) -> None:
+    if not online:
+        web.clear()
+    copy = write(people.parent / "shared/person.json", age_is("array"))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    checked = validate(people)
+
+    words = f"{COPY_IN_CACHE_DIRS}{copy}: {PERSON}"
+    assert run_check(capsys, people) == (
+        1,
+        (
+            f"{people / NAME}: breaks its schema ({PERSON}, in {copy}): {NOT_A_LIST}\n"
+            f"{words}\n1 file: 1 invalid.\n"
+        ),
+    )
+    assert checked["copies_from_cache_dirs"] == {copy: PERSON}
+    assert "copies_only_on_this_computer" not in checked
+    assert hook_report(people).startswith(f"{words}.\n")
+
+
+def test_check_when_a_file_fits_a_copy_from_a_cache_dir_then_names_the_copy(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = write(people.parent / "shared/person.json", age_is("string"))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    assert run_check(capsys, people) == (
+        0,
+        f"{COPY_IN_CACHE_DIRS}{copy}: {PERSON}\n1 file: 1 valid.\n",
+    )
+
+
+def test_check_when_an_added_folder_has_another_copy_then_the_cache_dir_counts(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    added = copy_in_an_added_folder(people, age_is("string"))
+    shared = write(people.parent / "shared/person.json", age_is("array"))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(shared).parent))
+
+    exit_code, told = run_check(capsys, people)
+
+    assert exit_code == 1
+    assert shared in told
+    assert added not in told
+    assert validate(people)["schema_info"]["file"] == added
+
+
+def test_copy_when_its_folder_is_added_and_a_cache_dir_then_the_check_has_it_too(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = copy_in_an_added_folder(people, age_is("string"))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    checked = validate(people)
+
+    assert checked["copies_from_cache_dirs"] == {copy: PERSON}
+    assert "copies_only_on_this_computer" not in checked
+    assert run_check(capsys, people)[1].startswith(f"{COPY_IN_CACHE_DIRS}{copy}: ")
+
+
+def test_check_when_a_later_cache_dir_is_also_added_then_the_first_one_counts(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = write(people.parent / "first/person.json", age_is("array"))
+    added = copy_in_an_added_folder(people, age_is("string"))
+    folders = os.pathsep.join(str(Path(copy).parent) for copy in (first, added))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", folders)
+
+    exit_code, told = run_check(capsys, people)
+
+    assert exit_code == 1
+    assert f"{COPY_IN_CACHE_DIRS}{first}: {PERSON}\n" in told
+    assert added not in told
+
+
+def test_copy_when_the_download_is_damaged_then_it_counts_as_without_a_download(
+    people: Path,
+    manager: SchemaManager,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    web.clear()
+    write(download_path(manager.cache_dir, PERSON), '{"type": ')
+    copy = copy_of_an_extension(people, age_is("array"))
+
+    assert validate(people)["schema_message"] == NOT_A_LIST
+    assert f"The check leaves out {copy}, a copy" in run_check(capsys, people)[1]
+
+
+def refuse_access(monkeypatch: pytest.MonkeyPatch, place: Path) -> None:
+    """Make a place one of which Python 3.13 raises an error, and not that it is missing."""
+    allowed = os.stat
+
+    def stat(path: Any, **options: Any) -> os.stat_result:
+        if path in (place, str(place)):
+            raise PermissionError
+        return allowed(path, **options)
+
+    monkeypatch.setattr(os, "stat", stat)
+
+
+@pytest.mark.parametrize("named_by", ["add_dir", "environment", "extension"])
+def test_check_when_a_folder_for_copies_cannot_be_examined_then_it_is_ignored(
+    people: Path, monkeypatch: pytest.MonkeyPatch, named_by: str
+) -> None:
+    if named_by == "add_dir":
+        copy = copy_in_an_added_folder(people, age_is("string"))
+    elif named_by == "extension":
+        copy = copy_of_an_extension(people, age_is("string"))
+    else:
+        copy = write(people.parent / "shared/person.json", age_is("string"))
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+    refuse_access(monkeypatch, Path(copy).parent)
+
+    assert f"breaks its schema ({PERSON}): {NOT_A_NUMBER}" in hook_report(people)
+
+
+def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(
+    people: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse_access(monkeypatch, download_path(manager.cache_dir, PERSON))
+
+    assert hook_report(people)
+
+
+@pytest.mark.e2e
+def test_check_when_a_cache_dir_is_in_the_home_of_nobody_then_it_is_ignored(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = write(people.parent / "shared/person.json", age_is("array"))
+    folders = os.pathsep.join(["~no-such-user/schemas", str(Path(copy).parent)])
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", folders)
+
+    assert f"{COPY_IN_CACHE_DIRS}{copy}: {PERSON}\n" in run_check(capsys, people)[1]
+
+
+@pytest.mark.parametrize("added_with", ["add_dir", "environment"])
+def test_check_when_a_bare_name_is_given_then_only_a_cache_dir_has_the_file(
+    people: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    added_with: str,
+) -> None:
+    write(people / NAME, '{"$schema": "person.schema.json", "age": "eighty"}')
+    content = '{"properties": {"age": {"type": "integer"}}}'
+    schema = write(people.parent / "named/person.schema.json", content)
+    if added_with == "add_dir":
+        data_schema("add_dir", path=str(Path(schema).parent))
+    else:
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(schema).parent))
+
+    checked = validate(people)
+    exit_code, told = run_check(capsys, people)
+
+    assert checked["schema_message"] == NOT_A_NUMBER
+    if added_with == "add_dir":
+        assert checked["copies_only_on_this_computer"] == {schema: "person.schema.json"}
+        assert exit_code == 0
+        assert f"no such file. The check leaves out {schema}, a copy that only" in told
+    else:
+        assert exit_code == 1
+        assert f"{COPY_IN_CACHE_DIRS}{schema}: person.schema.json\n" in told
+
+
+def test_check_when_the_address_of_a_copy_has_a_secret_then_does_not_show_it(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = "https://user:hunter2@c.example/s.json?token=hunter2"
+    associate(people, entry("Person", url, "data/orders/*"))
+    copy = write(people.parent / "shared/s.json", age_is("string", url))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    _, told = run_check(capsys, people)
+
+    assert f"{copy}: https://...@c.example/s.json?...\n" in told
+    assert "hunter2" not in told
+
+
+def test_find_when_a_copy_gives_a_schema_its_content_then_names_it_as_validate_does(
+    people: Path,
+) -> None:
+    copy = copy_in_an_added_folder(people, age_is("string"))
+
+    found = data_schema("find", str(people / NAME))
+
+    assert found["schemas"][0]["file"] == copy
+    assert found["copies_only_on_this_computer"] == {copy: PERSON}
+
+
+@pytest.mark.parametrize("keep_copy", [copy_in_a_scanned_folder, copy_of_an_extension])
+def test_validate_when_the_schema_was_just_downloaded_then_a_copy_has_to_be_named(
+    people: Path, keep_copy: Callable[[Path, str], str]
+) -> None:
+    validate(people)
+    copy = keep_copy(people, age_is("array"))
+
+    downloaded = validate(people)["schema_message"]
+    data_schema("add_dir", path=str(Path(copy).parent))
+
+    assert downloaded == NOT_A_NUMBER
+    assert validate(people)["schema_message"] == NOT_A_LIST
+
+
+def test_associate_when_only_a_copy_has_a_schema_then_its_name_can_be_saved(
+    people: Path,
+) -> None:
+    url = "urn:acme:person"
+    associate(people, entry("Person", url, "data/bills/*"))
+    copy_in_an_added_folder(people, age_is("integer", url))
+
+    saved = data_schema("associate", str(people / NAME), schema_name="Person")
+
+    assert saved["schema_url"] == url
+    assert validate(people)["schema_message"] == NOT_A_NUMBER
+
+
+@pytest.mark.parametrize("added_with", ["add_dir", "environment"])
+def test_copy_when_the_project_has_a_file_with_the_address_then_the_file_counts(
+    people: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    added_with: str,
+) -> None:
+    own = write(people / ".schemas/person.json", age_is("integer"))
+    copy = write(people.parent / "copies/person.json", age_is("string"))
+    if added_with == "add_dir":
+        data_schema("add_dir", path=str(Path(copy).parent))
+    else:
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
+
+    checked = validate(people)
+
+    assert checked["schema_info"]["file"] == own
+    assert checked["schema_message"] == NOT_A_NUMBER
+    assert run_check(capsys, people) == (
+        1,
+        (
+            f"{people / NAME}: breaks its schema ({PERSON}, in {own}): {NOT_A_NUMBER}\n"
+            "1 file: 1 invalid.\n"
+        ),
+    )

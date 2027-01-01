@@ -163,6 +163,13 @@ SEARCH_NOTES = {
         "Only this computer assigns this schema to the file, and the commit check leaves "
         "that out"
     ),
+    "copies_only_on_this_computer": (
+        "Only this computer has the copy that gives a schema its content, and the commit "
+        "check leaves that copy out"
+    ),
+    "copies_from_cache_dirs": (
+        "A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content"
+    ),
 }
 
 

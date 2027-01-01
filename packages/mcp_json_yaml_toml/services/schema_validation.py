@@ -337,7 +337,7 @@ def retrieve_linked_schema(uri: str) -> Resource:
     if not uri.lower().startswith(("http://", "https://")):
         raise NoSuchResource(ref=uri)
     try:
-        contents = schema_manager.fetch_schema(uri, linked=True)
+        contents = schema_manager.fetch_schema(uri)
     except UnusableSchemaError as e:
         raise NoSuchResource(ref=uri) from e
     return Resource.from_contents(contents, default_specification=DRAFT202012)

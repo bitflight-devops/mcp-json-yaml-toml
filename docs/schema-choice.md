@@ -268,7 +268,7 @@ A pattern that ends in a slash fits no file, and a side file with one is not val
 
 If a file names its schema by a path, the path starts in the folder of that file. For a symbolic link, that is the folder of the real file.
 
-If there is no such schema file, the server does not check the file. There is one exception, for a name without a folder, such as `app.schema.json`. The server also looks for a file of that name in the directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas). The exception does not apply to `schema.json`.
+If there is no such schema file, the server does not check the file. There is one exception, for a name without a folder, such as `app.schema.json`. The server also looks for a file of that name in the directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas). The exception does not apply to `schema.json`. The command [`check`](commit-hook.md) looks only in the directories from `MCP_SCHEMA_CACHE_DIRS`.
 
 A path or URL must name a whole schema. If it names a part, such as `s.json#/$defs/port`, the file is not checked. [#202](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/202) is about such links.
 
@@ -287,12 +287,23 @@ Many schemas share a file name, so the server uses a local copy only if one of t
 
 If several files in a directory have the `$id` of the schema, the server uses the one with the file name from the URL. If no file has that name, it uses the first one in the order of their names.
 
-If several directories have a copy, the server chooses in this order:
+The server uses the first of these that there is:
 
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
-2. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
+2. The schema as the server downloaded it, if that was less than 24 hours ago.
+3. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
+4. A new download. If it fails, the last one, however old it is.
 
-The server reads the directories that you named at every check. A copy that you add, edit, or delete there counts at once. The server uses any other copy, and a schema that it downloaded, for 24 hours before it looks again.
+The server looks for copies at every check. A copy that you add, edit, or delete counts at once, unless something before it in this order counts.
+
+### What a reply says about a copy
+
+Somebody else can have another copy, or none. So `validate`, `data`, `find`, and the check after an edit name the copy that gave a schema its content. They also say who has the copy:
+
+- Only this computer has a copy in a directory from `add_dir` or `scan`, or in an extension. The command [`check`](commit-hook.md) leaves such a copy out, because somebody else with the same files does not have it. `validate` names it in `copies_only_on_this_computer`.
+- A directory from `MCP_SCHEMA_CACHE_DIRS` can be the same for everybody, because a CI job can set the variable in a file that is committed. `check` uses these copies, and names each one. `validate` names it in `copies_from_cache_dirs`.
+
+The check after an edit says so only if it has something to report about the schema.
 
 The server skips a copy that is not JSON, for example one that is half saved, and does not report it ([#236](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/236)). It then uses the next copy or the download. The `schema_file` in the result shows which file it used.
 
