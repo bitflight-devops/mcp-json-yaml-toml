@@ -151,6 +151,19 @@ def test_validate_when_a_link_leads_to_a_file_then_says_which_links_it_follows(
         assert "only a link that starts with http" in result["schema_message"]
 
 
+def test_validate_when_a_schema_links_to_hundreds_then_one_call_gets_them_all(
+    server: SchemaServer,
+    validate: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(file_check, "CHECK_SECONDS", file_check.ANSWER_SECONDS + 15)
+    links = [f"/{number}.json" for number in range(600)]
+    server.schemas = {link: {"type": "integer"} for link in links}
+    schema = {"prefixItems": [{"$ref": server.address(link)} for link in links]}
+
+    assert validate(schema, [1] * len(links))["schema_check"] == "valid"
+
+
 def test_validate_when_links_take_too_long_then_answers_and_the_next_call_goes_on(
     server: SchemaServer,
     validate: Callable[..., dict[str, Any]],

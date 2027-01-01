@@ -57,6 +57,12 @@ FILES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def forget_certificates() -> None:
+    """Let each test have certificates of its own."""
+    downloads.shared_context.cache_clear()
+
+
 def download_schema(_: Path) -> None:
     assert download_json("https://schemas.example/app.json") == SCHEMA
 
@@ -620,4 +626,5 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
 
     for file in (certifi.where(), tmp_path / "expired.pem"):
         monkeypatch.setenv("SSL_CERT_FILE", str(file))
+        downloads.shared_context.cache_clear()
         download_schema(tmp_path)
