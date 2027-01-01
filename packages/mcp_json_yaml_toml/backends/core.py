@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from mcp_json_yaml_toml.formats.base import file_to_read
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -192,7 +194,7 @@ def check(
             have the document.
         CoreError: If the program gives no answer.
     """
-    arguments = ["check", str(path)]
+    arguments = ["check", str(file_to_read(path))]
     if document is not None:
         arguments += ["--document", str(document)]
     if before:
@@ -236,7 +238,7 @@ def outline(
     Raises:
         CoreError: If there is no outline
     """
-    arguments = ["outline", str(path), "--page", str(page)]
+    arguments = ["outline", str(file_to_read(path)), "--page", str(page)]
     if key_path:
         arguments += ["--key", key_path]
     if document_index is not None:

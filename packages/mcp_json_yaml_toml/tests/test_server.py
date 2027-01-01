@@ -337,12 +337,12 @@ class TestDataMeta:
     def test_data_when_meta_type_then_no_file_resolution(self) -> None:
         """Test data_type='meta' bypasses file resolution.
 
-        Tests: Short-circuit before resolve_file_path
-        How: Patch resolve_file_path to raise, verify meta still succeeds
+        Tests: Short-circuit before full_path
+        How: Patch full_path to raise, verify meta still succeeds
         Why: Verify no file I/O occurs for meta requests
         """
         with unittest.mock.patch(
-            "mcp_json_yaml_toml.tools.data.resolve_file_path",
+            "mcp_json_yaml_toml.tools.data.full_path",
             side_effect=AssertionError("should not be called"),
         ):
             result = data_fn(file_path="-", data_type="meta")

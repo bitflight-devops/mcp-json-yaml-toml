@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.backends.core import CoreError, RefusedError, check
+from mcp_json_yaml_toml.formats.base import file_to_read
 from mcp_json_yaml_toml.services.file_check import check_data_file, leave_out_older
 from mcp_json_yaml_toml.services.findings import Odd, Told, tell
 from mcp_json_yaml_toml.services.git_reads import committed_content
@@ -120,7 +121,7 @@ def compare_with_commit(checked: FileCheck, started: float, deadline: float) -> 
         return False
     # Nobody else can look into this folder. The program knows the format by the name
     with TemporaryDirectory() as folder:
-        older = Path(folder) / checked.path.name
+        older = Path(folder) / file_to_read(checked.path).name
         older.touch(0o600)
         older.write_bytes(content)
         leave_out_older(checked, older, deadline)

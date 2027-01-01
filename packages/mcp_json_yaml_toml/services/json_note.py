@@ -40,7 +40,7 @@ def json_note(path: Path, comment: int | None, comma: int | None) -> str:
     """Say what a ``.json`` file holds beyond JSON, and name the choices about it.
 
     Args:
-        path: The file, not a link to it, because Git goes by the name of the file.
+        path: The file, or a link to it.
         comment: The line of its first comment, or None if there is none to name.
         comma: The line of its first trailing comma, in the same way.
 
@@ -51,6 +51,7 @@ def json_note(path: Path, comment: int | None, comma: int | None) -> str:
     found = {name: line for name, line in lines.items() if line is not None}
     if not found:
         return ""
+    path = path.resolve()  # Git goes by the name of the file
     language = read_attribute(path, "linguist-language")
     if language is not None and language.lower() in JSONC_LANGUAGES:
         return ""

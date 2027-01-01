@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tools.hook import check_changed_files
@@ -512,6 +513,26 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
 
     assert "has comments" in edit(link, COMMENTS)
     assert not edit(path, COMMENTS)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("name", "text"), [("app.jsonc", COMMENTS), ("app.jsonl", '{"a": 1}\n{"a": 2}\n')]
+)
+def test_file_when_a_link_has_another_ending_then_each_check_goes_by_the_real_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, text: str
+) -> None:
+    link = tmp_path / "link.json"
+    link_to(link, write(tmp_path, name, "{}"))
+
+    told = edit(link, text)
+    validated = validate(link)
+    check_files([str(link)])
+
+    assert not told
+    assert validated["parses"]
+    assert "note" not in validated
+    assert capsys.readouterr().out == "1 file: 1 without a schema.\n"
 
 
 @pytest.mark.e2e
