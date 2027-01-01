@@ -16,8 +16,7 @@ jobs:
           - { os: windows-latest, python: "3.15", broken: "no" }
           - { os: windows-latest, python: "3.11", broken: "no" }
           - { os: macos-latest, python: "3.15", broken: "no" }
-          - { os: macos-latest, python: "3.11", broken: "no" }
-          - { os: ubuntu-latest, python: "3.15", broken: "no" }
+          - { os: windows-latest, python: "3.15", broken: "Linux paths" }
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
@@ -35,12 +34,11 @@ jobs:
           import sys
           path = "packages/mcp_json_yaml_toml/downloads.py"
           text = open(path).read()
-          start = text.index('    if sys.platform == "win32":\n')
-          old = text[start:text.index("    context.load_verify_locations(capath", start)]
-          new = "    with contextlib.suppress(ssl.SSLError):\n        context.load_default_certs()\n"
+          old, new = "    SYSTEM_FILES = ()\n", "    pass\n"
           assert text.count(old) == 1
           open(path, "w").write(text.replace(old, new))
           P
+      - run: uv run python -c "import ssl; print(ssl.get_default_verify_paths())"
       - timeout-minutes: 3
         run: uv run pytest --no-cov -k test_certificates -rA
       - if: matrix.broken == 'no' && !cancelled()
