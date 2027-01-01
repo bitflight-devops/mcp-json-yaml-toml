@@ -40,12 +40,17 @@ it equally, its schema could not be used, or only a part of it was checked.
 ### Where a schema comes from
 
 **Schema catalog**:
-A file with a list of schema associations and leads. It is not an association itself.
+A file with a list of schema associations, in the format of SchemaStore.org. It is not an
+association itself.
 
-**Lead**:
-An entry of a catalog that says in which other catalog to look for some data files. It
-passes on the choice, and never merges two schemas.
-_Avoid_: extends, include, delegate
+**Side file**:
+The file beside a schema catalog with what the format of SchemaStore.org has no place for:
+which catalogs it extends, where its schemas are, and whether it is a root.
+
+**Extends**:
+What a catalog does when it names another one whose associations count where its own do not
+fit. Two schemas are never merged.
+_Avoid_: lead, include, delegate
 
 **Source**:
 Where a schema or a catalog is fetched from: a path, a Git repository at a version, or a
@@ -63,11 +68,16 @@ The order in which the layers count. The first one that answers wins.
 _Avoid_: priority
 
 **Scope**:
-Whom a layer applies to: one call, one computer, one project, every project that leads to
+Whom a layer applies to: one call, one computer, one project, every project that extends
 it, or everybody.
 
 **Root**:
-The folder where the search for project catalogs ends: the top of the Git repository.
+A catalog that ends the search in folders further up and in the home directory. What it
+extends still counts.
+
+**Home catalog**:
+The catalog in the home directory of a user. It applies to all projects on that computer
+that have no root.
 
 **Public fallback**:
 The layer that counts last and holds only guesses: from SchemaStore.org, and from the
@@ -80,6 +90,9 @@ apply.
 _Avoid_: origin
 
 ### Words for ideas that are not built
+
+Side file, extends, root, and home catalog are agreed and not built yet. These two are only
+ideas:
 
 **Explicit source**:
 A source that counts only for the files that name it, and never through a guess.
