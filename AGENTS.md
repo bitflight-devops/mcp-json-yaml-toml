@@ -67,7 +67,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
 | A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
 | A feature names the projects it was compared with    | `pull-request.yml` checks the links. Review reads the comparison    |
-| A schema that was guessed is marked as a guess       | The required field `SchemaInfo.guessed`                             |
+| A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 
 ## Agent skills
 
