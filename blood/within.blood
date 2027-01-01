@@ -1,0 +1,150 @@
+/// Which numbers never repeat among the records that have the same value in another field, such as the
+/// jobs that each host counts for itself.
+///
+/// Who counts things counts up. So each pair of fields holds until a number does not rise, and nothing is
+/// kept of the records but the first and the last number for each value of the other field.
+namespace jyt.within
+
+/// Fields of a record that are looked at, and as many numbers
+priv const MOST_FIELDS: u64 = 24
+/// Values of the other field
+priv const MOST_VALUES: u64 = 65_536
+/// If the numbers stood there by chance, so many would repeat at least. With fewer, that none does says little
+priv const BY_CHANCE: f64 = 20.0
+
+/// A simple value of a record, by the node of its field
+@derive(Copy)
+pub struct Seen { pub field: u32, pub mark: jyt.field.Mark }
+
+/// The numbers that rise within each value of the field `by`
+priv struct Pairs {
+    by: u32
+    numbers: Vec<u32>
+    /// A place for each value of `by`
+    places: Map<u64, u64>
+    /// For each place, the first and the last of each of `numbers`
+    first: Vec<f64>
+    last: Vec<f64>
+}
+
+pub struct Within { priv pairs: Vec<Pairs>, priv records: u64 }
+
+pub fn Within.new() -> Within { Within { pairs: [], records: 0 } }
+
+priv fn find(seen: [Seen], field: u32) -> Option<jyt.field.Mark> {
+    for s in seen { if s.field == field { return .Some(s.mark) } }
+    .None
+}
+
+priv fn number(seen: [Seen], field: u32) -> Option<f64> { if find(seen, field) is .Some(m) { m.worth } else { .None } }
+
+/// Leave out number `j`.
+priv fn Pairs.leave(mut p: Pairs, j: u64) {
+    let n = p.numbers.len()
+    p.numbers = [p.numbers[i] for i in 0..n if i != j]
+    p.first = [p.first[i] for i in 0..p.first.len() if i % n != j]
+    p.last = [p.last[i] for i in 0..p.last.len() if i % n != j]
+}
+
+/// Whether there is room for a value of `by` that is new. If nearly each record has one of its own, that no
+/// number repeats within it says nothing.
+priv fn Pairs.room(p: Pairs, records: u64, mut spare: u64) -> bool {
+    let more = 4 + 2 * p.numbers.len()
+    if p.places.len() >= MOST_VALUES || (p.places.len() >= 64 && p.places.len() * 2 > records) || more > spare { return false }
+    spare -= more
+    true
+}
+
+/// Compare the next record. The answer is false once no number is left.
+priv fn Pairs.note(mut p: Pairs, seen: [Seen], records: u64, mut spare: u64) -> bool {
+    let .Some(by) = find(seen, p.by) else { return false }
+    let known = p.places.lookup(by.hash)
+    let j: u64 = 0
+    while j < p.numbers.len() {
+        let rises = if number(seen, p.numbers[j]) is .Some(x) { if known is .Some(at) { x > p.last[at * p.numbers.len() + j] } else { true } } else { false }
+        if rises { j += 1 } else { p.leave(j) }
+    }
+    if p.numbers.is_empty() { return false }
+    if known is .Some(at) {
+        for i in 0..p.numbers.len() { p.last[at * p.numbers.len() + i] = number(seen, p.numbers[i]) ?? 0.0 }
+        return true
+    }
+    if !p.room(records, mut spare) { return false }
+    p.places.insert(by.hash, p.places.len())
+    for f in p.numbers { let x = number(seen, f) ?? 0.0; p.first.push(x); p.last.push(x) }
+    true
+}
+
+/// Compare the values of the next record.
+pub fn Within.add(mut w: Within, seen: [Seen], mut spare: u64) {
+    w.records += 1
+    if w.records == 1 {
+        let numbers = [s.field for s in seen if s.mark.worth is .Some(_)]
+        numbers.truncate(MOST_FIELDS)
+        for s in seen[0..std.num.min(seen.len, MOST_FIELDS)] {
+            w.pairs.push(Pairs { by: s.field, numbers: [f for f in numbers if f != s.field], places: Map.new(), first: [], last: [] })
+        }
+    }
+    let at: u64 = 0
+    while at < w.pairs.len() { if w.pairs[at].note(seen, w.records, mut spare) { at += 1 } else { let _ = w.pairs.remove(at) catch { std.NotFound { .. } => return } } }
+}
+
+/// Add the records of a later part. `names` has this side's node for each of the other side.
+pub fn Within.join(mut w: Within, next: Within, names: Vec<u32>, mut spare: u64) {
+    if next.records == 0 { return }
+    if w.records == 0 {
+        for p in next.pairs { w.pairs.push(Pairs { by: names[p.by.to_u64()], numbers: [names[f.to_u64()] for f in p.numbers], places: p.places.clone(), first: p.first.clone(), last: p.last.clone() }) }
+        w.records = next.records
+        return
+    }
+    w.records += next.records
+    let at: u64 = 0
+    while at < w.pairs.len() {
+        let holds = for p in next.pairs { if names[p.by.to_u64()] == w.pairs[at].by { break w.pairs[at].join(p, names, w.records, mut spare) } } else { false }
+        if holds { at += 1 } else { let _ = w.pairs.remove(at) catch { std.NotFound { .. } => return } }
+    }
+}
+
+/// The answer is false if no number rises in both.
+priv fn Pairs.join(mut p: Pairs, next: Pairs, names: Vec<u32>, records: u64, mut spare: u64) -> bool {
+    let values = next.places.keys_view()
+    let places = next.places.values_view()
+    let size = next.numbers.len()
+    // Where the other side has each of `numbers`
+    let those: Vec<u64> = []
+    let j: u64 = 0
+    while j < p.numbers.len() {
+        let n = p.numbers.len()
+        let there = for i in 0..size { if names[next.numbers[i].to_u64()] == p.numbers[j] { break i } } else { size }
+        let rises = there < size && (for i in 0..values.len {
+            if p.places.lookup(values[i]) is .Some(at) { if !(next.first[places[i] * size + there] > p.last[at * n + j]) { break false } }
+        } else { true })
+        if rises { those.push(there); j += 1 } else { p.leave(j) }
+    }
+    if p.numbers.is_empty() { return false }
+    for i in 0..values.len {
+        if p.places.lookup(values[i]) is .Some(at) {
+            for k in 0..those.len() { p.last[at * those.len() + k] = next.last[places[i] * size + those[k]] }
+            continue
+        }
+        if !p.room(records, mut spare) { return false }
+        p.places.insert(values[i], p.places.len())
+        for k in those { p.first.push(next.first[places[i] * size + k]); p.last.push(next.last[places[i] * size + k]) }
+    }
+    true
+}
+
+/// The field within which a number never repeats, if that is worth saying: the one with the fewest values.
+/// The number can have `spread` different values.
+pub fn Within.of(w: Within, field: u32, spread: f64) -> Option<u32> {
+    let best: Option<u32> = .None
+    let fewest = w.records / 2 + 1
+    for p in w.pairs {
+        let n = p.places.len()
+        if n < 2 || n >= fewest || !p.numbers.contains(field) { continue }
+        if w.records.to_f64() * w.records.to_f64() < 2.0 * BY_CHANCE * n.to_f64() * spread { continue }
+        best = .Some(p.by)
+        fewest = n
+    }
+    best
+}

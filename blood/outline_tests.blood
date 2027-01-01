@@ -386,6 +386,24 @@ test "a field whose values never repeat is told from one whose values do" { prov
     assert values.contains(".job 1 to 1000;") && values.contains(".run 1 to 4000, all different;") && values.ends_with(".took 0.5 to 3999.5")
 } }
 
+test "a number that is counted anew within another field says so, if that holds in the whole log" { provide { std.tasks.PoolTasks } {
+    // Each of 4 hosts counts its jobs for itself, in 3 parts of the file
+    let text = ""
+    let pad = std.text.repeat("x", 100)
+    for i in 0..60_000u64 { text.push("{\"host\": {\"name\": \"h${i % 4}\"}, \"job\": ${i / 4 + 1}, \"slot\": ${i % 9}, \"note\": \"$pad\"}\n") }
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("; .job all different per .host.name; ")
+    // Another host starts anew at the end of the file, and its jobs rise both times
+    let twice = ""
+    for i in 1..30u64 { twice.push("{\"host\": {\"name\": \"new\"}, \"job\": $i, \"slot\": 3, \"note\": \"\"}\n") }
+    assert !told("/a.jsonl", "$twice$text$twice", Ask { file: "" })?.text.contains(" per .")
+} }
+
+test "records whose names are data are also compared" { provide { std.tasks.PoolTasks } {
+    let text = ""
+    for i in 0..800u64 { text.push("{\"job-${i % 400}\": {\"ms\": 1}}\n") }
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains(" 400 of them repeat an earlier one exactly.")
+} }
+
 priv const KINDS: [str; 12] = ["build", "call", "drop", "edit", "fail", "grow", "hold", "init", "join", "kill", "link", "move"]
 
 /// Records of 12 kinds that are too wide for one page. Each kind has an object of its own, with 30 long texts

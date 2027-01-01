@@ -82,6 +82,13 @@ pub fn Range.note(mut r: Range, text: [u8], worth: Option<f64>) {
 
 pub fn Range.join(mut r: Range, other: Range) { if !other.low.text.is_empty() { r.note(other.low.text, other.low.worth); r.note(other.high.text, other.high.worth) } }
 
+/// How many whole numbers there are from the smallest to the largest, if both are whole and short enough
+pub fn Range.spread(r: Range) -> Option<f64> {
+    if !r.whole() { return .None }
+    if r.low.worth is .Some(low) { if r.high.worth is .Some(high) { return .Some(high - low + 1.0) } }
+    .None
+}
+
 /// Whether the smallest and the largest number are whole
 pub fn Range.whole(r: Range) -> bool { whole(r.low.text) == r.low.text.len() && whole(r.high.text) == r.high.text.len() }
 

@@ -138,6 +138,13 @@ pub fn Field.unique(f: Field) -> bool {
     c.exact && c.number == f.simple() && c.number >= ENOUGH && f.longest <= LONGEST_ID && (f.types[2] == c.number || (f.types[3] == c.number && f.range.whole()))
 }
 
+/// If these are whole numbers and some come more than once, how many there are from the lowest to the highest
+pub fn Field.repeats(f: Field) -> Option<f64> {
+    let c = f.distinct.count()
+    if f.types[3] != f.seen || (if c.exact { c.number == f.seen } else { c.number * 10 > f.seen * 9 }) { return .None }
+    f.range.spread()
+}
+
 priv fn Field.simple(f: Field) -> u64 { f.types[2] + f.types[3] + f.types[4] + f.types[5] }
 
 priv fn Field.all_short(f: Field, most: u64) -> bool {

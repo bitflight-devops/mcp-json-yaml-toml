@@ -48,6 +48,7 @@ pub struct Node {
     pub family: u32
     pub forms: jyt.forms.Forms
     priv lines: jyt.twice.Lines
+    priv within: jyt.within.Within
     /// How many records of a kind are the same as an earlier one. Nothing if that is not known.
     pub again: Option<u64>
     /// Its place in `Describe.across`
@@ -116,6 +117,8 @@ pub struct Describe {
     priv line: u64
     /// The fields of the objects that are read, the outer ones first
     priv fields: Vec<u32>
+    /// The simple values of the record that is read
+    priv seen: Vec<jyt.within.Seen>
 }
 
 priv fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = [], records: bool = false, samples: u64 = 1, spare: u64 = SPARE) -> Describe {
@@ -127,7 +130,7 @@ priv fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, p
         sample: jyt.sample.Sample.new(samples), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
         records, examples: jyt.tape.Tape.new(), across: [], across_at: Map.new()
-        line: 0, fields: []
+        line: 0, fields: [], seen: []
     }
     let _ = d.new_node(move root, NONE, "", 0, 0)
     d.nodes[0].keys = jyt.distinct.Distinct.new(MOST_KEYS)
@@ -142,7 +145,7 @@ priv fn Describe.new_node(mut d: Describe, move path: str, above: u32, move insi
         path, above, field: jyt.field.Field.new(d.records)
         names: Map.new(), route: [], kinds: Map.new(), more_kinds: 0, long_kinds: 0, items: NONE
         keys: jyt.distinct.Distinct.new(jyt.distinct.MOST), first_names: "", more_names: 0, place, claim: NONE, serial: 0
-        inside, level, family, forms: jyt.forms.Forms.new(), lines: jyt.twice.Lines.new(), again: .None, across: NONE
+        inside, level, family, forms: jyt.forms.Forms.new(), lines: jyt.twice.Lines.new(), within: jyt.within.Within.new(), again: .None, across: NONE
     })
     if place != NONE {
         // These names have a node before the first value comes, so that a search finds them
@@ -263,6 +266,11 @@ priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
     }
     let claim = d.nodes[holder.to_u64()].claim
     if claim != NONE { d.claims[claim.to_u64()].add(tape, at, mut d.spare) }
+    let record = d.records && d.nodes[holder.to_u64()].level == 0
+    if record {
+        d.nodes[holder.to_u64()].lines.add(tape.rest_of_line(at), mut d.spare)
+        d.seen.clear()
+    }
     if d.is_data(holder) {
         let keys: Set<u64> = Set.new()
         while child < end {
@@ -291,7 +299,7 @@ priv fn Describe.object(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64
         i += 1
     }
     if !d.records { return }
-    if d.nodes[holder.to_u64()].level == 0 { d.nodes[holder.to_u64()].lines.add(tape.rest_of_line(at), mut d.spare) }
+    if record { d.nodes[holder.to_u64()].within.add(d.seen, mut d.spare) }
     d.nodes[holder.to_u64()].forms.add(d.fields[mine..], d.line, tape, at, mut d.examples)
     d.fields.truncate(mine)
 }
@@ -332,7 +340,10 @@ priv fn Describe.value(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u64,
     let n = node.to_u64()
     if !row.type.holds() {
         let mark = d.nodes[n].field.note(tape.slice(row.text), row.type, mut d.spare, mut d.rare)
-        if d.records && d.nodes[n].level <= 2 { d.over_lines(tape.slice(row.text), row.type, mark, n) }
+        if d.records && d.nodes[n].level <= 2 {
+            d.over_lines(tape.slice(row.text), row.type, mark, n)
+            if !(row.type is .Null) { d.seen.push(jyt.within.Seen { field: node, mark }) }
+        }
         return
     }
     d.nodes[n].field.hold(row.type)
@@ -521,6 +532,13 @@ priv fn Describe.below(mut d: Describe, tape: jyt.tape.Tape, top: u64, at: u64) 
 /// Whether the objects of a node repeat what others with the same ID have
 pub fn Describe.repeats(d: Describe, n: Node) -> str { if n.claim == NONE { "" } else { d.claims[n.claim.to_u64()].show() } }
 
+/// The field within which a number of a kind never repeats, if it repeats at all. Empty if there is none
+pub fn Describe.within(d: Describe, kind: u32, number: u32) -> str {
+    let n = d.nodes[number.to_u64()]
+    if n.field.repeats() is .Some(spread) { if d.nodes[kind.to_u64()].within.of(number, spread) is .Some(by) { return d.nodes[by.to_u64()].inside.clone() } }
+    ""
+}
+
 /// The field that tells the objects of a node apart. Empty if none does
 pub fn Describe.by(d: Describe, n: Node) -> Vec<str> { if n.place == NONE { [] } else { d.plan.places[n.place.to_u64()].by.clone() } }
 
@@ -577,6 +595,7 @@ priv fn Describe.join(mut d: Describe, move next: Describe, before: u64) {
     for i in 0..next.nodes.len() {
         if names[i] == NONE { continue }
         d.nodes[names[i].to_u64()].forms.join(next.nodes[i].forms, before, names, next.examples, mut d.examples)
+        d.nodes[names[i].to_u64()].within.join(next.nodes[i].within, names, mut d.spare)
     }
     for a in next.across {
         if names[a.family.to_u64()] == NONE { continue }

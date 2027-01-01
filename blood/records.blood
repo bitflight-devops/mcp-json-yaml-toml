@@ -33,6 +33,7 @@ priv struct Values { text: str, tells: u64, deep: u64 }
 /// The part of a page about one kind, while it is written
 priv struct Block {
     level: Level
+    kind: u32
     lines: Vec<str>
     values: Vec<Values>
     /// Lists and objects that have lines of their own
@@ -58,10 +59,11 @@ priv fn below(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
 
 priv fn part(d: jyt.describe.Describe, at: u32, told: Set<u32>, mut b: Block) {
     let n = d.nodes[at.to_u64()]
-    if n.across == jyt.describe.NONE || !told.contains(n.across) {
-        let (text, tells) = n.field.in_log(b.level.values)
-        if !text.is_empty() { b.values.push(Values { text: "${n.inside} $text", tells, deep: (jyt.path.read(n.inside) ?? []).len() }) }
-    }
+    let by = d.within(b.kind, at)
+    let said: (str, u64) = if n.across == jyt.describe.NONE || !told.contains(n.across) { n.field.in_log(b.level.values) } else { ("", 0) }
+    let (text, tells) = move said
+    if !by.is_empty() { text.push("${if text.is_empty() { "" } else { ", " }}all different per $by"); tells = 0 }
+    if !text.is_empty() { b.values.push(Values { text: "${n.inside} $text", tells, deep: (jyt.path.read(n.inside) ?? []).len() }) }
     if n.field.objects() > 0 {
         if d.is_data(at) && b.parts < b.level.parts { b.lines.push("  the names in ${n.inside} are data: ${n.keys.count().about()} different, such as${n.first_names}"); b.parts += 1 }
         let lines: Vec<str> = []
@@ -82,7 +84,7 @@ priv fn block(d: jyt.describe.Describe, k: u32, level: Level, told: Set<u32>) ->
     let again = if k > 0 && n.again is .Some(x) && x > 0 { ", $x of which repeat an earlier one exactly" } else { "" }
     let head = "${jyt.path.shown(n.path)}  ${n.field.seen()}x$again${d.repeats(n)}"
     if level.forms.most == 0 && level.names == 0 { return [move head] }
-    let b = Block { level: level.clone(), lines: [], values: [], parts: 0, records: n.forms.examples(level.forms.most) }
+    let b = Block { level: level.clone(), kind: k, lines: [], values: [], parts: 0, records: n.forms.examples(level.forms.most) }
     let lines: Vec<str> = [move head]
     forms(d, n, "  ", mut b, mut lines)
     below(d, k, told, mut b)
