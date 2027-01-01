@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.tools.hook import check_changed_files
@@ -464,6 +465,9 @@ def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
         "not checked"
     )
     assert hook_report(path) == ""
+    outlined = data(str(path))
+    assert isinstance(outlined, DataResponse)
+    assert outlined.schema_info is None
 
 
 @pytest.mark.parametrize(
