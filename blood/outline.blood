@@ -142,27 +142,9 @@ priv fn read_as(format: jyt.source.Format, ask: Ask, by: Vec<str>) -> Answer nee
 
 priv const LATE: str = "Objects that are so large that their kind was not clear in time"
 
-/// `whole` says that the outline is about everything in the file.
-priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Vec<str> {
+/// What is left out of an outline
+priv fn notes(d: jyt.describe.Describe) -> Vec<str> {
     let out: Vec<str> = []
-    // A YAML file only has the line of its first such key, which may stand in another part
-    let twice = if whole { s.twice } else { 0 }
-    let bad = s.broken()
-    for b in bad { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
-    if s.broken_count() > bad.len() { out.push("${s.broken_count() - bad.len()} further lines are left out for such reasons.") }
-    for i in 0..std.num.min(d.repeated.len(), 5) {
-        // Of several, a YAML file does not say which one its line belongs to
-        let line = if d.repeated[i].line == 0 && d.repeated_count == 1 { twice } else { d.repeated[i].line }
-        out.push("${d.repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
-     }
-    if !s.outside.is_empty() {
-        let lines = std.text.join(["$n" for n in s.outside[0..std.num.min(s.outside.len(), 10)]], ", ")
-        out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
-    }
-    if d.repeated_count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
-    if d.repeated_count > 1 && twice > 0 { out.push("The first of these keys is in line $twice.") }
-    if d.repeated_count > 5 { out.push("${d.repeated_count - 5} further keys are twice in one object.") }
-    if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
     // Behind the limit of names, a name that is new looks like any other
     let known = d.nodes[0].keys.count()
     if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
@@ -181,8 +163,8 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
     let whole = jyt.path.write(jyt.path.read(ask.key_path) ?? []).is_empty()
     if d.nodes[0].seen == 0 {
         let bad = s.broken()
-        let unread = if bad.is_empty() { "" } else { " ${s.broken_count()} lines cannot be read, the first is line ${bad[0].line}: ${bad[0].what}." }
         let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
+        let unread = if s.unread() is .Some(text) { " $text" } else { "" }
         if !whole { fail Refused { text: "${ask.about} has nothing at ${ask.key_path}. Without a key path, the outline names what is there.$late$unread" } }
         if bad.is_empty() && format_for(ask) is .Some(.Document) { fail Refused { file: true, text: "${ask.about} is empty." } }
         if bad.is_empty() { return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [] } }
@@ -210,5 +192,5 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         if before > 0 { text.push(" Pages 1 to $before list the names.") }
         text.push("\n")
     }
-    Answer { text, page: ask.page, pages, notes: notes(d, s, whole && ask.document is .None) }
+    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole && ask.document is .None) }
 }

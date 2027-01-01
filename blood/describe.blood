@@ -50,8 +50,6 @@ pub struct Node {
     serial: u64
 }
 
-pub struct Repeated { pub path: str, pub line: u64 }
-
 /// An object or list that goes on in the next piece
 priv struct Level {
     node: u32
@@ -76,7 +74,7 @@ pub struct Describe {
     priv spine: Vec<Level>
     priv serial: u64
     priv spare: u64
-    pub repeated: Vec<Repeated>
+    pub repeated: Vec<jyt.source.Repeated>
     pub repeated_count: u64
     pub sample: jyt.sample.Sample
     priv rare: bool
@@ -210,7 +208,7 @@ priv fn Describe.child(mut d: Describe, holder: u32, name: [u8]) -> u32 {
 
 priv fn Describe.twice(mut d: Describe, tape: jyt.tape.Tape, at: u64, move path: str) {
     d.repeated_count += 1
-    if d.repeated.len() < MOST_NOTES { d.repeated.push(Repeated { path, line: tape.line_of(at) }) }
+    if d.repeated.len() < MOST_NOTES { d.repeated.push(jyt.source.Repeated { path, line: tape.line_of(at) }) }
 }
 
 priv fn Describe.is_data(d: Describe, node: u32) -> bool {
