@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from benchmarks.conftest import build_catalog
 
@@ -18,9 +18,10 @@ from mcp_json_yaml_toml.schemas.lookup import Step, decide
 from mcp_json_yaml_toml.schemas.manager import catalog_schemas
 from mcp_json_yaml_toml.services.schema_validation import (
     build_validator,
-    find_errors_with,
-    format_errors,
+    describe_error,
+    find_problems_and_gap,
 )
+from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
 if TYPE_CHECKING:
     from benchmarks.conftest import Workspace
@@ -28,14 +29,22 @@ if TYPE_CHECKING:
     from pytest_codspeed import BenchmarkFixture
 
 
+def find_errors(schema: Any, data: Any) -> list[ValidationError]:
+    """Check data as the check after an edit does."""
+    errors, _, _ = find_problems_and_gap(
+        build_validator(schema), data, Path("schema.json")
+    )
+    return errors
+
+
+def explain(errors: list[ValidationError], schema: Any) -> str:
+    """Say what is wrong, with the closest form of each value that fits none."""
+    return "; ".join(map(describe_error, UnionErrors(schema).explain_all(errors)))
+
+
 def test_schema_check(benchmark: BenchmarkFixture, workspace: Workspace) -> None:
     """Check the parsed configuration against its parsed schema."""
-
-    def check() -> list[ValidationError]:
-        validator = build_validator(workspace.schema)
-        return find_errors_with(validator, workspace.config, workspace.schema_file)
-
-    assert benchmark(check) == []
+    assert benchmark(find_errors, workspace.schema, workspace.config) == []
 
 
 def test_schema_check_with_errors(
@@ -48,9 +57,7 @@ def test_schema_check_with_errors(
         service["unknown"] = True
 
     def check() -> str:
-        validator = build_validator(workspace.schema)
-        errors = find_errors_with(validator, broken, workspace.schema_file)
-        return format_errors(errors, validator.schema)
+        return explain(find_errors(workspace.schema, broken), workspace.schema)
 
     assert "replicas" in benchmark(check)
 
@@ -64,9 +71,9 @@ def test_explain_many_errors_under_any_of(benchmark: BenchmarkFixture) -> None:
         ]
     }
     ports = {"ports": [f"port {number}" for number in range(2000)]}
-    errors = find_errors_with(build_validator(schema), ports, Path("schema.json"))
+    errors = find_errors(schema, ports)
 
-    assert "closest match of 2" in benchmark(format_errors, errors, schema)
+    assert "closest match of 2" in benchmark(explain, errors, schema)
 
 
 def test_parse_json_lines(benchmark: BenchmarkFixture, workspace: Workspace) -> None:

@@ -13,9 +13,8 @@ from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.formats.base import parse_content
 from mcp_json_yaml_toml.services.first_check import metaschema_check
 from mcp_json_yaml_toml.services.schema_validation import (
-    UnusableSchemaError,
     build_validator,
-    find_problems,
+    find_problems_and_gap,
 )
 
 if TYPE_CHECKING:
@@ -43,11 +42,10 @@ ENDLESS_PAIR = {"x": {"$ref": "#/$defs/y"}, "y": {"$ref": "#/$defs/x"}}
 
 def check(schema: dict[str, Any], data: Any) -> str:
     """Check data and return what is wrong with it, or with the schema."""
-    try:
-        errors, _ = find_problems(build_validator(schema), data, Path("rules.json"))
-    except UnusableSchemaError as e:
-        return str(e)
-    return "; ".join(error.message for error in errors)
+    errors, _, gap = find_problems_and_gap(
+        build_validator(schema), data, Path("rules.json")
+    )
+    return "; ".join(error.message for error in errors) or str(gap or "")
 
 
 def nested(levels: int) -> list[Any]:
@@ -448,7 +446,7 @@ def test_check_when_a_rule_breaks_in_the_first_check_then_jsonschema_answers(
     validator = build_validator(schema)
     mocker.patch("re.search", side_effect=[MemoryError, True])
 
-    errors, _ = find_problems(validator, "a", Path("rules.json"))
+    errors, _, _ = find_problems_and_gap(validator, "a", Path("rules.json"))
 
     assert [error.message for error in errors] == [
         "'a' should not be valid under {'pattern': 'a'}"
@@ -462,7 +460,7 @@ def test_check_when_the_user_stops_the_server_in_a_rule_then_it_stops(
     mocker.patch("re.search", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
-        find_problems(validator, "a", Path("rules.json"))
+        find_problems_and_gap(validator, "a", Path("rules.json"))
 
 
 @pytest.mark.usefixtures("no_saved_checks")

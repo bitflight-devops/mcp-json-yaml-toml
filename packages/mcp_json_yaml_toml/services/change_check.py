@@ -44,7 +44,6 @@ from mcp_json_yaml_toml.services.findings import CheckedFile, Finding
 from mcp_json_yaml_toml.services.git_reads import run_git
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
-    LIST_INDEX,
     describe_error,
     find_problems_and_gap,
     read_validator,
@@ -76,6 +75,8 @@ UNKNOWN_DURATION_MS = 120_000
 
 # The program reads the largest file that this check takes in a part of a second
 NAME_SECONDS = 5
+
+LIST_INDEX = re.compile(r"\[\d+\]")
 
 # The reason can hold a whole schema
 MAX_REASON_CHARS = 300

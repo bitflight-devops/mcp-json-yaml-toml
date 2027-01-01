@@ -12,12 +12,11 @@ from typing import Any
 
 import tomlkit
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.config import require_format_enabled
+from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
 from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
-from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
+from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 
 class MultiDocumentYaml(UserList[Any]):
@@ -142,59 +141,11 @@ def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
-def validate_document_index(document_index: int | None) -> int | None:
-    """Validate optional YAML document index."""
-    if document_index is None:
-        return None
-    if document_index < 0:
-        raise InputError("document_index must be >= 0")
-    return document_index
-
-
-def validate_document_index_for_file(
-    file_path: str | Path, input_format: FormatType, document_index: int | None
-) -> int | None:
-    """Validate document_index against the document count for the target file."""
-    validated_index = validate_document_index(document_index)
-    if validated_index is None:
-        return None
-
-    if input_format != FormatType.YAML:
-        raise InputError("document_index is only supported for YAML input files")
-    path = Path(file_path)
-    try:
-        document_count = count_yaml_documents(path.read_text(encoding="utf-8"))
-    except YQExecutionError as e:
-        raise InputError(f"Cannot count the documents in {path}: {e}") from e
-    if validated_index >= document_count:
-        raise InputError(
-            f"Document index {validated_index} out of range (found {document_count} documents)"
-        )
-    return validated_index
-
-
-def check_input_file(
-    path: Path, document_index: int | None = None
-) -> tuple[FormatType, int | None]:
-    """Get the format of a file that a tool may read, and a document index it has.
-
-    Raises:
-        InputError: If the format is unknown or disabled, or the document is missing.
-    """
-    input_format = detect_file_format(path)
-    require_format_enabled(input_format)
-    return input_format, validate_document_index_for_file(
-        path, input_format, document_index
-    )
-
-
 __all__ = [
     "MultiDocumentYaml",
-    "check_input_file",
     "detect_file_format",
     "not_utf8",
     "parse_content_for_validation",
     "resolve_file_path",
     "text_to_check",
-    "validate_document_index_for_file",
 ]

@@ -49,19 +49,12 @@ OUTER_RULES = {
 }
 BRANCHES = ("then", "else")
 DATE_FORMATS = {"date", "date-time", "time"}
-TEXT_WANTED = (
-    "The schema asks for text there, so put quotes around it, unless the program needs "
-    "a real date"
-)
-OTHER_FORMAT_WANTED = "The schema asks for another kind of date or time there"
-MAX_NAMES = 10
 
 
 class UndecidedError(ValidationError):
     """A result that depends on an uncertain value, which is not an error.
 
-    ``instance`` is the value, ``path`` leads to it, and ``message`` is the advice, if
-    there is any.
+    ``instance`` is the value, and ``path`` leads to it. It has no message.
     """
 
 
@@ -160,7 +153,7 @@ class UncertainCheck:
             return self.rules[keyword](rule, validator, value, data, schema)
         if isinstance(data, UnquotedDate) and keyword == "format":
             other = value in DATE_FORMATS and value != data.format
-            return self.undecided(data, OTHER_FORMAT_WANTED) if other else ()
+            return self.undecided(data) if other else ()
         if isinstance(data, UnquotedDate) and keyword in {
             "pattern",
             "minLength",
@@ -171,26 +164,16 @@ class UncertainCheck:
             return () if fits_as_text else self.undecided(data)
         return rule(validator, value, data, schema) or ()
 
-    def undecided(self, data: Any, advice: str = "") -> list[ValidationError]:
+    def undecided(self, data: Any) -> list[ValidationError]:
         """Say that a result depends on the uncertain values in data, if there are any."""
-        return self.depends_on(list(uncertain_in(data)), advice)
+        return self.depends_on(list(uncertain_in(data)))
 
     def depends_on(
-        self, found: list[tuple[Path, UncertainValue]], advice: str = ""
+        self, found: list[tuple[Path, UncertainValue]]
     ) -> list[ValidationError]:
-        """Say that a result depends on the values at these places in the data.
-
-        The advice is about a date without quotes, so a tagged value never carries it.
-        """
+        """Say that a result depends on the values at these places in the data."""
         self.undecided_values += [value for _, value in found]
-        return [
-            UndecidedError(
-                advice if isinstance(value, UnquotedDate) else "",
-                path=path,
-                instance=value,
-            )
-            for path, value in found
-        ]
+        return [UndecidedError("", path=path, instance=value) for path, value in found]
 
     def check(
         self, validator: Any, data: Any, schema: Any, **paths: Any
@@ -219,7 +202,7 @@ class UncertainCheck:
             if schema.get("format") in DATE_FORMATS:
                 self.accepted_dates.append(data)
                 return ()
-            return self.undecided(data, TEXT_WANTED)
+            return self.undecided(data)
         return errors
 
     def enum(
@@ -228,7 +211,7 @@ class UncertainCheck:
         """Apply "enum". A value can be equal for one meaning and different for another."""
         errors = list(rule(validator, values, data, schema) or ())
         if errors and any(can_be_equal(data, value) for value in values):
-            return self.undecided(data, text_advice(data, values))
+            return self.undecided(data)
         return errors
 
     def const(
@@ -237,7 +220,7 @@ class UncertainCheck:
         """Apply "const", in the way of "enum"."""
         errors = list(rule(validator, value, data, schema) or ())
         if errors and can_be_equal(data, value):
-            return self.undecided(data, text_advice(data, [value]))
+            return self.undecided(data)
         return errors
 
     def unique_items(
@@ -447,51 +430,4 @@ def no_option_fits(data: Any, errors: list[ValidationError]) -> ValidationError:
     )
 
 
-def not_checked(one: str, several: str, times: int, names: list[str]) -> str:
-    """Say how many values of a kind were not checked, and name them or their places."""
-    shown = ", ".join(names[:MAX_NAMES])
-    if len(names) > MAX_NAMES:
-        shown += f", and {len(names) - MAX_NAMES} more"
-    values = f"1 {one} was" if times == 1 else f"{times:,} {several} were"
-    return f"{values} not checked ({shown})"
-
-
-def text_advice(data: Any, values: Iterable[Any]) -> str:
-    """Give the advice to put quotes around a date where one of the values is its text."""
-    if isinstance(data, UnquotedDate) and any(data.text == value for value in values):
-        return TEXT_WANTED
-    return ""
-
-
-def describe_undecided(undecided: list[UndecidedError], *, quoting_fits: bool) -> str:
-    """Say which values were not checked and what to do. Empty if there are none.
-
-    Args:
-        undecided: What the rules could not decide.
-        quoting_fits: Whether the schema fits the content once every date or time in
-            it is written as text. The advice to put quotes around one holds only then.
-    """
-    tags: list[str] = []
-    places: dict[str, list[str]] = {}
-    for result in undecided:
-        if isinstance(result.instance, TaggedValue):
-            tags.append(result.instance.tag)
-            continue
-        advice = result.message
-        if advice == TEXT_WANTED and not quoting_fits:
-            advice = ""
-        places.setdefault(advice, []).append(result.json_path)
-    one, several = "date or time without quotes", "dates or times without quotes"
-    notes = []
-    for advice, paths in places.items():
-        said = not_checked(one, several, len(paths), paths)
-        notes.append(f"{said}. {advice}" if advice else said)
-    if tags:
-        names = sorted(set(tags))
-        notes.append(
-            not_checked("value with a tag", "values with tags", len(tags), names)
-        )
-    return ". ".join(notes)
-
-
-__all__ = ["TEXT_WANTED", "UncertainCheck", "UndecidedError", "describe_undecided"]
+__all__ = ["UncertainCheck", "UndecidedError"]

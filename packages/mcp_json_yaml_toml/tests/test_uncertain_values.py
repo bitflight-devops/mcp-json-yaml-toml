@@ -10,7 +10,10 @@ from typing import Any
 
 import pytest
 
-from mcp_json_yaml_toml.services.schema_validation import build_validator, find_problems
+from mcp_json_yaml_toml.services.schema_validation import (
+    build_validator,
+    find_problems_and_gap,
+)
 from mcp_json_yaml_toml.tests.hook_engine import judge
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 from mcp_json_yaml_toml.uncertain_values import TaggedValue
@@ -700,7 +703,7 @@ def test_check_when_schemas_are_random_then_no_result_is_wrong_for_any_meaning()
         path = random_path(rng, data)
         validator = build_validator({"allOf": [schema]})
 
-        errors, undecided = find_problems(
+        errors, undecided, _ = find_problems_and_gap(
             validator, replaced(data, path, TaggedValue("!t")), Path("schema.json")
         )
 

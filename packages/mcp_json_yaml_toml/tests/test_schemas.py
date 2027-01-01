@@ -14,7 +14,7 @@ import pytest
 
 from mcp_json_yaml_toml.schemas import IDESchemaProvider, SchemaManager
 from mcp_json_yaml_toml.schemas.ide_cache import build_ide_schema_index
-from mcp_json_yaml_toml.schemas.loading import extract_schema_url_from_content
+from mcp_json_yaml_toml.schemas.loading import schema_url_in
 from mcp_json_yaml_toml.schemas.scanning import (
     expand_ide_patterns,
     get_user_schema_dirs,
@@ -354,8 +354,8 @@ class TestIdeSchemaIntegration:
         assert "file://" in result.url
 
 
-class TestExtractSchemaUrlFromContent:
-    """Tests for extract_schema_url_from_content function."""
+class TestSchemaUrlIn:
+    """Tests for how the check after an edit finds the schema that a version names."""
 
     @pytest.mark.parametrize("name", ["app.jsonc", ".jsonc", ".lint.JSONC"])
     def test_extract_schema_url_when_jsonc_name_then_returns_url(
@@ -366,7 +366,8 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text('// comment\n{"$schema": "https://example.com/s.json"}')
 
         assert (
-            extract_schema_url_from_content(file_path) == "https://example.com/s.json"
+            schema_url_in(file_path.read_bytes(), file_path.name)
+            == "https://example.com/s.json"
         )
 
     @pytest.mark.parametrize(
@@ -387,7 +388,7 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text(text, encoding="utf-8")
         tracemalloc.start()
         try:
-            url = extract_schema_url_from_content(file_path)
+            url = schema_url_in(file_path.read_bytes(), file_path.name)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -419,7 +420,8 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text(content.replace("URL", "https://example.com/s.json"))
 
         assert (
-            extract_schema_url_from_content(file_path) == "https://example.com/s.json"
+            schema_url_in(file_path.read_bytes(), file_path.name)
+            == "https://example.com/s.json"
         )
 
     def test_extract_schema_url_when_string_is_unterminated_then_returns_quickly(
@@ -430,7 +432,7 @@ class TestExtractSchemaUrlFromContent:
         file_path.write_text('{"value": "' + r"\"" * 50_000, encoding="utf-8")
 
         started = time.perf_counter()
-        url = extract_schema_url_from_content(file_path)
+        url = schema_url_in(file_path.read_bytes(), file_path.name)
 
         assert url is None
         assert time.perf_counter() - started < 5
