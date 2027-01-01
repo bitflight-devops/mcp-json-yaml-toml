@@ -30,78 +30,6 @@ pub struct Answer {
 /// Why there is no outline, as a sentence. It names the line if the file is broken.
 pub struct Refused { pub text: str }
 
-priv const PARTS: u64 = 64
-priv const PART: u64 = 16_384
-priv const FIRST_CHECK: u64 = 16_777_216
-priv const MOST_READS: u64 = 4
-/// Parts of a log that are read before they are joined
-priv const GROUP: u64 = 8
-/// For a sample that has those parts already
-priv const NO_PARTS: jyt.sample.Parts = .{ file: 0, count: 0, size: 0 }
-
-/// The first pass: a plan from parts of the file, at equal distances if it has one value on each line.
-/// Any other file can only be read from its start. The sample that it comes from is the second answer.
-priv fn first_plan(mut s: jyt.source.Source, parts: jyt.sample.Parts, mut steps: Vec<jyt.path.Step>, by: Vec<str>) -> (jyt.plan.Plan, jyt.sample.Sample) needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, steps.clone(), 0, parts, by)
-    let lines = s.format is .Lines
-    for i in 0..parts.count {
-        if lines { s.go(parts.start(i), parts.start(i) + parts.size) }
-        while (lines || s.tape.base + s.tape.text.len() < parts.size) && s.next()? { d.feed(s.tape) }
-    }
-    s.restart()
-    steps = d.steps.clone()
-    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, Set.new())
-}
-
-/// One pass over the file by a plan. It stops early if the sample asks for another plan, and it comes
-/// to nothing if it had to count a list first. The next pass then knows more.
-priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut steps: Vec<jyt.path.Step>, mut lengths: Map<u64, u64>, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), ask.page, parts, by)
-    d.lengths = lengths.clone()
-    d.asked = jyt.path.read(ask.key_path) ?? []
-    loop {
-        let more = s.next()?
-        if more { d.feed(s.tape) }
-        if tried.len() < MOST_READS && (!more || s.tape.base >= from) {
-            while from <= s.tape.base { from *= 4 }
-            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, d.returning())
-            d.sample = move sample
-            if plan.misses(new, true) && tried.insert(new.show()) { plan = move new; steps = d.steps.clone(); return .None }
-        }
-        if !more && d.counts { lengths = d.lengths.clone(); steps = d.steps.clone(); return .None }
-        if !more { return .Some(move d) }
-    }
-}
-
-priv fn one_part(s: jyt.source.Source, n: u64, plan: jyt.plan.Plan, by: Vec<str>) -> (jyt.describe.Describe, jyt.source.Ended) needs { std.sys.Fs } {
-    let d = jyt.describe.Describe.new(plan.clone(), [], 0, NO_PARTS, by, true, s.count_parts())
-    let p = s.part(n)
-    while p.next() { d.feed(p.tape) }
-    (move d, (move p).end())
-}
-
-/// One pass over the records of a whole log by a plan, on all cores. It stops early if the sample asks
-/// for another plan. `known` is a sample from all over the file, so that a plan is never made from its
-/// start alone.
-priv fn read_log(mut s: jyt.source.Source, known: jyt.sample.Sample, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs, std.tasks.Tasks } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(plan.clone(), [], 0, NO_PARTS, by, true)
-    d.sample.join(known)
-    let all = s.count_parts()
-    let first: u64 = 0
-    while first < all {
-        let found = std.tasks.for_n_bounded(std.num.min(all - first, GROUP), GROUP) { i => one_part(s, first + i, plan, by) }
-        first += found.len()
-        for (next, end) in move found { let before = s.ended(end)?; d.join(move next, before) }
-        if tried.len() < MOST_READS && (first == all || first >= from) {
-            while from <= first { from *= 4 }
-            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), "", by, d.returning())
-            d.sample = move sample
-            if plan.misses(new, first <= GROUP) && tried.insert(new.show()) { plan = move new; return .None }
-        }
-    }
-    .Some(move d)
-}
-
 pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document }) { mut s =>
@@ -118,18 +46,7 @@ pub fn of(mut s: jyt.source.Source, ask: Ask) -> Answer needs { std.sys.Fs, std.
         by = try { jyt.path.field(ask.by)? } catch { jyt.path.Unclear { what, .. } => { fail Refused { text: "The field ${ask.by} cannot be read: expected $what." } } }
     }
     let steps = jyt.path.read(ask.key_path) catch { jyt.path.Unclear { at, what } => { fail Refused { text: "The key path ${ask.key_path} cannot be read: expected $what at character ${at + 1}." } } }
-    let parts = if s.format is .Lines && s.size > PARTS * PART { jyt.sample.Parts { file: s.size, count: PARTS, size: PART } } else { jyt.sample.Parts { file: s.size, count: 1, size: PARTS * PART } }
-    let tried: Set<str> = Set.new()
-    let lengths: Map<u64, u64> = Map.new()
-    let (plan, first) = first_plan(mut s, parts, mut steps, by)?
-    let _ = tried.insert(plan.show())
-    let log = s.format is .Lines && steps.is_empty()
-    let check = if log { GROUP } else { FIRST_CHECK }
-    loop {
-        if log { if read_log(mut s, first, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(d, s, ask)? }; s.restart(); continue }
-        if read(mut s, parts, ask, mut steps, mut lengths, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(d, s, ask)? }
-        s.restart()
-    }
+    answer(jyt.describe.read(mut s, steps, by, ask.page)?, s, ask)?
 }
 
 priv const LATE: str = "Objects that are so large that their kind was not clear in time"

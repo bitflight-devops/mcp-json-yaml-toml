@@ -96,11 +96,16 @@ pub fn move_to(from: jyt.tape.Tape, at: u32, mut into: jyt.tape.Tape) -> u32 {
     place
 }
 
-/// A copy as JSON. What is cut says so.
-pub fn write(t: jyt.tape.Tape, at: u32, size: Size) -> str {
-    let out = std.bytes.Bytes.new()
-    value(t, at.to_u64(), size, 0, mut out)
-    std.text.from_utf8_lossy(out.view_of())
+/// A copy as JSON that is not longer than `longest`, except for a few names. What is cut says so: what
+/// stands deep goes first, then names and texts.
+pub fn write(t: jyt.tape.Tape, at: u32, size: Size, longest: u64) -> str {
+    let now = size
+    loop {
+        let out = std.bytes.Bytes.new()
+        value(t, at.to_u64(), now, 0, mut out)
+        if out.len() <= longest || now.names <= 4 { return std.text.from_utf8_lossy(out.view_of()) }
+        if now.depth > 1 { now.depth = std.num.min(now.depth - 1, 5) } else { now.names = now.names * 2 / 3; now.text = std.num.max(now.text * 2 / 3, 12) }
+    }
 }
 
 priv fn value(t: jyt.tape.Tape, at: u64, size: Size, depth: u64, mut out: std.bytes.Bytes) {
