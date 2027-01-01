@@ -59,10 +59,9 @@ pub linear struct Source {
     priv blank: bool
     /// How many documents a YAML file has next to the one that was asked for
     pub others: u64
-    /// What is odd about a YAML file, or the document that was asked for, and whether there is more. In JSON, whoever
-    /// walks through the values finds the keys that are there twice, and no file of TOML has one
-    pub remarks: Vec<jyt.remark.Remark>
-    pub more: bool
+    /// What is odd about a YAML or TOML file, or the document that was asked for. In JSON, whoever walks through the
+    /// values finds the keys that are there twice
+    pub remarks: jyt.remark.Remarks
 }
 
 priv fn format_of(file: File) -> Format fails { Fault } {
@@ -90,7 +89,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let size = std.sys.Fs.size(fd)?
         let misnamed: u64 = if format is .Document && !file.schema { second_line(fd)? } else { 0 }
         if misnamed > 0 { format = .Lines }
-        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, blank: false, others: 0, remarks: [], more: false }
+        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, blank: false, others: 0, remarks: jyt.remark.Remarks.new() }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -164,14 +163,15 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
         s.whole = []
         s.whole.push(move only)
         s.holds = [s.holds[n]]
-        s.remarks.retain({ (r: jyt.remark.Remark) -> bool => r.document == .None || r.document == .Some(n) })
+        s.remarks.all.retain({ (r: jyt.remark.Remark) -> bool => r.document == .None || r.document == .Some(n) })
     }
     s.loaded = true
 }
 
 priv fn Source.parse(mut s: Source, mut text: std.bytes.Bytes) fails { jyt.json.Broken } {
     if s.format is .Toml {
-        let tape = jyt.toml.read(text)?
+        let jyt.toml.Read { tape, remarks } = jyt.toml.read(text)?
+        s.remarks = move remarks
         tape.text = std.mem.take(mut text)
         // A table without names is the whole of such a file
         s.holds = [tape.rows.len() > 1]
@@ -179,8 +179,7 @@ priv fn Source.parse(mut s: Source, mut text: std.bytes.Bytes) fails { jyt.json.
     } else {
         let read = jyt.yaml.read(text)?
         s.holds = std.mem.take(mut read.holds)
-        s.remarks = std.mem.take(mut read.remarks)
-        s.more = read.more
+        s.remarks = std.mem.replace(mut read.remarks, jyt.remark.Remarks.new())
         s.whole = std.mem.take(mut read.tapes)
     }
 }

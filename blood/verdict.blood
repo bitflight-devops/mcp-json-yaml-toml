@@ -183,8 +183,8 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     seen.unread = move unread
     seen.unread_count = unread_count
     seen.unread_sum = s.broken_sum()
-    for r in s.remarks { if seen.tells(mut remarks, r.about, r.id, r.place) { seen.odd.add(r.about, r.path, r.line) } }
-    seen.odd.more = s.more
+    for r in s.remarks.all { if seen.tells(mut remarks, r.about, r.id, r.place) { seen.odd.add(r.about, r.path, r.line) } }
+    seen.odd.more = s.remarks.more
     seen.others = s.others
     seen.too_many = s.too_many()
     if seen.large && seen.tells(mut remarks, .Large, 0, 0) { seen.odd.add(.Large, "", 0) }

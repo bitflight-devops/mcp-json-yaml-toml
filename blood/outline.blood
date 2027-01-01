@@ -149,8 +149,8 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
     }
     let all_notes = s.left_out()
     let odd = jyt.remark.Odd.new()
-    odd.more = s.more
-    for r in s.remarks { odd.add(r.about, r.path, r.line) }
+    odd.more = s.remarks.more
+    for r in s.remarks.all { odd.add(r.about, r.path, r.line) }
     all_notes.append_move(if s.format is .Yaml { odd.twice() } else { d.odd.twice() })
     all_notes.append_move(notes(d))
     all_notes.append_move(odd.notes())

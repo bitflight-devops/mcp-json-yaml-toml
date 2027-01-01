@@ -347,6 +347,19 @@ test "names that are data have examples, and all of them stand in the answer abo
     assert line(whole, ".[]").starts_with("object, 30x; holds: .port")
 }
 
+test "what TOML 1.1 allows and TOML 1.0 does not is named with its lines" {
+    let text = "point = {\n  x = {y = 1,},\n  z = 2\n}\n\"k\\x41\" = \"\\e[0m\"\nlate = [07:32,\n  2020-01-01 07:32Z]\n\"\\e\".a = \"\"\"\n\\x41\"\"\"\n"
+    assert told("/a.toml", text, Ask { file: "" })?.notes == [
+        "TOML 1.1 allows a line break inside {...}, and TOML 1.0 does not: line 1.",
+        "TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 2.",
+        "TOML 1.1 allows the escapes \\e and \\x, and TOML 1.0 does not: line 5, 8, 9.",
+        "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 6, 7.",
+    ]
+    for other in ["a = [\n  1,\n]\n", "a = {b = [\n  1,\n], c = \"\"\"\nx\"\"\"}\n", "a = \"\\\\e\"\nb = '\\e'\n'\\x41' = '''\\e'''\n", "a = 07:32:00\nb = 2020-01-01T07:32:00+01:00\nc = 2020-01-01\n"] {
+        assert told("/a.toml", other, Ask { file: "" })?.notes == []
+    }
+}
+
 test "a file named .json with a value on each line is read as lines, and no other is" {
     let a = told("/a.json", "{\"a\": 1}\n\n{\"a\": 2}\n{\"a\"\n", Ask { file: "" })?
     assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"

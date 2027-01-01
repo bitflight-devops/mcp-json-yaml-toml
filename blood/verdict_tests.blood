@@ -139,6 +139,15 @@ test "what was as odd in the older version is not said again" {
     // Another thing that is odd is new
     assert since("/a.yaml", "{{ a }}: 1\n", odd)?.notes[0].starts_with("Not indented enough for YAML 1.2")
     assert since("/a.yaml", "a: \"one\ntwo\"\n", "{{ a }}: 1\n")?.notes[0].starts_with("A key {...}")
+    // So is one in another line
+    let (comma, both) = ("a = {b = 1,}\n", "a = {b = 1,}\nc = 07:32\n")
+    assert since("/a.toml", "", comma)?.notes == ["TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 1."]
+    assert since("/a.toml", comma, both)?.notes == ["TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 2."]
+    assert since("/a.toml", both, "\n$both")?.notes.is_empty()
+}
+
+test "a value with a tag that YAML defines is checked, and one with another tag is not" {
+    for (tag, verdict) in [("!!binary", "invalid"), ("!!str", "invalid"), ("!Ref", "not checked")] { assert (checked("/a.yaml", "name: $tag aGk=\nage: $tag aGk=\n", PERSON.replace("\"minimum\": 0", "\"type\": \"number\""))?.verdict ?? "") == verdict }
 }
 
 test "a key that is there twice is new if the older version has another one twice, or has it elsewhere" {

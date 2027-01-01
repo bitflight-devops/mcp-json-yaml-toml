@@ -54,6 +54,7 @@ If an edit brings the first comment or the first trailing comma into a `.json` f
 - a line of YAML that is not indented enough
 - a list or an object as a key in YAML
 - a `<<` in YAML whose value cannot be merged, because it is no object and no list of objects
+- a form that TOML 1.1 allows and TOML 1.0 does not: a line break inside `{...}`, a comma before its `}`, the escapes `\e` and `\x`, or a time without seconds
 
 ## Schema errors
 

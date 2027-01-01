@@ -29,10 +29,18 @@ priv struct Tree {
     known: Map<u64, u32>
     /// The last part of each of these that is in `known`
     last: Map<u32, u32>
+    /// What only TOML 1.1 allows, and the place and line of the last of it
+    remarks: jyt.remark.Remarks
+    noted: u64, line: u64
+}
+
+pub struct Read {
+    pub tape: jyt.tape.Tape
+    pub remarks: jyt.remark.Remarks
 }
 
 /// The rows point into `text`, which the caller puts into the answer.
-pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
+pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     toml.check_bytes_with(text, .V1_1) catch { toml.Error { line, col, msg, .. } => {
         if msg.starts_with("unterminated ") && jyt.unclosed.in_toml(text) is .Some(at) {
             let three = std.bytes.starts_with(text[at..], "\"\"\"") || std.bytes.starts_with(text[at..], "'''")
@@ -40,7 +48,7 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
         }
         fail jyt.json.Broken { line, what: "$msg, at column $col" }
     } }
-    let t = Tree { nodes: [], known: Map.new(), last: Map.new() }
+    let t = Tree { nodes: [], known: Map.new(), last: Map.new(), remarks: jyt.remark.Remarks.new(), noted: 0, line: 1 }
     let root = t.new(.Object, 0)
     let table = root
     let at: u64 = 0
@@ -51,7 +59,25 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
     }
     let tape = jyt.tape.Tape.new()
     t.write(text, root, .{ start: 0, end: 0 }, mut tape)
-    tape
+    let Tree { remarks, .. } = move t
+    Read { tape: move tape, remarks: move remarks }
+}
+
+/// Note what only TOML 1.1 allows. `at` is never before the last one.
+priv fn Tree.note(mut t: Tree, text: [u8], about: jyt.remark.About, at: u64) {
+    t.line += std.bytes.count_byte(text[t.noted..at], '\n')
+    t.noted = at
+    t.remarks.line(text, about, t.line, at)
+}
+
+/// The same for the escapes in a name or a value
+priv fn Tree.escapes(mut t: Tree, text: [u8], from: u64, until: u64) {
+    if text[from] != '"' { return }
+    let at = std.bytes.find_byte(text, from, until, '\\')
+    while at < until {
+        if text[at + 1] == 'e' || text[at + 1] == 'x' { t.note(text, .Escape, at) }
+        at = std.bytes.find_byte(text, at + 2, until, '\\')
+    }
 }
 
 /// Move past spaces, line breaks, and comments.
@@ -122,6 +148,7 @@ priv fn Tree.header(mut t: Tree, text: [u8], root: u64, mut at: u64) -> u64 {
         spaces(text, mut at)
         let name = at
         at = after_name(text, at)
+        t.escapes(text, name, at)
         spaces(text, mut at)
         let last = text[at] != '.'
         at += if last && listed { 2 } else { 1 }
@@ -140,6 +167,7 @@ priv fn Tree.entry(mut t: Tree, text: [u8], holder: u64, mut at: u64) {
     loop {
         let name = at
         at = after_name(text, at)
+        t.escapes(text, name, at)
         spaces(text, mut at)
         at += 1
         if text[at - 1] == '=' { spaces(text, mut at); return t.value(text, table, name, mut at) }
@@ -154,18 +182,31 @@ priv fn Tree.value(mut t: Tree, text: [u8], holder: u64, name: u64, mut at: u64)
         let list = text[at] == '['
         let part = t.add(holder, if list { .List } else { .Object }, name)
         at += 1
+        let (comma, broken) = (false, false)
         loop {
+            let before = at
             blank(text, mut at)
-            if text[at] == ',' { at += 1; continue }
+            if !list {
+                if comma && text[at] == '}' { t.note(text, .Comma, before - 1) }
+                let end = std.bytes.find_byte(text, before, at, '\n')
+                if end < at && !broken { broken = true; t.note(text, .Break, end) }
+            }
+            comma = text[at] == ','
+            if comma { at += 1; continue }
             if text[at] == ']' || text[at] == '}' { at += 1; return }
             if list { let item = at; t.value(text, part, item, mut at) } else { t.entry(text, part, mut at) }
         }
     }
-    if text[at] == '"' || text[at] == '\'' { at = after_quotes(text, at) } else {
+    if text[at] == '"' || text[at] == '\'' { at = after_quotes(text, at); t.escapes(text, from, at) } else {
         while at < text.len && text[at] != ',' && text[at] != ']' && text[at] != '}' && text[at] != '#' && text[at] != '\n' { at += 1 }
         while text[at - 1] <= ' ' { at -= 1 }
     }
-    let part = t.add(holder, type_of(text[from..at]), name)
+    let type = type_of(text[from..at])
+    if type is .String && text[from] != '"' && text[from] != '\'' {
+        let colon = std.bytes.find_byte(text, from, at, ':')
+        if colon < at && (colon + 3 >= at || text[colon + 3] != ':') { t.note(text, .Minutes, colon) }
+    }
+    let part = t.add(holder, type, name)
     t.nodes[part].from = from.to_u32()
     t.nodes[part].until = at.to_u32()
 }

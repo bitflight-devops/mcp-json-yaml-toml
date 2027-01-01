@@ -175,6 +175,7 @@ The same rules apply to all formats:
 | A list or an object as a key in YAML, such as `{{ name }}: 1` | Describes the rest, and says so in the `advisory`                       |
 | YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
 | A `<<` in YAML whose value is no object and no list of them   | Describes it as a key, and names the lines in the `advisory`            |
+| A form that TOML 1.1 allows and TOML 1.0 does not             | Reads it, and names the form and the lines in the `advisory`            |
 | An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
 | Anything else that its format does not allow                  | Gives an error with the line and the column                             |
 

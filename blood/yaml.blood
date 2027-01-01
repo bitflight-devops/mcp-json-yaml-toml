@@ -23,10 +23,7 @@ pub struct Read {
     /// Whether each document holds something. Tools that fill in templates can leave one that holds only a
     /// comment.
     pub holds: Vec<bool>
-    /// What is odd
-    pub remarks: Vec<jyt.remark.Remark>
-    /// Whether there is more than that
-    pub more: bool
+    pub remarks: jyt.remark.Remarks
 }
 
 priv struct Walk {
@@ -42,17 +39,13 @@ priv struct Walk {
     way: Vec<Step>
     /// What each mapping and list in a key holds, as a number
     content: Map<u32, u64>
-    remarks: Vec<jyt.remark.Remark>
-    more: bool
+    remarks: jyt.remark.Remarks
     /// The number of the document
     document: u64
 }
 
 @derive(Copy)
 priv enum Step { Key(yaml.NodeId), Item(u64) }
-
-/// Real files have none or a few
-priv const MOST_REMARKS: u64 = 10_000
 
 /// Each line outside needs a reading of its own. This many bytes take about 10 seconds.
 priv const MOST_READ: u64 = 300_000_000
@@ -139,7 +132,7 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     let file: [u8] = if outside.is_empty() { text } else { fixed }
     let lines = lines_of(doc, file)
     let own = doc.node_count()
-    let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: [], more: false, document: 0 }
+    let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: jyt.remark.Remarks.new(), document: 0 }
     // A merge key can hide a value with an alias, and that alias needs an anchor too
     for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
@@ -161,20 +154,18 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
-    let Walk { remarks, more, .. } = move w
-    for line in outside { let id = std.hash.xxh64(line_of(text, line), 0); remarks.push(jyt.remark.Remark { about: .Indent, line, id, place: line }) }
-    Read { tapes: move tapes, holds: move holds, remarks: move remarks, more }
+    let Walk { remarks, .. } = move w
+    for line in outside { remarks.line(text, .Indent, line, start_of(text, line)) }
+    Read { tapes: move tapes, holds: move holds, remarks: move remarks }
 }
-
-priv fn line_of(text: [u8], line: u64) -> [u8] from { text } { let at = start_of(text, line); text[at..std.bytes.find_byte(text, at, text.len, '\n')] }
 
 /// Note what is odd about a line, or about the key at the end of `way`.
 priv fn Walk.remark(mut w: Walk, about: jyt.remark.About, line: u64, id: u64, place: u64) {
-    if w.remarks.len() == MOST_REMARKS { w.more = true; return }
+    if !w.remarks.takes() { return }
     let path = ""
     if about is .Twice { for step in w.way { path = jyt.path.below(path, match step { .Key(at) => .Name(w.name(at) ?? ""), .Item(n) => .Item(n.to_i64()) }) } }
     let kind: u64 = match about { .Twice => 1, .Merge => 2, _ => 3 }
-    w.remarks.push(jyt.remark.Remark { about, path: jyt.path.short(path), line, id: jyt.tape.mix(id, kind), place, document: .Some(w.document) })
+    w.remarks.all.push(jyt.remark.Remark { about, path: jyt.path.short(path), line, id: jyt.tape.mix(id, kind), place, document: .Some(w.document) })
 }
 
 /// Look for what is odd in a value that the file holds, also if a merge key hides it. What is behind an alias
