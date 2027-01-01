@@ -368,3 +368,92 @@ test "the field that tells kinds apart is found next to thousands of others in f
     for i in 0..8u64 { text.push("{${fields("n", 3_500, "\"${i / 2 % 2}\"")},\"type\":\"${if i % 2 == 0 { "order\",\"total\":1" } else { "error\",\"code\":1" }}}\n") }
     assert line(told_soon("/a.jsonl", text, Ask { file: "" })?.text, ".").contains("object, 8x; 2 kinds by .type, which is a guess")
 }
+
+/// `count` records that all have `columns` numbers, one on each line
+priv fn table(count: u64, columns: u64) -> str { std.text.join(["{${fields("col_", columns, "$i")}}" for i in 0..count], "\n") }
+
+priv fn listed(rows: str) -> str { "[${rows.replace("\n", ",")}]" }
+
+/// All pages of an outline
+priv fn all_pages(name: str, text: str, key_path: str) -> str fails { Refused, std.sys.IoError } {
+    let out = ""
+    let pages = told(name, text, Ask { file: "", key_path: key_path.clone() })?.pages
+    for page in 1..=pages { out.push(told(name, text, Ask { file: "", key_path: key_path.clone(), page })?.text) }
+    out
+}
+
+test "every column of a table has its line in each format, up to a thousand columns" {
+    for (count, columns) in [(5u64, 150u64), (2, 1_000)] {
+        let rows = table(count, columns)
+        for (name, text, above) in [("/a.json", listed(rows), ".[]"), ("/a.jsonl", rows.clone(), ""), ("/a.yaml", rows.replace("\n", "\n---\n"), "")] {
+            let found = all_pages(name, text, "")?
+            assert !found.contains("names are data")
+            for i in 0..columns { assert line(found, "$above.col_$i").starts_with("number, ${count}x") }
+        }
+    }
+}
+
+test "the names of a record are data if it is the only one, if they stand for objects or lists, and if there are more than a thousand" {
+    let ids = ["{${fields("id_", 300, value)}}" for value in ["{\"price\":1}", "[1,2]"]]
+    for (rows, names) in [(table(1, 150), 150u64), ("${ids[0]}\n${ids[0]}", 300), ("${ids[1]}\n${ids[1]}", 300), (table(5, 1_001), 1_001)] {
+        for (name, text, path) in [("/a.json", listed(rows), ".[]"), ("/a.jsonl", rows.clone(), ".")] {
+            let found = told(name, text, Ask { file: "" })?
+            assert found.pages == 1 && line(found.text, path).contains("its names are data: $names different")
+        }
+    }
+}
+
+test "a column that few records have is named as data if the table has more than a thousand" {
+    let rows = table(5, 1_000)
+    let text = all_pages("/a.json", listed("${rows[0..rows.len() - 1]},\"late\":1}"), ".[]")?
+    for name in [".col_0", ".col_999", ".late"] { assert std.text.split_whitespace(text).any(|n| n == name) }
+    assert !text.contains("not described")
+}
+
+test "a table that is longer than a piece has its columns by the key path to its records too" {
+    let text = "{\"rows\": ${listed(table(600, 150))}}"
+    assert text.len() > 1_048_576 && line(all_pages("/a.json", text, ".rows[]")?, ".rows[].col_149").starts_with("number, 600x")
+}
+
+test "columns with numbers as names, as a table without a header has, have their lines" {
+    let text = "[${std.text.join(["{${fields("", 30, "$i")}}" for i in 0..5u64], ",")}]"
+    for i in 0..30u64 { assert line(all_pages("/a.json", text, "")?, ".[][\"$i\"]").starts_with("number, 5x") }
+}
+
+test "names that few records have are data, also next to columns that all have" {
+    let rows = ["{${fields("col_", 120, "1")},${fields("user${i}_", 10, "1")}}" for i in 0..20u64]
+    let found = line(told("/a.json", "[${std.text.join(rows, ",")}]", Ask { file: "" })?.text, ".[]")
+    assert found.contains("holds: .col_0 .col_1 ") && found.contains(", and 200 names that are data, such as .user0_0 .user0_1 .user0_2, described as .[][]")
+    // 150 names, and each record has two fifths of them
+    let some = [std.text.join(["\"n$j\":1" for j in 0..150u64 if (i + j) % 5 < 2], ",") for i in 0..20u64]
+    assert line(told("/a.json", "[{${std.text.join(some, "},{")}}]", Ask { file: "" })?.text, ".[]").contains("its names are data: 150 different")
+    assert line(told("/a.json", "[{\"7\": 1, \"9\": 1}, {\"12\": 1, \"15\": 1}]", Ask { file: "" })?.text, ".[]").contains("its names are data: 4 different")
+}
+
+test "the names of an object that is a value are data, also if all such objects have them, and for each key path to it" {
+    let messages = "{${fields("message_", 300, "\"text\"")}}"
+    let two = "{\"en\": {\"messages\": $messages}, \"de\": {\"messages\": $messages}}"
+    let many = "{${fields("lang_", 30, messages)}}"
+    for (text, above, path) in [(two.clone(), ".en", ".en.messages"), (two.clone(), ".[]", ".[].messages"), (many.clone(), "", ".[]"), (many, ".[]", ".[]"), ("[$two, $two]", "", ".[].en.messages"), ("[$two, $two]", ".[].en.messages", ".[].en.messages")] {
+        assert line(told("/a.json", text, Ask { file: "", key_path: above.clone() })?.text, path).contains("; its names are data: 300 different, such as .message_0 ")
+    }
+}
+
+test "the key path of a part says the same about columns as the outline of the file" {
+    let text = "{\"rows\": ${listed(table(4, 150))}}"
+    for key_path in ["", ".rows", ".rows[]"] { assert line(all_pages("/a.json", text, key_path)?, ".rows[].col_149") == "number, 4x: 0 1x, 1 1x, 2 1x, 3 1x" }
+    let kinds = text.replace("{\"col_0\"", "{\"type\":7,\"col_0\"")
+    assert line(all_pages("/a.json", kinds, ".rows[] | select(.type == 7)")?, ".rows[] | select(.type == 7).col_149") == "number, 4x: 0 1x, 1 1x, 2 1x, 3 1x"
+}
+
+test "the key path . lists the names of the file itself, and no key path does not" {
+    for (count, head) in [(130u64, ""), (1_000, ""), (1_000, "\"version\": \"1\", ")] {
+        let text = "{$head${fields("option_", count, "{\"type\": \"string\"}")}}"
+        let named = std.text.split_whitespace(all_pages("/a.json", text, ".")?)
+        for i in 0..count { assert named.any(|n| n == ".option_$i") }
+        assert !told("/a.json", text, Ask { file: "" })?.text.contains(".option_3")
+    }
+    let lines = table(2, 150)
+    assert told("/a.jsonl", lines, Ask { file: "", key_path: "." })?.text.contains("\nits names: .col_0 .col_1 ")
+    assert !told("/a.jsonl", lines, Ask { file: "" })?.text.contains("its names:")
+}
